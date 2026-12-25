@@ -11,20 +11,20 @@ import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Systems = Schema.Array(Schema.String).pipe(Schema.decodeTo(Schema.Array(NxWorkspace.Platform), { decode: SchemaGetter.transform((values: readonly string[]) => Array.dedupe(Array.filterMap(values, Filter.fromPredicateOption(NxWorkspace.platform)))), encode: SchemaGetter.passthroughSubtype() }));
+const Platforms = Schema.Array(Schema.String).pipe(Schema.decodeTo(Schema.Array(NxWorkspace.Platform), { decode: SchemaGetter.transform((values: readonly string[]) => Array.dedupe(Array.filterMap(values, Filter.fromPredicateOption(NxWorkspace.platform)))), encode: SchemaGetter.passthroughSubtype() }));
 const Lookups = Schema.Struct(Struct.Record(['missing', 'present', 'variables'], Schema.Array(Schema.String)));
-const Mode = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schema.String), ...Struct.Record(['outputs', 'documents'], Schema.Array(Schema.String)), platforms: Systems });
+const BuildConfiguration = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schema.String), ...Struct.Record(['outputs', 'documents'], Schema.Array(Schema.String)), platforms: Platforms });
 const Project = Schema.Struct({
     ...Struct.Record(['file', 'name', 'language', 'platform', 'targetExt', 'testResults', 'assets', 'artifacts', 'artifactsName'], Schema.String),
     ...Struct.Record(['test', 'packable', 'publishable', 'portable'], Schema.Boolean),
     ...Struct.Record(['version', 'testHost', 'benchHost'], Schema.NullOr(Schema.String)),
     ...Struct.Record(['inputs', 'testInputs', 'supplied', 'assemblies', 'imports', 'bases', 'packages', 'locks', 'restored', 'nativeAssets', 'testPackages', 'environment', 'runtime', 'externalPaths'], Schema.Array(Schema.String)),
-    checks: Schema.Array(Schema.Struct({ target: Schema.String, platforms: Systems })),
-    ...Struct.Record(['platforms', 'nativeRuntimes'], Systems),
+    checks: Schema.Array(Schema.Struct({ target: Schema.String, platforms: Platforms })),
+    ...Struct.Record(['platforms', 'nativeRuntimes'], Platforms),
     projectType: Schema.Literals(['application', 'library']),
     benchmarks: Schema.Array(Schema.Struct({ ...Struct.Record(['configuration', 'framework', 'platform', 'suite'], Schema.String), host: Schema.Boolean, arguments: Schema.Array(Schema.String) })),
-    evaluated: Mode,
-    declared: Schema.Array(Mode),
+    evaluated: BuildConfiguration,
+    declared: Schema.Array(BuildConfiguration),
     implicit: Schema.Array(Schema.Struct({ name: Schema.String, ...Struct.Record(['linked', 'copied'], Schema.Boolean) })),
     references: Schema.Array(Schema.Struct({ ...Struct.Record(['root', 'declared'], Schema.String), ...Struct.Record(['linked', 'copied', 'namedOutput'], Schema.Boolean) })),
     releases: Schema.NullOr(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })),
@@ -43,12 +43,12 @@ const decodeVersion = Effect.fnUntraced(function* ({ text, file }: { readonly te
     const values = childrenNamed(root, 'PropertyGroup')
         .flatMap((group) => childrenNamed(group, 'Version'))
         .flatMap(({ children }) => children.filter((child) => child instanceof XmlText));
-    const held = yield* Effect.fromOption(
+    const versionNode = yield* Effect.fromOption(
         Array.findLast(values, (value) => String.isNonEmpty(value.text.trim())),
         () => NxError.of({ _tag: 'Missing', expected: 'Version in a PropertyGroup' }, file),
     );
-    const version = held.text.trim();
-    const start = text.indexOf(version, held.start);
+    const version = versionNode.text.trim();
+    const start = text.indexOf(version, versionNode.start);
     return { version, start, end: start + version.length };
 });
 
@@ -58,7 +58,7 @@ const MSBuild = {
             const analyzer = yield* MsbuildAnalyzer.locateEvaluator(workspaceRoot);
             const files = Array.dedupe([...configFiles, ...(yield* glob(['**/*.{sln,slnx}'])).flat()]);
             const track = (answer: typeof Answer.Type, file: string) => {
-                const own = 'members' in answer ? { files: [...answer.members, ...answer.inputs, ...answer.upgrade], installed: [] } : { files: [...answer.imports, ...answer.locks], installed: [...answer.externalPaths, ...answer.restored.map((at) => resolve(workspaceRoot, at))] };
+                const own = 'members' in answer ? { files: [...answer.members, ...answer.inputs, ...answer.upgrade], installed: [] } : { files: [...answer.imports, ...answer.locks], installed: [...answer.externalPaths, ...answer.restored.map((restoredFile) => resolve(workspaceRoot, restoredFile))] };
                 return { sources: [...MsbuildAnalyzer.settingsGlobs(posix.dirname(file)), ...[file, ...own.files, ...answer.lookups.missing].map(escapeGlob), ...analyzer.sources], listings: answer.lookups.present.map(escapeGlob), installed: [...analyzer.installed, ...own.installed], executables: ['dotnet'] };
             };
             const environmentOf = (variables: readonly string[]) => [
@@ -81,10 +81,10 @@ const MSBuild = {
                     return { ...Record.fromIterableWith(nodes, (node) => [node.file, Result.succeed(node)]), ...Record.map(solutions, (solution) => Result.succeed(solution)), ...Record.fromIterableWith(failures, ({ file, message }) => [file, Result.fail(new Cause.UnknownError(file, message))]) };
                 }),
             });
-            const [held, refused] = Array.partition(answered, ([file, answer]) => Result.mapBoth(answer, { onFailure: (error) => [file, error] as const, onSuccess: (stated) => [file, stated] as const }));
-            const [solutions, projects] = Array.partition(held, ([file, answer]) => ('members' in answer ? Result.succeed([file, answer] as const) : Result.fail(answer)));
+            const [evaluatedAnswers, refused] = Array.partition(answered, ([file, answer]) => Result.mapBoth(answer, { onFailure: (error) => [file, error] as const, onSuccess: (evaluation) => [file, evaluation] as const }));
+            const [solutions, projects] = Array.partition(evaluatedAnswers, ([file, answer]) => ('members' in answer ? Result.succeed([file, answer] as const) : Result.fail(answer)));
             const errors = new Map(refused);
-            const environment = environmentOf(held.flatMap(([, { lookups }]) => lookups.variables));
+            const environment = environmentOf(evaluatedAnswers.flatMap(([, { lookups }]) => lookups.variables));
             return {
                 stamp: (answer: typeof Answer.Type, file: string, { files: read = [], listings = [], installed = [] }: Partial<Record.ReadonlyRecord<'files' | 'listings' | 'installed', readonly string[]>> = {}) => {
                     const own = track(answer, file);
@@ -101,8 +101,8 @@ const MSBuild = {
     },
     version: {
         decode: decodeVersion,
-        read: ({ manifest }: { readonly manifest: Effect.Success<ReturnType<typeof decodeVersion>> }) => manifest.version,
-        write: ({ text, manifest: { start, end } }: { readonly text: string; readonly manifest: Effect.Success<ReturnType<typeof decodeVersion>> }, version: string) => `${text.slice(0, start)}${version}${text.slice(end)}`,
+        read: ({ manifest }: { readonly manifest: { readonly version: string } }) => manifest.version,
+        write: ({ text, manifest: { start, end } }: { readonly text: string; readonly manifest: { readonly start: number; readonly end: number } }, version: string) => `${text.slice(0, start)}${version}${text.slice(end)}`,
     },
 } as const;
 

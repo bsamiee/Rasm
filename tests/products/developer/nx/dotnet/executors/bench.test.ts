@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
-import { bench } from '@rasm/nx-dotnet/executors/bench/executor';
+import { benchExecutor } from '@rasm/nx-dotnet/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Array, Formatter, Predicate, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
@@ -78,13 +78,13 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         });
         const task = { graph, project, target: 'bench' };
         workspace.nested(task, `printf '%s|%s\\n' "$PWD" "$*" >> '${prepared}'`);
-        const { outputPath } = await workspace.targetOptions(bench.options, task);
+        const { outputPath } = await workspace.targetOptions(benchExecutor.options, task);
         return { folder, runReport, processOrder, prepared, task, suiteReport: join(workspace.root, outputPath ?? '', `${project}.bench.json`) };
     });
 
     it('runs a profile once in the workspace with no merge-base checkout, publishing a head-only report', async ({ workspace, benchmarks: { task, processOrder, prepared, suiteReport } }) => {
         workspace.committed();
-        const { success } = await workspace.execute(bench, { ...task, configuration: 'proxy' });
+        const { success } = await workspace.execute(benchExecutor, { ...task, configuration: 'proxy' });
 
         expect({ success, order: lines(processOrder), prepared: lines(prepared), base: Predicate.hasProperty(published(suiteReport), 'base') }).toStrictEqual({ success: true, order: ['head'], prepared: [], base: false });
     });
@@ -92,13 +92,13 @@ describe('@rasm/nx-dotnet:bench executor', () => {
     it('interleaves merge-base and workspace processes, restores the base through the bench task graph, and refuses a wall_ns regression', async ({ workspace, benchmarks: { task, processOrder, prepared, runReport, suiteReport } }) => {
         workspace.committed();
         workspace.write({ [runReport]: fullJson({ ns: 1400, alloc: 128 }) });
-        const rejected = await workspace.execute(bench, task).catch((error: unknown) => error);
+        const rejected = await workspace.execute(benchExecutor, task).catch((error: unknown) => error);
         const order = lines(processOrder);
         const steps = lines(prepared).map((line) => line.split('|'));
         const rows: unknown = expect.arrayContaining([expect.objectContaining({ benchmark: KERNEL, metric: 'wall_ns', base: 1001, head: 1401, status: 'regressed' })]);
 
         expect(order.length).toBeGreaterThan(2);
-        expect({ regression: matchError(/wall_ns/v)(rejected), order, outsideWorkspace: steps.every(([at]) => at !== workspace.root), built: steps.some(([, command]) => (command ?? '').endsWith('nx run-many --targets=build --projects=Rhino')) }).toStrictEqual({
+        expect({ regression: matchError(/wall_ns/v)(rejected), order, outsideWorkspace: steps.every(([folder]) => folder !== workspace.root), built: steps.some(([, command]) => (command ?? '').endsWith('nx run-many --targets=build --projects=Rhino')) }).toStrictEqual({
             regression: true,
             order: Array.makeBy(order.length / 2, (index) => (index % 2 === 0 ? ['base', 'head'] : ['head', 'base'])).flat(),
             outsideWorkspace: true,
@@ -111,6 +111,6 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         workspace.committed();
         workspace.write({ [`${folder}/missing-trace`]: '' });
 
-        await expect(workspace.execute(bench, task)).rejects.toSatisfy(matchError(/Expected 1 nonempty \*\.nettrace files, found 0/v));
+        await expect(workspace.execute(benchExecutor, task)).rejects.toSatisfy(matchError(/Expected 1 nonempty \*\.nettrace files, found 0/v));
     });
 });

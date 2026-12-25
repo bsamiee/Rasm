@@ -2,12 +2,12 @@ import { join, posix, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { runProcess } from '@rasm/process/run';
 import { Array, Console, Effect, FileSystem, Formatter, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
-import { restore } from '#/executors/restore/executor';
+import { restoreExecutor } from '#/executors/restore/executor';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const format = executor.batch(
+const formatExecutor = executor.batch(
     Schema.Struct({
         project: Schema.NonEmptyString.annotate({ description: 'Project file, relative to the workspace root' }),
         sources: Schema.Array(Schema.NonEmptyString).annotate({ description: 'Folders and files the project compiles, relative to the workspace root, as the load holds every project it references' }),
@@ -25,11 +25,11 @@ const format = executor.batch(
                     const fs = yield* FileSystem.FileSystem;
                     const { command, configuration, __unparsed__ } = Array.headNonEmpty(group).options;
                     const directory = yield* fs.makeTempDirectoryScoped();
-                    const solution = yield* restore.writeSolution(
+                    const solution = yield* restoreExecutor.writeSolution(
                         directory,
                         group.map(({ options }) => ({ path: resolve(root, options.project) })),
                     );
-                    const stated = yield* UndefinedOr.match(configuration, {
+                    const configurationVariables = yield* UndefinedOr.match(configuration, {
                         onUndefined: () => Effect.succeed({}),
                         onDefined: Effect.fnUntraced(function* ({ name }) {
                             const props = join(directory, 'configuration.props');
@@ -45,7 +45,7 @@ const format = executor.batch(
                     );
                     const scoped = __unparsed__.some((word) => word === '--include' || word.startsWith('--include='));
                     const scope = scoped ? [] : ['--include', ...Array.dedupe(group.flatMap(({ options }) => options.sources)), ...(nested.length > 0 ? ['--exclude', ...nested] : [])];
-                    const { success, stdout, stderr, message } = yield* runProcess(['dotnet', ...command, solution, '--no-restore', ...scope, ...__unparsed__], { cwd: root, env: { ...MsbuildAnalyzer.environment, ...stated, TMPDIR: directory } }).pipe(
+                    const { success, stdout, stderr, message } = yield* runProcess(['dotnet', ...command, solution, '--no-restore', ...scope, ...__unparsed__], { cwd: root, env: { ...MsbuildAnalyzer.environment, ...configurationVariables, TMPDIR: directory } }).pipe(
                         Effect.map((ran) => ({ ...ran, stdout: '', success: true, message: '' })),
                         Effect.catchTag('ProcessError', (failed) => Effect.succeed({ stdout: failed.stdout, stderr: failed.stderr, success: false, message: failed.message })),
                     );
@@ -62,10 +62,10 @@ const format = executor.batch(
                 }, Effect.scoped),
             ),
             Stream.flattenIterable,
-            Stream.onStart(restore.prepare(context)),
+            Stream.onStart(restoreExecutor.prepare(context)),
         ),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { format };
+export { formatExecutor };

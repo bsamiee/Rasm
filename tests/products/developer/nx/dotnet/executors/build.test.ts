@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { execPath } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
-import { build } from '@rasm/nx-dotnet/executors/build/executor';
+import { buildExecutor } from '@rasm/nx-dotnet/executors/build/executor';
 import { Formatter, Record, String, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/msbuild-analyzer';
@@ -21,8 +21,8 @@ const BUILD_CHECK = {
     ].join('\n'),
 };
 
-const project = (stated: string, references: readonly string[] = []) =>
-    `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n${stated}  </PropertyGroup>\n  <ItemGroup>\n${references.map((reference) => `    <ProjectReference Include="${reference.replaceAll('&', '&amp;').replaceAll("'", '&apos;')}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
+const project = (properties: string, references: readonly string[] = []) =>
+    `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n${properties}  </PropertyGroup>\n  <ItemGroup>\n${references.map((reference) => `    <ProjectReference Include="${reference.replaceAll('&', '&amp;').replaceAll("'", '&apos;')}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
 
 const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>, configurations: Record.ReadonlyRecord<string, string> = {}) => ({
     ...BUILD_CHECK,
@@ -49,16 +49,16 @@ describe.concurrent('configurations and outputs', () => {
         await workspace.run('dotnet', ['restore', 'apps/App/App.csproj']);
         const before = workspace.files();
 
-        const core = await workspace.execute(build, { graph, project: 'Core', target: 'build' });
-        const { success } = await workspace.execute(build, { graph, project: 'App', target: 'build', configuration: 'interface' });
+        const core = await workspace.execute(buildExecutor, { graph, project: 'Core', target: 'build' });
+        const { success } = await workspace.execute(buildExecutor, { graph, project: 'App', target: 'build', configuration: 'interface' });
 
         expect(core.success).toBe(true);
 
         const outputs = workspace.cached({ graph, project: 'App', target: 'build', configuration: 'interface' }).union(workspace.cached({ graph, project: 'Core', target: 'build' }));
-        const written = workspace.files().difference(before);
+        const newFiles = workspace.files().difference(before);
         const folders = (files: ReadonlySet<string>) => new Set(files.values().map((file) => file.split('/').slice(0, 4).join('/')));
 
-        expect({ success, left: outputs.has('apps/App/bin/Interface/net10.0/Left.dll'), inside: folders(written.intersection(outputs)), outside: folders(written.difference(outputs)) }).toStrictEqual({
+        expect({ success, left: outputs.has('apps/App/bin/Interface/net10.0/Left.dll'), inside: folders(newFiles.intersection(outputs)), outside: folders(newFiles.difference(outputs)) }).toStrictEqual({
             success: true,
             left: false,
             inside: new Set(['apps/App/bin/Interface', `${folder}/bin/Debug`, 'apps/App/obj/Interface', `${folder}/obj/Debug`]),
@@ -78,31 +78,31 @@ describe.concurrent('configurations and outputs', () => {
         await workspace.run('dotnet', ['restore', 'apps/App/App.csproj']);
         const before = workspace.files();
 
-        await expect(workspace.execute(build, { graph, project: 'Core', target: 'build', configuration: 'staging' })).resolves.toMatchObject({ success: true });
+        await expect(workspace.execute(buildExecutor, { graph, project: 'Core', target: 'build', configuration: 'staging' })).resolves.toMatchObject({ success: true });
 
-        const { success } = await workspace.execute(build, { graph, project: 'App', target: 'build', configuration: 'staging' });
+        const { success } = await workspace.execute(buildExecutor, { graph, project: 'App', target: 'build', configuration: 'staging' });
 
-        const built = workspace
+        const buildFolders = workspace
             .files()
             .difference(before)
             .values()
             .filter((file) => file.includes('/bin/'))
             .map((file) => file.split('/').slice(0, 4).join('/'));
 
-        expect({ success, built: new Set(built) }).toStrictEqual({ success: true, built: new Set(['apps/App/bin/Staging', 'libs/Core/bin/Staging']) });
+        expect({ success, buildFolders: new Set(buildFolders) }).toStrictEqual({ success: true, buildFolders: new Set(['apps/App/bin/Staging', 'libs/Core/bin/Staging']) });
     });
 
     test.for([
-        { verb: 'publish', stated: '    <OutputType>Exe</OutputType>\n    <IsPublishable>true</IsPublishable>\n    <PublishDir>$(MSBuildProjectDirectory)/dist/</PublishDir>\n', source: 'return 0;\n', target: 'build', written: /^apps\/Tool\/dist\/Tool\.dll$/v },
-        { verb: 'pack', stated: '    <IsPackable>true</IsPackable>\n    <Version>1.2.0</Version>\n', source: 'namespace Tool;\n\npublic static class Marker;\n', target: 'pack', written: /^apps\/Tool\/bin\/Debug\/Tool\.1\.2\.0\.nupkg$/v },
-    ])('writes what MSBuild $verb produces within the outputs $target declares', async ({ stated, source, target, written }, { workspace }) => {
-        const graph = await workspace.write({ 'apps/Tool/Tool.csproj': project(stated), 'apps/Tool/Tool.cs': source }).graph(plugin);
+        { verb: 'publish', properties: '    <OutputType>Exe</OutputType>\n    <IsPublishable>true</IsPublishable>\n    <PublishDir>$(MSBuildProjectDirectory)/dist/</PublishDir>\n', source: 'return 0;\n', target: 'build', outputPattern: /^apps\/Tool\/dist\/Tool\.dll$/v },
+        { verb: 'pack', properties: '    <IsPackable>true</IsPackable>\n    <Version>1.2.0</Version>\n', source: 'namespace Tool;\n\npublic static class Marker;\n', target: 'pack', outputPattern: /^apps\/Tool\/bin\/Debug\/Tool\.1\.2\.0\.nupkg$/v },
+    ])('writes what MSBuild $verb produces within the outputs $target declares', async ({ properties, source, target, outputPattern }, { workspace }) => {
+        const graph = await workspace.write({ 'apps/Tool/Tool.csproj': project(properties), 'apps/Tool/Tool.cs': source }).graph(plugin);
         await workspace.run('dotnet', ['msbuild', 'apps/Tool/Tool.csproj', '-restore', '-p:Configuration=Debug']);
         const before = workspace.files();
 
-        const { success } = await workspace.execute(build, { graph, project: 'Tool', target });
+        const { success } = await workspace.execute(buildExecutor, { graph, project: 'Tool', target });
 
-        const produced = [...workspace.files().difference(before)].filter((file) => written.test(file));
+        const produced = [...workspace.files().difference(before)].filter((file) => outputPattern.test(file));
 
         expect({ success, produced: produced.length, cached: produced.filter((file) => workspace.cached({ graph, project: 'Tool', target }).has(file)).length }).toStrictEqual({ success: true, produced: 1, cached: 1 });
     });
@@ -121,7 +121,7 @@ describe.concurrent('one MSBuild run per batch', () => {
 
         const terminalOutput: unknown = expect.stringMatching(/Linked\.cs\(1,\d+\): (?:error|warning) CS1030: .*diagnostic from linked compilation/v);
 
-        await expect(workspace.batch(build, { graph, projects: ['lib', 'bad'], target: 'build' })).resolves.toMatchObject({ 'lib:build': { success: true, terminalOutput: '' }, 'bad:build': { success: false, terminalOutput } });
+        await expect(workspace.batch(buildExecutor, { graph, projects: ['lib', 'bad'], target: 'build' })).resolves.toMatchObject({ 'lib:build': { success: true, terminalOutput: '' }, 'bad:build': { success: false, terminalOutput } });
     });
 
     test('reports each project as it ends, failing one with its own compiler errors only', async ({ workspace }) => {
@@ -137,7 +137,7 @@ describe.concurrent('one MSBuild run per batch', () => {
             })
             .graph({});
 
-        const ran = await workspace.batch(build, { graph, projects: ['lib', 'app', 'bad'], target: 'build' });
+        const ran = await workspace.batch(buildExecutor, { graph, projects: ['lib', 'app', 'bad'], target: 'build' });
         const missingName: unknown = expect.stringMatching(/^Broken\.cs\(3,57\): error CS0103: /v);
 
         expect(
@@ -165,7 +165,7 @@ describe.concurrent('one MSBuild run per batch', () => {
 
         const printed = vi.spyOn(console, 'error').mockReturnValue();
 
-        const ran = await workspace.batch(build, { graph, projects: ['lib', 'app'], target: 'build' });
+        const ran = await workspace.batch(buildExecutor, { graph, projects: ['lib', 'app'], target: 'build' });
 
         expect(Record.map(ran, Struct.pick(['success', 'terminalOutput']))).toStrictEqual({ 'lib:build': { success: false, terminalOutput: '' }, 'app:build': { success: false, terminalOutput: '' } });
         expect(printed.mock.calls.join('\n').match(/error NU1004/gv)).toHaveLength(1);
@@ -176,18 +176,18 @@ describe.concurrent('one MSBuild run per batch', () => {
 
         const terminalOutput: unknown = expect.stringMatching(/error MSB1001:[\s\S]*Switch: --unknown/v);
 
-        await expect(workspace.execute(build, { graph, project: 'lib', target: 'build' }, { __unparsed__: ['--unknown'] })).resolves.toMatchObject({ success: false, result: { terminalOutput } });
+        await expect(workspace.execute(buildExecutor, { graph, project: 'lib', target: 'build' }, { __unparsed__: ['--unknown'] })).resolves.toMatchObject({ success: false, result: { terminalOutput } });
     });
 
     test('stamps each project of a run with its own span', async ({ workspace }) => {
         const graph = await workspace.write({ 'lib/lib.csproj': project(''), 'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n', 'app/app.csproj': project(''), 'app/Views.cs': 'namespace App;\n\npublic static class Views;\n', ...declared({ lib: [], app: [] }) }).graph({});
         const before = vi.getRealSystemTime();
 
-        const ran = await workspace.batch(build, { graph, projects: ['lib', 'app'], target: 'build' });
+        const ran = await workspace.batch(buildExecutor, { graph, projects: ['lib', 'app'], target: 'build' });
 
         const after = vi.getRealSystemTime();
 
-        expect(Record.map(ran, ({ startTime = 0, endTime = 0 }) => [before, startTime, endTime, after].filter((at, index, times) => at < (times[index - 1] ?? at)))).toStrictEqual({ 'lib:build': [], 'app:build': [] });
+        expect(Record.map(ran, ({ startTime = 0, endTime = 0 }) => [before, startTime, endTime, after].filter((time, index, times) => time < (times[index - 1] ?? time)))).toStrictEqual({ 'lib:build': [], 'app:build': [] });
     });
 });
 
@@ -201,10 +201,10 @@ describe('compiler server', () => {
         execFileSync('mkfifo', [started]);
         const graph = await workspace.write({ '.stub/dotnet/sdk/10.0.100/Roslyn/bincore/VBCSCompiler.dll': '', ...declared({ lib: [] }) }).graph({});
 
-        const [{ success }, launch] = await Promise.all([workspace.execute(build, { graph, project: 'lib', target: 'build' }), readFile(started, 'utf-8')]);
-        const served = / -pipename:(?<pipe>\S+)\n$/v.exec(launch)?.groups?.['pipe'];
+        const [{ success }, launch] = await Promise.all([workspace.execute(buildExecutor, { graph, project: 'lib', target: 'build' }), readFile(started, 'utf-8')]);
+        const pipeName = / -pipename:(?<pipe>\S+)\n$/v.exec(launch)?.groups?.['pipe'];
 
-        expect([success, served === undefined, readFileSync(calls, 'utf-8').includes(` -p:SharedCompilationId=${served} `)]).toStrictEqual([true, false, true]);
+        expect([success, pipeName === undefined, readFileSync(calls, 'utf-8').includes(` -p:SharedCompilationId=${pipeName} `)]).toStrictEqual([true, false, true]);
     });
 });
 
@@ -227,9 +227,9 @@ listed.forEach((project) => console.error(JSON.stringify({ project, success: tru
     ])('runs together the projects of one command whose dependencies are built or in that run ($label input)', async ({ order }, { workspace, runs }) => {
         const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [], d: ['c'] }, { b: 'Release' })).graph({});
 
-        const built = await workspace.batch(build, { graph, projects: order, target: 'build' });
+        const results = await workspace.batch(buildExecutor, { graph, projects: order, target: 'build' });
 
-        expect(Record.map(built, ({ success }) => success)).toStrictEqual({ 'a:build': true, 'b:build': true, 'c:build': true, 'd:build': true });
+        expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'a:build': true, 'b:build': true, 'c:build': true, 'd:build': true });
         expect(runs()).toStrictEqual(['c.csproj d.csproj', 'b.csproj', 'a.csproj']);
     });
 
@@ -243,9 +243,9 @@ listed.forEach((project) => console.error(JSON.stringify({ project, success: tru
             })
             .graph({});
 
-        const built = await workspace.batch(build, { graph, projects: ['first', 'second', 'plain'], target: 'build' });
+        const results = await workspace.batch(buildExecutor, { graph, projects: ['first', 'second', 'plain'], target: 'build' });
 
-        expect(Record.map(built, ({ success }) => success)).toStrictEqual({ 'first:build': true, 'second:build': true, 'plain:build': true });
+        expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'first:build': true, 'second:build': true, 'plain:build': true });
         expect(runs()).toStrictEqual(['first.csproj second.csproj plain.csproj']);
     });
 });

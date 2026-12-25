@@ -5,7 +5,7 @@ import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Chunk, Console, Deferred, Effect, FileSystem, Formatter, Function, Option, Order, Record, Ref, Schema, Stream, String, Struct } from 'effect';
-import { restore } from '#/executors/restore/executor';
+import { restoreExecutor } from '#/executors/restore/executor';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -15,7 +15,7 @@ const decodeOutcome = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.St
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const build = executor.batch(
+const buildExecutor = executor.batch(
     Schema.Struct({
         project: Schema.String.annotate({ description: 'Project file, relative to the workspace root' }),
         command: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Arguments of dotnet, its verb first' }),
@@ -35,7 +35,7 @@ const build = executor.batch(
             Stream.flattenIterable,
             Stream.mergeEffect(
                 Effect.gen(function* () {
-                    const [maxCpuCount, analyzer, compilerPipe] = yield* Effect.all([MsbuildAnalyzer.maxCpuCount, Effect.cached(MsbuildAnalyzer.locateEvaluator(root)), MsbuildAnalyzer.startCompilerServer(root), restore.prepare(context)]);
+                    const [maxCpuCount, analyzer, compilerPipe] = yield* Effect.all([MsbuildAnalyzer.maxCpuCount, Effect.cached(MsbuildAnalyzer.locateEvaluator(root)), MsbuildAnalyzer.startCompilerServer(root), restoreExecutor.prepare(context)]);
                     const execute = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<Member>) {
                         const fs = yield* FileSystem.FileSystem;
                         const {
@@ -48,12 +48,12 @@ const build = executor.batch(
                         } = Array.headNonEmpty(group);
                         yield* Effect.forEach(Array.dedupe(group.map(({ options }) => NxWorkspace.dataDirectory(root, 'msbuild', `${options.project}.lock`))).toSorted(), NxRuntime.lock, { discard: true });
                         yield* Effect.forEach(
-                            group.flatMap(({ options }) => options.outputs ?? []).map((at) => resolve(root, at.replaceAll('\\', ''))),
-                            (at) =>
-                                fs.stat(at).pipe(
+                            group.flatMap(({ options }) => options.outputs ?? []).map((output) => resolve(root, output.replaceAll('\\', ''))),
+                            (output) =>
+                                fs.stat(output).pipe(
                                     Effect.map(({ type }) => type === 'Directory'),
                                     Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
-                                    (folder) => Effect.when(fs.remove(at, { recursive: true }), folder),
+                                    (folder) => Effect.when(fs.remove(output, { recursive: true }), folder),
                                 ),
                             { discard: true },
                         );
@@ -62,12 +62,16 @@ const build = executor.batch(
                         const subject = yield* single && Array.dedupe(Record.values(configurations).map(Struct.get('configuration'))).length < 2
                             ? Effect.succeed([file])
                             : Effect.gen(function* () {
-                                  const built = new Set(group.map(({ options }) => options.project));
-                                  const solution = yield* restore.writeSolution(yield* fs.makeTempDirectoryScoped(), [
-                                      ...group.map((each) => ({ path: each.file, requires: Array.dedupe((required.get(each) ?? []).filter((dependency) => dependency.file !== each.file && built.has(dependency.options.project)).map(Struct.get('file'))), buildConfiguration: configurations[each.options.project] })),
+                                  const builtProjects = new Set(group.map(({ options }) => options.project));
+                                  const solution = yield* restoreExecutor.writeSolution(yield* fs.makeTempDirectoryScoped(), [
+                                      ...group.map((each) => ({
+                                          path: each.file,
+                                          requires: Array.dedupe((required.get(each) ?? []).filter((dependency) => dependency.file !== each.file && builtProjects.has(dependency.options.project)).map(Struct.get('file'))),
+                                          buildConfiguration: configurations[each.options.project],
+                                      })),
                                       ...Record.collect(
-                                          Record.filter(configurations, (_, reached) => !built.has(reached)),
-                                          (reached, buildConfiguration) => ({ path: resolve(root, reached), buildConfiguration, built: false }),
+                                          Record.filter(configurations, (_, reached) => !builtProjects.has(reached)),
+                                          (reached, buildConfiguration) => ({ path: resolve(root, reached), buildConfiguration, isBuilt: false }),
                                       ),
                                   ]);
                                   return [solution, `-logger:Outcomes,${(yield* analyzer).binary}`, '-p:OnlyReferenceAndBuildProjectsEnabledInSolutionConfiguration=false'];
@@ -89,17 +93,17 @@ const build = executor.batch(
                             Option.match(decodeOutcome(line), {
                                 onNone: () => Ref.update(rows, Chunk.append({ line, ended: [], success: false })),
                                 onSome: ({ project, ...outcome }) => {
-                                    const ended = group.filter(({ file: at }) => relative(at, project) === '' && (outcome.success || String.isNonEmpty(outcome.terminalOutput)));
+                                    const ended = group.filter(({ file: projectFile }) => relative(projectFile, project) === '' && (outcome.success || String.isNonEmpty(outcome.terminalOutput)));
                                     return Effect.andThen(
                                         Ref.update(rows, Chunk.append({ line: '', ended, success: outcome.success })),
                                         Effect.forEach(ended, ({ result }) => Deferred.succeed(result, Option.some(outcome)), { discard: true }),
                                     );
                                 },
                             });
-                        const built = yield* runProcess(command, { cwd: root, env: MsbuildAnalyzer.environment, accepts: Function.constTrue, onLine: (line, from) => (from === 'stderr' ? attribute(line) : Effect.void) });
-                        const { stdout } = built;
+                        const execution = yield* runProcess(command, { cwd: root, env: MsbuildAnalyzer.environment, accepts: Function.constTrue, onLine: (line, from) => (from === 'stderr' ? attribute(line) : Effect.void) });
+                        const { stdout } = execution;
                         const read = Chunk.toReadonlyArray(yield* Ref.get(rows));
-                        const succeeded = built.hasExitCode(0);
+                        const succeeded = execution.hasExitCode(0);
                         const unattributed = read.map(Struct.get('line')).join('\n').trim();
                         const reported = new Map(read.flatMap(({ ended, success }) => ended.map((each) => [each, success] as const)));
                         const passed = new Set(group.filter((each) => reported.get(each) ?? (succeeded && single)));
@@ -107,12 +111,12 @@ const build = executor.batch(
                         const left = group.filter((each) => !reported.has(each) && !requires(each, (dependency) => ran.has(dependency) && !passed.has(dependency)));
                         yield* Effect.forEach(left, (each) => Deferred.succeed(each.result, Option.some({ success: passed.has(each), terminalOutput: single ? [stdout, unattributed].filter(String.isNonEmpty).join('\n') : '' })), { discard: true });
                         const shared = single ? [] : Array.take([unattributed, left.length > 0 ? stdout : ''].filter(String.isNonEmpty), 1);
-                        return yield* succeeded || (built.status._tag === 'Exited' && passed.size < group.length)
+                        return yield* succeeded || (execution.status._tag === 'Exited' && passed.size < group.length)
                             ? Effect.as(
                                   Effect.forEach(shared, (text) => Console.error(text)),
                                   passed,
                               )
-                            : built.toError().withOutput({ stderr: unattributed });
+                            : execution.toError().withOutput({ stderr: unattributed });
                     }, Effect.scoped);
                     yield* Stream.unfold(members, (left) => {
                         const waiting = new Set(left);
@@ -135,4 +139,4 @@ const build = executor.batch(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { build };
+export { buildExecutor };

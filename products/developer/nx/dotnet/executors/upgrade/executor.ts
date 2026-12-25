@@ -5,7 +5,7 @@ import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const upgrade = executor(
+const upgradeExecutor = executor(
     Schema.Struct({ dryRun: executor.dryRun, solution: Schema.NonEmptyString.annotate({ description: 'Solution file, relative to the workspace root' }), workloads: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'File pinning workload manifests, relative to the workspace root' }) }).annotate({
         description: 'Moves central package versions of a solution to the newest releases their ranges and consuming frameworks allow, and pinned workload manifests to the newest releases of their feature bands',
     }),
@@ -17,4 +17,4 @@ const upgrade = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { upgrade };
+export { upgradeExecutor };

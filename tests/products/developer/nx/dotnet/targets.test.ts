@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { platform } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
-import { build } from '@rasm/nx-dotnet/executors/build/executor';
-import { format as formatter } from '@rasm/nx-dotnet/executors/format/executor';
-import { runCommands } from '@rasm/nx/executors/run/executor';
+import { buildExecutor } from '@rasm/nx-dotnet/executors/build/executor';
+import { formatExecutor } from '@rasm/nx-dotnet/executors/format/executor';
+import { runExecutor } from '@rasm/nx/executors/run/executor';
 import type { Workspace } from '@rasm/testing-nx/workspace';
 import { Option, Record, Schema, Struct } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
@@ -29,9 +29,9 @@ const formatProject = async (workspace: Workspace, files: Parameters<Workspace['
     const task = { graph, project: 'a' };
     return {
         graph,
-        compile: (buildProjectReferences?: boolean) => workspace.execute(build, { ...task, target: 'build' }, buildProjectReferences === undefined ? undefined : { buildProjectReferences }).then(Struct.get('result')),
-        format: (target: 'check--dotnet' | 'fix') => workspace.execute(formatter, { ...task, target }).then(Struct.get('result')),
-        checked: (configuration?: string) => workspace.execute(runCommands, { ...task, target: 'check--msbuild', configuration }),
+        compile: (buildProjectReferences?: boolean) => workspace.execute(buildExecutor, { ...task, target: 'build' }, buildProjectReferences === undefined ? undefined : { buildProjectReferences }).then(Struct.get('result')),
+        format: (target: 'check--dotnet' | 'fix') => workspace.execute(formatExecutor, { ...task, target }).then(Struct.get('result')),
+        checked: (configuration?: string) => workspace.execute(runExecutor, { ...task, target: 'check--msbuild', configuration }),
     };
 };
 
@@ -131,7 +131,7 @@ describe.concurrent('format project', () => {
         workspace.commands({ dotnet: `[ "$1" = "format" ] || exit 0\nprintf '%s\\n' "$*" >> '${log}'\ncase " $* " in *" libs/Dirty/ "*) printf '%s\\n' '${finding}' >&2; exit 2 ;; esac` });
 
         const checkGraph = { ...graph, nodes: Record.map(graph.nodes, (node) => ({ ...node, data: { ...node.data, targets: Record.map(node.data.targets ?? {}, (config, name) => (name === 'check--dotnet' ? { ...config, dependsOn: [] } : config)) } })) };
-        const ran = await workspace.batch(formatter, { graph: checkGraph, projects: ['Clean', 'Dirty', 'Extra'], target: 'check--dotnet' });
+        const ran = await workspace.batch(formatExecutor, { graph: checkGraph, projects: ['Clean', 'Dirty', 'Extra'], target: 'check--dotnet' });
 
         expect({ runs: readFileSync(log, 'utf-8').trim().split('\n').length, outcomes: Record.map(ran, Struct.pick(['success', 'terminalOutput'])) }).toStrictEqual({
             runs: 2,
@@ -211,9 +211,9 @@ describe('test host, benchmark, and affected discovery', () => {
             Option.getOrElse(() => []),
         );
 
-        const kept = [nativeTargets['pack'], nativeTargets['nx-release-publish'], foreignTargets['test'], graph.nodes['ForeignBench']?.data.targets?.['bench']].map((target) => target?.cache === false && target.inputs?.length === 0);
+        const emptyRows = [nativeTargets['pack'], nativeTargets['nx-release-publish'], foreignTargets['test'], graph.nodes['ForeignBench']?.data.targets?.['bench']].map((target) => target?.cache === false && target.inputs?.length === 0);
 
-        expect({ kept, cleanPatterns }).toStrictEqual({ kept: [true, true, true, true], cleanPatterns: ['.artifacts/dotnet/test/Foreign'] });
+        expect({ emptyRows, cleanPatterns }).toStrictEqual({ emptyRows: [true, true, true, true], cleanPatterns: ['.artifacts/dotnet/test/Foreign'] });
     });
 });
 

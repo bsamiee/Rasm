@@ -23,7 +23,7 @@ const DotnetVersionActions = versionActions({ options: ManifestOptions, manifest
     writeVersion: MSBuild.version.write,
     updateVersion: Effect.fnUntraced(function* ({ options: { releases }, readText }, newVersion) {
         const version = yield* Effect.fromResult(SemVer.parse(newVersion));
-        const moved = yield* Effect.forEach(
+        const changes = yield* Effect.forEach(
             SemVer.isPrerelease(version) ? [] : releases,
             Effect.fnUntraced(function* ({ shipped, unshipped }) {
                 const [released, pending] = yield* Effect.all([readText(shipped), readText(unshipped)]);
@@ -40,7 +40,7 @@ const DotnetVersionActions = versionActions({ options: ManifestOptions, manifest
                     : [];
             }),
         );
-        return moved.flat();
+        return changes.flat();
     }),
 });
 

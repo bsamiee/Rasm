@@ -79,12 +79,12 @@ describe.concurrent('task hashes', () => {
                 }),
             })
             .graph(plugin);
-        const built = await hashed(workspace, { graph: before, project: 'Tests', target: 'build' });
-        const tested = await hashed(workspace, { graph: before, project: 'Tests', target: 'test' });
+        const buildHash = await hashed(workspace, { graph: before, project: 'Tests', target: 'build' });
+        const testHash = await hashed(workspace, { graph: before, project: 'Tests', target: 'test' });
 
         const after = await workspace.write({ [edited]: text }).graph(plugin);
 
-        expect([built !== (await hashed(workspace, { graph: after, project: 'Tests', target: 'build' })), tested !== (await hashed(workspace, { graph: after, project: 'Tests', target: 'test' }))]).toStrictEqual([rebuilds, retests]);
+        expect([buildHash !== (await hashed(workspace, { graph: after, project: 'Tests', target: 'build' })), testHash !== (await hashed(workspace, { graph: after, project: 'Tests', target: 'test' }))]).toStrictEqual([rebuilds, retests]);
     });
 
     test.for([
@@ -147,7 +147,7 @@ describe.concurrent('central package versions', () => {
                 [lockPath]: locked('4.3.0', 'c2VyaWxvZw=='),
             })
             .graph(plugin);
-        const hashes = (held: ProjectGraph) => Promise.all(['First', 'Second'].map((solution) => workspace.hashed({ graph: held, project: solution, target: 'restore' })));
+        const hashes = (current: ProjectGraph) => Promise.all(['First', 'Second'].map((solution) => workspace.hashed({ graph: current, project: solution, target: 'restore' })));
         const before = await hashes(graph);
 
         const after = await hashes(await workspace.write({ [lockPath]: locked('4.3.1', 'bmV4dA==') }).graph(plugin));
@@ -238,11 +238,11 @@ describe.concurrent('central package versions', () => {
                 'apps/App/packages.lock.json': locked('4.3.0', 'c2VyaWxvZw=='),
             })
             .graph(plugin);
-        const built = await workspace.hashed({ graph: before, project: 'App', target: 'build' });
-        const checked = await workspace.hashed({ graph: before, project: 'Workspace', target: 'restore' });
+        const buildHash = await workspace.hashed({ graph: before, project: 'App', target: 'build' });
+        const restoreHash = await workspace.hashed({ graph: before, project: 'Workspace', target: 'restore' });
 
         const after = await workspace.write(edited).graph(plugin);
 
-        expect([built !== (await workspace.hashed({ graph: after, project: 'App', target: 'build' })), checked !== (await workspace.hashed({ graph: after, project: 'Workspace', target: 'restore' }))]).toStrictEqual([build, restore]);
+        expect([buildHash !== (await workspace.hashed({ graph: after, project: 'App', target: 'build' })), restoreHash !== (await workspace.hashed({ graph: after, project: 'Workspace', target: 'restore' }))]).toStrictEqual([build, restore]);
     });
 });

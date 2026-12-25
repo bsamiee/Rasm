@@ -2,7 +2,7 @@ import { existsSync, globSync, readFileSync, rmSync } from 'node:fs';
 import { join, posix, relative, sep } from 'node:path';
 import process, { execPath } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
-import { build } from '@rasm/nx-dotnet/executors/build/executor';
+import { buildExecutor } from '@rasm/nx-dotnet/executors/build/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Option, Predicate, Record, Schema, String, Struct } from 'effect';
@@ -80,7 +80,7 @@ describe.concurrent('MsbuildAnalyzer evaluation of a workspace', () => {
             projectType: graph.nodes[name]?.data.projectType,
             pack: 'pack' in targets,
             test: 'test' in targets,
-            verb: Option.map(Schema.decodeUnknownOption(build.options)(targets['build']?.options), ({ command: [, target] }) => target).pipe(Option.getOrUndefined),
+            verb: Option.map(Schema.decodeUnknownOption(buildExecutor.options)(targets['build']?.options), ({ command: [, target] }) => target).pipe(Option.getOrUndefined),
             windows: Array.isArray(platforms) && platforms.includes('win32'),
             tags: graph.nodes[name]?.data.tags ?? [],
             references: new Set((graph.dependencies[name] ?? []).flatMap(({ target }) => [graph.nodes[target]?.data.root ?? target])),
@@ -109,9 +109,9 @@ describe.concurrent('MsbuildAnalyzer evaluation of a workspace', () => {
 
 describe('solution folders', () => {
     it.for([
-        { beside: 'the root package.json (even with an unnamed nx section)', files: { 'Workspace.slnx': '<Solution />\n' }, named: '@fixture/root', root: '.' },
-        { beside: 'no package.json', files: { 'tools/Tools.sln': '\nMicrosoft Visual Studio Solution File, Format Version 12.00\nGlobal\nEndGlobal\n' }, named: 'Tools', root: 'tools' },
-    ])('gives a solution folder with $beside restore and upgrade, named as Nx names the project at its root', async ({ files, named, root }, { workspace }) => {
+        { beside: 'the root package.json (even with an unnamed nx section)', files: { 'Workspace.slnx': '<Solution />\n' }, projectName: '@fixture/root', root: '.' },
+        { beside: 'no package.json', files: { 'tools/Tools.sln': '\nMicrosoft Visual Studio Solution File, Format Version 12.00\nGlobal\nEndGlobal\n' }, projectName: 'Tools', root: 'tools' },
+    ])('gives a solution folder with $beside restore and upgrade, named as Nx names the project at its root', async ({ files, projectName, root }, { workspace }) => {
         const graph = await workspace.write({ 'package.json': Formatter.formatJson({ name: '@fixture/root', nx: { targets: {} }, workspaces: ['tools'] }), ...files }).graph(plugin);
 
         expect(
@@ -119,7 +119,7 @@ describe('solution folders', () => {
                 Record.filter(graph.nodes, (node) => node.data.targets?.['upgrade']?.executor === '@rasm/nx:upgrade' && 'restore' in (node.data.targets ?? {})),
                 ({ data }) => data.root,
             ),
-        ).toStrictEqual({ [named]: root });
+        ).toStrictEqual({ [projectName]: root });
     });
 });
 
@@ -202,9 +202,9 @@ describe.concurrent('analysis cache', () => {
     });
 
     it.for([
-        { added: 'apps/Directory.Build.props', text: '<Project />\n', stated: false, analyses: 2 },
-        { added: 'apps/.editorconfig', text: 'root = false\n', stated: true, analyses: 1 },
-    ])('hashes $added in build once it lands above the project, stated before that ($stated) and read by $analyses analyses', async ({ added, text, stated, analyses }, { workspace, projectFile, batches }) => {
+        { added: 'apps/Directory.Build.props', text: '<Project />\n', isInputBefore: false, analyses: 2 },
+        { added: 'apps/.editorconfig', text: 'root = false\n', isInputBefore: true, analyses: 1 },
+    ])('hashes $added in build once it lands above the project, stated before that ($isInputBefore) and read by $analyses analyses', async ({ added, text, isInputBefore, analyses }, { workspace, projectFile, batches }) => {
         const read = async () => {
             const { nodes } = await workspace.write({ 'apps/App/App.csproj': projectFile(), 'apps/App/App.cs': 'class App;\n' }).graph(plugin);
             return nodes['App']?.data.targets?.['build']?.inputs ?? [];
@@ -215,7 +215,7 @@ describe.concurrent('analysis cache', () => {
         workspace.write({ [added]: text });
         const after = await read();
 
-        expect([before.includes(`{workspaceRoot}/${added}`), after.includes(`{workspaceRoot}/${added}`), batches().length]).toStrictEqual([stated, true, analyses]);
+        expect([before.includes(`{workspaceRoot}/${added}`), after.includes(`{workspaceRoot}/${added}`), batches().length]).toStrictEqual([isInputBefore, true, analyses]);
     });
 
     it('states in the graph an edit to a file the project imports, read on the next graph', async ({ workspace }) => {
@@ -266,7 +266,7 @@ describe('analyzer process', () => {
         vi.resetModules();
         vi.doMock(import('node:url'), async (actual) => {
             const url = await actual();
-            return { ...url, fileURLToPath: (at: string | URL) => url.fileURLToPath(at).replace(/^.*[\/\\](?=dist[\/\\]MsbuildAnalyzer\.dll$)/v, `${join(workspace.root, 'analyzer')}${sep}`) };
+            return { ...url, fileURLToPath: (location: string | URL) => url.fileURLToPath(location).replace(/^.*[\/\\](?=dist[\/\\]MsbuildAnalyzer\.dll$)/v, `${join(workspace.root, 'analyzer')}${sep}`) };
         });
         onTestFinished(() => vi.doUnmock('node:url'));
         vi.stubEnv('NX_CACHE_DIRECTORY', join(workspace.root, '.cache/nx'));
@@ -292,7 +292,7 @@ esac`);
         vi.resetModules();
         vi.doMock(import('node:url'), async (actual) => {
             const url = await actual();
-            return { ...url, fileURLToPath: (at: string | URL) => url.fileURLToPath(at).replace(/(?=[\/\\]dist[\/\\]MsbuildAnalyzer\.dll$)/v, `${sep}absent`) };
+            return { ...url, fileURLToPath: (location: string | URL) => url.fileURLToPath(location).replace(/(?=[\/\\]dist[\/\\]MsbuildAnalyzer\.dll$)/v, `${sep}absent`) };
         });
         onTestFinished(() => vi.doUnmock('node:url'));
         const { default: unpackaged } = await import('@rasm/nx-dotnet');

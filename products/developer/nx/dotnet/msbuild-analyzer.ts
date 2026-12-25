@@ -17,18 +17,15 @@ import which from 'which';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ENVIRONMENT = { DOTNET_CLI_USE_MSBUILD_SERVER: '0', DOTNET_EnableDiagnostics_IPC: '0' } as const;
+const MAX_CPU_COUNT = 'NX_DOTNET_MAX_CPU_COUNT';
 const PACKAGED = fileURLToPath(import.meta.resolve('#/msbuild/dist/MsbuildAnalyzer.dll'));
 const PROJECT = format({ dir: dirname(dirname(PACKAGED)), name: parse(PACKAGED).name, ext: '.csproj' });
 const SDK_ROW = /^(?<version>\S+) \[(?<folder>.+)\]$/gmv;
-const sdkVersions = Cache.make({ lookup: (cwd: string) => Effect.map(runProcess(['dotnet', '--version'], { cwd, env: ENVIRONMENT }), Struct.get('stdout')), capacity: Number.POSITIVE_INFINITY, requireServicesAt: 'lookup' }).pipe(Effect.runSync);
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Variables = Schema.Struct({ NX_DOTNET_MAX_CPU_COUNT: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0))) });
+const sdkVersions = Cache.make({ lookup: (cwd: string) => Effect.map(runProcess(['dotnet', '--version'], { cwd, env: ENVIRONMENT }), ({ stdout }) => stdout.trim()), capacity: Number.POSITIVE_INFINITY, requireServicesAt: 'lookup' }).pipe(Effect.runSync);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const settingsGlobs = (folder: string) => NxWorkspace.ancestorsOrSelf(folder).map((at) => posix.join(escapeGlob(at), '{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}'));
+const settingsGlobs = (folder: string) => NxWorkspace.ancestorsOrSelf(folder).map((ancestor) => posix.join(escapeGlob(ancestor), '{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}'));
 
 const locateEvaluator = Effect.fnUntraced(function* (workspaceRoot: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -47,7 +44,7 @@ const locateEvaluator = Effect.fnUntraced(function* (workspaceRoot: string) {
         const options = ['-property:RunAnalyzers=false'];
         const [host, sdk, digest] = yield* Effect.all([fs.realPath(dotnet), Cache.get(sdkVersions, workspaceRoot), Effect.promise(() => hashWithWorkspaceContext(workspaceRoot, sources))], { concurrency: 'unbounded' });
         const store = join(dirname(sharedDataDirectory(workspaceRoot, 'cache')), parse(PROJECT).name);
-        const directory = join(store, hashArray([host, sdk.trim(), platform, arch, ...options, digest]));
+        const directory = join(store, hashArray([host, sdk, platform, arch, ...options, digest]));
         const binary = join(directory, basename(PACKAGED));
         const absent = Effect.map(fs.exists(binary), Boolean.not);
         const publish = Effect.gen(function* () {
@@ -65,8 +62,8 @@ const locateEvaluator = Effect.fnUntraced(function* (workspaceRoot: string) {
 
 const MsbuildAnalyzer = {
     environment: ENVIRONMENT,
-    variables: Struct.keys(Variables.fields),
-    maxCpuCount: Config.schema(Variables).pipe(Config.option, Config.map(Option.flatMap(Struct.get('NX_DOTNET_MAX_CPU_COUNT')))),
+    variables: [MAX_CPU_COUNT],
+    maxCpuCount: Config.option(Config.schema(Schema.Int.check(Schema.isGreaterThan(0)), MAX_CPU_COUNT)),
     encodeXml: (element: Xml.Element) => Stream.fromIterable(Xml.toEvents(element)).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString),
     escapeMSBuild: (text: string) => text.replaceAll(/[$%'\(\)*;?@]/gv, (character) => `%${character.charCodeAt(0).toString(16)}`),
     settingsGlobs,
@@ -74,16 +71,16 @@ const MsbuildAnalyzer = {
     startCompilerServer: (workspaceRoot: string) =>
         Effect.all([Cache.get(sdkVersions, workspaceRoot), runProcess(['dotnet', '--list-sdks'], { cwd: workspaceRoot, env: ENVIRONMENT })], { concurrency: 'unbounded' }).pipe(
             Effect.map(([version, { stdout }]) =>
-                Iterable.findFirst(stdout.matchAll(SDK_ROW), ({ groups }) => groups?.['version'] === version.trim()).pipe(
+                Iterable.findFirst(stdout.matchAll(SDK_ROW), ({ groups }) => groups?.['version'] === version).pipe(
                     Option.flatMapNullishOr(({ groups }) => groups?.['folder']),
-                    Option.map((folder) => join(folder, version.trim(), 'Roslyn', 'bincore', 'VBCSCompiler.dll')),
+                    Option.map((folder) => join(folder, version, 'Roslyn', 'bincore', 'VBCSCompiler.dll')),
                     Option.map((server) => ({ server, pipe: hashArray([userInfo().username, server]) })),
                     Option.map(({ server, pipe }) => ChildProcess.make('dotnet', [server, `-pipename:${pipe}`], { cwd: dirname(server), env: ENVIRONMENT, extendEnv: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).pipe(Effect.flatMap(Struct.get('unref')), Effect.as(pipe))),
                 ),
             ),
             Effect.flatMap(Effect.transposeOption),
             Effect.scoped,
-            Effect.when(Config.map(Config.all([Config.withDefault(Config.Boolean('UseSharedCompilation'), true), Config.option(Config.NonEmptyString('SharedCompilationId'))]), ([shared, stated]) => shared && Option.isNone(stated))),
+            Effect.when(Config.map(Config.all([Config.withDefault(Config.Boolean('UseSharedCompilation'), true), Config.option(Config.NonEmptyString('SharedCompilationId'))]), ([shared, compilationId]) => shared && Option.isNone(compilationId))),
             Effect.map(Option.flatten),
         ),
     locateEvaluator,

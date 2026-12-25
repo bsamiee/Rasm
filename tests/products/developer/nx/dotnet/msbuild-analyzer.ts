@@ -30,10 +30,10 @@ ${body}`,
         command();
         return { folder, report, command };
     })
-    .extend('report', ({ analyzer }) => (stated: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown> & { readonly evaluated?: Record.ReadonlyRecord<string, unknown> }>) => ({
-        ...Struct.Record(Record.keys(stated), '<Project Sdk="Microsoft.NET.Sdk" />\n'),
+    .extend('report', ({ analyzer }) => (projects: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown> & { readonly evaluated?: Record.ReadonlyRecord<string, unknown> }>) => ({
+        ...Struct.Record(Record.keys(projects), '<Project Sdk="Microsoft.NET.Sdk" />\n'),
         [analyzer.report]: Formatter.formatJson({
-            nodes: Record.toEntries(stated).map(([file, { evaluated, ...node }]) => ({
+            nodes: Record.toEntries(projects).map(([file, { evaluated, ...node }]) => ({
                 file,
                 name: parse(file).name,
                 projectType: 'library',

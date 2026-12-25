@@ -12,7 +12,7 @@ const Report = Schema.fromJsonString(Schema.Struct({ nodes: Schema.Array(Schema.
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const project = (...elements: readonly string[]) => `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>${elements.join('')}</Project>`;
-const properties = (stated: Record.ReadonlyRecord<string, string>) => `<PropertyGroup>${Record.collect(stated, (name, value) => `<${name}>${value}</${name}>`).join('')}</PropertyGroup>`;
+const properties = (values: Record.ReadonlyRecord<string, string>) => `<PropertyGroup>${Record.collect(values, (name, value) => `<${name}>${value}</${name}>`).join('')}</PropertyGroup>`;
 const reference = (id: string) => `<ItemGroup><PackageReference Include="${id}" Version="1.0.0" /></ItemGroup>`;
 const documented = (directory: string, options = '') => project(properties({ OpenApiDocumentsDirectory: directory, OpenApiGenerateDocumentsOptions: options }));
 const documents = (...listed: readonly string[]) => ({ evaluated: { documents: listed }, declared: [{ configuration: 'Release', documents: listed }] });
@@ -145,7 +145,7 @@ const it = test
 
 describe('MsbuildAnalyzer', () => {
     it.for(Record.toEntries(CASES))('evaluates %s', ([file, [, node]], { nodes }) => {
-        expect(nodes.find((held) => held.file === file)).toMatchObject(node);
+        expect(nodes.find((candidate) => candidate.file === file)).toMatchObject(node);
     });
 
     it('names for each project the variables its own evaluation read, those of one it references apart', ({ nodes }) => {

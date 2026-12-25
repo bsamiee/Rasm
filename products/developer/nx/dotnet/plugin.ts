@@ -12,6 +12,7 @@ import { Array, Effect, Option, Record, Result, Schema, String, Struct, Undefine
 
 const PROJECT_EXTENSIONS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 const WORKLOADS = { variable: 'DOTNET_CLI_HOME', links: ['.dotnet/{*packs,sdk-manifests}'], copies: ['.dotnet/metadata/workloads/*/*/InstallState/default.json'] } as const;
+const SDK_VERSION = { runtime: 'dotnet --version' } as const;
 const COMPILER_CACHE = 'ROSLYN_CACHE_PATH';
 const MACHINE_ENVIRONMENT: ReadonlySet<string> = new Set(['DOTNET_HOST_PATH', 'DOTNET_ROOT', COMPILER_CACHE]);
 const TEST_ENVIRONMENT = ['FONTCONFIG_FILE', 'TESTINGPLATFORM_EXITCODE_IGNORE', 'TESTINGPLATFORM_EXIT_PROCESS_ON_UNHANDLED_EXCEPTION', 'TESTINGPLATFORM_DEADLINE', 'TESTINGPLATFORM_DEADLINE_STOP_MARGIN', 'TESTINGPLATFORM_DEADLINE_DUMP_MARGIN'];
@@ -19,7 +20,7 @@ const SAMPLE_ENVIRONMENT = ['CsCheck_Iter', 'CsCheck_Time', 'CsCheck_Replay', 'C
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Options = Schema.Struct(Struct.Record(['benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)));
+const Options = Schema.Struct(Struct.Record(['benchmarkPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -43,24 +44,24 @@ const plugin = Plugin({
         const { stamp } = evaluation;
         const buildWeight = Option.getOrElse(yield* MsbuildAnalyzer.maxCpuCount, () => context.cores);
         const compilerCache = context.env(COMPILER_CACHE).pipe(
-            Option.map((at) => NxWorkspace.relativize(context.workspaceRoot, at)),
+            Option.map((folder) => NxWorkspace.relativize(context.workspaceRoot, folder)),
             Option.filter(NxWorkspace.isWorkspacePath),
             Option.map(escapeGlob),
             Option.toArray,
         );
         const nodes = evaluation.nodes.map((node) => {
-            const placed = node.benchmarks.map((benchmark) => {
-                const stated = benchmark.platform === '' ? node.platforms : Option.toArray(NxWorkspace.platform(benchmark.platform));
-                const here = benchmark.host && (stated.some((host) => host === platform) || (benchmark.platform === '' && stated.length === 0));
-                return { benchmark, here, systems: here ? stated : stated.filter((host) => host !== platform) };
+            const benchmarkPlacements = node.benchmarks.map((benchmark) => {
+                const supportedPlatforms = benchmark.platform === '' ? node.platforms : Option.toArray(NxWorkspace.platform(benchmark.platform));
+                const here = benchmark.host && (supportedPlatforms.some((host) => host === platform) || (benchmark.platform === '' && supportedPlatforms.length === 0));
+                return { benchmark, here, systems: here ? supportedPlatforms : supportedPlatforms.filter((host) => host !== platform) };
             });
             const benches = Array.partition(
-                placed.filter(({ here, systems }) => !node.test && (here || systems.length > 0)),
-                (held) => (held.here ? Result.succeed(held) : Result.fail(held)),
-            ).flatMap((held) => Array.match(held, { onEmpty: () => [], onNonEmpty: (some) => [{ benchmarks: Array.map(some, ({ benchmark }) => benchmark), platforms: some.every(({ systems }) => systems.length > 0) ? Array.dedupe(some.flatMap(({ systems }) => systems)) : [] }] }));
+                benchmarkPlacements.filter(({ here, systems }) => !node.test && (here || systems.length > 0)),
+                (placement) => (placement.here ? Result.succeed(placement) : Result.fail(placement)),
+            ).flatMap((group) => Array.match(group, { onEmpty: () => [], onNonEmpty: (some) => [{ benchmarks: Array.map(some, ({ benchmark }) => benchmark), platforms: some.every(({ systems }) => systems.length > 0) ? Array.dedupe(some.flatMap(({ systems }) => systems)) : [] }] }));
             return { ...node, benches, root: posix.dirname(node.file), released: node.version !== null && node.packable };
         });
-        const runnable = nodes.some(({ benches }) => benches.length > 0) ? yield* Effect.promise(() => import('#/executors/bench/executor')).pipe(Effect.map(({ bench }) => bench.runnable)) : undefined;
+        const runnable = nodes.some(({ benches }) => benches.length > 0) ? yield* Effect.promise(() => import('#/executors/bench/executor')).pipe(Effect.map(({ benchExecutor }) => benchExecutor.runnable)) : undefined;
         const roots = Record.fromIterableWith(nodes, (node) => [node.root, node] as const);
         const selected = (node: (typeof nodes)[number], configuration: string) => node.declared.find((buildConfiguration) => buildConfiguration.configuration.toLowerCase() === configuration.toLowerCase());
         const rootsByName = new Map([...context.configFiles.filter(isProject).map((file) => [posix.parse(file).name, posix.dirname(file)] as const), ...nodes.map(({ name, root }) => [name, root] as const)]);
@@ -77,7 +78,7 @@ const plugin = Plugin({
             edges.filter(([, target]) => !target.released),
         );
         const solutionRoots = new Set(solutions.map((file) => posix.dirname(file)));
-        const workloadOwner = UndefinedOr.map(options.workloads, (at) => NxWorkspace.ancestorsOrSelf(posix.dirname(at)).find((folder) => solutionRoots.has(folder)));
+        const workloadOwner = UndefinedOr.map(options.workloads, (file) => NxWorkspace.ancestorsOrSelf(posix.dirname(file)).find((folder) => solutionRoots.has(folder)));
         const buildName = context.targetName('build');
         const packName = context.targetName('pack');
         const prerequisites = [`^${buildName}`];
@@ -88,17 +89,17 @@ const plugin = Plugin({
                 weight: context.cores,
                 options: { project },
                 configurations: Record.fromIterableWith(configurations, (configuration) => [configuration.toLowerCase(), { configuration }] as const),
-                inputs: [...Array.dedupe([project, ...files]).map((at) => NxWorkspace.fileset(at)), ...environment.map((env) => ({ env })), { runtime: 'dotnet --version' }],
+                inputs: [...Array.dedupe([project, ...files]).map((file) => NxWorkspace.fileset(file)), ...environment.map((env) => ({ env })), SDK_VERSION],
                 metadata: { description: `Restores NuGet packages for ${posix.basename(project)}, writing its lock files outside CI` },
             },
         });
         const results = {
             ...Record.map(evaluation.solutions, (answer, file) => () => {
-                const { members: stated, inputs, upgrade, configurations } = answer;
-                const members = stated.filter(NxWorkspace.isContained);
+                const { members: solutionMembers, inputs, upgrade, configurations } = answer;
+                const members = solutionMembers.filter(NxWorkspace.isContained);
                 const root = posix.dirname(file);
                 const solution = posix.basename(file);
-                const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => NxWorkspace.fileset(at));
+                const declared = Array.dedupe([file, ...inputs, ...members]).map((path) => NxWorkspace.fileset(path));
                 const rollbackFile = workloadOwner === root ? options.workloads : undefined;
                 return {
                     projects: {
@@ -110,7 +111,7 @@ const plugin = Plugin({
                                 context.upgrade({
                                     weight: context.cores,
                                     options: { cwd: root, commands: [{ executor: context.executor('upgrade'), options: { solution: file, ...(rollbackFile !== undefined && { workloads: rollbackFile }) } }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
-                                    inputs: Array.dedupe([...declared, ...[...upgrade, ...Array.fromNullishOr(rollbackFile)].map((at) => NxWorkspace.fileset(at))]),
+                                    inputs: Array.dedupe([...declared, ...[...upgrade, ...Array.fromNullishOr(rollbackFile)].map((path) => NxWorkspace.fileset(path))]),
                                     description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow${rollbackFile === undefined ? '' : ` and the workload manifests ${rollbackFile} pins to the newest releases of their feature bands`}, then removes the compiler cache, restores the moved versions and updates lock files`,
                                 }),
                             ],
@@ -137,7 +138,7 @@ const plugin = Plugin({
                                 .filter((reference) => !reference.linked)
                                 .flatMap(({ target }) => [target.evaluated, ...target.declared])
                                 .flatMap(Struct.get('outputs'))
-                                .flatMap((at) => [literal(at), `${literal(at)}/**`]),
+                                .flatMap((output) => [literal(output), `${literal(output)}/**`]),
                         ]),
                     ];
                     const compileFiles = [...node.inputs, ...compiles.flatMap(Struct.get('supplied'))];
@@ -146,7 +147,7 @@ const plugin = Plugin({
                     const hosted = node.testHost !== null;
                     const containers = node.packages.includes('Testcontainers');
                     const runtimeHost = node.testHost ?? node.benchHost;
-                    const compilerDependencies = Record.keys(Record.filter(Array.groupBy(node.references, Struct.get('root')), (held) => held.every((reference) => !reference.linked && reference.namedOutput))).toSorted();
+                    const compilerDependencies = Record.keys(Record.filter(Array.groupBy(node.references, Struct.get('root')), (links) => links.every((reference) => !reference.linked && reference.namedOutput))).toSorted();
                     const installed = Array.dedupe(closure.flatMap(Struct.get('externalPaths'))).toSorted();
                     const external: readonly ProjectGraphExternalNode[] = Array.match(installed, {
                         onEmpty: Array.empty,
@@ -157,15 +158,15 @@ const plugin = Plugin({
                     });
                     const runtimeInputs = (commands: readonly string[]) =>
                         Array.dedupe(commands)
-                            .filter((runtime) => runtime !== 'dotnet --version')
+                            .filter((runtime) => runtime !== SDK_VERSION.runtime)
                             .map((runtime) => ({ runtime }));
                     const baseInputs: NonNullable<TargetConfiguration['inputs']> = [
                         ...[...(node.root === '.' ? [] : node.bases), ...(node.test ? [node.testResults] : [])]
                             .values()
-                            .map((at) => posix.relative(node.root, at))
-                            .filter((at) => at !== '' && NxWorkspace.isContained(at))
-                            .map((at) => `!${posix.join('{projectRoot}', escapeGlob(at), '**')}`),
-                        { runtime: 'dotnet --version' },
+                            .map((path) => posix.relative(node.root, path))
+                            .filter((path) => path !== '' && NxWorkspace.isContained(path))
+                            .map((path) => `!${posix.join('{projectRoot}', escapeGlob(path), '**')}`),
+                        SDK_VERSION,
                         ...Array.dedupe(closure.flatMap(Struct.get('environment')))
                             .filter((name) => !NxWorkspace.isMachineVariable(name) && !MACHINE_ENVIRONMENT.has(name.toUpperCase()) && !Option.exists(context.env(name), NxWorkspace.isStorePath))
                             .map((name) => ({ env: name })),
@@ -191,7 +192,7 @@ const plugin = Plugin({
                     });
                     const supportsFormatting = posix.extname(node.file).toLowerCase() !== '.fsproj';
                     const nested = closure.filter(({ root }) => root !== node.root && NxWorkspace.isContained(posix.relative(node.root, root))).map(({ root }) => `${root}/`);
-                    const sources = [`${node.root}/`, ...node.inputs.filter((at) => ['.cs', '.vb'].includes(posix.extname(at).toLowerCase())).map((at) => at.replaceAll('\\', ''))];
+                    const sources = [`${node.root}/`, ...node.inputs.filter((input) => ['.cs', '.vb'].includes(posix.extname(input).toLowerCase())).map((input) => input.replaceAll('\\', ''))];
                     const format = (...command: readonly [string, ...string[]]) => ({
                         executor: context.executor('format'),
                         weight: buildWeight,
@@ -248,7 +249,7 @@ const plugin = Plugin({
                                                   platforms: node.checks
                                                       .map(Struct.get('platforms'))
                                                       .filter(Array.isReadonlyArrayNonEmpty)
-                                                      .reduce<readonly (typeof NxWorkspace.Platform.Type)[]>((held, systems, index) => (index === 0 ? systems : Array.intersection(held, systems)), []),
+                                                      .reduce<readonly (typeof NxWorkspace.Platform.Type)[]>((sharedPlatforms, systems, index) => (index === 0 ? systems : Array.intersection(sharedPlatforms, systems)), []),
                                                   target: {
                                                       executor: context.nxExecutor('run'),
                                                       cache: true,
@@ -296,7 +297,7 @@ const plugin = Plugin({
                                             options: {
                                                 project: node.file,
                                                 ...configured(benchmarks.find(({ configuration }) => configuration === node.evaluated.configuration) ?? Array.headNonEmpty(benchmarks)),
-                                                outputPath: context.resolveOutput(options.benchOutputPath ?? posix.join(node.artifacts, 'bench', '{projectName}'), node.root, node.name),
+                                                outputPath: context.resolveOutput(options.benchmarkPath ?? posix.join(node.artifacts, 'bench', '{projectName}'), node.root, node.name),
                                                 ...(node.benchHost !== null && { benchHost: node.benchHost }),
                                             },
                                             configurations: {

@@ -7,11 +7,11 @@ import { Array, Effect, Equal, Number, Predicate, Record, Schema, Struct } from 
 
 const GENERATIONS = ['Gen0Collections', 'Gen1Collections', 'Gen2Collections'] as const;
 const MEMORY_METRICS = new Set(['Allocated Memory', ...GENERATIONS.map((_, index) => `Gen${index}Collects`)]);
-const METRIC_NAMES = new Map([
-    ['CompletedWorkItemCount', 'work_items'],
-    ['LockContentionCount', 'lock_contentions'],
-    ['ExceptionFrequency', 'exceptions'],
-]);
+const DIAGNOSER_METRICS: Record.ReadonlyRecord<string, { readonly metric: string; readonly budget?: 'zero-tolerance'; readonly sampling?: 'exact' }> = {
+    CompletedWorkItemCount: { metric: 'work_items' },
+    LockContentionCount: { metric: 'lock_contentions' },
+    ExceptionFrequency: { metric: 'exceptions', budget: 'zero-tolerance', sampling: 'exact' },
+};
 const SAMPLED_METRICS: Record.ReadonlyRecord<string, Omit<Case['metrics'][string], 'rounds' | 'samples'>> = {
     instructions: { budget: 'instructions' },
     cycles: { unit: 'cycles' },
@@ -73,18 +73,17 @@ const measured = (name: string, { Statistics, Measurements, Memory, Metrics }: t
         ...(Metrics ?? [])
             .filter(({ Descriptor }) => !MEMORY_METRICS.has(Descriptor.Id))
             .map(({ Value, Descriptor: { Id, Unit, TheGreaterTheBetter } }) => {
-                const metric = METRIC_NAMES.get(Id) ?? Id;
-                const contract = metric === 'exceptions' ? ({ budget: 'zero-tolerance', sampling: 'exact' } as const) : ({ budget: 'ceiling' } as const);
-                return [metric, { ...contract, samples: Array.make(Value), ...(Unit !== 'Count' && { unit: Unit === 'B' ? 'bytes' : Unit }), polarity: TheGreaterTheBetter ? 'higher' : 'lower' }] as const;
+                const { metric, ...contract } = DIAGNOSER_METRICS[Id] ?? { metric: Id };
+                return [metric, { budget: 'ceiling', ...contract, samples: Array.make(Value), ...(Unit !== 'Count' && { unit: Unit === 'B' ? 'bytes' : Unit }), polarity: TheGreaterTheBetter ? 'higher' : 'lower' }] as const;
             }),
-        ...samples.flatMap((held) => Record.toEntries(held.series).map(([metric, values]) => [metric, { ...(held.launches === undefined && values.length === rows.length ? byRound(values) : { samples: values }), ...(SAMPLED_METRICS[metric] ?? { unit: metric.endsWith('_bytes') ? 'bytes' : 'ns' }) }] as const)),
+        ...samples.flatMap((sample) => Record.toEntries(sample.series).map(([metric, values]) => [metric, { ...(sample.launches === undefined && values.length === rows.length ? byRound(values) : { samples: values }), ...(SAMPLED_METRICS[metric] ?? { unit: metric.endsWith('_bytes') ? 'bytes' : 'ns' }) }] as const)),
     ];
     const names = ['wall_ns', ...metrics.map(([metric]) => metric)];
     const collisions = Array.dedupe(names.filter((metric, index) => names.indexOf(metric) !== index));
     const missing = Array.difference([...required, ...(names.includes('cycles') || names.includes('instructions') ? ['cycles', 'instructions'] : [])], names);
-    const uneven = samples.flatMap(({ launches: stated, series }) => {
-        const expected = stated?.at(-1) ?? rows.length;
-        return Record.toEntries(series).flatMap(([metric, { length }]) => (length === expected ? [] : [`${metric}: got ${length}, expected ${expected} actual workload samples${stated === undefined ? '' : ' for the final launch'}`]));
+    const uneven = samples.flatMap(({ launches: launchSizes, series }) => {
+        const expected = launchSizes?.at(-1) ?? rows.length;
+        return Record.toEntries(series).flatMap(([metric, { length }]) => (length === expected ? [] : [`${metric}: got ${length}, expected ${expected} actual workload samples${launchSizes === undefined ? '' : ' for the final launch'}`]));
     });
     const wall = rows.map(({ Nanoseconds, Operations }) => Nanoseconds / Operations);
     return {
@@ -115,7 +114,7 @@ const decodeBenchmarkDotNet = Effect.fnUntraced(function* (
                 measured(
                     [...Array.fromNullishOr(framework), includeJob ? benchmark.DisplayInfo : benchmark.FullName].join(' :: '),
                     benchmark,
-                    (byName.get(benchmark.FullName) ?? []).map(([, held]) => held),
+                    (byName.get(benchmark.FullName) ?? []).map(([, sample]) => sample),
                     required,
                 ),
             );
@@ -126,7 +125,7 @@ const decodeBenchmarkDotNet = Effect.fnUntraced(function* (
                 ...cases.flatMap(Struct.get('faults')),
             ];
             yield* faults.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet reports disagree or lack measurements', findings: faults }, file);
-            return { host, benchmarks: cases.map(Struct.get('entry')), pCoreRatios: samples.flatMap(([, held]) => Array.fromNullishOr(held.host.p_core_ratio)) };
+            return { host, benchmarks: cases.map(Struct.get('entry')), pCoreRatios: samples.flatMap(([, sample]) => Array.fromNullishOr(sample.host.p_core_ratio)) };
         }),
     );
     const host = decoded[0]?.host;
