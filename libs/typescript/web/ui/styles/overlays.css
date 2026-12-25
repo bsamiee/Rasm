@@ -116,6 +116,8 @@
 
     /* --- [SURFACES] */
 
+    [data-side] { --enter-distance: var(--space-3xs); }
+
     :is([part~='Dialog-backdrop'], [part~='Drawer-backdrop']) { position: fixed; inset: 0; background: var(--color-scrim); }
 
     :root:has(:is([part~='Dialog-popup'], [part~='Drawer-popup'])[data-open]:not([part~='Overlay'] *)) [part~='Overlay'] :is([part~='Dialog-backdrop'], [part~='Drawer-backdrop']), [part~='Overlay']
