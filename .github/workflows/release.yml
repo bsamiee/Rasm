@@ -42,7 +42,7 @@ jobs:
                   ref: ${{ github.ref }}
             - &nix
               name: Set up Nix
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@27abed77272c1ff894ebebb05c91a92dbb624a7b # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@64ec857685004c1339bb67de2a07515664f61185 # main
             - &install
               name: Install workspace dependencies
               run: dev-setup pnpm
@@ -133,7 +133,9 @@ jobs:
 
             - name: Install Chromium for extension media
               if: ${{ contains(steps.delivery.outputs.needs, 'playwright') }}
-              run: playwright install --with-deps --no-shell chromium
+              run: |-
+                  playwright install --no-shell chromium
+                  [[ "${RUNNER_OS}" != Linux ]] || playwright-nix-ld
             - id: development
               name: Import Apple Development certificate
               if: &sign ${{ contains(steps.delivery.outputs.needs, 'xcode') }}

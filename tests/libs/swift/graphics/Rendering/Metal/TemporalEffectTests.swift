@@ -141,12 +141,12 @@ extension Trait where Self == Scoped<GPU> {
         let scene = try Scene(on: device)
         let interpolator = FrameInterpolator()
         let side = Scene.side
-        let squares = try [16, 24, 32].map { left in
+        let squares = try [0, 8, 16, 24, 32].map { left in
             try device.texture(.rgba16, side, side) { x, y in (left..<(left + 16)).contains(x) && (24..<40).contains(y) ? SIMD4<Float16>(1, 1, 1, 1) : SIMD4<Float16>(0, 0, 0, 1) }
         }
         let motion = try device.texture(.rg16, side, side) { _, _ in SIMD2(-8, 0) }
         let projection = simd_float4x4(rows: [SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, -1.001, -0.1), SIMD4(0, 0, -1, 0)])
-        let shown = try await (1...2).async.reduce([Float]()) { _, index in
+        let shown = try await (1..<squares.count).async.reduce([Float]()) { _, index in
             let frame = try await scene.send(side, side) { output in
                 .interpolate(
                     FrameInterpolator.Frame(
@@ -157,6 +157,6 @@ extension Trait where Self == Scoped<GPU> {
         }
         let light: Float = shown.reduce(0) { total, red in total + red }
         let center: Float = shown.enumerated().reduce(0) { total, pixel in total + Float(pixel.offset % side) * pixel.element } / light
-        #expect((32.5...38.5).contains(center), "The square stands at \(center), and at 31.5 and 39.5 in the two frames")
+        #expect((32.5...38.5).contains(center), "The square stands at \(center) four frames after the reset, and at 31.5 and 39.5 in the two frames around it")
     }
 }

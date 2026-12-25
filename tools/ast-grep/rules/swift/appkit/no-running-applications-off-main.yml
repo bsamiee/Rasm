@@ -1,0 +1,15 @@
+language: swift
+severity: error
+utils:
+    main-actor: { has: { kind: modifiers, has: { kind: attribute, regex: '^@MainActor$' } } }
+rule:
+    kind: navigation_expression
+    pattern: $READ
+    regex: '^[^\\]'
+    has: { field: suffix, has: { field: suffix, regex: '^runningApplications$' } }
+    not:
+        any:
+            - inside: { kind: call_expression, has: { kind: call_suffix, regex: 'withBundleIdentifier' } }
+            - inside: { stopBy: end, matches: main-actor }
+            - inside: { stopBy: end, kind: call_expression, has: { nthChild: 1, regex: '^MainActor\.run$' } }
+message: '`$READ` crashes off the main thread once anything observes the list, though AppKit calls it thread safe. Read it on the main actor and copy it there, `$READ.map(\.self)`'

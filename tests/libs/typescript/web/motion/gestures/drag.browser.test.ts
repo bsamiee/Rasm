@@ -212,8 +212,7 @@ it.effect(
         touch('pointerdown', 0, 0, { target: handle });
         touch('pointermove', 20, 10, { target: handle });
         yield* expectEventually(at, [17, 9]);
-
-        assert.strictEqual(reports(), 'Started');
+        yield* expectEventually(reports, 'Started');
     }),
 );
 

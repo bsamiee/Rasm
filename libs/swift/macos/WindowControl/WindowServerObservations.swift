@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import CoreGraphics
@@ -15,14 +16,19 @@ internal import os
 
 extension WindowServerSession {
     @MainActor static func workspaceEvents(excluding process: pid_t) -> some AsyncSequence<DesktopEvent, Never> & Sendable {
-        func observe<Value: Sendable>(_ key: any KeyPath<NSWorkspace, Value> & Sendable, project: @escaping @Sendable (Value) -> DesktopEvent?) -> AsyncStream<DesktopEvent> {
-            let (events, observed) = AsyncStream<DesktopEvent>.makeStream(bufferingPolicy: .bufferingNewest(1))
-            let observation = NSWorkspace.shared.observe(key, options: [.initial, .new]) { workspace, change in _ = project(change.newValue ?? workspace[keyPath: key]).map { observed.yield($0) } }
-            observed.onTermination = { _ in observation.invalidate() }
-            return events
+        let (fronts, front) = AsyncStream<DesktopEvent>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let activation = NSWorkspace.shared.observe(\.frontmostApplication, options: [.initial, .new]) { workspace, change in
+            let pid = (change.newValue ?? workspace.frontmostApplication)?.processIdentifier
+            _ = pid == process ? nil : front.yield(.frontmostChanged(pid))
         }
-        let listed: @Sendable ([NSRunningApplication]) -> DesktopEvent = { running in
-            let available = running.compactMap { application -> SwitcherApplication? in
+        front.onTermination = { _ in activation.invalidate() }
+        let (launches, launched) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let running = NSWorkspace.shared.observe(\.runningApplications, options: .initial) { _, _ in launched.yield() }
+        launched.onTermination = { _ in running.invalidate() }
+        let center = NSWorkspace.shared.notificationCenter
+        let visibility = merge(center.signals(of: NSWorkspace.self, for: .didHideApplication), center.signals(of: NSWorkspace.self, for: .didUnhideApplication))
+        let listings = merge(launches, visibility).map { _ -> DesktopEvent in
+            let available = await RunningApplication.listed.compactMap { application -> SwitcherApplication? in
                 let pid = application.processIdentifier
                 return application.activationPolicy == .regular && pid != process
                     ? SwitcherApplication(
@@ -30,13 +36,7 @@ extension WindowServerSession {
             }.sorted { lhs, rhs in lhs.pid < rhs.pid }
             return .applicationsObserved(available)
         }
-        let frontmost = observe(\.frontmostApplication) { application in
-            let pid = application?.processIdentifier
-            return pid == process ? nil : .frontmostChanged(pid)
-        }
-        let center = NSWorkspace.shared.notificationCenter
-        let visibility = merge(center.signals(of: NSWorkspace.self, for: .didHideApplication), center.signals(of: NSWorkspace.self, for: .didUnhideApplication))
-        return merge(observe(\.runningApplications, project: listed), visibility.map { _ in listed(NSWorkspace.shared.runningApplications) }, frontmost)
+        return merge(listings, fronts)
     }
 
     func observations(in state: DesktopState, pending: WorkspacePlacementPlan? = nil) async -> [DesktopEvent] {

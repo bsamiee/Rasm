@@ -123,7 +123,7 @@ extension Installation {
                 switch held {
                 case let disk?:
                     let indexed = started == true ? indexedApplications(in: query) : []
-                    let running: [URL] = (configuration.includesRunningApplications ? NSWorkspace.shared.runningApplications : []).filter { application in
+                    let running: [URL] = (configuration.includesRunningApplications ? RunningApplication.listed : []).filter { application in
                         !application.isTerminated && application.activationPolicy == .regular && application.bundleIdentifier != nil
                     }.compactMap(\.bundleURL)
                     let listing = await read(indexed + disk.compactMap { $0[case: \.success] } + running)

@@ -52,7 +52,8 @@ struct ImageSourceTests {
         let space = try #require(CGColorSpace(name: CGColorSpace.displayP3))
         let right = try await source.decode(maximumPixelDimension: 32, in: CGRect(x: 512, y: 0, width: 512, height: 512), colorSpace: space)
         expectNoDifference([right.width, right.height], [32, 32])
-        #expect(try Raster(right, in: CGColorSpace.displayP3).values.allSatisfy { pixel in pixel.x > 250 })
+        let pixels = try Raster(right, in: CGColorSpace.displayP3)
+        expectNoDifference((0..<pixels.width).filter { x in (0..<pixels.height).contains { y in pixels[x, y].x <= 250 } }, [])
     }
 
     @Test(.temporaryFolder) func rewritesTagsAndLeavesThePixelsAsTheyWereStored() async throws {

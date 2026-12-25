@@ -6,6 +6,7 @@ import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Duration, Effect, FileSystem, Option, Schema, Sink, Stdio, Stream, String, Struct, UndefinedOr } from 'effect';
 import { runDeveloperTool } from '#/run-developer-tool';
+import { runTests } from '#/run-tests';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -59,7 +60,8 @@ const runExecutor = executor(
         const [[program] = []] = [...commands, ...checks];
         const invoke = (argv: Array.NonEmptyReadonlyArray<string>, { added = [], ...options }: { readonly added?: readonly string[] } & Pick<NonNullable<Parameters<typeof runDeveloperTool>[1]>, 'stdout' | 'timeout'> = {}) => {
             const command = argv[0] === 'clang-tidy-cache' && extraArguments.length > 0 ? (['clang-tidy', ...argv.slice(2)] as const) : argv;
-            return runDeveloperTool([...command, ...(argv.includes('--') ? clangFlags.slice(1) : clangFlags), ...(argv[0] === program ? extraArguments : []), ...added], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...options });
+            const run = command.includes('test-without-building') ? runTests : runDeveloperTool;
+            return run([...command, ...(argv.includes('--') ? clangFlags.slice(1) : clangFlags), ...(argv[0] === program ? extraArguments : []), ...added], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...options });
         };
         const invocations = UndefinedOr.map(compilerLog, (log) => resolve(root, log));
         const sources = new Map(

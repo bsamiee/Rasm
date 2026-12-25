@@ -3,7 +3,7 @@ import process, { platform } from 'node:process';
 import { install } from '@rasm/nx/delivery/install';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { runProcess } from '@rasm/process/run';
-import { Array, Config, type Duration, Effect, FileSystem, Function, Predicate, Record } from 'effect';
+import { Array, Config, Effect, FileSystem, Function, Predicate, Record } from 'effect';
 import type { ChildProcess, CommandLine } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -23,7 +23,7 @@ const sanitizedEnv = Effect.fnUntraced(function* (overrides?: ChildProcess.Comma
 });
 
 const runDeveloperTool = Object.assign(
-    Effect.fnUntraced(function* (argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: ChildProcess.CommandOptions & { readonly timeout?: Duration.Input | undefined }) {
+    Effect.fnUntraced(function* <E = never, R = never>(argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: Parameters<typeof runProcess<E, R>>[1]) {
         const fs = yield* FileSystem.FileSystem;
         const valuesOf = (flag: string) => argv.flatMap((word, index) => (word === flag ? argv.slice(index + 1, index + 2).filter(Predicate.isString) : [])).map((path) => resolve(options?.cwd ?? '.', path));
         const products = argv.includes('build-for-testing') ? valuesOf('-testProductsPath').at(-1) : undefined;

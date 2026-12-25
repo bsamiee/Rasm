@@ -42,3 +42,30 @@ it('runs each test of a package directly through its workspace scheme', async ({
 
     expect({ success, ...summary }).toStrictEqual({ success: true, passedTests: 1, totalTestCount: 1 });
 });
+
+it('names a test that ends its process at once, and keeps the result of each test beside it', async ({ workspace, swiftpm }) => {
+    workspace.write({
+        ...swiftpm({ 'Package.swift': 'let package = Package(name: "Loops", products: [.library(name: "Loops", targets: ["Loops"])], targets: [.target(name: "Loops"), .testTarget(name: "LoopsTests")])\n' }),
+        'Sources/Loops/Loops.swift': 'public let loops = 1\n',
+        'Tests/LoopsTests/LoopsTests.swift': `import Darwin
+import Testing
+
+@Suite struct Loops {
+    @Test func ends() { kill(getpid(), SIGKILL) }
+    @Test func one() async throws { try await Task.sleep(for: .milliseconds(200)) }
+    @Test(arguments: 1...3) func two(_ value: Int) { #expect(value > 0) }
+}
+`,
+    });
+    const shared = ['-destination', 'platform=macOS,arch=arm64,variant=macos', '-testProductsPath', 'Loops.xctestproducts'] as const;
+    const context = workspace.context({ graph: { nodes: { Loops: { name: 'Loops', type: 'lib', data: { root: '.' } } }, dependencies: {} }, project: 'Loops', target: 'test' });
+
+    await expect(workspace.capture(() => runExecutor({ commands: [['xcodebuild', 'build-for-testing', '-scheme', 'Loops', '-derivedDataPath', 'DerivedData', ...shared]], checks: [['xcodebuild', 'test-without-building', ...shared]], results: ['Loops.xcresult'] }, context))).rejects.toThrow(
+        /findings Loops\/ends\(\)\)/v,
+    );
+
+    const { passedTests } = decodeSummary(execFileSync(...workspace.spawned('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', join(workspace.root, 'Loops.xcresult'), '--compact'], { encoding: 'utf-8' })));
+
+    expect(passedTests).toBe(2);
+    expect(workspace.printed.split('Restarting after unexpected exit').length).toBeLessThan(7);
+});

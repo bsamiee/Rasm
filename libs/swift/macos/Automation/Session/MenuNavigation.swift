@@ -193,7 +193,7 @@ extension ApplicationSession {
         retained: (Value) -> Bool = { _ in false }, clock: some Clock<Duration> & Sendable = SuspendingClock(), _ body: ([Container]) async throws(AutomationError) -> Value
     ) async throws(AutomationError) -> (value: Value, activation: ActivationState?, restored: AutomationError?) {
         let process: pid_t = instance.process.pid
-        let previous: RunningApplication? = try RunningApplication.front.flatMap { front in front.process.pid == process ? nil : front }
+        let previous: RunningApplication? = try await RunningApplication.front.flatMap { front in front.process.pid == process ? nil : front }
         let before: Set<CGWindowID>? = previous.map { _ in connection.transientWindows(of: process) }
         let (levels, reached) = await reach(refs, by: opening, keeping: keeping, validating: validating, foreground: foreground, clock: clock)
         let containers: [Container] = levels.compactMap(\.container)

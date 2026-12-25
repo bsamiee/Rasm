@@ -43,6 +43,11 @@ public struct GPU: CaseResource {
         }
     }
 
+    public static func withoutShaderValidation(_ body: @Sendable (Self) async throws -> Void) async throws {
+        _ = unsafe unsetenv("MTL_SHADER_VALIDATION")
+        try await provide(.metal4, to: body)
+    }
+
     private func expectAnswer(after holder: String) async throws {
         let (answers, answer) = AsyncStream<Result<Void, any Error>>.makeStream()
         Task { answer.yield(await Result { try await send(resident: []) { _ in } }) }

@@ -20,8 +20,7 @@ Each part has one declaration, in a repository file or in Forge:
 |  [10]   | Account state      | Environment values, telemetry endpoint and runner access        | `infra/cloud-resources.ts`                 |
 |  [11]   | Other systems      | `run-on`, which runs a command in a checkout on another system  | Forge `modules/dev/run-on.nix`             |
 |  [12]   | Runner labels      | Runner of each GitHub job by system                             | Forge, written to `CI_RUNNERS`             |
-|  [13]   | Measures           | Collectors, panels and alert rules                              | Forge `modules/services/observability.nix` |
-|  [14]   | Alert task         | T3 Code task a fired rule starts an agent through               | T3 Code, its address in 1Password          |
+|  [13]   | Measures           | Collectors and panels                                           | Forge `modules/services/observability.nix` |
 
 - `boatparty.toml` holds every row a sandbox runs, so a definition is read there and changed at its source
 - Rows of a toolchain (install steps, package stores, build folders, variables) come from that toolchain's shell part
@@ -237,6 +236,7 @@ Files cross by Git's rules:
 - Sandboxes created from a base hold its record of each `[[ensure]]` key and skip the step, and a step with `key_files` and no record runs
 - Sandboxes keep the disk of their creation, so a need of every sandbox is an `[[ensure]]` step, reaching old ones at their next command
 - Each toolchain with a lockfile gets one step (`pnpm`, `uv`, a folder's own), keyed by that lock and a digest of its setup scripts
+- Setup step `browsers` of step `pnpm` sets nix-ld as loader of Playwright's browsers, so a sandbox and a workspace load the shell's libraries alike
 - Lock moves rerun their own install, and a Forge move reruns `tools` alone
 - Step `outputs` returns each build folder a toolchain states to its base's state once another checkout's command arrives
 - Package stores stay across checkouts, as their entries are keyed by content and serve every checkout alike
@@ -395,12 +395,13 @@ Forge panels read each measure for every machine from one source:
 - Nx run records state where each run executed, so work that left a machine stays in its measure
 - Boat pushes account and sandbox metrics every 60 seconds, and lifecycle events as log records, to the public route of Forge's collector
 - Nx in a sandbox sends its run records to that route itself, as `[run.env]` names the route, a 2 s export timeout and the sandbox
-- Collectors count each line of `runs.jsonl` into metrics, and a line read ten minutes after its run ended stays out of the rule on failed commands
+- Collectors count each line of `runs.jsonl` into metrics
 - Split calls count apart from sandbox runs, and a split's wall time over its parts' run time states what it saves
 - Derby reads 1Password's count with a call that uses no request
-- Dashboards hold their panels in sections by subject, and Compute opens with each rule's figure as a share of the level at which it fires
+- Dashboards hold their panels in sections by subject
 - Figures Boat's export states are read there, and `runs.jsonl` supplies what `boatparty` alone knows
 - Figures are stored as metrics, and a log record holds one only where no metric states it
+- Measures show on panels alone: no alert rule exists, and nothing notifies a person or starts an agent
 - Use `docs/Infrastructure.md` for collectors and panels, and `docs/Nx.md` for run records
 
 [RECORDS]:
@@ -434,15 +435,6 @@ Forge panels read each measure for every machine from one source:
 - Causes in placement, sandbox supply or records are fixed in the engine, then reach machines through its Forge pin and each switch
 - Readings of one run decide nothing: sandboxes of one size differ in speed, and a restore or a cold store can fill a first run
 
-[ALERTS]:
-- Rules sit in `watched` of Forge's telemetry module, one row a rule, each a ratio that fires at 1
-- Grafana posts rules firing together to one T3 Code task, one line a rule with its machine, sandbox or project and its figure
-- That task hands each post to one thread's agent as a turn in a fresh session, one turn after another, so no fix runs beside another
-- `t3 thread configure` sets that thread's provider, and its prompt names no harness
-- Rules that stop firing send no post, and rules still firing post again at Grafana's repeat interval
-- That agent reads the figure behind a rule, fixes its cause and pushes the fix, and no rule notifies a person
-- Rules cover what no command or machine recovers from alone, and a rule firing where nothing needs a change is corrected
-
 ## [09]-[CHANGES]
 
 Each change has one owner:
@@ -464,5 +456,5 @@ Each change has one owner:
 - Target with an effect on its caller's machine -> `local` on its plugin row, with one command line handed back
 - Engine behavior -> repository `bsamiee/boatparty`, then Forge's pin and each host's switch
 - Linux jobs on Boat runners -> runner label in Forge, then `nx deploy @rasm/infra`
-- Measure or alert rule -> panel or `watched` row in Forge reading one source
+- Measure -> panel in Forge reading one source
 - Use `docs/Workflows.md` for runner labels and jobs

@@ -39,7 +39,7 @@ public enum EffectLibrary: Sendable {
         return failures.compactMap(\.self) + (Task.isCancelled ? [RenderingError.cancelled] : [])
     }
 
-    private static var stitchablePasses: [InlinePass] {
+    internal static var stitchablePasses: [InlinePass] {
         let image = Image(systemName: "square.fill")
         func draws(of family: (some EffectFunction).Type) -> [EffectDraw] { family.allCases.map { function in EffectDraw(function, UInt32.zero) } }
         let bounds = CGRect(x: 0, y: 0, width: 160, height: 120)
