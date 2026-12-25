@@ -155,8 +155,6 @@ private final class WorkbenchNodeSplitController: NSSplitViewController {
 
     func prefer(_ ratio: Double) { zip(splitViewItems, [ratio, 1 - ratio]).forEach { item, share in item.preferredThicknessFraction = share } }
 
-    func prefer(_ ratio: Double) { zip(splitViewItems, [ratio, 1 - ratio]).forEach { item, share in item.preferredThicknessFraction = share } }
-
     func position(at ratio: Double, collapsing branch: Int?) {
         let first = splitViewItems[0]
         let second = splitViewItems[1]
