@@ -1,3 +1,4 @@
+internal import Color
 internal import MemberwiseInit
 public import SwiftUI
 public import Tagged
