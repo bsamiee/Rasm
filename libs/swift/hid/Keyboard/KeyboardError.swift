@@ -7,9 +7,9 @@ public import Encoding
 
 @CasePathable @DomainError public enum KeyboardError: Equatable {
     case unmapped(KeyChord)
-    case symbolicHotKeys(OSStatus)
-    case eventHandler(OSStatus)
-    case hotKeyRegistration(SystemShortcut, OSStatus)
+    case symbolicHotKeys(Int32)
+    case eventHandler(Int32)
+    case hotKeyRegistration(SystemShortcut, Int32)
     case sharingConflict(SystemShortcut)
     case keyboards
     case keyboard(UInt64)
