@@ -1,0 +1,17 @@
+#pragma once
+
+#include <metal_stdlib>
+
+namespace metal {
+
+template <Lanes T>
+constexpr auto catmull_rom(const float t, const T a, const T b, const T c, const T d) -> T {
+    return T(0.5F * (2.0F * b + t * (c - a) + t * t * (2.0F * a - 5.0F * b + 4.0F * c - d) + t * t * t * (3.0F * b - a - 3.0F * c + d)));
+}
+
+template <Lanes T>
+constexpr auto catmull_rom_derivative(const float t, const T a, const T b, const T c, const T d) -> T {
+    return T(0.5F * ((c - a) + 2.0F * t * (2.0F * a - 5.0F * b + 4.0F * c - d) + 3.0F * t * t * (3.0F * b - a - 3.0F * c + d)));
+}
+
+}

@@ -1,0 +1,88 @@
+#pragma once
+
+#include <metal_stdlib>
+
+namespace metal::raytracing {
+
+struct instancing {};
+struct triangle_data {};
+struct curve_data {};
+struct world_space_data {};
+struct primitive_motion {};
+struct instance_motion {};
+struct extended_limits {};
+struct intersection_function_buffer {};
+struct user_data {};
+struct opaque_primitive {};
+struct intersection_function_buffer_arguments {
+    const void* intersection_function_buffer;
+    std::size_t intersection_function_buffer_size;
+    std::size_t intersection_function_stride;
+};
+
+enum class geometry_type { none = 0, triangle = 1, bounding_box = 2, curve = 4, all = 7 };
+enum class intersection_type { none, triangle, bounding_box, curve };
+enum class forced_opacity { none, opaque, non_opaque };
+enum class curve_type { round, flat, all };
+enum class curve_basis { bspline, catmull_rom, linear, bezier, all };
+enum class triangle_cull_mode { none, front, back };
+
+constexpr auto operator|(const geometry_type left, const geometry_type right) -> geometry_type { return geometry_type(int(left) | int(right)); }
+
+struct ray {
+    vec<float, 3> origin;
+    vec<float, 3> direction;
+    float min_distance = 0.0F;
+    float max_distance = INFINITY;
+
+    constexpr ray(const vec<float, 3> from = {}, const vec<float, 3> toward = {}, const float least = 0.0F, const float most = INFINITY)
+        : origin(from), direction(toward), min_distance(least), max_distance(most) {}
+};
+
+template <typename... Tags>
+struct intersection_result {
+    intersection_type type = intersection_type::none;
+    float distance = 0.0F;
+    uint primitive_id = 0U;
+    uint geometry_id = 0U;
+    uint instance_id = 0U;
+    uint user_instance_id = 0U;
+    vec<float, 2> triangle_barycentric_coord;
+    bool triangle_front_facing = false;
+    float curve_parameter = 0.0F;
+    const void* primitive_data = nullptr;
+    matrix<float, 4, 3> object_to_world_transform;
+    matrix<float, 4, 3> world_to_object_transform;
+};
+
+template <typename... Tags>
+struct acceleration_structure {
+    const intersection_result<>* closest = nullptr;
+};
+
+using primitive_acceleration_structure = acceleration_structure<>;
+using instance_acceleration_structure = acceleration_structure<instancing>;
+
+template <typename... Tags>
+struct intersector {
+    using result_type = intersection_result<Tags...>;
+
+    auto assume_geometry_type(const geometry_type) -> void {}
+
+    auto assume_curve_basis(const curve_basis) -> void {}
+
+    auto assume_curve_type(const curve_type) -> void {}
+
+    auto accept_any_intersection(const bool) -> void {}
+
+    auto force_opacity(const forced_opacity) -> void {}
+
+    auto set_triangle_cull_mode(const triangle_cull_mode) -> void {}
+
+    template <typename... Structure>
+    auto intersect(const ray, const acceleration_structure<Structure...> scene, const auto&...) const -> result_type {
+        return __builtin_bit_cast(result_type, *scene.closest);
+    }
+};
+
+}

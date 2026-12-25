@@ -1,0 +1,30 @@
+#pragma once
+
+#include <metal_stdlib>
+
+namespace metal {
+
+enum class topology { point, line, triangle };
+
+template <typename V, typename P, uint Vertices, uint Primitives, topology Form>
+struct mesh {
+    auto set_vertex(const uint, const V) -> void {}
+
+    template <typename Primitive = P>
+        requires(!std::is_void_v<Primitive>)
+    auto set_primitive(const uint, const Primitive) -> void {}
+
+    auto set_index(const uint, const uchar) -> void {}
+
+    auto set_indices(const uint, const vec<uchar, 2>) -> void {}
+
+    auto set_indices(const uint, const vec<uchar, 4>) -> void {}
+
+    auto set_primitive_count(const uint) -> void {}
+};
+
+struct mesh_grid_properties {
+    auto set_threadgroups_per_grid(const vec<uint, 3>) -> void {}
+};
+
+}
