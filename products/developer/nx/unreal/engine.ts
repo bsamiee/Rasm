@@ -21,7 +21,7 @@ const decodeBuildVersion = Schema.decodeEffect(UnrealDescriptor.fromJson(Schema.
 class UnrealEngine extends Data.Class<{ readonly project: string; readonly root: string; readonly version: string; readonly identity: string; readonly host: (typeof UnrealEngine.hosts)[keyof typeof UnrealEngine.hosts]; readonly searched: readonly string[] }> {
     get saved() {
         const { root, version, host } = this;
-        return FileSystem.FileSystem.use((fs) => fs.exists(buildFile(root, 'InstalledBuild.txt'))).pipe(Effect.map((installed) => join(...(installed ? [homedir(), host.settings, 'UnrealEngine', version] : [root, 'UnrealEngine']), 'Saved')));
+        return FileSystem.FileSystem.use((fs) => fs.exists(buildFile(root, 'InstalledBuild.txt'))).pipe(Effect.map((installed) => join(...(installed ? [homedir(), host.settings, 'UnrealEngine', version] : [root, 'Engine']), 'Saved')));
     }
     get scripts() {
         return buildFile(this.root, 'BatchFiles');
@@ -44,7 +44,7 @@ class UnrealEngine extends Data.Class<{ readonly project: string; readonly root:
                     Effect.catch(() => Effect.map(fs.readLink(link), (target) => resolve(dirname(link), target))),
                     Effect.orElseSucceed(() => '/Applications/Xcode.app/Contents/Developer'),
                 );
-                const files = [resolve(developer, '..', 'version.plist'), join(root, 'UnrealEngine', 'Config', 'Mac', 'Mac_SDK.json')];
+                const files = [resolve(developer, '..', 'version.plist'), join(root, 'Engine', 'Config', 'Mac', 'Mac_SDK.json')];
                 return { text: Array.getSomes(yield* Effect.forEach(files, NxWorkspace.readOptional, { concurrency: 'unbounded' })).join('\n'), externalFiles: [link, ...files] };
             }),
         },
@@ -55,7 +55,7 @@ class UnrealEngine extends Data.Class<{ readonly project: string; readonly root:
             settings: join('.config', 'Epic'),
             compiler: Effect.fnUntraced(function* (root: string) {
                 const multiarch = yield* Config.option(Config.NonEmptyString('LINUX_MULTIARCH_ROOT'));
-                const file = Option.match(multiarch, { onSome: (folder) => join(folder, 'ToolchainVersion.txt'), onNone: () => join(root, 'UnrealEngine', 'Config', 'Linux', 'Linux_SDK.json') });
+                const file = Option.match(multiarch, { onSome: (folder) => join(folder, 'ToolchainVersion.txt'), onNone: () => join(root, 'Engine', 'Config', 'Linux', 'Linux_SDK.json') });
                 const content = yield* NxWorkspace.readOptional(file);
                 return { text: Option.getOrElse(content, () => Option.match(multiarch, { onSome: basename, onNone: () => '' })), externalFiles: [file] };
             }),
@@ -119,7 +119,7 @@ class UnrealEngine extends Data.Class<{ readonly project: string; readonly root:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const unprefixed = String.replace(/^UE_/v, '');
-const buildFile = (at: string, file = 'Build.version') => join(at, 'UnrealEngine', 'Build', file);
+const buildFile = (at: string, file = 'Build.version') => join(at, 'Engine', 'Build', file);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
