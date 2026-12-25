@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { HostingError } from '@rasm/web-hosting/errors';
-import { hydrate } from '@rasm/web-hosting/html/hydrate';
+import { hydrate } from '@rasm/web-hosting/html/hydrate.browser';
 import { Effect, Schema } from 'effect';
 import { Html } from 'effect/ui/html';
 

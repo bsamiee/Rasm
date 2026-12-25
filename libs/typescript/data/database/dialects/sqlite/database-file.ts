@@ -1,5 +1,4 @@
-import { dirname } from 'node:path';
-import { Effect, FileSystem } from 'effect';
+import { Effect, FileSystem, Path } from 'effect';
 import { type SqlClient, SqlError } from 'effect/sql';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -10,7 +9,10 @@ const openDatabaseFile =
     ) =>
     (config: C & { readonly extensions?: readonly string[] | undefined }) => {
         const { filename, extensions = [], readonly = false, readwrite = true, create = true } = config;
-        const created = FileSystem.FileSystem.use((files) => files.makeDirectory(dirname(filename), { recursive: true })).pipe(Effect.mapError((cause) => SqlError.SqlError.make({ reason: SqlError.ConnectionError.make({ cause, message: `Failed to create the folder of ${filename}`, operation: 'connect' }) })));
+        const created = Effect.all([FileSystem.FileSystem, Path.Path]).pipe(
+            Effect.flatMap(([files, path]) => files.makeDirectory(path.dirname(filename), { recursive: true })),
+            Effect.mapError((cause) => SqlError.SqlError.make({ reason: SqlError.ConnectionError.make({ cause, message: `Failed to create the folder of ${filename}`, operation: 'connect' }) })),
+        );
         return (!readonly && readwrite && create && /^(?!file:|:memory:$)./v.test(filename) ? created : Effect.void).pipe(
             Effect.andThen(make(config)),
             Effect.tap((client) => Effect.forEach(extensions, client.loadExtension, { discard: true })),

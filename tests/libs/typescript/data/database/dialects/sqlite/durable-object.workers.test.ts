@@ -1,6 +1,6 @@
 import type { InferEnv, UnwrapConfig } from '@cloudflare/config/public';
 import { it } from '@effect/vitest';
-import { SqliteDurableObject } from '@rasm/database/dialects/sqlite/durable-object';
+import { SqliteDurableObject } from '@rasm/database/dialects/sqlite/durable-object.workerd';
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { Effect, Function } from 'effect';

@@ -1,6 +1,6 @@
 import type { InferEnv, UnwrapConfig } from '@cloudflare/config/public';
 import { assert, expect, layer } from '@effect/vitest';
-import { R2 } from '@rasm/object-storage/providers/r2';
+import { R2 } from '@rasm/object-storage/providers/r2.workerd';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { env } from 'cloudflare:workers';
 import { Effect, Record, Stream } from 'effect';

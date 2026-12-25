@@ -1,5 +1,5 @@
 import { SqliteClient } from '@effect/sql-sqlite-bun';
-import { openDatabaseFile } from '#/dialects/sqlite/database-file.node';
+import { openDatabaseFile } from '#/dialects/sqlite/database-file';
 import { sqliteDialect } from '#/dialects/sqlite/dialect';
 import { SqlDialect } from '#/sql-dialect';
 

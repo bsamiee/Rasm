@@ -43,13 +43,13 @@ const serveApp = Function.flow(
             const assets = assetsBinding === null ? undefined : yield* decode(assetsBinding === undefined ? Schema.UndefinedOr(Assets) : Assets, assetsBinding ?? ReservedNames.workerAssets.binding);
             return {
                 bindings: (variable: string) => ({
-                    Sqlite: () => Effect.all([decode(Database, variable), Effect.promise(() => import('@rasm/database/dialects/sqlite/d1'))]).pipe(Effect.map(([db, { D1 }]) => D1.layer({ db }))),
+                    Sqlite: () => Effect.all([decode(Database, variable), Effect.promise(() => import('@rasm/database/dialects/sqlite/d1.workerd'))]).pipe(Effect.map(([db, { D1 }]) => D1.layer({ db }))),
                     Bucket: () =>
                         Effect.all([
                             Config.Literals(Struct.keys(App.environments), ReservedNames.variables.environment).pipe(Config.withDefault('production')),
                             decode(Bucket, variable),
                             Effect.promise(() => import('@rasm/object-storage/signature-v4')),
-                            Effect.promise(() => import('@rasm/object-storage/providers/r2')),
+                            Effect.promise(() => import('@rasm/object-storage/providers/r2.workerd')),
                         ]).pipe(
                             Effect.flatMap(([environment, bucket, { SignatureV4 }, { R2 }]) =>
                                 Config.all({ bucket: Config.succeed(app.resourceName(environment, variable)), ...SignatureV4.environment }).pipe(

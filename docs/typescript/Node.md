@@ -13,7 +13,7 @@ Node strips TypeScript type annotations by default and loads workspace source mo
 - Nx resolves workspace plugin executors from source before `executors.json` `./dist/...` paths (`schema-utils.js` `resolveImplementation`)
 - Nx loads plugin `.ts` through native stripping, so `./dist/` paths serve only the published tarball and no setup build exists
 - [Nx pack executor](../TypeScript.md#05-publishing) points package exports and imports at compiled modules
-- `.node.ts`, `.es5.ts`, and `.worker.ts` belong only in multi-runtime packages (`./package.node` -> `./package.node.ts`)
+- Host suffixes (`.node.ts`, `.es5.ts`) belong only in multi-runtime packages (`./package.node` -> `./package.node.ts`)
 - Modules reading files through Effect's `FileSystem` and `Path` alone take no `.node` suffix, as each host supplies both services
 - Folders `.config/typescript/node.json` lists whole omit runtime suffixes
 - Imports `with { type: 'text' }` load a file as a string without a flag, and warn once per process

@@ -1,7 +1,7 @@
 import type { InferEnv, UnwrapConfig } from '@cloudflare/config/public';
 import { assert, layer } from '@effect/vitest';
 import { Database } from '@rasm/database/database';
-import { D1 } from '@rasm/database/dialects/sqlite/d1';
+import { D1 } from '@rasm/database/dialects/sqlite/d1.workerd';
 import { Table } from '@rasm/database/schema/table';
 import { SqlDialect } from '@rasm/database/sql-dialect';
 import { reset } from 'cloudflare:test';

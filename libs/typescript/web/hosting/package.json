@@ -30,11 +30,11 @@
         "./drain-queue": "./drain-queue.ts",
         "./errors": "./errors.ts",
         "./host": "./host.ts",
-        "./html/hydrate": "./html/hydrate.ts",
+        "./html/hydrate.browser": "./html/hydrate.browser.ts",
         "./html/renderer": "./html/renderer.ts",
         "./html/routes": "./html/routes.ts",
         "./serve": {
-            "workerd": "./serve.worker.ts",
+            "workerd": "./serve.workerd.ts",
             "default": "./serve.node.ts"
         },
         "./vite/hosted-app.node": "./vite/hosted-app.node.ts",

@@ -102,17 +102,19 @@ Imports reach each scope through one specifier form:
 ## [06]-[HOST_SUFFIXES]
 
 Packages one host loads take no host suffix, and packages loaded by more than one host split host code by suffix:
-- Shared modules compile under a program without host types, and `<concept>.<host>.ts` files (`node`, `worker`, `es5`) under their host's program
+- Shared modules compile under a program without host types, and `<concept>.<host>.ts` files under their host's program
+- Suffixes are `node`, `browser`, `workerd` and `es5`, each finding its program without a line there, and export conditions of a host share its word
+- `<concept>.worker.ts` is the entry of a Web Worker or worker thread, compiled with the module starting it
 - Host-only capability takes its own subpath (`./<concept>.node`), beside `<concept>.ts` where a shared part exists
 - One API implemented per host takes one subpath, its conditions (`workerd`, `browser`, `default`) mapping to `<concept>.<host>.ts` files
 
-| [INDEX] | [SMELL]                                                       | [REBUILD]                                                        |
-| :-----: | :------------------------------------------------------------ | :--------------------------------------------------------------- |
-|  [01]   | Node built-in imported by a module other hosts load           | Host code moves to `<concept>.node.ts`                           |
-|  [02]   | Suffixed files in a package one host loads                    | Suffix removed                                                   |
-|  [03]   | Host-named files in a concept folder (`server/node.ts`)       | `server.node.ts`, `server.worker.ts` under `./server` conditions |
-|  [04]   | `.shared.ts`, `.common.ts`, or a host test (`typeof process`) | Unsuffixed module, host code under its suffix                    |
-|  [05]   | One API exported per host at suffixed subpaths                | One unsuffixed subpath with host conditions                      |
+| [INDEX] | [SMELL]                                                       | [REBUILD]                                                         |
+| :-----: | :------------------------------------------------------------ | :---------------------------------------------------------------- |
+|  [01]   | Node built-in imported by a module other hosts load           | Host code moves to `<concept>.node.ts`                            |
+|  [02]   | Suffixed files in a package one host loads                    | Suffix removed                                                    |
+|  [03]   | Host-named files in a concept folder (`server/node.ts`)       | `server.node.ts`, `server.workerd.ts` under `./server` conditions |
+|  [04]   | `.shared.ts`, `.common.ts`, or a host test (`typeof process`) | Unsuffixed module, host code under its suffix                     |
+|  [05]   | One API exported per host at suffixed subpaths                | One unsuffixed subpath with host conditions                       |
 
 ## [07]-[FOLDERS]
 

@@ -1,4 +1,4 @@
-import { hydrate } from '@rasm/web-hosting/html/hydrate';
+import { hydrate } from '@rasm/web-hosting/html/hydrate.browser';
 import { Effect, Layer } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { BrowserRouter } from 'effect/ui/html';

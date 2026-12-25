@@ -68,7 +68,8 @@ Published libraries expose their source modules directly in the workspace.
 - Release tooling owns `version`. Private projects set `private: true` and omit the release version and tarball allowlist
 - Write a specific `description` without an opening article or trailing period
 - Sort public subpaths with `./package.json` last. Nx and lint plugins expose their entry at `.`. Omit legacy `main`, `module` and top-level `types`
-- Map each public module to its source with runtime suffixes (`.node.ts`, `.es5.ts`, `.worker.ts`, `.gpu.ts`) where applicable
+- Map each public module to its source with a host suffix (`.node.ts`, `.browser.ts`, `.workerd.ts`, `.es5.ts`) where one host alone loads it
+- Shader sources take `.gpu.ts`
 - List specific export conditions such as `workerd` before `default`
 - Add `imports` only for paths the package uses. Internal `#/` imports omit `.ts` and keep asset extensions (`.json`, `.css`, `.svg`)
 - `@rasm/vite/workspace` resolves queries such as `#/style.css?inline`. Oxlint enforces internal import spelling and Knip flags unused mappings
@@ -102,7 +103,10 @@ Each check compiles the files one project owns under each runtime listing them:
 - Runtimes list in `references` those holding files their own files import. An import of a file in any other runtime of the package fails with TS6307
 - Projects receive the ambient declarations (`*.d.ts`) of the packages they depend on, and of no other package
 - Generators (`codegen.ts`) run in Node, are checked with their project and stay out of its output and tarball
-- New folders of a runtime other than their parent's take an `include` line there and an `exclude` line in the config listing the parent
+- Files for one host in a package other hosts load take that host's suffix, which its config lists as a pattern
+- Packages of one runtime take an `include` line for their folder there and an `exclude` line in `universal.json`
+- Packages under `libs/typescript/web` compile as page code, and take that `exclude` line once they name a page's globals
+- Modules of a plug-in package that Node reads too stand under `files` in `universal.json`, which its `exclude` lines leave in
 - Nx hashes the first of a root `tsconfig.base.json` and `tsconfig.json` into every task of every language, so options sit outside both
 - Builds hash the configs their programs reach without editor plugins, and of `files`, `include` and `exclude` the entries that can match a file of the project or of a dependency
 - Oxlint reads the full configs, including plugins

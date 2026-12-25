@@ -57,7 +57,7 @@ const serveApp = Function.flow(
                 bindings: (variable: string) => {
                     const sqlite = Effect.map(
                         Effect.promise(() => import('@rasm/database/dialects/sqlite/node')),
-                        ({ SqliteNode }) => SqliteNode.layerConfig(Config.all({ filename: Config.NonEmptyString(variable) })).pipe(Layer.provide(Layer.succeed(FileSystem.FileSystem, fs))),
+                        ({ SqliteNode }) => SqliteNode.layerConfig(Config.all({ filename: Config.NonEmptyString(variable) })).pipe(Layer.provide([Layer.succeed(FileSystem.FileSystem, fs), Layer.succeed(Path.Path, path)])),
                     );
                     const withDatabase = <A, E>(layer: Layer.Layer<A, E, SqlClient.SqlClient | Digest.Digest>) => Effect.map(sqlite, (database) => Layer.provide(layer, [database, Digest.layerWebCrypto]));
                     return {
