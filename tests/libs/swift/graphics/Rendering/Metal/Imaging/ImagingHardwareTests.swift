@@ -4,6 +4,7 @@ internal import CoreVideo
 internal import CustomDump
 internal import Fixtures
 internal import Foundation
+internal import Host
 @unsafe @preconcurrency internal import IOSurface
 internal import Metal
 internal import Rendering
