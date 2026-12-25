@@ -78,7 +78,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
                 }.onDropSessionUpdated { session in $slot.commit(session.phase == .active ? destination(of: session) : nil) }.sensoryFeedback(.alignment, trigger: slot) { previous, current in
                     previous != nil && current != nil
                 }.dragContainerSelection(Array(selection?.wrappedValue ?? []))
-        }.concentricScrollIndicators(edges: .all).scrollPosition($position).scrollBounceBehavior(.basedOnSize, axes: [.horizontal, .vertical]).onChange(of: focused) { _, card in
+        }.offersReload().concentricScrollIndicators(edges: .all).scrollPosition($position).scrollBounceBehavior(.basedOnSize, axes: [.horizontal, .vertical]).onChange(of: focused) { _, card in
             awaited = card == awaited ? nil : awaited
         }.onCommand(#selector(NSResponder.selectAll(_:)), perform: selection.map { selection in { selection.wrappedValue = Set(cardIDs) } }).onChange(of: selection == nil ? [] : cardIDs) { _, ids in
             change { $0.keep(only: ids) }

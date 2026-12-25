@@ -82,7 +82,7 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
             case let id? where id != hovered: position.scrollTo(id: id)
             case .some, nil: ()
             }
-        }.accessibilityElement(children: .contain)
+        }.offersReload().accessibilityElement(children: .contain)
     }
 
     private func cell(_ entry: Outline<Item>.Row, isReachable: Bool) -> some View {

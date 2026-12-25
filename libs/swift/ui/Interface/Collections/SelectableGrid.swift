@@ -88,7 +88,7 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
                 }
             }.onCommand(#selector(NSResponder.selectAll(_:)), perform: count.upperBound > 1 ? { change { $0.selectAll(in: items.map(\.id)) } } : nil).onChange(of: items.map(\.id)) { _, ids in
                 change { $0.keep(only: ids) }
-            }.onAppear(perform: reveal).accessibilityElement(children: .contain)
+            }.onAppear(perform: reveal).offersReload().accessibilityElement(children: .contain)
     }
 
     private func tile(_ item: Item) -> some View {

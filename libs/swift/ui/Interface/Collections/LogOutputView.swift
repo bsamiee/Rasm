@@ -55,7 +55,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                 case false: ()
                 }
             }
-        }.focusable().focused($isFocused).focusEffectDisabled().onCommand(#selector(NSResponder.selectAll(_:)), perform: output.matchCount == 0 ? nil : { output.selectAll() }).onCommand(
+        }.focusable().focused($isFocused).focusEffectDisabled().offersReload().onCommand(#selector(NSResponder.selectAll(_:)), perform: output.matchCount == 0 ? nil : { output.selectAll() }).onCommand(
             #selector(NSText.copy(_:)), perform: copySelection
         ).onExitCommand(perform: deselect).onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat], action: step).onCommand(
             #selector(NSResponder.performTextFinderAction(_:)), perform: openSearch
