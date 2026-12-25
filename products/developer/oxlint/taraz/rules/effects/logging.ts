@@ -18,17 +18,17 @@ const INDEXED = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fielded = (program: Program, node: ESTree.Node) => {
+const checkMessage = (program: Program, node: ESTree.Node) => {
     const handler = program.parameter(node);
     const callable = handler?.position === 0 && Node.closest(node, Node.isCallable) === handler.callable ? handler.callable : undefined;
     const branch = Node.owner(callable, 'Property', 'value');
     const cases = Node.as(Node.owner(branch, 'ObjectExpression', 'properties')?.parent, 'CallExpression');
     const isFailure = program.is(Node.owner(callable, 'CallExpression', 'arguments')?.callee, { Effect: ['tapError', 'tapErrorTag', 'catch', 'catchTag'] }) || program.is(cases?.callee, { Effect: Node.key(branch) === 'onFailure' ? ['catchTags', 'matchEffect'] : ['catchTags'] });
-    const isField = node.type === 'ObjectExpression' || node.type === 'ArrayExpression';
+    const isField = Node.is('ArrayExpression', 'ObjectExpression')(node);
     return (isFailure || isField) && { node, messageId: isFailure ? ('failure' as const) : ('field' as const), captures: { $error: node }, to: isFailure ? 'Cause.fail($error)' : undefined };
 };
 
-const printed = (program: Program, callbacks: readonly ESTree.Node[], isReducer: boolean) => {
+const checkCallback = (program: Program, callbacks: readonly ESTree.Node[], isReducer: boolean) => {
     const node = callbacks.find((callback) => {
         const printer = program.origin(callback);
         return program.is(printer, { ...LOG, Console: PRINT }) || (printer?.type === 'MemberExpression' && PRINT.some((name) => name === Node.key(printer)) && program.isGlobal(printer.object, 'console'));
@@ -45,12 +45,12 @@ const logging = defineRules(import.meta.url, {
         messages: { dropped: { suggest: 'The composed layer replaces the tracer logger. Include `Logger.tracerLogger` or set `mergeWithExisting: true` to retain span log events' } },
         uses: { Layer: ['merge', 'mergeAll', 'provideMerge'] },
         member: (member, program) => {
-            const { subject, rest = [] } = program.applied(member) ?? {};
+            const { subject, rest = [] } = program.application(member) ?? {};
             const layers = (program.is(member, { Layer: ['provideMerge'] }) ? [...rest, subject] : [subject, ...rest]).map((layer) => program.origin(layer));
             const isTracer = (layer: Node) => program.is(Node.head(layer), TRACERS);
-            const provider = program.made(layers.findLast((layer) => !isTracer(layer) && !program.is(layer, { Layer: ['empty'] })));
+            const provider = program.construction(layers.findLast((layer) => !isTracer(layer) && !program.is(layer, { Layer: ['empty'] })));
             const { subject: list, rest: [options] = [] } = program.is(provider?.callee, { Logger: ['layer'] }) ? (provider ?? {}) : {};
-            const printsAlone = program.literal(list, 'ArrayExpression')?.elements.every((entry) => program.is(program.made(entry)?.callee, CONSOLE)) === true;
+            const printsAlone = program.literal(list, 'ArrayExpression')?.elements.every((entry) => program.is(program.construction(entry)?.callee, CONSOLE)) === true;
             return list !== undefined && program.isOption(options, 'mergeWithExisting', [undefined, false]) && printsAlone && layers.some(isTracer) && { node: list, messageId: 'dropped', to: options === undefined ? [{ range: [list.range[1], list.range[1]], text: ', { mergeWithExisting: true }' }] : undefined };
         },
     },
@@ -67,15 +67,15 @@ const logging = defineRules(import.meta.url, {
         member: (member, program) => {
             const call = Node.call(member);
             const isReducer = program.is(member, REDUCE);
-            const given = call?.arguments ?? [];
-            return program.is(member, LOG) ? given.map((node) => fielded(program, node)) : printed(program, isReducer ? given.slice(-1) : given.slice(0, 2), isReducer);
+            const inputs = call?.arguments ?? [];
+            return program.is(member, LOG) ? inputs.map((node) => checkMessage(program, node)) : checkCallback(program, isReducer ? inputs.slice(-1) : inputs.slice(0, 2), isReducer);
         },
         methods: [...REDUCE.Array, 'map', 'forEach', 'flatMap', 'filter', 'find', 'findLast', 'findIndex', 'findLastIndex', 'some', 'every'],
-        call: ({ callee, arguments: given }, program) => {
+        call: ({ callee, arguments: inputs }, program) => {
             const name = Node.key(callee);
-            const finding = printed(
+            const finding = checkCallback(
                 program,
-                given.slice(0, 1),
+                inputs.slice(0, 1),
                 REDUCE.Array.some((reducer) => reducer === name),
             );
             return program.isArray(callee.object) && finding;

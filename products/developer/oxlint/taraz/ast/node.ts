@@ -17,18 +17,16 @@ const is =
     (node: Node): node is Of<T> =>
         types.some((type) => type === node?.type);
 
-const isWrapper = is('TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression');
-
 const Node = {
     // --- [KINDS]
 
     is,
     as: <const T extends Kind>(node: Node, ...types: readonly T[]): Of<T> | undefined => (is(...types)(node) ? node : undefined),
-    acyclic: <A>(closed: A, read: (node: ESTree.Node, again: (node: Node) => A) => A): ((node: Node) => A) => {
+    acyclic: <A>(empty: A, read: (node: ESTree.Node, again: (node: Node) => A) => A): ((node: Node) => A) => {
         const enter =
-            (seen: ReadonlySet<ESTree.Node>) =>
+            (visited: ReadonlySet<ESTree.Node>) =>
             (node: Node): A =>
-                node === null || node === undefined || seen.has(node) ? closed : read(node, (next) => enter(new Set([...seen, node]))(next));
+                node === null || node === undefined || visited.has(node) ? empty : read(node, (next) => enter(new Set([...visited, node]))(next));
         return enter(new Set());
     },
     match: <R>(node: Node, cases: { readonly [K in Kind]?: { read(node: Of<K>): R }['read'] }): R | undefined => {
@@ -39,10 +37,12 @@ const Node = {
     isCallable: is('ArrowFunctionExpression', 'FunctionDeclaration', 'FunctionExpression'),
     isClass: is('ClassDeclaration', 'ClassExpression'),
     isScoped: is('ClassDeclaration', 'ClassExpression', 'FunctionDeclaration', 'FunctionExpression'),
+    isWrapper: is('TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression'),
     isOwn: (node: ESTree.Node): boolean => !Node.isCallable(node) && !Node.isClass(node),
     isLiteral: (node: Node, value: string | number | boolean): boolean => node?.type === 'Literal' && node.value === value,
-    isBoolean: (node: ESTree.Node): boolean =>
-        (node.type === 'BinaryExpression' && COMPARISONS.has(node.operator)) || (node.type === 'UnaryExpression' && node.operator === '!') || (node.type === 'Literal' && typeof node.value === 'boolean') || (node.type === 'LogicalExpression' && Node.isBoolean(node.left) && Node.isBoolean(node.right)),
+    isComparison: (node: ESTree.Node): boolean => node.type === 'BinaryExpression' && COMPARISONS.has(node.operator),
+    returnsValue: (node: ESTree.Node): boolean => node.type === 'ReturnStatement' && node.argument !== null,
+    isBoolean: (node: ESTree.Node): boolean => Node.isComparison(node) || (node.type === 'UnaryExpression' && node.operator === '!') || (node.type === 'Literal' && typeof node.value === 'boolean') || (node.type === 'LogicalExpression' && Node.isBoolean(node.left) && Node.isBoolean(node.right)),
 
     // --- [POSITION]
 
@@ -54,13 +54,14 @@ const Node = {
     enclosing: (node: ESTree.Node, matches: (call: ESTree.CallExpression) => boolean): ESTree.CallExpression | undefined => Node.closest(node, (ancestor): ancestor is ESTree.CallExpression => ancestor.type === 'CallExpression' && matches(ancestor)),
     owner: <const T extends Kind>(node: Node, type: T, slot: keyof Of<T>): Of<T> | undefined => {
         const parent = Node.as(node?.parent, type);
-        const filled: unknown = parent?.[slot];
-        return filled === node || (Array.isArray(filled) && filled.includes(node)) ? parent : undefined;
+        const slotValue: unknown = parent?.[slot];
+        return slotValue === node || (Array.isArray(slotValue) && slotValue.includes(node)) ? parent : undefined;
     },
     call: (callee: Node): ESTree.CallExpression | undefined => Node.owner(callee, 'CallExpression', 'callee'),
-    argument: (node: Node, at: number): ESTree.CallExpression | undefined => {
+    invocation: (callee: Node): ESTree.CallExpression | ESTree.NewExpression | undefined => Node.call(callee) ?? Node.owner(callee, 'NewExpression', 'callee'),
+    argument: (node: Node, index: number): ESTree.CallExpression | undefined => {
         const call = Node.as(node?.parent, 'CallExpression');
-        return call?.arguments.at(at) === node ? call : undefined;
+        return call?.arguments.at(index) === node ? call : undefined;
     },
     access: (object: Node) => {
         const member = Node.owner(object, 'MemberExpression', 'object');
@@ -73,8 +74,8 @@ const Node = {
 
     // --- [PARTS]
 
-    unwrap: (node: ESTree.Node): ESTree.Node => (isWrapper(node) ? Node.unwrap(node.expression) : node),
-    outer: (node: ESTree.Node): ESTree.Node => (isWrapper(node.parent) && node.parent.expression === node ? Node.outer(node.parent) : node),
+    unwrap: (node: ESTree.Node): ESTree.Node => (Node.isWrapper(node) ? Node.unwrap(node.expression) : node),
+    outer: (node: ESTree.Node): ESTree.Node => (Node.isWrapper(node.parent) && node.parent.expression === node ? Node.outer(node.parent) : node),
     head: (node: Node): ESTree.Node | undefined => (node?.type === 'CallExpression' ? Node.head(node.callee) : (node ?? undefined)),
     receiver: (call: Node, method: string): ESTree.Node | undefined => {
         const callee = Node.as(Node.as(call, 'CallExpression')?.callee, 'MemberExpression');
@@ -88,7 +89,7 @@ const Node = {
     sole: <A>(items: readonly A[] | undefined): A | undefined => (items?.length === 1 ? items[0] : undefined),
     statements: (body: Node): readonly ESTree.Node[] => (body?.type === 'BlockStatement' ? body.body : [body ?? []].flat()),
     constant: (node: Node): ESTree.VariableDeclarator | undefined => (node?.type === 'VariableDeclarator' && node.parent.type === 'VariableDeclaration' && node.parent.kind === 'const' ? node : undefined),
-    returned: (node: Node): ESTree.Node | undefined => {
+    returnValue: (node: Node): ESTree.Node | undefined => {
         const body = Node.isCallable(node) ? node.body : undefined;
         return (body?.type === 'BlockStatement' ? Node.as(Node.sole(body.body), 'ReturnStatement')?.argument : body) ?? undefined;
     },
@@ -100,9 +101,9 @@ const Node = {
     // --- [NAMES]
 
     key: (node: Node): string | undefined => {
-        const keyed = Node.as(node, 'MemberExpression', 'MethodDefinition', 'Property', 'PropertyDefinition');
-        const key = keyed?.type === 'MemberExpression' ? keyed.property : keyed?.key;
-        const name = key?.type === 'Identifier' && keyed?.computed === false ? key.name : undefined;
+        const owner = Node.as(node, 'MemberExpression', 'MethodDefinition', 'Property', 'PropertyDefinition');
+        const key = owner?.type === 'MemberExpression' ? owner.property : owner?.key;
+        const name = key?.type === 'Identifier' && owner?.computed === false ? key.name : undefined;
         const label = key?.type === 'Literal' ? `${key.value}` : name;
         return node?.type === 'TSQualifiedName' ? node.right.name : label;
     },
@@ -114,7 +115,7 @@ const Node = {
 
     typeName: (type: Node): ESTree.TSTypeName | undefined => Node.as(type, 'TSTypeReference')?.typeName,
     isConst: (type: ESTree.TSType): boolean => Node.as(Node.typeName(type), 'Identifier')?.name === 'const',
-    mutable: (type: ESTree.TSType | null | undefined): ESTree.TSType | null | undefined => (type?.type === 'TSTypeOperator' && type.operator === 'readonly' ? type.typeAnnotation : type),
+    withoutReadonly: (type: ESTree.TSType | null | undefined): ESTree.TSType | null | undefined => (type?.type === 'TSTypeOperator' && type.operator === 'readonly' ? type.typeAnnotation : type),
     annotation: (node: Node): ESTree.TSType | undefined => (node !== null && node !== undefined && 'typeAnnotation' in node && node.typeAnnotation?.type === 'TSTypeAnnotation' ? node.typeAnnotation.typeAnnotation : undefined),
 } as const;
 

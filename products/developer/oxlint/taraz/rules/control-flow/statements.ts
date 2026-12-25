@@ -31,9 +31,8 @@ const procedures = new WeakMap<ESTree.Node, boolean>();
 const isTransfer = Node.is('AwaitExpression', 'BreakStatement', 'ContinueStatement', 'ReturnStatement', 'ThrowStatement', 'YieldExpression');
 const isVoidType = Node.is('TSUndefinedKeyword', 'TSVoidKeyword');
 const isHeader = Node.is('ForStatement', 'ForInStatement', 'ForOfStatement');
-const isTarget = Node.is('ArrayPattern', 'AssignmentPattern', 'ObjectPattern', 'Property', 'RestElement', 'TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression');
+const isPattern = Node.is('ArrayPattern', 'AssignmentPattern', 'ObjectPattern', 'Property', 'RestElement');
 const isNamespace = Node.is('TSModuleDeclaration');
-const returnsValue = (node: ESTree.Node): boolean => node.type === 'ReturnStatement' && node.argument !== null;
 
 // --- [OUTCOMES]
 
@@ -49,20 +48,20 @@ const outcome = (program: Program, arm: Node): 'effect' | 'value' | undefined =>
     const callable = Node.as(program.isFixed(origin) ? program.definition(origin)?.node : undefined, 'FunctionDeclaration') ?? origin;
     const plain = Node.isCallable(callable) && !callable.async && !callable.generator ? callable : undefined;
     const constant = callable?.type === 'CallExpression' && program.is(callable.callee, { Function: ['constant'] }) ? callable : undefined;
-    const returned = Node.returned(plain) ?? constant?.arguments[0];
-    const block = returned === undefined ? Node.as(plain?.body, 'BlockStatement') : undefined;
+    const returnValue = Node.returnValue(plain) ?? constant?.arguments[0];
+    const block = returnValue === undefined ? Node.as(plain?.body, 'BlockStatement') : undefined;
     const isLazy =
         program.is(callable, BUILDS_EFFECT) ||
-        (returned !== undefined && isEffect(program, returned)) ||
+        (returnValue !== undefined && isEffect(program, returnValue)) ||
         (block !== undefined &&
             program.has(
                 block,
                 (child) => child.type === 'ReturnStatement' && child.argument !== null && isEffect(program, child.argument),
                 (child) => Node.isOwn(child) && (child.type !== 'TryStatement' || child.finalizer === null),
             ));
-    const isBare = plain?.params.every(({ type }) => type === 'Identifier') === true && (returned?.type === 'Literal' || program.isGlobal(returned, 'undefined') || program.parameter(returned)?.callable === plain || block?.body.length === 0);
-    const settled = program.is(callable, PURE) || constant !== undefined || isBare ? 'value' : undefined;
-    return isLazy ? 'effect' : settled;
+    const isBare = plain?.params.every(({ type }) => type === 'Identifier') === true && (returnValue?.type === 'Literal' || program.isGlobal(returnValue, 'undefined') || program.parameter(returnValue)?.callable === plain || block?.body.length === 0);
+    const constantOutcome = program.is(callable, PURE) || constant !== undefined || isBare ? 'value' : undefined;
+    return isLazy ? 'effect' : constantOutcome;
 };
 
 const isDiscarded = (program: Program, node: ESTree.Node): boolean => {
@@ -87,22 +86,23 @@ const isHanded = (program: Program, owner: ESTree.Node): boolean =>
         const callee = Node.head((Node.owner(node, 'CallExpression', 'arguments') ?? Node.owner(node, 'NewExpression', 'arguments'))?.callee);
         const member = Node.owner(node, 'MethodDefinition', 'value') ?? Node.owner(node, 'PropertyDefinition', 'value');
         const declarator = Node.owner(node, 'VariableDeclarator', 'init');
-        const invoked = Node.call(node);
-        const keyed = member === undefined || isProtocol(member) ? undefined : member;
-        const holder = keyed?.parent.parent;
-        const isKey = (read: ESTree.Node | null): read is ESTree.MemberExpression => keyed !== undefined && read?.type === 'MemberExpression' && !read.computed && !keyed.computed && read.property.type === keyed.key.type && 'name' in read.property && 'name' in keyed.key && read.property.name === keyed.key.name;
+        const invocation = Node.call(node);
+        const namedMember = member === undefined || isProtocol(member) ? undefined : member;
+        const holder = namedMember?.parent.parent;
+        const isKey = (read: ESTree.Node | null): read is ESTree.MemberExpression =>
+            namedMember !== undefined && read?.type === 'MemberExpression' && !read.computed && !namedMember.computed && read.property.type === namedMember.key.type && 'name' in read.property && 'name' in namedMember.key && read.property.name === namedMember.key.name;
         const uses = [
             ...program.reads(declarator?.id ?? Node.as(node, 'FunctionDeclaration')?.id),
             ...(Node.isClass(holder) ? program.reads(holder.id).map((read) => read.parent) : []).filter(isKey),
-            ...(keyed === undefined ? [] : program.all(keyed.parent, (read) => isKey(read) && read.object.type === 'ThisExpression')),
+            ...(namedMember === undefined ? [] : program.all(namedMember.parent, (read) => isKey(read) && read.object.type === 'ThisExpression')),
         ];
         return (
             (callee !== undefined && (program.is(callee, THUNKS) || program.member(callee) === undefined)) ||
             Node.owner(node, 'AssignmentExpression', 'right')?.left.type === 'MemberExpression' ||
             (member !== undefined && (isProtocol(member) || (member.type === 'PropertyDefinition' && isVoid(member.typeAnnotation)))) ||
             isVoid(declarator?.id.typeAnnotation) ||
-            invoked?.parent.type === 'ExpressionStatement' ||
-            again(Node.owner(invoked, 'ArrowFunctionExpression', 'body')) ||
+            invocation?.parent.type === 'ExpressionStatement' ||
+            again(Node.owner(invocation, 'ArrowFunctionExpression', 'body')) ||
             again(Node.owner(Node.owner(node, 'Property', 'value'), 'ObjectExpression', 'properties')) ||
             again(parent?.type === 'ReturnStatement' ? Node.closest(parent, Node.isCallable) : Node.owner(node, 'ArrowFunctionExpression', 'body')) ||
             (uses.length > 0 && uses.every((use) => again(use)))
@@ -110,9 +110,9 @@ const isHanded = (program: Program, owner: ESTree.Node): boolean =>
     })(owner);
 
 const isProcedure = (program: Program, owner: ESTree.Node): boolean =>
-    procedures.getOrInsertComputed(owner, () => owner.type === 'Program' || (Node.isCallable(owner) && owner.body?.type === 'BlockStatement' && !program.has(owner.body, returnsValue, Node.isOwn) && (isVoidType(owner.returnType?.typeAnnotation) || isHanded(program, owner))));
+    procedures.getOrInsertComputed(owner, () => owner.type === 'Program' || (Node.isCallable(owner) && owner.body?.type === 'BlockStatement' && !program.has(owner.body, Node.returnsValue, Node.isOwn) && (isVoidType(owner.returnType?.typeAnnotation) || isHanded(program, owner))));
 
-const settled = (node: Node) => {
+const branchValue = (node: Node) => {
     const only = Node.sole(Node.statements(node));
     const step = Node.as(Node.as(only, 'ExpressionStatement')?.expression, 'YieldExpression');
     const value = (Node.as(only, 'ReturnStatement') ?? (step?.delegate === true ? step : undefined))?.argument;
@@ -126,8 +126,8 @@ const isOwned = (program: Program, value: ESTree.Node): boolean => {
     const { callable, position } = program.parameter(variable) ?? {};
     const effect = Node.argument(callable, -1);
     const native = Node.argument(callable, 0);
-    const listed = native !== undefined && program.isNative(native.callee, REDUCE) ? native.arguments[1] : undefined;
-    const seed = program.is(effect?.callee, { Array: REDUCE }) ? effect?.arguments.at(-2) : listed;
+    const nativeSeed = native !== undefined && program.isNative(native.callee, REDUCE) ? native.arguments[1] : undefined;
+    const seed = program.is(effect?.callee, { Array: REDUCE }) ? effect?.arguments.at(-2) : nativeSeed;
     const endings = position === 0 && callable !== undefined && callable.body !== null && seed?.type === 'ArrayExpression' ? program.all(callable.body, Node.is('ReturnStatement'), Node.isOwn) : [];
     const keepsSeed = endings.length > 0 && program.isFixed(variable) && endings.every((node) => node.type === 'ReturnStatement' && program.variable(node.argument) === variable);
     return Node.unwrap(value).type === 'Identifier' && (program.isArray(value, 'fresh') || keepsSeed);
@@ -147,7 +147,7 @@ const statements = defineRules(import.meta.url, {
         messages: { effect: 'This statement discards an unevaluated Effect. Compose the returned effects or sequence the work with `Effect.forEach`', value: 'This computation discards every branch value. Remove the unused projection and preserve any eager input evaluation' },
         uses: { Array: ['map', 'match'], Option: ['flatMap', 'map', 'match'], Result: ['flatMap', 'map', 'match'], UndefinedOr: ['map', 'match'] },
         member: (member, program) => {
-            const step = program.applied(member);
+            const step = program.application(member);
             const { module = '', name } = program.member(member) ?? {};
             const [handler] = step?.rest ?? [];
             const handlers = name === 'match' ? BRANCHES.get(module)?.map((branch) => program.property(handler, branch)) : [handler];
@@ -163,23 +163,23 @@ const statements = defineRules(import.meta.url, {
         check: {
             Program: (_, program) =>
                 program.source.scopeManager.scopes.map(({ block, set, type }) => {
-                    const called = type === 'function' && Node.isCallable(block) && !block.async && !block.generator ? block : undefined;
-                    const node = called && Node.call(Node.outer(called));
-                    const body = called?.body ?? undefined;
+                    const callable = type === 'function' && Node.isCallable(block) && !block.async && !block.generator ? block : undefined;
+                    const node = callable && Node.call(Node.outer(callable));
+                    const body = callable?.body ?? undefined;
                     const last = Node.as(body, 'BlockStatement')?.body.at(-1);
-                    const isNamed = called?.type === 'FunctionExpression' && program.reads(called.id).length > 0;
+                    const isNamed = callable?.type === 'FunctionExpression' && program.reads(callable.id).length > 0;
                     const readsCall =
-                        called?.type === 'FunctionExpression' &&
+                        callable?.type === 'FunctionExpression' &&
                         ((set.get('arguments')?.references.length ?? 0) > 0 ||
                             program.has(
-                                body ?? called,
+                                body ?? callable,
                                 (local) => local.type === 'ThisExpression' || (local.type === 'MetaProperty' && local.meta.name === 'new'),
                                 (child) => Node.isOwn(child) || child.type === 'ArrowFunctionExpression',
                             ));
                     const declarator = Node.owner(node, 'VariableDeclarator', 'init');
                     const statement = Node.as(node?.parent, 'ExpressionStatement', 'ReturnStatement') ?? (Node.as(declarator?.parent, 'VariableDeclaration')?.declarations.length === 1 ? declarator?.parent : undefined);
                     const owner = statement?.parent?.type === 'ExportNamedDeclaration' ? statement.parent.parent : statement?.parent;
-                    const $value = node?.arguments.length === 0 && called?.params.length === 0 ? Node.returned(called) : undefined;
+                    const $value = node?.arguments.length === 0 && callable?.params.length === 0 ? Node.returnValue(callable) : undefined;
                     return (
                         node !== undefined &&
                         !node.optional &&
@@ -222,17 +222,18 @@ const statements = defineRules(import.meta.url, {
                 const isMain = parent.type === 'Program' && Template.of('import.meta.main').match(program, test) !== undefined;
                 const isExempt = alternate === null && (isGuard || ((messageId === 'host' || isMain) && !program.has(consequent, isTransfer, Node.isOwn)));
 
-                const then = settled(consequent);
-                const following = alternate === null && then?.prefix === 'return' && parent.type === 'BlockStatement' ? Node.as(parent.body[parent.body.indexOf(node) + 1], 'ReturnStatement') : undefined;
-                const otherwise = settled(alternate ?? following);
+                const then = branchValue(consequent);
+                const nextReturn = alternate === null && then?.prefix === 'return' && parent.type === 'BlockStatement' ? Node.as(parent.body[parent.body.indexOf(node) + 1], 'ReturnStatement') : undefined;
+                const otherwise = branchValue(alternate ?? nextReturn);
                 const isSkip = alternate === null && then?.prefix === 'yield*' && program.is(Node.head(owner.parent), { Effect: ['fn', 'fnUntraced', 'gen'] });
                 const isChoice = then !== undefined && (isSkip || otherwise?.prefix === then.prefix) && messageId !== 'traversal';
                 const captures = { $test: test, ...(then !== undefined && { $then: then.value }), ...(otherwise !== undefined && { $else: otherwise.value }) };
-                const chosen = isChoice ? Template.of(isSkip ? '$test ? $then : Effect.void' : '$test ? $then : $else').write(program, node, captures, (text) => `${then.prefix} ${text};`) : undefined;
-                const to = following === undefined ? chosen : chosen?.concat({ range: [node.range[1], following.range[1]], text: '' });
+                const choice = isChoice ? Template.of(isSkip ? '$test ? $then : Effect.void' : '$test ? $then : $else').write(program, node, captures, (text) => `${then.prefix} ${text};`) : undefined;
+                const to = nextReturn === undefined ? choice : choice?.concat({ range: [node.range[1], nextReturn.range[1]], text: '' });
                 return !isExempt && Node.owner(node, 'IfStatement', 'alternate') === undefined && { node, messageId, to };
             },
-            SwitchStatement: (node) => node.cases.length > 1 && node.cases.some(({ test }) => test === null) && node.cases.every(({ test, consequent: [only, ...others] }) => (test === null || test.type === 'Literal') && others.length === 0 && (only === undefined || returnsValue(only))) && { node, messageId: 'value' },
+            SwitchStatement: (node) =>
+                node.cases.length > 1 && node.cases.some(({ test }) => test === null) && node.cases.every(({ test, consequent: [only, ...others] }) => (test === null || test.type === 'Literal') && others.length === 0 && (only === undefined || Node.returnsValue(only))) && { node, messageId: 'value' },
             ForStatement: (node, program) => {
                 const { init, test, update, body } = node;
                 const [counter, ...counters] = init?.type === 'VariableDeclaration' && init.kind === 'let' ? init.declarations : [];
@@ -274,7 +275,7 @@ const statements = defineRules(import.meta.url, {
                 program.has(
                     node.left,
                     (target) => isSlot(program, target),
-                    (child) => isTarget(child.parent) && (child.parent.type !== 'AssignmentPattern' || child.parent.left === child) && (child.parent.type !== 'Property' || child.parent.value === child),
+                    (child) => Node.isWrapper(child.parent) || (isPattern(child.parent) && (child.parent.type !== 'AssignmentPattern' || child.parent.left === child) && (child.parent.type !== 'Property' || child.parent.value === child)),
                 ) && { node, messageId: 'indexed' },
             UpdateExpression: (node, program) => isSlot(program, node.argument) && { node, messageId: 'indexed' },
         },

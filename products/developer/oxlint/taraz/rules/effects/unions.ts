@@ -15,11 +15,11 @@ const isDistinct = (tags: readonly (string | undefined)[]): boolean => tags.leng
 
 const isFilled = (program: Program, source: Node): boolean => {
     const origin = program.origin(source, 'unescaped');
-    const known = program.value(origin);
-    return origin?.type === 'ObjectExpression' ? origin.properties.length > 0 : known === undefined || (typeof known.value === 'string' && known.value.length > 0);
+    const constant = program.value(origin);
+    return origin?.type === 'ObjectExpression' ? origin.properties.length > 0 : constant === undefined || (typeof constant.value === 'string' && constant.value.length > 0);
 };
 
-const tagged = (program: Program, element: ESTree.Node | null) => {
+const readCase = (program: Program, element: ESTree.Node | null) => {
     const call = Node.as(element, 'CallExpression');
     const [tag, field, ...others] = program.is(call?.callee, { Schema: ['TaggedStruct'] }) ? (call?.arguments ?? []) : [];
     const name = tag?.type === 'Literal' && typeof tag.value === 'string' && tag.value !== '__proto__' && !/^\d+$/v.test(tag.value) ? tag.value : undefined;
@@ -67,7 +67,7 @@ const unions = defineRules(import.meta.url, {
         member: (member, program) => {
             const node = Node.call(member);
             const input = node?.arguments.length === 1 ? Node.as(node.arguments[0], 'ArrayExpression') : undefined;
-            const cases = (input?.elements ?? []).map((element) => tagged(program, element));
+            const cases = (input?.elements ?? []).map((element) => readCase(program, element));
             const isRead = (use: ESTree.Node): boolean => {
                 const step = program.next(use);
                 const isCustom = program.is(step?.callee, { Schema: ['toTaggedUnion'] }) && !Node.isLiteral(step?.rest[0], '_tag');

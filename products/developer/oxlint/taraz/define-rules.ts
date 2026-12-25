@@ -33,62 +33,63 @@ type Definition<M extends string> = Pick<RuleMeta, 'defaultOptions' | 'schema'> 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const listed = (findings: Findings<string>): readonly Finding<string>[] => (Array.isArray(findings) ? findings.flatMap(listed) : [findings].flatMap((finding) => (typeof finding === 'object' && 'node' in finding ? [finding] : [])));
+const flatten = (findings: Findings<string>): readonly Finding<string>[] => (Array.isArray(findings) ? findings.flatMap(flatten) : [findings].flatMap((finding) => (typeof finding === 'object' && 'node' in finding ? [finding] : [])));
+
+const isInjected = (program: Program, node: ESTree.Node): boolean => {
+    const callable = Node.closest(node, Node.isCallable);
+    const variable = program.variable(Node.as(callable, 'FunctionDeclaration')?.id) ?? (callable && program.binding(callable));
+    const isScript = (site: ESTree.Node): boolean => Node.key(site.parent) === 'func' && Node.key(Node.owner(Node.owner(site.parent, 'ObjectExpression', 'properties'), 'CallExpression', 'arguments')?.callee) === 'executeScript';
+    return callable !== undefined && ([callable, ...program.reads(variable)].some(isScript) || isInjected(program, callable));
+};
 
 const isTranslated = ({ options: [option], sourceCode }: Context, site: ESTree.Node): boolean => {
     const directives = typeof option === 'object' && option !== null && !Array.isArray(option) ? option['directives'] : undefined;
-    return Array.isArray(directives) && (Node.isUnder(site, directives) || Program.of(sourceCode).isInjected(site));
+    return Array.isArray(directives) && (Node.isUnder(site, directives) || isInjected(Program.of(sourceCode), site));
 };
 
 const defineRules = <const M extends Readonly<Record<string, string>>>(url: string, rules: { readonly [K in keyof M]: Definition<M[K]> }): Readonly<Record<string, CreateOnceRule>> =>
     Object.fromEntries(
         Object.entries<Definition<string>>(rules).map(([id, { type, description, messages, directives, check = {}, member, methods = [], call, templates = [], rewrite, uses = {}, ...options }]) => {
-            const rows = Map.groupBy(templates, ({ from }) => Template.of(from).root);
             const edits = new Map(Object.entries(messages).flatMap(([key, message]) => (typeof message === 'string' ? [] : [[key, 'fix' in message ? 'fix' : 'suggest'] as const])));
             const kinds = new Set(edits.values());
             const docs = { description, url: manifest.page(posix.join(posix.dirname(posix.relative(ROOT, new URL(url).pathname)), id)) };
             const texts = Object.fromEntries(Object.entries(messages).map(([key, message]) => [key, typeof message === 'string' ? message : Object.values(message).join('')]));
-            const opening = directives !== undefined && { schema: [{ type: 'object', properties: { directives: { type: 'array', items: { type: 'string' } } }, additionalProperties: false }], defaultOptions: [{ directives: [...directives] }] };
+            const directiveOptions = directives !== undefined && { schema: [{ type: 'object', properties: { directives: { type: 'array', items: { type: 'string' } } }, additionalProperties: false }], defaultOptions: [{ directives: [...directives] }] };
             return [
                 id,
                 {
-                    meta: { type, docs, messages: texts, hasSuggestions: kinds.has('suggest'), ...(kinds.has('fix') && { fixable: 'code' }), ...options, ...opening },
+                    meta: { type, docs, messages: texts, hasSuggestions: kinds.has('suggest'), ...(kinds.has('fix') && { fixable: 'code' }), ...options, ...directiveOptions },
                     createOnce: (context) => {
                         const run =
                             <N extends ESTree.Node>(handler: Handler<N, string>) =>
                             (node: N): void => {
                                 const program = Program.of(context.sourceCode);
-                                listed(handler(node, program, context))
+                                flatten(handler(node, program, context))
                                     .filter((finding) => !isTranslated(context, finding.node))
-                                    .forEach(({ node: site, messageId, data: given, captures = {}, to }) => {
+                                    .forEach(({ node: site, messageId, data: details, captures = {}, to }) => {
                                         const kind = edits.get(messageId);
-                                        const written = typeof to === 'string' ? Template.of(to).write(program, site, captures) : to;
-                                        const fix = written !== undefined && Edits.keepsComments(program, written) ? () => [...written] : undefined;
-                                        const data = { ...Object.fromEntries(Object.entries(captures).map(([label, piece]) => [label.slice(1), 'text' in piece ? piece.text : program.text(piece)])), ...given };
+                                        const replacement = typeof to === 'string' ? Template.of(to).write(program, site, captures) : to;
+                                        const fix = replacement !== undefined && Edits.keepsComments(program, replacement) ? () => [...replacement] : undefined;
+                                        const data = { ...Object.fromEntries(Object.entries(captures).map(([label, piece]) => [label.slice(1), 'text' in piece ? piece.text : program.text(piece)])), ...details };
                                         context.report({ node: site, messageId, data, ...(fix !== undefined && kind === 'fix' && { fix }), ...(fix !== undefined && kind === 'suggest' && { suggest: [{ messageId, data, fix }] }) });
                                     });
                             };
-                        const rewritten =
-                            (alternatives: typeof templates): Handler<ESTree.Node, string> =>
-                            (node, program) =>
-                                alternatives
-                                    .values()
-                                    .flatMap((row) => {
-                                        const captures = Template.of(row.from).match(program, node);
-                                        const written = captures && { captures, to: rewrite === undefined ? row.to : rewrite(captures, program, node, row) };
-                                        return written === undefined || written.to === false ? [] : [{ node, messageId: row.messageId, captures: written.captures, to: written.to }];
-                                    })
-                                    .take(1)
-                                    .toArray();
+                        const rewritten: Handler<ESTree.Node, string> = (node, program) =>
+                            templates
+                                .values()
+                                .flatMap((row) => {
+                                    const captures = Template.of(row.from).match(program, node);
+                                    const to = captures === undefined || rewrite === undefined ? row.to : rewrite(captures, program, node, row);
+                                    return captures === undefined || to === false ? [] : [{ node, messageId: row.messageId, captures, to }];
+                                })
+                                .take(1)
+                                .toArray();
                         const visit = <N extends ESTree.Node>(select: (program: Program) => readonly N[], handler: Handler<N, string>) => ['Program', () => select(Program.of(context.sourceCode)).forEach(run(handler))] as const;
                         const visits = [
                             ...Object.entries<Handler<ESTree.Node, string> | undefined>(check).flatMap(([key, handler]) => (handler === undefined ? [] : [[key, run(handler)] as const])),
                             ...(member === undefined ? [] : [visit((program) => program.members(uses), member)]),
                             ...(call === undefined ? [] : [visit((program) => program.methods(...methods), call)]),
-                            ...rows.entries().map(([root, alternatives]) => {
-                                const [module = '', name = ''] = root.split('.');
-                                return visit((program) => (module === 'globalThis' ? program.globals(new Set([name])).flatMap(({ node }) => Node.access(node).call ?? []) : program.calls(module, name)), rewritten(alternatives));
-                            }),
+                            ...(templates.length === 0 ? [] : [visit((program) => [...new Set(templates.flatMap(({ from }) => Template.of(from).sites(program)))], rewritten)]),
                         ];
                         return Object.fromEntries(
                             Map.groupBy(visits, ([key]) => key)

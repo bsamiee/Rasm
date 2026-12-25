@@ -22,7 +22,7 @@ const isClient = (program: Program, node: Node): boolean => {
 const isClientType = (program: Program, annotation: ESTree.TSType | undefined): boolean =>
     Node.acyclic(false, (type, again) => isClient(program, Node.typeName(type)) || program.is(Node.typeName(type), CONSTRUCTORS) || (type.type === 'TSIntersectionType' && type.types.some((part) => again(part))) || again(Node.as(type, 'TSParenthesizedType')?.typeAnnotation))(annotation);
 
-const collected = (program: Program, node: Node): Node => {
+const batchElement = (program: Program, node: Node): Node => {
     const { name, node: declaration } = program.definition(node) ?? {};
     const declarator = Node.constant(declaration);
     const step = Node.as(declarator?.init, 'YieldExpression');
@@ -30,9 +30,9 @@ const collected = (program: Program, node: Node): Node => {
     const batch = call?.arguments.length === 1 && program.is(call.callee, { Effect: ['all'] }) ? call.arguments[0] : undefined;
     const elements = Node.as(batch, 'ArrayExpression')?.elements ?? [];
     const targets = Node.as(declarator?.id, 'ArrayPattern')?.elements;
-    const placed = elements.find((_, position) => name !== undefined && targets?.[position] === name && elements.slice(0, position).every((element) => element?.type !== 'SpreadElement'));
+    const arrayElement = elements.find((_, position) => name !== undefined && targets?.[position] === name && elements.slice(0, position).every((element) => element?.type !== 'SpreadElement'));
     const key = Node.key(Node.as(declarator?.id, 'ObjectPattern')?.properties.find((property) => property.type === 'Property' && property.value === name));
-    return key === undefined ? placed : program.property(Node.as(batch, 'ObjectExpression'), key);
+    return key === undefined ? arrayElement : program.property(Node.as(batch, 'ObjectExpression'), key);
 };
 
 const isStatement = (program: Program, callee: Node): boolean =>
@@ -43,10 +43,10 @@ const isStatement = (program: Program, callee: Node): boolean =>
         const use = parameter?.position === 0 ? Node.as(Node.argument(parameter.callable, 0)?.callee, 'MemberExpression') : undefined;
         const member = Node.as(origin?.type === 'CallExpression' ? origin.callee : origin, 'MemberExpression');
         const isUnwrapped = Node.key(member) === (member === origin ? 'safe' : 'withoutTransforms');
-        const isBound = program.isFixed(node) && (isClientType(program, program.annotation(node)) || (USING_CLIENT.has(Node.key(use) ?? '') && isService(use?.object)) || isService(collected(program, node)));
+        const isBound = program.isFixed(node) && (isClientType(program, program.annotation(node)) || (USING_CLIENT.has(Node.key(use) ?? '') && isService(use?.object)) || isService(batchElement(program, node)));
         const isRead = Node.match<boolean>(origin, {
             YieldExpression: ({ delegate, argument }) => delegate && isService(argument),
-            CallExpression: ({ callee: reader, arguments: given }) => program.is(reader, { Context: ['get', 'getUnsafe'] }) && isService(given[1]),
+            CallExpression: ({ callee: reader, arguments: inputs }) => program.is(reader, { Context: ['get', 'getUnsafe'] }) && isService(inputs[1]),
             Identifier: () => origin !== node && again(origin),
         });
         return isRead === true || isBound || (isUnwrapped && again(member?.object));
@@ -55,7 +55,7 @@ const isStatement = (program: Program, callee: Node): boolean =>
 // --- [PREDICATES]
 
 const isInspected = (program: Program, callable: NonNullable<ReturnType<Program['callable']>>, body: ESTree.Node, param: ESTree.ParamPattern): boolean => {
-    const type = Node.mutable(Node.annotation(param));
+    const type = Node.withoutReadonly(Node.annotation(param));
     const predicate = Node.as(Node.as(type, 'TSFunctionType')?.returnType.typeAnnotation, 'TSTypePredicate');
     const isErased = Node.match<boolean>(type, { TSUnionType: ({ types }) => types.some(Node.is('TSUnknownKeyword', 'TSAnyKeyword')), TSIntersectionType: ({ types }) => types.some(Node.is('TSAnyKeyword')) }) === true;
     const isVoided = (node: Node): boolean => node?.parent?.type === 'ExpressionStatement' || Node.owner(node, 'UnaryExpression', 'argument')?.operator === 'void';
@@ -103,11 +103,11 @@ const assertions = defineRules(import.meta.url, {
                 const callable = Node.isCallable(owner) ? owner : undefined;
                 const body = callable?.body ?? undefined;
                 const generics = (body === undefined ? [] : (callable?.typeParameters?.params ?? [])).map((parameter) => ({ parameter, reads: program.reads(parameter.name) }));
-                const inspected = callable === undefined || body === undefined || generics.length === 0 ? [] : callable.params.filter((param) => isInspected(program, callable, body, param));
-                const isChecked = ({ parameter, reads }: (typeof generics)[number], seen: ReadonlySet<ESTree.Node> = new Set()): boolean =>
-                    !seen.has(parameter) &&
-                    (inspected.some((param) => reads.some((read) => Node.contains(param, read))) ||
-                        generics.some((other) => other.parameter.constraint !== null && reads.some((read) => other.parameter.constraint !== null && Node.contains(other.parameter.constraint, read)) && isChecked(other, new Set([...seen, parameter]))));
+                const inspectedParams = callable === undefined || body === undefined || generics.length === 0 ? [] : callable.params.filter((param) => isInspected(program, callable, body, param));
+                const isChecked = ({ parameter, reads }: (typeof generics)[number], visited: ReadonlySet<ESTree.Node> = new Set()): boolean =>
+                    !visited.has(parameter) &&
+                    (inspectedParams.some((param) => reads.some((read) => Node.contains(param, read))) ||
+                        generics.some((other) => other.parameter.constraint !== null && reads.some((read) => other.parameter.constraint !== null && Node.contains(other.parameter.constraint, read)) && isChecked(other, new Set([...visited, parameter]))));
                 return generics.map((generic) => generic.parameter.constraint?.type !== 'TSNeverKeyword' && generic.reads.some((read) => Node.contains(node, read)) && !isChecked(generic) && { node: generic.parameter, messageId: 'unchecked', data: { name: generic.parameter.name.name } });
             },
         },

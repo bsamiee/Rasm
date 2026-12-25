@@ -1,7 +1,7 @@
 import type { OtelTracer } from '@effect/opentelemetry';
 import type { runMain } from '@effect/platform-node/NodeRuntime';
 import type { OpenTui } from '@effect/ui-opentui';
-import type { Array, Cache, Console, Context, Data, Duration, Effect, Exit, Function, Iterable, Layer, Logger, ManagedRuntime, Match, Option, Queue, Result, Schedule, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import type { Array, Cache, Console, Context, Data, Duration, Effect, Exit, Function, HashMap, HashSet, Iterable, Layer, Logger, ManagedRuntime, Match, MutableHashMap, MutableHashSet, Option, Queue, Result, Schedule, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import type { HttpClient } from 'effect/http';
 import type { OtlpTracer } from 'effect/observability';
 import type { ChildProcessSpawner } from 'effect/process';
@@ -25,6 +25,8 @@ type Modules = {
     readonly Effect: typeof Effect & { readonly Effect: Effect.Effect<never> };
     readonly Exit: typeof Exit;
     readonly Function: typeof Function;
+    readonly HashMap: typeof HashMap;
+    readonly HashSet: typeof HashSet;
     readonly Html: typeof Html;
     readonly HtmlKeyboard: typeof HtmlKeyboard;
     readonly HttpClient: typeof HttpClient;
@@ -34,6 +36,8 @@ type Modules = {
     readonly ManagedRuntime: typeof ManagedRuntime;
     readonly Match: typeof Match;
     readonly Mount: typeof Mount;
+    readonly MutableHashMap: typeof MutableHashMap;
+    readonly MutableHashSet: typeof MutableHashSet;
     readonly NodeRuntime: { readonly runMain: typeof runMain };
     readonly OpenTui: typeof OpenTui;
     readonly Option: typeof Option;

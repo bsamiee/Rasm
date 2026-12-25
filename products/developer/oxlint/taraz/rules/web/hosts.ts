@@ -22,9 +22,9 @@ const EMITTER = new Map([
 
 // --- [WORKERS]
 
-const opening = (program: Program, input: Node): string =>
-    Node.acyclic('', (given, again) => {
-        const node = program.origin(given);
+const leadingText = (program: Program, input: Node): string =>
+    Node.acyclic('', (expression, again) => {
+        const node = program.origin(expression);
         const value = node?.type === 'TemplateLiteral' ? node.quasis[0]?.value.cooked : program.value(node)?.value;
         return typeof value === 'string' ? value : again(node?.type === 'BinaryExpression' && node.operator === '+' ? node.left : undefined);
     })(input);
@@ -42,9 +42,9 @@ const processes = (program: Program, statement: ESTree.Node): readonly ESTree.No
     });
 };
 
-const flagged = (program: Program, options: Node, name: string): boolean | undefined => {
-    const known = program.option(options, name);
-    return known && Boolean(known.value);
+const readFlag = (program: Program, options: Node, name: string): boolean | undefined => {
+    const option = program.option(options, name);
+    return option && Boolean(option.value);
 };
 
 const isAborted = (program: Program, signal: Node): boolean => {
@@ -62,26 +62,26 @@ const isAborted = (program: Program, signal: Node): boolean => {
     return signal === undefined || (origin !== undefined && !isOrphan && program.value(origin) === undefined);
 };
 
-const operation = (program: Program, callee: ESTree.Node, target: string) => {
+const readListener = (program: Program, callee: ESTree.Node, target: string) => {
     const isEmitter = target === 'process';
     const call = Node.call(callee);
-    const [event, given, options] = call?.arguments ?? [];
+    const [event, listener, options] = call?.arguments ?? [];
     const isAdded = (isEmitter ? EMITTER : DOM).get(callee.type === 'Identifier' ? callee.name : (Node.key(callee) ?? ''));
-    const known = program.value(given);
-    const isEmpty = !isEmitter && known !== undefined && (known.value === undefined || known.value === null);
+    const constant = program.value(listener);
+    const isEmpty = !isEmitter && constant !== undefined && (constant.value === undefined || constant.value === null);
 
-    const handler = given && Node.unwrap(given);
+    const handler = listener && Node.unwrap(listener);
     const origin = program.origin(handler);
     const direct = program.callable(origin) ?? origin;
     const binding = program.variable(origin);
     const isStable = binding === undefined || program.isFixed(binding);
-    const named = direct?.type === 'Identifier' && isStable ? (binding ?? direct.name) : undefined;
+    const reference = direct?.type === 'Identifier' && isStable ? (binding ?? direct.name) : undefined;
     const settings = isEmitter ? undefined : options;
     const flag = program.value(settings);
-    const canDetach = isAdded === true && settings !== undefined && flag === undefined && (flagged(program, settings, 'once') !== false || isAborted(program, program.property(settings, 'signal')));
+    const canDetach = isAdded === true && settings !== undefined && flag === undefined && (readFlag(program, settings, 'once') !== false || isAborted(program, program.property(settings, 'signal')));
     return isAdded === undefined || call === undefined || event === undefined || handler === undefined || isEmpty || call.arguments.some((part) => part.type === 'SpreadElement')
         ? []
-        : [{ isAdded, call, target, handler, canDetach, identity: Node.isCallable(direct) || direct?.type === 'ObjectExpression' ? direct : named, event: program.value(event)?.value, capture: settings === undefined || flag !== undefined ? Boolean(flag?.value) : flagged(program, settings, 'capture') }];
+        : [{ isAdded, call, target, handler, canDetach, identity: Node.isCallable(direct) || direct?.type === 'ObjectExpression' ? direct : reference, event: program.value(event)?.value, capture: settings === undefined || flag !== undefined ? Boolean(flag?.value) : readFlag(program, settings, 'capture') }];
 };
 
 const agrees = <A>(left: A | undefined, right: A | undefined): boolean => left === undefined || right === undefined || left === right;
@@ -108,10 +108,10 @@ const hosts = defineRules(import.meta.url, {
                         .globals(new Set([name]))
                         .flatMap(({ node }) => program.uses(node))
                         .map((use) => (Node.owner(use, 'SequenceExpression', 'expressions')?.expressions.at(-1) === use ? use.parent : use))
-                        .flatMap((callee) => Node.call(callee) ?? Node.owner(callee, 'NewExpression', 'callee') ?? []);
-                const composed = ['eval', 'Function'].flatMap(run).map((node) => node.arguments.some((text) => !isWhole(text)) && { node, messageId: 'composed' as const });
+                        .flatMap((callee) => Node.invocation(callee) ?? []);
+                const compositions = ['eval', 'Function'].flatMap(run).map((node) => node.arguments.some((text) => !isWhole(text)) && { node, messageId: 'composed' as const });
                 const timers = ['setInterval', 'setTimeout'].flatMap((name) => run(name).map((node) => typeof program.value(node.arguments[0])?.value === 'string' && { node, messageId: 'timer' as const, data: { name } }));
-                return [composed, timers];
+                return [compositions, timers];
             },
         },
     },
@@ -122,16 +122,15 @@ const hosts = defineRules(import.meta.url, {
         check: {
             NewExpression: (node, program) => {
                 const [source, options] = node.arguments;
-                const { source: module, name } = program.builtin(node.callee) ?? {};
-                const isThread = module === 'worker_threads' && name === 'Worker';
+                const isThread = program.isBuiltin(node.callee, 'worker_threads', 'Worker');
                 const isWorker = isThread || program.isGlobal(program.origin(node.callee), 'Worker', 'SharedWorker');
                 const address = isWorker ? program.origin(source) : undefined;
                 const input = program.origin(program.urlInput(address)?.[0] ?? address);
-                const created = Node.receiver(input, 'createObjectURL');
-                const blob = program.isUrl(created) ? Node.as(program.origin(Node.as(input, 'CallExpression')?.arguments[0]), 'NewExpression') : undefined;
+                const urlHost = Node.receiver(input, 'createObjectURL');
+                const blob = program.isUrl(urlHost) ? Node.as(program.origin(Node.as(input, 'CallExpression')?.arguments[0]), 'NewExpression') : undefined;
                 const parts = program.isGlobal(blob?.callee, 'Blob') ? Node.as(program.origin(blob?.arguments[0]), 'ArrayExpression')?.elements : undefined;
                 const isInline = parts?.some((part) => program.origin(part)?.type === 'TemplateLiteral' || typeof program.value(part)?.value === 'string') === true;
-                return (isInline || URL.parse(opening(program, input))?.protocol === 'data:' || (isThread && flagged(program, options, 'eval') === true)) && { node, messageId: 'evaluated' };
+                return (isInline || URL.parse(leadingText(program, input))?.protocol === 'data:' || (isThread && readFlag(program, options, 'eval') === true)) && { node, messageId: 'evaluated' };
             },
         },
     },
@@ -142,23 +141,14 @@ const hosts = defineRules(import.meta.url, {
         check: {
             Program: ({ body }, program) => {
                 const targets = [...program.globals(new Set(EVENT_TARGETS)), ...body.flatMap((statement) => processes(program, statement)).map((node) => ({ node, name: 'process' }))];
-                const called = [
-                    ...program.globals(new Set(DOM.keys())).map(({ node }) => [node, 'globalThis'] as const),
-                    ...targets.flatMap(({ node, name }) =>
-                        program
-                            .uses(node)
-                            .flatMap((use) => Node.access(use).member ?? [])
-                            .map((member) => [member, name] as const),
-                    ),
-                ];
-                const [removals, additions] = Map.groupBy(
-                    called.flatMap(([callee, target]) => operation(program, callee, target)),
+                const callees = [...program.globals(new Set(DOM.keys())).map(({ node }) => [node, 'globalThis'] as const), ...targets.flatMap(({ node, name }) => program.accesses(node).map((access) => [access.node, name] as const))];
+                const listeners = Map.groupBy(
+                    callees.flatMap(([callee, target]) => readListener(program, callee, target)),
                     ({ isAdded }) => isAdded,
-                )
-                    .entries()
-                    .reduce<readonly (readonly ReturnType<typeof operation>[number][])[]>((held, [isAdded, group]) => held.with(Number(isAdded), group), [[], []]);
-                const isRemoved = ({ call, target, event, capture, identity }: ReturnType<typeof operation>[number], registration: ESTree.Node): boolean =>
-                    removals?.some(
+                );
+                const removals = listeners.get(false) ?? [];
+                const isRemoved = ({ call, target, event, capture, identity }: ReturnType<typeof readListener>[number], registration: ESTree.Node): boolean =>
+                    removals.some(
                         (removal) =>
                             removal.target === target &&
                             (registration.type === 'FunctionDeclaration' || removal.call.range[0] > registration.range[0] || Node.closest(removal.call, Node.isCallable) !== undefined) &&
@@ -166,13 +156,13 @@ const hosts = defineRules(import.meta.url, {
                             agrees(removal.event, event) &&
                             agrees(removal.capture, capture) &&
                             agrees(removal.identity, identity),
-                    ) === true;
+                    );
                 return [
-                    (additions ?? []).map((added) => {
-                        const registration = Node.closest(added.call, Node.isCallable);
-                        return !added.canDetach && registration !== undefined && !isRemoved(added, registration) && { node: added.call, messageId: 'attached' as const, data: { target: added.target } };
+                    (listeners.get(true) ?? []).map((listener) => {
+                        const registration = Node.closest(listener.call, Node.isCallable);
+                        return !listener.canDetach && registration !== undefined && !isRemoved(listener, registration) && { node: listener.call, messageId: 'attached' as const, data: { target: listener.target } };
                     }),
-                    (removals ?? []).map(({ handler }) => (handler.type === 'ObjectExpression' || Node.isCallable(handler)) && { node: handler, messageId: 'unmatched' as const }),
+                    removals.map(({ handler }) => (handler.type === 'ObjectExpression' || Node.isCallable(handler)) && { node: handler, messageId: 'unmatched' as const }),
                 ];
             },
         },

@@ -15,7 +15,7 @@ const PROTECTED = { ...Object.fromEntries(FORKS.map((name) => [`Effect.${name}(E
 
 const isEffectPipe = (program: Program, stage: ESTree.Node | undefined): boolean => {
     const receiver = Node.receiver(stage?.parent, 'pipe');
-    return receiver === undefined || program.is(program.made(receiver)?.callee, EFFECTS);
+    return receiver === undefined || program.is(program.construction(receiver)?.callee, EFFECTS);
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -27,11 +27,11 @@ const fibers = defineRules(import.meta.url, {
         messages: { closed: 'Closing the scope immediately after forking can interrupt the fiber before its work runs. Run the work directly or fork in the scope that owns it' },
         uses: { Effect: ['forkScoped'] },
         member: (member, program) => {
-            const applied = program.applied(member);
-            const fork = applied?.node ?? member;
-            const subject = applied?.subject;
-            const isDeferred = ['startImmediately', 'uninterruptible'].every((field) => program.isOption(applied?.rest[0], field, [undefined, false]));
-            const next = program.next(Node.sole(program.reads(program.bound(program.result(fork)))) ?? fork);
+            const application = program.application(member);
+            const fork = application?.node ?? member;
+            const subject = application?.subject;
+            const isDeferred = ['startImmediately', 'uninterruptible'].every((field) => program.isOption(application?.rest[0], field, [undefined, false]));
+            const next = program.next(Node.sole(program.reads(program.binding(program.result(fork)))) ?? fork);
             const close = next !== undefined && program.is(next.callee, { Effect: ['as', 'asVoid'] }) ? program.next(next.node) : next;
             return (
                 subject !== undefined &&
@@ -49,8 +49,8 @@ const fibers = defineRules(import.meta.url, {
         messages: { late: { suggest: 'The fiber can be interrupted before its first step makes it uninterruptible, pass `{ uninterruptible: true }` to `{{name}}`' } },
         uses: { Effect: ['uninterruptible'] },
         member: (member, program) => {
-            const applied = program.applied(member);
-            const fork = applied?.subject === undefined ? undefined : program.next(applied.node);
+            const application = program.application(member);
+            const fork = application?.subject === undefined ? undefined : program.next(application.node);
             const options = fork?.rest[program.is(fork.callee, { Effect: ['forkIn'] }) ? 1 : 0];
             return (
                 fork !== undefined &&

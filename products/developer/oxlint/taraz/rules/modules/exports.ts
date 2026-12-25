@@ -21,17 +21,17 @@ const fieldOf = (owner: Node, name: string | undefined, isStatic: boolean): ESTr
 
 const isCopied = (owner: ESTree.Node, method: ESTree.Node, key: string): boolean => Node.isClass(owner) && owner.body.body.some((member) => member !== method && 'static' in member && member.static && Node.key(member) === key);
 
-const passes = (program: Program, { params }: ESTree.Function, given: readonly ESTree.Node[]): boolean =>
-    given.length === params.length &&
-    given.every((argument, position) => {
+const forwardsArguments = (program: Program, { params }: ESTree.Function, inputs: readonly ESTree.Node[]): boolean =>
+    inputs.length === params.length &&
+    inputs.every((argument, position) => {
         const parameter = params[position];
         return parameter?.type === 'Identifier' && !program.children(parameter).some(Node.is('Decorator')) && argument.type === 'Identifier' && parameter.name === argument.name;
     });
 
 const isPlainMethod = (member: Node): member is ESTree.MethodDefinition => member?.type === 'MethodDefinition' && member.static && member.kind === 'method' && !member.value.async && !member.value.generator && Node.isPublic(member);
 
-const holds = (program: Program, owner: ESTree.Class, factory: ESTree.Function, field: string): boolean => {
-    const result = factory.returnType?.typeAnnotation ?? Node.returned(factory);
+const hasField = (program: Program, owner: ESTree.Class, factory: ESTree.Function, field: string): boolean => {
+    const result = factory.returnType?.typeAnnotation ?? Node.returnValue(factory);
     const instance = Node.match<ESTree.Node>(result, { TSTypeReference: ({ typeName }) => typeName, NewExpression: ({ callee }) => callee });
     const target = program.definition(instance)?.node === owner ? owner : undefined;
     const member = fieldOf(target, field, false);
@@ -42,7 +42,7 @@ const holds = (program: Program, owner: ESTree.Class, factory: ESTree.Function, 
 
 // --- [LOCAL_VALUES]
 
-const inlined = (program: Program, node: ESTree.Node, key: string | undefined, value: ESTree.Node): { readonly declarator: ESTree.VariableDeclarator; readonly isCallable: boolean; readonly fits: boolean } | undefined => {
+const localValue = (program: Program, node: ESTree.Node, key: string | undefined, value: ESTree.Node): { readonly declarator: ESTree.VariableDeclarator; readonly isCallable: boolean; readonly fits: boolean } | undefined => {
     const variable = value.type === 'Identifier' ? program.variable(value) : undefined;
     const constant = variable !== undefined && Program.isModuleLevel(variable) && Node.sole(program.reads(variable)) === value ? Node.constant(program.definition(variable)?.node) : undefined;
     const declarator = constant?.id.type === 'Identifier' && Node.annotation(constant.id) === undefined && !Exports.of(program).has(constant) ? constant : undefined;
@@ -51,8 +51,8 @@ const inlined = (program: Program, node: ESTree.Node, key: string | undefined, v
     const object = Node.literal(next?.init);
     const statement = Node.as(next?.parent, 'VariableDeclaration');
     const declaration = Node.as(declarator?.parent, 'VariableDeclaration');
-    const following = statement?.parent.type === 'ExportNamedDeclaration' ? statement.parent : statement;
-    const isNext = Node.as(object, 'ObjectExpression')?.properties[0] === node && statement?.declarations[0] === next && declaration?.declarations.at(-1) === declarator && declaration !== undefined && program.source.getTokenAfter(declaration)?.range[0] === following?.range[0];
+    const nextStatement = statement?.parent.type === 'ExportNamedDeclaration' ? statement.parent : statement;
+    const isNext = Node.as(object, 'ObjectExpression')?.properties[0] === node && statement?.declarations[0] === next && declaration?.declarations.at(-1) === declarator && declaration !== undefined && program.source.getTokenAfter(declaration)?.range[0] === nextStatement?.range[0];
     const isCallable = declarator?.init !== null && declarator !== undefined && Node.isCallable(Node.unwrap(declarator.init));
     const isNamed = value.type === 'Identifier' && value.name === key;
     const isBeside = declarator !== undefined && next !== undefined && program.source.getScope(value) === program.source.getScope(declarator) && object === node.parent && Node.annotation(next.id) === undefined && (property?.shorthand !== true || key !== '__proto__');
@@ -90,7 +90,7 @@ const partsOf = (program: Program, binding: Variable, parts: ReadonlySet<Variabl
         : binding.defs
               .flatMap(({ node }) => program.references(node))
               .flatMap(({ resolved }) => resolved ?? [])
-              .reduce<ReadonlySet<Variable>>((found, variable) => partsOf(program, variable, found), new Set([...parts, binding]));
+              .reduce<ReadonlySet<Variable>>((visited, variable) => partsOf(program, variable, visited), new Set([...parts, binding]));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -107,9 +107,9 @@ const exports = defineRules(import.meta.url, {
         check: {
             MethodDefinition: (node, program) => {
                 const isWritten = isPlainMethod(node) && !node.computed && node.override !== true && node.decorators.length === 0;
-                const returned = isWritten ? Node.returned(node.value) : undefined;
-                const outer = Node.as(returned, 'CallExpression');
-                const projection = Node.as(outer?.callee ?? returned, 'MemberExpression');
+                const returnValue = isWritten ? Node.returnValue(node.value) : undefined;
+                const outer = Node.as(returnValue, 'CallExpression');
+                const projection = Node.as(outer?.callee ?? returnValue, 'MemberExpression');
                 const call = projection?.computed === false && !projection.optional ? Node.as(projection.object, 'CallExpression') : undefined;
                 const create = Node.as(call?.callee, 'MemberExpression');
                 const owner = Node.as(node.parent.parent, 'ClassDeclaration');
@@ -118,14 +118,14 @@ const exports = defineRules(import.meta.url, {
                 const field = Node.key(projection);
                 const factory = isOwn && Node.key(create) !== key ? fieldOf(owner, Node.key(create), true) : undefined;
                 return (
-                    returned !== undefined &&
+                    returnValue !== undefined &&
                     owner !== undefined &&
                     key !== undefined &&
                     field !== undefined &&
                     isPlainMethod(factory) &&
-                    passes(program, node.value, [...(call?.arguments ?? []), ...(outer?.arguments ?? [])]) &&
-                    holds(program, owner, factory.value, field) &&
-                    !isCopied(owner, node, key) && { node, messageId: 'forwarded', data: { key, value: program.text(returned) } }
+                    forwardsArguments(program, node.value, [...(call?.arguments ?? []), ...(outer?.arguments ?? [])]) &&
+                    hasField(program, owner, factory.value, field) &&
+                    !isCopied(owner, node, key) && { node, messageId: 'forwarded', data: { key, value: program.text(returnValue) } }
                 );
             },
             Program: (_, program) =>
@@ -137,16 +137,16 @@ const exports = defineRules(import.meta.url, {
                     const definition = variable !== undefined && Program.isModuleLevel(variable) ? program.definition(variable) : undefined;
                     const isImported = definition?.type === 'ImportBinding';
                     const isNamespace = program.definition(variable)?.node.type === 'ImportNamespaceSpecifier';
-                    const projected = Node.key(projection);
+                    const projectedKey = Node.key(projection);
                     const owner = Node.as(definition?.node, 'VariableDeclarator')?.init ?? definition?.node;
-                    const declared = owner && Node.unwrap(owner);
-                    const hidden = Node.isClass(declared) ? fieldOf(declared, projected, true) : undefined;
-                    const isExported = definition !== undefined && !Node.contains(definition.node, node) && Exports.of(program).list.some((entry) => !entry.typeOnly && entry.declared === definition.node) && (hidden === undefined || Node.isPublic(hidden));
-                    const local = inlined(program, node, key, value);
+                    const ownerValue = owner && Node.unwrap(owner);
+                    const hidden = Node.isClass(ownerValue) ? fieldOf(ownerValue, projectedKey, true) : undefined;
+                    const isExported = definition !== undefined && !Node.contains(definition.node, node) && Exports.of(program).list.some((entry) => !entry.typeOnly && entry.definition === definition.node) && (hidden === undefined || Node.isPublic(hidden));
+                    const local = localValue(program, node, key, value);
                     const isField = node.type === 'PropertyDefinition' && node.static && local?.isCallable === true;
                     const kinds = [
                         ['namespace', key === undefined || (source.type === 'Identifier' && isNamespace)],
-                        ['forwarded', projected !== undefined && !isPaired(node, key) && ((isImported && (isNamespace || key === projected)) || isExported || isOwnField(program, node, receiver, isAccessor))],
+                        ['forwarded', projectedKey !== undefined && !isPaired(node, key) && ((isImported && (isNamespace || key === projectedKey)) || isExported || isOwnField(program, node, receiver, isAccessor))],
                         ['imported', source.type === 'Identifier' && isImported && !isGathered(program, node)],
                         ['local', local?.fits === true || isField],
                     ] as const;
@@ -177,10 +177,10 @@ const exports = defineRules(import.meta.url, {
             ExportAllDeclaration: (node) => node.parent.type === 'Program' && { node, messageId: 'reexport' },
             ExportNamedDeclaration: (node, program) => node.parent.type === 'Program' && (node.source !== null || node.specifiers.some(({ local }) => program.definition(local)?.type === 'ImportBinding')) && { node, messageId: 'reexport' },
             Program: (_, program) =>
-                Exports.of(program).list.map(({ node, declared, binding, typeOnly }) => {
+                Exports.of(program).list.map(({ node, definition, binding, typeOnly }) => {
                     const isDefault = node.type === 'ExportDefaultDeclaration';
-                    const constant = Node.constant(declared);
-                    const isUnpacked = Node.as(Node.as(declared, 'VariableDeclarator')?.id, 'ObjectPattern')?.properties.some((property) => property.type === 'Property' && property.value === binding?.identifiers[0] && Node.key(property) !== undefined) === true;
+                    const constant = Node.constant(definition);
+                    const isUnpacked = Node.as(Node.as(definition, 'VariableDeclarator')?.id, 'ObjectPattern')?.properties.some((property) => property.type === 'Property' && property.value === binding?.identifiers[0] && Node.key(property) !== undefined) === true;
                     const value = typeOnly ? undefined : program.origin(isDefault ? node.declaration : constant?.init);
                     const member = value?.type === 'MemberExpression' && !value.optional && Node.key(value) !== undefined ? value : undefined;
                     const { type, node: source } = program.definition(member === undefined ? value : program.origin(member.object)) ?? {};

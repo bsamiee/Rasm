@@ -44,8 +44,8 @@ const runtimes = defineRules(import.meta.url, {
         member: (member, program) =>
             invocations(program, member)
                 .flatMap((call) => {
-                    const [given, ...others] = call.arguments;
-                    const options = program.origin(given);
+                    const [first, ...others] = call.arguments;
+                    const options = program.origin(first);
                     const isConfigured = others.length === 0 && (options === undefined || options.type === 'ObjectExpression' || program.isGlobal(options, 'undefined') || Node.call(call) !== undefined);
                     return isConfigured ? invocations(program, call) : [call];
                 })

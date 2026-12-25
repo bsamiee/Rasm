@@ -26,22 +26,25 @@ const BROWSER = new Set(Object.keys(globals.browser))
     .union(new Set(['localStorage', 'navigator', 'sessionStorage', 'window']))
     .difference(new Set(['self', ...AMBIENT.keys(), ...CONNECTIONS, ...CALLS]));
 const GLOBALS = new Set([...AMBIENT.keys(), ...CONNECTIONS, ...CALLS]);
+const RUNNERS = { Effect: /^run(?:Callback|Fork|(?:Promise|Sync)(?:Exit)?)(?:With)?$/v } satisfies Selector;
 const DEFINERS = { Component: ['lazy'], Html: ['customElement'], Mount: ['make', 'makeStream'] } satisfies Selector;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Access = { readonly node: ESTree.Node; readonly name: string };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const reached = (program: Program, node: ESTree.Node): readonly Access[] =>
-    program.uses(node).flatMap((use) => {
-        const member = Node.owner(use, 'MemberExpression', 'object');
-        const name = Node.key(member);
-        return member === undefined || name === undefined ? [] : [{ node: member, name }];
-    });
+const isValue = ({ parent }: ESTree.Node): boolean => parent?.type.startsWith('TS') !== true || Node.isWrapper(parent);
 
-const isValue = ({ parent }: ESTree.Node): boolean => parent?.type.startsWith('TS') !== true || Node.is('TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression')(parent);
+const effectRuns = (program: Program): readonly ESTree.Node[] => {
+    const runtimeRuns = program
+        .members({ ManagedRuntime: ['make'] })
+        .flatMap((member) => program.accesses(Node.call(member) ?? member))
+        .flatMap(({ node, name }) => (RUNNERS.Effect.test(name) && Node.call(node) !== undefined ? [node] : []));
+    const direct = program
+        .members(RUNNERS)
+        .flatMap((member) => (program.member(member)?.name.endsWith('With') === true ? program.uses(member).flatMap((use) => Node.call(use) ?? []) : [member]))
+        .flatMap((runner) => program.uses(runner))
+        .filter((use) => Node.call(use) !== undefined || program.steps(use.parent).indexOf(use) > 0);
+    return [...direct, ...runtimeRuns];
+};
 
 const isFreshKey = (program: Program, key: Node, lifecycle: Lifecycle): boolean => {
     const origin = program.origin(key);
@@ -52,18 +55,18 @@ const isFreshKey = (program: Program, key: Node, lifecycle: Lifecycle): boolean 
 
 const allocates = (program: Program, lifecycle: Lifecycle, node: ESTree.Node): boolean =>
     lifecycle.evaluates(node, (owner) => {
-        const built = Node.argument(owner, 0);
-        const memo = program.is(built?.callee, { Function: ['memoize', 'memoizeIdempotent'] }) ? built : undefined;
+        const outerCall = Node.argument(owner, 0);
+        const memo = program.is(outerCall?.callee, { Function: ['memoize', 'memoizeIdempotent'] }) ? outerCall : undefined;
         const lookup = Node.argument(owner, 1);
         const map = Node.receiver(lookup, 'getOrInsertComputed');
         const cache = Node.as(program.origin(map), 'NewExpression');
         const isLocal = cache?.arguments.length === 0 && lifecycle.evaluates(cache) && program.reads(map).length <= 1;
-        const misses = ['Map', 'WeakMap'].some((name) => program.isGlobal(cache?.callee, name)) && (isLocal || isFreshKey(program, lookup?.arguments[0], lifecycle));
+        const misses = program.isGlobal(cache?.callee, 'Map', 'WeakMap') && (isLocal || isFreshKey(program, lookup?.arguments[0], lifecycle));
         const isReusable = memo !== undefined && !lifecycle.evaluates(memo);
         return [...lifecycle.calls(memo ?? owner).filter((site) => !isReusable || isFreshKey(program, site.arguments[0], lifecycle)), ...(misses ? [lookup] : [])];
     });
 
-const ambient = (program: Program, { node, name }: Access): readonly ESTree.Node[] =>
+const ambientReads = (program: Program, { node, name }: ReturnType<Program['accesses']>[number]): readonly ESTree.Node[] =>
     program.uses(node).flatMap((read) => {
         const member = Node.owner(read, 'MemberExpression', 'object');
         const creation = Node.owner(read, 'NewExpression', 'callee');
@@ -74,12 +77,12 @@ const ambient = (program: Program, { node, name }: Access): readonly ESTree.Node
 
 const tables = (program: Program, options: unknown): readonly { readonly node: ESTree.Node; readonly name: string; readonly table: ESTree.Node | undefined }[] => {
     const modules = typeof options === 'object' && options !== null && 'tables' in options && typeof options.tables === 'object' && options.tables !== null ? new Map<string, unknown>(Object.entries(options.tables)) : new Map<string, unknown>();
-    const configured = program.source.ast.body.flatMap((statement) => {
+    const configuredReads = program.source.ast.body.flatMap((statement) => {
         const names = statement.type === 'ImportDeclaration' ? modules.get(statement.source.value) : undefined;
         return statement.type === 'ImportDeclaration' && Array.isArray(names) ? statement.specifiers.filter((specifier) => specifier.type === 'ImportSpecifier' && names.includes(Node.name(specifier.imported))).flatMap(({ local }) => program.reads(local)) : [];
     });
-    return [...program.members({ HtmlKeyboard: ['shortcuts'] }), ...configured].flatMap((callee) => {
-        const node = Node.call(callee) ?? Node.owner(callee, 'NewExpression', 'callee');
+    return [...program.members({ HtmlKeyboard: ['shortcuts'] }), ...configuredReads].flatMap((callee) => {
+        const node = Node.invocation(callee);
         return node === undefined ? [] : [{ node, name: program.text(callee), table: node.arguments[0] }];
     });
 };
@@ -97,7 +100,7 @@ const components = defineRules(import.meta.url, {
             Program: (_, program) => {
                 const lifecycles = Lifecycle.of(program, RERUN);
                 return (lifecycles.length === 0 ? [] : program.globals(new Set(['Intl'])))
-                    .flatMap(({ node }) => reached(program, node))
+                    .flatMap(({ node }) => program.accesses(node))
                     .filter(({ name }) => FORMATTERS.has(name))
                     .flatMap(({ node, name }) => program.uses(node).flatMap((use) => Node.owner(use, 'NewExpression', 'callee') ?? (CALLABLE.has(name) ? Node.call(use) : undefined) ?? []))
                     .flatMap((node) => lifecycles.map((lifecycle) => allocates(program, lifecycle, node) && { node, messageId: 'allocated' as const, data: { name: program.text(node.callee), callback: lifecycle.callback } }));
@@ -120,22 +123,22 @@ const components = defineRules(import.meta.url, {
         check: {
             Program: (_, program, { options: [option] }) => {
                 const lifecycles = Lifecycle.of(program, ['init', ...RERUN]);
-                const defined = Lifecycle.definitions(program).map(({ callee }) => callee);
-                const called = (selector: Parameters<Program['members']>[0]) => program.members(selector).filter((member) => Node.call(member) !== undefined);
+                const definitions = Lifecycle.definitions(program).map(({ callee }) => callee);
+                const findCallees = (selector: Parameters<Program['members']>[0]) => program.members(selector).filter((member) => Node.call(member) !== undefined);
                 const [browser = [], hosted = []] = lifecycles.length === 0 ? [] : [BROWSER, GLOBALS].map((names) => program.globals(names).filter(({ node }) => isValue(node)));
-                const reads = { global: browser.map(({ node }) => node), ambient: hosted.flatMap((access) => ambient(program, access)), definition: [...defined, ...called(DEFINERS)], run: program.runs };
-                const found = (['global', 'ambient', 'definition', 'run'] as const).flatMap((messageId) => reads[messageId].map((node) => lifecycles.map((lifecycle) => lifecycle.evaluates(node) && { node, messageId, data: { name: program.text(node), callback: lifecycle.callback } })));
-                const factories = defined.map((node) => {
-                    const enclosing = lifecycles.some(({ value }) => Node.contains(value, node)) ? undefined : Node.closest(node, Node.isCallable);
-                    return enclosing !== undefined && (enclosing.typeParameters ?? null) === null && { node, messageId: 'factory' as const, data: { name: program.text(node) } };
+                const reads = { global: browser.map(({ node }) => node), ambient: hosted.flatMap((access) => ambientReads(program, access)), definition: [...definitions, ...findCallees(DEFINERS)], run: effectRuns(program) };
+                const callbackReads = (['global', 'ambient', 'definition', 'run'] as const).flatMap((messageId) => reads[messageId].map((node) => lifecycles.map((lifecycle) => lifecycle.evaluates(node) && { node, messageId, data: { name: program.text(node), callback: lifecycle.callback } })));
+                const factories = definitions.map((node) => {
+                    const closure = lifecycles.some(({ value }) => Node.contains(value, node)) ? undefined : Node.closest(node, Node.isCallable);
+                    return closure !== undefined && (closure.typeParameters ?? null) === null && { node, messageId: 'factory' as const, data: { name: program.text(node) } };
                 });
-                const built = tables(program, option).map(
+                const tableFindings = tables(program, option).map(
                     ({ node, name, table }) =>
                         ((table?.type === 'ArrayExpression' && table.elements.length > 0) || (table?.type === 'ObjectExpression' && table.properties.length > 0)) &&
                         !program.isSuspended(table) &&
                         lifecycles.map((lifecycle) => RENDER.has(lifecycle.callback) && lifecycle.evaluates(node) && isConstant(program, table, lifecycle) && { node, messageId: 'table' as const, data: { name, callback: lifecycle.callback } }),
                 );
-                return [found, factories, built];
+                return [callbackReads, factories, tableFindings];
             },
         },
     },

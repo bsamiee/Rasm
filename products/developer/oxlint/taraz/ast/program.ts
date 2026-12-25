@@ -10,8 +10,8 @@ const MODULE = /^[A-Z]/v;
 const HOSTS = new Set(['globalThis', 'self', 'window']);
 const ARRAY_COPIES = new Set(['concat', 'filter', 'flat', 'flatMap', 'map', 'slice', 'toReversed', 'toSorted', 'toSpliced', 'with']);
 const ARRAY_BUILDERS = [['empty', 'make'], ['copy', 'getSomes', 'reverse'], ['filter', 'filterMap', 'flatMap', 'makeBy', 'map', 'range', 'sort'], ['sortWith']];
+const CONTINUATIONS = /^[\(+\-\/<\[`]/v;
 const TIMEOUTS = new Set(['timeout', 'timeoutOption', 'timeoutOrElse']);
-const RUNNERS = { Effect: /^run(?:Callback|Fork|(?:Promise|Sync)(?:Exit)?)(?:With)?$/v } satisfies Selector;
 const RACES = { Effect: ['race', 'raceFirst'] } satisfies Selector;
 const FAILS = { Effect: ['die', 'fail', 'failCause', 'interrupt'] } satisfies Selector;
 const COMPOSES_EFFECT = new Set(['andThen', 'as', 'asVoid', 'catch', 'catchCause', 'catchTag', 'ensuring', 'flatMap', 'map', 'mapBoth', 'mapError', 'onExit', 'provide', 'scoped', 'tap', 'tapError', 'withSpan']);
@@ -76,8 +76,8 @@ class Program {
 
     callable(node: Node): Callable | undefined {
         const origin = this.origin(node);
-        const { type, node: declared } = this.definition(origin) ?? {};
-        const value = type === 'FunctionName' && this.isFixed(origin) ? declared : origin;
+        const { type, node: declaration } = this.definition(origin) ?? {};
+        const value = type === 'FunctionName' && this.isFixed(origin) ? declaration : origin;
         return Node.isCallable(value) ? value : undefined;
     }
 
@@ -104,15 +104,11 @@ class Program {
     }
 
     globals(names: ReadonlySet<string>): readonly Named[] {
-        const reached = (host: ESTree.Node): readonly Named[] =>
-            this.uses(host)
-                .map((use) => Node.access(use))
-                .flatMap(({ member, name }) => (member === undefined ? [] : named(member, name)));
-        const named = (node: ESTree.Node, name: string): readonly Named[] => (names.has(name) || !HOSTS.has(name) ? [{ node, name }].filter(() => names.has(name)) : reached(node));
+        const resolve = ({ node, name }: Named): readonly Named[] => (names.has(name) || !HOSTS.has(name) ? [{ node, name }].filter(() => names.has(name)) : this.accesses(node).flatMap(resolve));
         return this.#referenced
             .values()
             .filter(({ resolved }) => (resolved?.defs.length ?? 0) === 0)
-            .flatMap(({ identifier }) => named(identifier, identifier.name))
+            .flatMap(({ identifier }) => resolve({ node: identifier, name: identifier.name }))
             .toArray();
     }
 
@@ -125,17 +121,17 @@ class Program {
             .toArray();
     }
 
-    references(within: ESTree.Node): readonly Reference[] {
+    references(container: ESTree.Node): readonly Reference[] {
         return this.#referenced
             .values()
-            .filter(({ identifier }) => Node.contains(within, identifier))
+            .filter(({ identifier }) => Node.contains(container, identifier))
             .toArray();
     }
 
     fits(node: ESTree.Node, site: ESTree.Node): boolean {
         return this.references(node).every(({ identifier, resolved }) => {
-            const seen = this.lookup(site, identifier.name);
-            return seen === (resolved ?? undefined) || (seen?.defs.length ?? 0) + (resolved?.defs.length ?? 0) === 0 || resolved?.identifiers.some((declared) => Node.contains(node, declared)) === true;
+            const local = this.lookup(site, identifier.name);
+            return local === (resolved ?? undefined) || (local?.defs.length ?? 0) + (resolved?.defs.length ?? 0) === 0 || resolved?.identifiers.some((name) => Node.contains(node, name)) === true;
         });
     }
 
@@ -161,14 +157,14 @@ class Program {
         return declarator?.id.type === 'Identifier' ? (declarator.init ?? undefined) : undefined;
     }
 
-    bound(init: Node): Variable | undefined {
+    binding(init: Node): Variable | undefined {
         const declarator = Node.owner(init, 'VariableDeclarator', 'init');
         return Node.constant(declarator)?.id.type === 'Identifier' ? this.variable(declarator?.id) : undefined;
     }
 
     origin(node: Node, mode: 'value' | 'unescaped' = 'value'): ESTree.Node | undefined {
-        return Node.acyclic<ESTree.Node | undefined>(undefined, (given, again) => {
-            const value = Node.unwrap(given);
+        return Node.acyclic<ESTree.Node | undefined>(undefined, (expression, again) => {
+            const value = Node.unwrap(expression);
             const initializer = mode === 'unescaped' && this.reads(value).some((read) => read !== value) ? undefined : this.initializer(value);
             return initializer === undefined ? value : again(initializer);
         })(node);
@@ -186,10 +182,17 @@ class Program {
         return [node, ...(wrapper?.expression === node ? this.uses(wrapper) : []), ...(this.isFixed(variable) ? this.reads(variable).flatMap((read) => this.uses(read)) : [])];
     }
 
+    accesses(node: ESTree.Node): readonly Named[] {
+        return this.uses(node).flatMap((use) => {
+            const { member, name } = Node.access(use);
+            return member === undefined ? [] : [{ node: member, name }];
+        });
+    }
+
     value(node: Node): Static | undefined {
-        return Node.acyclic<Static | undefined>(undefined, (given, again) => {
-            const expression = Node.unwrap(given);
-            const known = Node.match<Static | undefined>(expression, {
+        return Node.acyclic<Static | undefined>(undefined, (input, again) => {
+            const expression = Node.unwrap(input);
+            const staticValue = Node.match<Static | undefined>(expression, {
                 Literal: (literal) => ('regex' in literal ? undefined : { value: literal.value }),
                 TemplateLiteral: ({ expressions, quasis: [only] }) => (expressions.length === 0 && typeof only?.value.cooked === 'string' ? { value: only.value.cooked } : undefined),
                 UnaryExpression: ({ operator, argument }) => UNARY[operator]?.(again(argument)),
@@ -197,61 +200,64 @@ class Program {
             });
             const isInfinite = this.isGlobal(expression, 'Infinity') || (Node.key(expression) === 'POSITIVE_INFINITY' && expression.type === 'MemberExpression' && this.isGlobal(expression.object, 'Number'));
             const constant = isInfinite ? { value: Infinity } : undefined;
-            return known ?? (this.isGlobal(expression, 'undefined') ? { value: undefined } : constant);
+            return staticValue ?? (this.isGlobal(expression, 'undefined') ? { value: undefined } : constant);
         })(node);
     }
 
     key(node: ESTree.Node): string | undefined {
-        const keyed = Node.as(node, 'MemberExpression', 'MethodDefinition', 'Property', 'PropertyDefinition');
-        const value = keyed?.computed === true ? this.value(keyed.type === 'MemberExpression' ? keyed.property : keyed.key) : undefined;
+        const owner = Node.as(node, 'MemberExpression', 'MethodDefinition', 'Property', 'PropertyDefinition');
+        const value = owner?.computed === true ? this.value(owner.type === 'MemberExpression' ? owner.property : owner.key) : undefined;
         return Node.key(node) ?? (value === undefined ? undefined : String(value.value));
     }
 
-    same(left: ESTree.Node, right: ESTree.Node): boolean {
+    isSame(left: ESTree.Node, right: ESTree.Node): boolean {
         const value = this.value(left);
         const other = value === undefined ? undefined : this.value(right);
-        return this.equal(left, right) || (value !== undefined && other !== undefined && Object.is(value.value, other.value));
+        const ours = this.source.getTokens(left);
+        const theirs = this.source.getTokens(right);
+        const isWrittenAlike = ours.length === theirs.length && ours.every((token, position) => theirs[position]?.type === token.type && theirs[position].value === token.value);
+        return isWrittenAlike || (value !== undefined && other !== undefined && Object.is(value.value, other.value));
     }
 
     fields(input: Node): readonly (Field | undefined)[] {
-        return Node.acyclic<readonly (Field | undefined)[]>([undefined], (given, again) => {
-            const node = this.origin(given, 'unescaped');
+        return Node.acyclic<readonly (Field | undefined)[]>([undefined], (expression, again) => {
+            const node = this.origin(expression, 'unescaped');
             const call = Node.as(node, 'CallExpression');
             const callee = Node.as(call?.callee, 'MemberExpression');
             const method = call?.optional === false && callee?.optional === false && this.isGlobal(callee.object, 'Object') ? Node.key(callee) : undefined;
             const [first, ...rest] = call?.arguments ?? [];
-            const copied = (source: Node) => again(source).map((field) => field && { ...field, isAccessor: false });
+            const copyFields = (source: Node) => again(source).map((field) => field && { ...field, isAccessor: false });
             const read = Node.match<readonly (Field | undefined)[]>(node, {
                 ObjectExpression: ({ properties }) =>
                     properties.flatMap((property) => {
                         const key = this.key(property);
-                        const getter = property.type === 'Property' && property.kind === 'get' ? Node.returned(property.value) : undefined;
+                        const getter = property.type === 'Property' && property.kind === 'get' ? Node.returnValue(property.value) : undefined;
                         const value = property.type === 'Property' && property.kind === 'init' ? property.value : getter;
-                        const named = { key, node: property, ...(value !== undefined && { value }), isAccessor: getter !== undefined };
-                        const own = Node.isPrototype(property) ? { node: property, isAccessor: false } : named;
-                        return property.type === 'SpreadElement' ? copied(property.argument) : [key === undefined ? undefined : own];
+                        const field = { key, node: property, ...(value !== undefined && { value }), isAccessor: getter !== undefined };
+                        const own = Node.isPrototype(property) ? { node: property, isAccessor: false } : field;
+                        return property.type === 'SpreadElement' ? copyFields(property.argument) : [key === undefined ? undefined : own];
                     }),
-                Identifier: () => (this.definition(node)?.node.type === 'ImportNamespaceSpecifier' ? [undefined, { node: given, value: given, isAccessor: false }] : [undefined]),
+                Identifier: () => (this.definition(node)?.node.type === 'ImportNamespaceSpecifier' ? [undefined, { node: expression, value: expression, isAccessor: false }] : [undefined]),
             });
             const target = this.origin(first, 'unescaped');
             const isPlain = Node.isCallable(target) || Node.as(target, 'ObjectExpression')?.properties.every((property) => property.type === 'Property' && property.kind === 'init' && ![undefined, '__proto__'].includes(this.key(property))) === true;
             const pairs = method === 'fromEntries' && rest.length === 0 ? Node.as(target, 'ArrayExpression')?.elements : undefined;
-            const listed = pairs?.map((entry) => {
+            const pairFields = pairs?.map((entry) => {
                 const pair = this.literal(entry, 'ArrayExpression');
                 const [key, value, ...others] = pair?.elements ?? [];
-                const known = this.value(key);
-                return pair === undefined || known === undefined || value === null || value === undefined || value.type === 'SpreadElement' || others.length > 0 ? undefined : { key: String(known.value), node: pair, value, isAccessor: false };
+                const keyValue = this.value(key);
+                return pair === undefined || keyValue === undefined || value === null || value === undefined || value.type === 'SpreadElement' || others.length > 0 ? undefined : { key: String(keyValue.value), node: pair, value, isAccessor: false };
             });
-            const joined = method === 'assign' && isPlain ? [first, ...rest].flatMap(copied) : undefined;
-            return read ?? joined ?? listed ?? (method === 'freeze' && rest.length === 0 ? again(first) : [undefined]);
+            const assignedFields = method === 'assign' && isPlain ? [first, ...rest].flatMap(copyFields) : undefined;
+            return read ?? assignedFields ?? pairFields ?? (method === 'freeze' && rest.length === 0 ? again(first) : [undefined]);
         })(input);
     }
 
     property(node: Node, name: string): ESTree.Node | null | undefined {
         const fields = this.fields(node);
-        const at = fields.findLastIndex((field) => field?.key === undefined || field.key === name);
-        const value = fields[at]?.key === name && !fields[at].isAccessor ? fields[at].value : undefined;
-        return at === -1 || node === null || node === undefined || this.value(node) !== undefined ? null : value;
+        const index = fields.findLastIndex((field) => field?.key === undefined || field.key === name);
+        const value = fields[index]?.key === name && !fields[index].isAccessor ? fields[index].value : undefined;
+        return index === -1 || node === null || node === undefined || this.value(node) !== undefined ? null : value;
     }
 
     option(node: Node, name: string): Static | undefined {
@@ -260,8 +266,8 @@ class Program {
     }
 
     isOption(node: Node, name: string, values: readonly Static['value'][]): boolean {
-        const known = this.option(node, name);
-        return known !== undefined && values.includes(known.value);
+        const constant = this.option(node, name);
+        return constant !== undefined && values.includes(constant.value);
     }
 
     annotation(node: Node): ESTree.TSType | undefined {
@@ -272,15 +278,15 @@ class Program {
         const subject = Node.unwrap(node);
         const origin = this.origin(subject);
         const initial = origin === subject || (origin !== undefined && origin.range[1] <= subject.range[0]) ? origin : undefined;
-        const awaited = Node.as(initial, 'AwaitExpression');
-        const value = awaited === undefined ? initial : Node.unwrap(awaited.argument);
+        const awaitExpression = Node.as(initial, 'AwaitExpression');
+        const value = awaitExpression === undefined ? initial : Node.unwrap(awaitExpression.argument);
         const construction = Node.as(value, 'CallExpression', 'NewExpression');
         const callee = construction?.callee;
         const method = Node.key(callee) ?? '';
         const member = this.member(callee);
         const input = construction?.arguments[0];
         const arity = member?.module === 'Array' && construction?.type === 'CallExpression' ? construction.arguments.length : -1;
-        const built = ARRAY_BUILDERS.findIndex((names) => names.includes(member?.name ?? ''));
+        const minimumArity = ARRAY_BUILDERS.findIndex((names) => names.includes(member?.name ?? ''));
         const isOwned = input?.type === 'NewExpression' && this.isGlobal(input.callee, 'Set', 'Map');
         const receiver = Node.as(callee, 'MemberExpression')?.object;
         const isBuilt =
@@ -288,15 +294,14 @@ class Program {
             this.isGlobal(callee, 'Array') ||
             (this.isGlobal(receiver, 'Array') && (method === 'from' || method === 'of')) ||
             (receiver !== undefined && ARRAY_COPIES.has(method) && this.isArray(receiver)) ||
-            (built !== -1 && arity >= built) ||
+            (minimumArity !== -1 && arity >= minimumArity) ||
             (member?.name === 'fromIterable' && arity === 1 && (mode === 'array' || isOwned || (input !== undefined && this.isArray(input, 'fresh'))));
-        return (awaited === undefined ? isBuilt : this.isGlobal(receiver, 'Array') && method === 'fromAsync') || (mode === 'array' && this.isArrayType(this.annotation(subject)));
+        return (awaitExpression === undefined ? isBuilt : this.isGlobal(receiver, 'Array') && method === 'fromAsync') || (mode === 'array' && this.isArrayType(this.annotation(subject)));
     }
 
     isArrayType(annotation: ESTree.TSType | null | undefined): boolean {
-        const type = Node.mutable(annotation);
-        const name = Node.as(Node.typeName(type), 'Identifier');
-        return type?.type === 'TSArrayType' || type?.type === 'TSTupleType' || (name !== undefined && (name.name === 'Array' || name.name === 'ReadonlyArray') && !this.binds(name, name.name));
+        const type = Node.withoutReadonly(annotation);
+        return type?.type === 'TSArrayType' || type?.type === 'TSTupleType' || this.isGlobal(Node.typeName(type), 'Array', 'ReadonlyArray');
     }
 
     isNative(callee: Node, names: readonly string[]): callee is ESTree.MemberExpression {
@@ -322,20 +327,21 @@ class Program {
         ];
     }
 
-    equal(left: ESTree.Node, right: ESTree.Node): boolean {
-        const ours = this.source.getTokens(left);
-        const theirs = this.source.getTokens(right);
-        return ours.length === theirs.length && ours.every(({ type, value }, position) => theirs[position]?.type === type && theirs[position].value === value);
-    }
-
     isSuspended(node: ESTree.Node): boolean {
         return (!Node.isScoped(node) && this.has(node, Node.is('ThisExpression', 'Super'), (child) => !Node.isScoped(child))) || (!Node.isCallable(node) && this.has(node, Node.is('AwaitExpression', 'YieldExpression'), (child) => !Node.isCallable(child)));
+    }
+
+    continues(site: ESTree.Node, text: string): boolean {
+        const before = this.source.getTokenBefore(site);
+        const closingNode = before?.value === '}' ? this.source.getNodeByRangeIndex(before.range[0]) : undefined;
+        const isBlock = closingNode !== null && closingNode !== undefined && closingNode.type !== 'ObjectExpression' && !Node.is('ArrowFunctionExpression', 'ClassExpression', 'FunctionExpression')(closingNode.parent);
+        return CONTINUATIONS.test(text) && before !== null && before.value !== ';' && before.value !== '{' && !isBlock;
     }
 
     // --- [HOST_MODULES]
 
     builtin(node: Node): { readonly source: string; readonly name: string } | undefined {
-        const imported = (value: Node) => {
+        const readImport = (value: Node) => {
             const { type, node: specifier } = this.definition(value?.type === 'MemberExpression' ? this.origin(value.object) : value) ?? {};
             const declaration = type === 'ImportBinding' ? Node.as(specifier?.parent, 'ImportDeclaration') : undefined;
             const direct = value?.type === 'Identifier' && specifier?.type === 'ImportSpecifier' && specifier.importKind !== 'type' ? Node.name(specifier.imported) : undefined;
@@ -343,8 +349,8 @@ class Program {
             return declaration === undefined || declaration.importKind === 'type' || name === undefined ? undefined : { source: declaration.source.value, name };
         };
         const callee = this.origin(node);
-        const member = imported(callee);
-        const namespace = member === undefined && callee?.type === 'MemberExpression' ? imported(this.origin(callee.object)) : undefined;
+        const member = readImport(callee);
+        const namespace = member === undefined && callee?.type === 'MemberExpression' ? readImport(this.origin(callee.object)) : undefined;
         const specifier = (member ?? namespace)?.source;
         const source = specifier !== undefined && isBuiltin(specifier) ? specifier.replace(/^node:/v, '') : undefined;
         const promises = source === 'fs' && namespace?.name === 'promises';
@@ -352,10 +358,14 @@ class Program {
         return name !== undefined && source !== undefined ? { source: promises ? 'fs/promises' : source, name } : undefined;
     }
 
+    isBuiltin(node: Node, source: string, name: string): boolean {
+        const member = this.builtin(node);
+        return member?.source === source && member.name === name;
+    }
+
     isUrl(node: Node): boolean {
         const value = this.origin(node);
-        const member = this.builtin(value);
-        return this.isGlobal(value, 'URL') || (member?.source === 'url' && member.name === 'URL');
+        return this.isGlobal(value, 'URL') || this.isBuiltin(value, 'url', 'URL');
     }
 
     urlInput(node: Node): readonly ESTree.Argument[] | undefined {
@@ -375,8 +385,8 @@ class Program {
                 const file = source.slice(source.lastIndexOf('/') + 1);
                 return this.source.getDeclaredVariables(declaration).flatMap((variable) => {
                     const specifier = variable.defs[0]?.node;
-                    const named = Node.as(specifier, 'ImportSpecifier');
-                    return specifier === undefined ? [] : [{ declaration, module: MODULE.test(file) ? file : '', name: named && Node.name(named.imported), source, specifier, typeOnly: declaration.importKind === 'type' || named?.importKind === 'type', variable }];
+                    const importSpecifier = Node.as(specifier, 'ImportSpecifier');
+                    return specifier === undefined ? [] : [{ declaration, module: MODULE.test(file) ? file : '', name: importSpecifier && Node.name(importSpecifier.imported), source, specifier, typeOnly: declaration.importKind === 'type' || importSpecifier?.importKind === 'type', variable }];
                 });
             });
         return this.#imports;
@@ -398,8 +408,8 @@ class Program {
                     variable.references.map(({ identifier }): readonly [ESTree.Node, Member] => (name === undefined || (module === '' && MODULE.test(name)) ? read(source, name ?? module, identifier) : [identifier, { module: source === 'effect' ? 'Function' : module, name, source }])),
                 ),
             );
-        const found = this.#members?.nodes ?? nodes();
-        this.#members ??= { nodes: found, modules: Map.groupBy(found, ([, { module }]) => module) };
+        const memberNodes = this.#members?.nodes ?? nodes();
+        this.#members ??= { nodes: memberNodes, modules: Map.groupBy(memberNodes, ([, { module }]) => module) };
         return this.#members;
     }
 
@@ -434,37 +444,37 @@ class Program {
     }
 
     calls(module: string, name: string): readonly ESTree.Node[] {
-        return (this.#effectMembers.modules.get(module) ?? []).flatMap(([node, member]) => (member.name === name ? [this.applied(node)?.node ?? node] : []));
+        return (this.#effectMembers.modules.get(module) ?? []).flatMap(([node, member]) => (member.name === name ? [this.application(node)?.node ?? node] : []));
     }
 
-    #apply(node: ESTree.Node, given: ESTree.Node, subject?: ESTree.Node, rest: readonly ESTree.Node[] = []): Step {
-        const callee = this.origin(given) ?? given;
+    #apply(node: ESTree.Node, operation: ESTree.Node, subject?: ESTree.Node, rest: readonly ESTree.Node[] = []): Step {
+        const callee = this.origin(operation) ?? operation;
         const partial = subject === undefined || subject.type === 'SpreadElement' || rest.length > 0 ? undefined : Node.as(callee, 'CallExpression');
         return { node, callee: partial === undefined ? callee : (this.origin(partial.callee) ?? partial.callee), subject, rest: partial?.arguments ?? rest };
     }
 
-    #called(node: ESTree.CallExpression): Step {
-        const { callee, arguments: given } = node;
+    #callStep(node: ESTree.CallExpression): Step {
+        const { callee, arguments: inputs } = node;
         const isChained = callee.type === 'MemberExpression' && Node.key(callee) !== 'pipe' && this.member(callee) === undefined;
-        return isChained ? { node, callee, subject: callee.object, rest: given } : this.#apply(node, callee, given[0], given.slice(1));
+        return isChained ? { node, callee, subject: callee.object, rest: inputs } : this.#apply(node, callee, inputs[0], inputs.slice(1));
     }
 
-    #stage(node: Node): Step | undefined {
+    #pipeStep(node: Node): Step | undefined {
         const stages = this.steps(node?.parent);
         const subject = node === null || node === undefined ? undefined : stages[stages.indexOf(node) - 1];
         return node === null || node === undefined || subject === undefined ? undefined : this.#apply(node, node, subject);
     }
 
-    made(node: Node): Step | undefined {
+    construction(node: Node): Step | undefined {
         const origin = this.steps(node).at(-1) ?? this.origin(node);
-        const own = Node.match<Step>(origin, { CallExpression: (call) => this.#called(call) }) ?? (origin && { node: origin, callee: origin, rest: [] });
-        return this.#stage(node) ?? (origin === node ? own : this.made(origin));
+        const own = Node.match<Step>(origin, { CallExpression: (call) => this.#callStep(call) }) ?? (origin && { node: origin, callee: origin, rest: [] });
+        return this.#pipeStep(node) ?? (origin === node ? own : this.construction(origin));
     }
 
-    applied(callee: ESTree.Node): Step | undefined {
+    application(callee: ESTree.Node): Step | undefined {
         const call = Node.call(callee);
         const outer = Node.call(call);
-        return this.made(outer?.arguments.length === 1 && outer.arguments[0]?.type !== 'SpreadElement' ? outer : (call ?? callee));
+        return this.construction(outer?.arguments.length === 1 && outer.arguments[0]?.type !== 'SpreadElement' ? outer : (call ?? callee));
     }
 
     next(node: ESTree.Node): Step | undefined {
@@ -472,36 +482,18 @@ class Program {
         const { call = Node.as(parent, 'CallExpression') } = Node.access(node);
         const stages = this.steps(call);
         const position = stages.indexOf(node);
-        const following = position === -1 ? undefined : stages[position + 1];
-        const read = call && this.#called(call);
+        const nextStage = position === -1 ? undefined : stages[position + 1];
+        const read = call && this.#callStep(call);
         const outer = position === -1 || parent === null ? undefined : this.next(parent);
-        return following === undefined ? (outer ?? (read?.subject === node ? read : undefined)) : this.#apply(following, following, node);
+        return nextStage === undefined ? (outer ?? (read?.subject === node ? read : undefined)) : this.#apply(nextStage, nextStage, node);
     }
 
     fold<A>(node: Node, module: string, unknown: A, read: (step: Step & { readonly name: string }, previous: () => A, again: (value: Node) => A) => A): A {
         return Node.acyclic<A>(unknown, (value, again) => {
-            const step = this.made(value);
+            const step = this.construction(value);
             const member = this.member(step?.callee);
             return step === undefined || member?.module !== module ? unknown : read({ ...step, name: member.name }, () => again(step.subject), again);
         })(node);
-    }
-
-    isInjected(node: ESTree.Node): boolean {
-        const callable = Node.closest(node, Node.isCallable);
-        const variable = this.variable(Node.as(callable, 'FunctionDeclaration')?.id) ?? (callable && this.bound(callable));
-        return callable !== undefined && ([callable, ...this.reads(variable)].some((site) => Node.key(site.parent) === 'func' && Node.key(Node.owner(Node.owner(site.parent, 'ObjectExpression', 'properties'), 'CallExpression', 'arguments')?.callee) === 'executeScript') || this.isInjected(callable));
-    }
-
-    get runs(): readonly ESTree.Node[] {
-        const held = this.members({ ManagedRuntime: ['make'] })
-            .flatMap((member) => this.uses(Node.call(member) ?? member))
-            .flatMap((use) => Node.owner(use, 'MemberExpression', 'object') ?? [])
-            .filter((member) => RUNNERS.Effect.test(Node.key(member) ?? '') && Node.call(member) !== undefined);
-        const direct = this.members(RUNNERS)
-            .flatMap((member) => (this.member(member)?.name.endsWith('With') === true ? this.uses(member).flatMap((use) => Node.call(use) ?? []) : [member]))
-            .flatMap((runner) => this.uses(runner))
-            .filter((use) => Node.call(use) !== undefined || this.steps(use.parent).indexOf(use) > 0);
-        return [...direct, ...held];
     }
 
     isIndefinite(duration: Node): boolean {
@@ -512,11 +504,11 @@ class Program {
     canCancel(node: ESTree.Node): boolean {
         const result = this.result(node);
         const race = Node.argument(result, 1);
-        const reversed = race !== undefined && this.is(this.origin(race.callee), RACES) ? { node: race, callee: race.callee, rest: race.arguments.slice(0, 1) } : undefined;
-        const { node: outer, callee, rest: [option] = [] } = this.next(node) ?? reversed ?? {};
+        const reversedRace = race !== undefined && this.is(this.origin(race.callee), RACES) ? { node: race, callee: race.callee, rest: race.arguments.slice(0, 1) } : undefined;
+        const { node: outer, callee, rest: [option] = [] } = this.next(node) ?? reversedRace ?? {};
         const operation = this.member(this.origin(callee));
         const name = operation?.module === 'Effect' ? operation.name : '';
-        const peer = this.made(option);
+        const peer = this.construction(option);
         const isOpen = this.is(peer?.callee, { Effect: ['never'] }) || (this.is(peer?.callee, { Effect: ['sleep'] }) && this.isIndefinite(peer?.subject));
         const races = this.is(this.origin(callee), RACES);
         return (

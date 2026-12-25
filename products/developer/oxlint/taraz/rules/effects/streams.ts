@@ -24,18 +24,18 @@ const completion = (program: Program, stream: Node): Completion =>
         const open = (): Completion => 'open';
         const finite = (): Completion => 'finite';
         const when = (holds: boolean): Completion => (holds ? previous() : 'unknown');
-        const repeated = (): Completion => (previous() === 'unknown' ? 'unknown' : 'open');
+        const repeat = (): Completion => (previous() === 'unknown' ? 'unknown' : 'open');
         const completions = {
             never: open,
             tick: open,
             iterate: open,
             make: finite,
             succeed: finite,
-            forever: repeated,
-            repeat: () => (isPerpetual(first) ? repeated() : when(previous() === 'open')),
+            forever: repeat,
+            repeat: () => (isPerpetual(first) ? repeat() : when(previous() === 'open')),
             take: () => when(program.value(first)?.value === Infinity),
-            takeWhile: () => when(Node.isLiteral(Node.returned(first), true)),
-            takeUntil: () => when(Node.isLiteral(Node.returned(first), false)),
+            takeWhile: () => when(Node.isLiteral(Node.returnValue(first), true)),
+            takeUntil: () => when(Node.isLiteral(Node.returnValue(first), false)),
             range: () => (Number.isFinite(program.value(subject)?.value) && program.value(first)?.value === Infinity ? 'open' : 'unknown'),
             fromSchedule: () => (isPerpetual(subject) ? 'open' : 'unknown'),
             fromEventListener: () => (first !== undefined && program.isOption(second, 'once', [undefined, false]) ? 'open' : 'unknown'),
@@ -57,24 +57,24 @@ const streams = defineRules(import.meta.url, {
         },
         uses: { Stream: ['runCollect'] },
         member: (member, program) => {
-            const applied = program.applied(member);
-            const collected = applied?.node ?? member;
-            const isOpen = completion(program, applied?.subject) === 'open' && !program.canCancel(collected);
+            const application = program.application(member);
+            const collection = application?.node ?? member;
+            const isOpen = completion(program, application?.subject) === 'open' && !program.canCancel(collection);
 
-            const next = program.next(collected);
+            const next = program.next(collection);
             const fold = program.is(next?.callee, { Effect: ['map'] }) ? next?.rest[0] : undefined;
-            const read = Node.as(Node.head(Node.returned(fold)), 'MemberExpression');
+            const read = Node.as(Node.head(Node.returnValue(fold)), 'MemberExpression');
             const names = Node.call(read) === undefined ? READS : FOLDS;
             const isRead = Node.isCallable(fold) && read !== undefined && names.has(Node.key(read) ?? '') && program.reads(fold.params[0]).includes(read.object);
             const isFolded = isRead || program.is(Node.head(fold), { Array: ['head', 'join', 'last', 'reduce'] });
 
-            const items = Node.as(program.result(collected).parent, 'YieldExpression');
+            const items = Node.as(program.result(collection).parent, 'YieldExpression');
             const list = Node.owner(Node.owner(items, 'SpreadElement', 'argument'), 'ArrayExpression', 'elements');
             const call = Node.argument(items, 0);
             const isCopied = list?.elements.length === 1 || (call?.arguments.length === 1 && (program.is(call.callee, { Array: ['fromIterable'] }) || program.isGlobal(Node.receiver(call, 'from'), 'Array')));
             const copy = list ?? call;
             return [
-                isOpen && { node: collected, messageId: 'unbounded' },
+                isOpen && { node: collection, messageId: 'unbounded' },
                 !isOpen && next !== undefined && isFolded && { node: next.node, messageId: 'folded', to: Template.rewrite(program, next.node, FOLDED) },
                 !isOpen && isCopied && items !== undefined && copy !== undefined && { node: items.parent, messageId: 'copied', captures: { $items: items }, to: Template.of('$items').write(program, copy, { $items: items }) },
             ];

@@ -56,9 +56,9 @@ class Lifecycle {
         });
     }
 
-    evaluates(node: ESTree.Node, calls: (owner: ESTree.Node) => readonly (ESTree.Node | undefined)[] = (owner) => this.calls(owner), seen: ReadonlySet<ESTree.Node> = new Set()): boolean {
+    evaluates(node: ESTree.Node, calls: (owner: ESTree.Node) => readonly (ESTree.Node | undefined)[] = (owner) => this.calls(owner), visited: ReadonlySet<ESTree.Node> = new Set()): boolean {
         const owner = Node.closest(node, Node.isCallable);
-        return owner === this.value || (owner !== undefined && !seen.has(owner) && calls(owner).some((call) => call !== undefined && this.evaluates(call, calls, new Set([...seen, owner]))));
+        return owner === this.value || (owner !== undefined && !visited.has(owner) && calls(owner).some((call) => call !== undefined && this.evaluates(call, calls, new Set([...visited, owner]))));
     }
 }
 
