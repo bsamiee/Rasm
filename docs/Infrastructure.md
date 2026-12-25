@@ -84,8 +84,9 @@ Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EX
 - Compilers, clang-tidy and vcpkg share results at `compiler-cache` on Derby's disk, behind every machine's own disk cache
 - Reads of `compiler-cache` take no token, writes take the Nx cache token as `SCCACHE_WEBDAV_PASSWORD`, and results leave 3 days after their last read
 - Machines key compiles alike: Rust profiles set `trim-paths = "all"`, and Linux builders name Cargo's home `/usr/local/cargo`
-- Each compiling shell names Cargo's home, its Rust toolchain and the checkout root as sccache base directories
-- Repositories share Rust results with Rasm once their profiles, `rustflags`, Forge pin and Cargo `build-dir` below the checkout root equal Rasm's
+- Each compiling shell names Cargo's home, its Rust toolchain and the checkout root as sccache base directories, and Forge's sccache adds Cargo's build folder
+- Repositories share Rust results with Rasm once their profiles, `rustflags` and Forge pin equal Rasm's, wherever each keeps its `build-dir`
+- `--message-format` leaves the keys of dependencies equal, as rustc prints no lint of a crate under `--cap-lints allow`
 - Boat sandboxes read these caches without a secret, the base builder included. Members write with the token the Boat environment `rasm` holds
 - Objects from the former writer need separate accounting because they predate the niks3 database. R2 aborts incomplete multipart uploads
 
