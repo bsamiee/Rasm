@@ -75,7 +75,7 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
     public var curve = ZonePreviewCurve.spring()
     public var borderWidth: Float = 1.5
     public var glowRadius: Float = 14
-    public var morphK: Float = 24
+    public var mergeDistance: Float = 24
     public var shadowFeather: Float = 10
     public var hdrBoost: Float = 0.2
     public var glassRimIntensity: Float = 0.3
@@ -83,19 +83,20 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
     public var continuousCorners = true
     public var cornerRadii = BezelRadii.uniform(16)
     public var padding: CGFloat = 24
-    public var visibility: Visibility?
-    public var matchesWindowCornerRadii: Bool?
+    public var visibility = Visibility.always
+    public var matchesWindowCornerRadii = false
 
     public init() {}
 
     fileprivate func footprintPadding(morphing: Bool, pointsPerPixel: CGFloat) -> CGFloat {
         let reach = CGFloat(max(glowRadius, max(shadowFeather, 0.5))) * CGFloat(standardFalloffExtent)
-        return max(padding, reach + (morphing ? CGFloat(morphK) : 0) + 2 * pointsPerPixel)
+        return max(padding, reach + (morphing ? CGFloat(mergeDistance) : 0) + 2 * pointsPerPixel)
     }
 
     mutating func clamp() {
         originHalfExtent = originHalfExtent.flatMap { $0.isFinite ? max(0, $0) : nil }
-        (borderWidth, glowRadius, morphK, shadowFeather, hdrBoost, glassRimIntensity, padding) = clampedHUDMetrics(borderWidth, glowRadius, morphK, shadowFeather, hdrBoost, glassRimIntensity, padding)
+        (borderWidth, glowRadius, mergeDistance, shadowFeather, hdrBoost, glassRimIntensity, padding) = clampedHUDMetrics(
+            borderWidth, glowRadius, mergeDistance, shadowFeather, hdrBoost, glassRimIntensity, padding)
     }
 }
 
@@ -157,7 +158,7 @@ struct ZonePreviewEntrance {
         var style = configuration
         style.clamp()
         let admitted = preview.flatMap { candidate in
-            switch (style.visibility ?? .always, candidate.snapshot.isSnapping) {
+            switch (style.visibility, candidate.snapshot.isSnapping) {
             case (.always, _), (.snappingOnly, true): candidate
             case (.snappingOnly, false), (.hidden, _): nil
             }
@@ -250,7 +251,7 @@ struct ZonePreviewOverlayView: View {
             let width = target.width > 0 ? zone.width / target.width : 1
             let height = target.height > 0 ? zone.height / target.height : 1
             let transform = CGAffineTransform(a: width, b: 0, c: 0, d: height, tx: zone.minX - target.minX * width - canvas.minX, ty: zone.minY - target.minY * height - canvas.minY)
-            let radii = configuration.matchesWindowCornerRadii == true ? snapshot.windowCornerRadii ?? configuration.cornerRadii : configuration.cornerRadii
+            let radii = configuration.matchesWindowCornerRadii ? snapshot.windowCornerRadii ?? configuration.cornerRadii : configuration.cornerRadii
             let morphing = snapshot.spannedIndices.count > 1
             let padding = configuration.footprintPadding(morphing: morphing, pointsPerPixel: context.pixelLength)
             let visible = CGRect(origin: .zero, size: canvas.size).insetBy(dx: -padding, dy: -padding)

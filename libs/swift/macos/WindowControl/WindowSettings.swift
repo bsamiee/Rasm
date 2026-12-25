@@ -31,7 +31,7 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         public var switcher = SwitcherConfiguration()
         public var proxy = WindowProxyStyle()
         public var glassVariant: Int?
-        public var forcesActiveAppearance: Bool?
+        public var forcesActiveAppearance = false
         public var proxyPixelBudget: Int?
         public var lockScreenLevel: Int32?
         public var accent = WindowAccent.system

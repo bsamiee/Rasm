@@ -61,7 +61,7 @@ internal import Testing
     @Test func burnUsesTheSuppliedEmberColor() async throws {
         let texture = try device.texture(.rgba8, 8, 8) { _, _ in SIMD4<UInt8>(0, 0, 0, 255) }
         var style = WindowProxyStyle.standard
-        style.burnColor = SIMD4(0, 1, 0, 1)
+        style.burnColor = PerceptualColor(gamut: .displayP3, linear: SIMD3(0, 1, 0))
         style.hdrBoost = 0
         let instance = WindowProxyInstanceInput(bounds: CGRect(x: 8, y: 8, width: 48, height: 48), targetBounds: .zero, progress: 0.5, cornerRadii: .uniform(16))
         let image = try await render(.windowProxies(WindowProxyPassInput(style: style, mode: .burn, instances: [instance]), texture: texture))
@@ -88,7 +88,7 @@ internal import Testing
         expected.indices.forEach { channel in #expect(abs(Int(actual[channel]) - Int(expected[channel])) <= 75) }
         var style = WindowProxyStyle.standard
         style.genieTiming = .init(near: 0.7...0.9, far: 0.9...1)
-        style.shadowColor = .zero
+        style.shadowColor = PerceptualColor(gamut: .displayP3, linear: .zero, alpha: 0)
         let delayed = try await render(.windowProxies(WindowProxyPassInput(style: style, mode: .genie, instances: [instance], flags: []), texture: texture))
         #expect(delayed[sample.x, sample.y] == .zero)
     }
@@ -194,7 +194,7 @@ internal import Testing
                     flags: morphing ? [.active, .spanned] : [])
             }
         var configuration = ZonePreviewConfiguration()
-        (configuration.morphK, configuration.shadowFeather, configuration.hdrBoost, configuration.appearance) = (12, 0, 0, .system)
+        (configuration.mergeDistance, configuration.shadowFeather, configuration.hdrBoost, configuration.appearance) = (12, 0, 0, .system)
         func slice(_ offset: UInt32, count: UInt32 = .max) -> HUDPass {
             let input = ZonePassInput(glowColor: .zero, shadowColor: .zero, instances: zones, configuration: configuration, zoneOffset: offset, zoneCount: count)
             return morphing ? .zoneField(input) : .zoneQuads(input)

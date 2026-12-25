@@ -107,7 +107,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
             let variant: @MainActor () -> Int? = { [weak self] in self?.settings.glassVariant }
             let panel =
                 ActiveGlassPanel.isSupported
-                ? ActiveGlassPanel(glassVariant: variant, forcesActiveAppearance: { [weak self] in self?.settings.forcesActiveAppearance ?? false }) : GlassVariantPanel(glassVariant: variant)
+                ? ActiveGlassPanel(glassVariant: variant, forcesActiveAppearance: { [weak self] in self?.settings.forcesActiveAppearance == true }) : GlassVariantPanel(glassVariant: variant)
             self?.managedPanels.add(panel)
             return panel
         }
@@ -294,7 +294,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         let canvas = items.reduce(CGRect.null) { bounds, item in
             let frame = item.proxy.bounds.union(item.proxy.targetBounds)
             let pad = CGFloat(item.proxy.shadowPad) + bleed
-            let shadow = style.shadowColor.w > 0 ? frame.insetBy(dx: -shadowExtent, dy: -shadowExtent).offsetBy(dx: CGFloat(style.shadowOffset.x), dy: -CGFloat(style.shadowOffset.y)) : .null
+            let shadow = style.shadowColor.alpha > 0 ? frame.insetBy(dx: -shadowExtent, dy: -shadowExtent).offsetBy(dx: CGFloat(style.shadowOffset.x), dy: -CGFloat(style.shadowOffset.y)) : .null
             return bounds.union(frame.insetBy(dx: -pad, dy: -pad)).union(shadow)
         }
         let animation = ProxyAnimatorController(strategy: strategy, style: style, captures: captures, makePanel: makePanel, spaceBinder: bindSpace)

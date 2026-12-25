@@ -34,12 +34,12 @@ public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
     public var fillRing: Bool
     public var slots: [Int: RadialMenuSlotDescriptor]
     public var center: RadialMenuSlotDescriptor?
-    public var isHidden: Bool?
+    public var isHidden: Bool
 
     public init(
         size: CGSize = .zero, cornerRadius: CGFloat = 40, thickness: CGFloat = 22, borderWidth: CGFloat? = nil, rimIntensity: Float = 0.45, rippleAmplitude: Float = 0.35, hdrBoost: Float = 0.15,
         entryScale: Float = 0.84, segmentCount: UInt32 = 48, glyphScaleRatio: CGFloat = 0.8, fillRing: Bool = false, slots: [Int: RadialMenuSlotDescriptor] = [:],
-        center: RadialMenuSlotDescriptor? = nil, isHidden: Bool? = nil, lighting: OverlayLighting? = nil
+        center: RadialMenuSlotDescriptor? = nil, isHidden: Bool = false, lighting: OverlayLighting? = nil
     ) {
         self.size = size
         self.cornerRadius = cornerRadius
@@ -114,7 +114,7 @@ public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
     }
 
     private func refresh() {
-        switch (invocation, configuration.isHidden == true) {
+        switch (invocation, configuration.isHidden) {
         case (let invocation?, false):
             let (state, selection, metrics, canAdvance, accent) = invocation
             let time = appeared ?? CACurrentMediaTime()

@@ -1,3 +1,4 @@
+public import Color
 internal import CoreGraphics
 internal import Desktop
 internal import Effects
@@ -139,9 +140,9 @@ public struct WindowProxyStyle: Codable, Equatable, Sendable {
 
     public static let standard = Self()
 
-    public var rimColor = SIMD4<Float>(1, 1, 1, 0.35)
-    public var shadowColor = SIMD4<Float>(0, 0, 0, 0.28)
-    public var burnColor = SIMD4<Float>(1, 0.48, 0.14, 0.92)
+    public var rimColor = PerceptualColor(gamut: .displayP3, linear: SIMD3(1, 1, 1), alpha: 0.35)
+    public var shadowColor = PerceptualColor(gamut: .displayP3, linear: .zero, alpha: 0.28)
+    public var burnColor = PerceptualColor(gamut: .displayP3, linear: SIMD3(1, 0.48, 0.14), alpha: 0.92)
     public var shadowFeather: Float = 8
     public var rimWidth: Float = 1.5
     public var hdrBoost: Float = 0.15
@@ -218,7 +219,7 @@ struct ZonePassInput {
 
     func abi(in viewport: HUDOverlayViewport) -> ZonePassUniforms {
         ZonePassUniforms(
-            viewport: viewport.abi, glowColor: glowColor, shadowColor: shadowColor, morphK: configuration.morphK, shadowFeather: configuration.shadowFeather, hdrBoost: configuration.hdrBoost,
+            viewport: viewport.abi, glowColor: glowColor, shadowColor: shadowColor, morphK: configuration.mergeDistance, shadowFeather: configuration.shadowFeather, hdrBoost: configuration.hdrBoost,
             glassRimIntensity: configuration.glassRimIntensity, zoneOffset: UInt32(indices.lowerBound), zoneCount: UInt32(indices.count), appearance: configuration.appearance.shaderValue,
             flags: flags, lighting: (configuration.lighting ?? .init()).abi(ambient: 0.35))
     }
@@ -280,10 +281,10 @@ struct WindowProxyPassInput: Equatable {
         func limits(_ interval: ClosedRange<Float>) -> SIMD2<Float> { SIMD2(unit(interval.lowerBound), unit(interval.upperBound)) }
         func unit(_ value: Float) -> Float { min(1, clampedHUDMetric(value)) }
         return WindowProxyUniforms(
-            viewport: viewport.abi, rimColor: style.rimColor, shadowColor: style.shadowColor, burnColor: style.burnColor, shadowFeather: style.shadowFeather, rimWidth: style.rimWidth,
-            hdrBoost: style.hdrBoost, burnEmberWidth: style.burnEmberWidth, shadowOffset: style.shadowOffset, mode: mode.shaderValue, flags: flags, genieNear: limits(timing.near),
-            genieFar: limits(timing.far), genieFadeStart: unit(timing.fadeStart), grainSize: clampedHUDMetric(pattern.grainSize), burnDirectionalShare: unit(pattern.burnDirectionalShare),
-            pixelBlockGrowth: clampedHUDMetric(style.pixelBlockGrowth ?? 8))
+            viewport: viewport.abi, rimColor: style.rimColor.linearRGBA(.displayP3), shadowColor: style.shadowColor.linearRGBA(.displayP3), burnColor: style.burnColor.linearRGBA(.displayP3),
+            shadowFeather: style.shadowFeather, rimWidth: style.rimWidth, hdrBoost: style.hdrBoost, burnEmberWidth: style.burnEmberWidth, shadowOffset: style.shadowOffset, mode: mode.shaderValue,
+            flags: flags, genieNear: limits(timing.near), genieFar: limits(timing.far), genieFadeStart: unit(timing.fadeStart), grainSize: clampedHUDMetric(pattern.grainSize),
+            burnDirectionalShare: unit(pattern.burnDirectionalShare), pixelBlockGrowth: clampedHUDMetric(style.pixelBlockGrowth ?? 8))
     }
 }
 
