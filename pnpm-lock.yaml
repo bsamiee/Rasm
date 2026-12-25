@@ -7232,12 +7232,6 @@ importers:
         specifier: 'catalog:'
         version: 2.0.2
     devDependencies:
-      '@effect/platform-node':
-        specifier: 'catalog:'
-        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
-      '@effect/vitest':
-        specifier: 'catalog:'
-        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(vitest@5.2.0-beta.3)
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.1(nx@24.2.1(patch_hash=167366afea2db1c1ede0814c0a1e825c805afc6e8798426c4599724ee5d337da)(@typescript/typescript6@6.0.2))
