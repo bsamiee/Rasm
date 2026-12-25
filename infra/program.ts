@@ -48,17 +48,17 @@ const program = Effect.fnUntraced(function* ({ scope, hosted, app }) {
     const env = { ...secrets, CLOUDFLARE_ACCOUNT_ID: inventory.cloudflare.accountId };
     const load = (config: string) =>
         Effect.flatMap(
-            Effect.promise(() => import('#/hosting')),
-            ({ Hosting }) => Hosting.load(config),
+            Effect.promise(() => import('#/hosted-app')),
+            ({ HostedApp }) => HostedApp.load(config),
         );
     return yield* {
         local: Effect.gen(function* () {
-            const site = yield* DockerHost.site(localDomain);
-            const stack = app === undefined ? DockerHost.stack(site) : (yield* load(app.config)).containerStack(site, app.outputs);
-            return { ...stack, ...(site.engine === null ? { env: { ...env, ...(yield* localBackend) } } : { organization, env }) };
+            const engine = yield* DockerHost.engine(localDomain);
+            const stack = app === undefined ? DockerHost.stack(engine) : (yield* load(app.config)).containerStack(engine, app.outputs);
+            return { ...stack, ...(engine.name === null ? { env: { ...env, ...(yield* localBackend) } } : { organization, env }) };
         }),
         cloud: Effect.gen(function* () {
-            const stack = app === undefined ? { name: project, resources: (yield* Effect.promise(() => import('#/cloud'))).createCloudResources({ description, owner: organization, name, project, hosted, localDomain }) } : (yield* load(app.config)).cloudflareStack(yield* environment, project);
+            const stack = app === undefined ? { name: project, resources: (yield* Effect.promise(() => import('#/cloud-resources'))).createCloudResources({ description, owner: organization, name, project, hosted, localDomain }) } : (yield* load(app.config)).cloudflareStack(yield* environment, project);
             return { ...stack, organization, env: { ...env, ...Record.getSomes({ DOPPLER_TOKEN: Record.get(secrets, 'DOPPLER_IAC_TOKEN') }) } };
         }),
     }[scope];

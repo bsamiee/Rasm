@@ -10,16 +10,16 @@ import { DockerHost } from '#/docker-host';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
+class HostedApp extends Data.Class<{ readonly root: string; readonly app: App }> {
     static readonly load = (file: string) =>
         Effect.tryPromise({ try: () => import(pathToFileURL(file).href), catch: (cause) => new Cause.UnknownError(cause, `${file} does not load`) }).pipe(
             Effect.flatMap(decodeConfig),
-            Effect.map((config) => new Hosting({ root: dirname(file), app: config.default })),
+            Effect.map((config) => new HostedApp({ root: dirname(file), app: config.default })),
         );
 
     static readonly webhook = Effect.fnUntraced(function* (files: readonly string[]) {
-        const hostings = yield* Effect.forEach(files, Hosting.load, { concurrency: 'unbounded' });
-        const bindings = hostings.flatMap(({ app, root }) => Record.collect(Record.filter(app.env, App.Binding.$is('Webhook')), (variable, { path }) => ({ root, variable, path })));
+        const apps = yield* Effect.forEach(files, HostedApp.load, { concurrency: 'unbounded' });
+        const bindings = apps.flatMap(({ app, root }) => Record.collect(Record.filter(app.env, App.Binding.$is('Webhook')), (variable, { path }) => ({ root, variable, path })));
         const [{ root, variable, path }] = yield* Effect.fromOption(
             Option.liftPredicate(bindings, (entries) => Predicate.isTupleOf(entries, 1)),
             () => new Cause.NoSuchElementError('The tailnet requires exactly one hosted webhook'),
@@ -43,20 +43,20 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
         };
     }
 
-    containerStack(site: DockerHost['site'], outputs: readonly string[]) {
+    containerStack(engine: DockerHost['engine'], outputs: readonly string[]) {
         const { app } = this;
         const environment = 'preview';
         const name = app.resourceName(environment);
         return {
-            name: `${name}.${site.stackName}`,
+            name: `${name}.${engine.stackName}`,
             resources: Effect.gen(function* () {
                 const bundle = yield* Effect.fromOption(
                     Array.findFirst(outputs, (folder) => basename(folder) === App.bundle.environment),
                     () => new Cause.NoSuchElementError(`${app.name} builds no ${App.bundle.environment} server`),
                 );
-                const host = yield* DockerHost.fromStackReference(site);
+                const host = yield* DockerHost.fromStackReference(engine);
                 const { origin, labels } = host.route(name, app.access !== undefined && { [`traefik.http.routers.${name}.middlewares`]: DockerHost.authService });
-                const container = yield* deployDocker({ app, environment, bundle, identity: host.identity, storage: site.stackName.replaceAll('.', '-'), container: { networksAdvanced: [{ name: host.network }], labels }, options: { providers: [host.provider, host.buildProvider] } });
+                const container = yield* deployDocker({ app, environment, bundle, identity: host.identity, storage: engine.stackName.replaceAll('.', '-'), container: { networksAdvanced: [{ name: host.network }], labels }, options: { providers: [host.provider, host.buildProvider] } });
                 return { url: container.id.apply(() => origin) };
             }),
         };
@@ -70,4 +70,4 @@ const decodeManifest = Schema.decodeUnknownEffect(Schema.Struct({ default: Schem
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Hosting };
+export { HostedApp };

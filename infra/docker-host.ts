@@ -21,22 +21,22 @@ const autheliaSecrets = Schema.Struct(Struct.Record(['AUTHELIA_OWNER_PASSWORD_HA
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<typeof DockerHost.site>>; readonly provider: Provider; readonly buildProvider: dockerBuild.Provider; readonly network: Input<string> }> {
-    static readonly site = Effect.fnUntraced(function* (domain: string) {
+class DockerHost extends Data.Class<{ readonly engine: Effect.Success<ReturnType<typeof DockerHost.engine>>; readonly provider: Provider; readonly buildProvider: dockerBuild.Provider; readonly network: Input<string> }> {
+    static readonly engine = Effect.fnUntraced(function* (domain: string) {
         const { engines, preview, endpoint } = yield* Inventory.docker;
         const host = yield* Config.NonEmptyString('DOCKER_HOST').pipe(Config.withDefault(endpoint));
         const { ID, Name } = yield* Effect.flatMap(run(['docker', '--host', host, 'info', '--format', '{{json .}}']), ({ stdout }) => decodeEngine(stdout));
-        const engine = engines.includes(Name) ? Name : null;
-        return { preview, host, domain, engine, stackName: ['local', engine ?? hash('sha256', ID).slice(0, 12), domain].join('.') };
+        const name = engines.includes(Name) ? Name : null;
+        return { preview, host, domain, name, stackName: ['local', name ?? hash('sha256', ID).slice(0, 12), domain].join('.') };
     });
 
-    static readonly #connect = Effect.fnUntraced(function* (site: DockerHost['site'], network: (stackName: string, provider: Provider) => Input<string>) {
-        const { stackName, host } = site;
+    static readonly #connect = Effect.fnUntraced(function* (engine: DockerHost['engine'], network: (stackName: string, provider: Provider) => Input<string>) {
+        const { stackName, host } = engine;
         const registries = yield* registryAuth;
         const provider = new Provider(stackName, { host, context: '', registryAuth: registries });
-        return new DockerHost({ site, provider, buildProvider: new dockerBuild.Provider(stackName, { host, registries }), network: network(stackName, provider) });
+        return new DockerHost({ engine, provider, buildProvider: new dockerBuild.Provider(stackName, { host, registries }), network: network(stackName, provider) });
     });
-    static readonly fromStackReference = (site: DockerHost['site']) => DockerHost.#connect(site, (stackName) => new StackReference(site.engine === null ? stackName : `${getOrganization()}/${getProject()}/${stackName}`).requireOutput('network').apply(decodeNetwork));
+    static readonly fromStackReference = (engine: DockerHost['engine']) => DockerHost.#connect(engine, (stackName) => new StackReference(engine.name === null ? stackName : `${getOrganization()}/${getProject()}/${stackName}`).requireOutput('network').apply(decodeNetwork));
 
     // --- [IDENTITY]
 
@@ -44,16 +44,16 @@ class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<t
     static readonly #authResponseHeaders = { id: 'Remote-User', email: 'Remote-Email' } as const;
 
     get identity() {
-        const email = `owner@${this.site.domain}`;
+        const email = `owner@${this.engine.domain}`;
         return { provider: { _tag: 'ForwardAuth' as const, ...DockerHost.#authResponseHeaders, logout: `${this.route(DockerHost.authService).origin}/logout` }, allowedEmails: [email] as const };
     }
 
     // --- [CONTAINERS]
 
     route(service: string, extraLabels: Readonly<Record<string, string>> | false = {}) {
-        const hostname = `${service}.${this.site.domain}`;
+        const hostname = `${service}.${this.engine.domain}`;
         const labels = { 'traefik.enable': 'true', [`traefik.http.routers.${service}.rule`]: `Host(\`${hostname}\`)`, [`traefik.http.routers.${service}.entrypoints`]: 'websecure', ...extraLabels };
-        return { origin: new URL(`https://${hostname}:${this.site.preview.ports.websecure}`).origin, labels: Record.collect(labels, (label, value) => ({ label, value })) };
+        return { origin: new URL(`https://${hostname}:${this.engine.preview.ports.websecure}`).origin, labels: Record.collect(labels, (label, value) => ({ label, value })) };
     }
 
     #runContainer(service: string, { image, tests, envs = [], ...args }: Omit<ContainerArgs, 'envs' | 'healthcheck' | 'image' | 'name'> & { readonly image: string; readonly tests?: readonly string[]; readonly envs?: readonly Input<string>[] }) {
@@ -75,16 +75,16 @@ class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<t
         );
     }
 
-    static readonly stack = (site: DockerHost['site']) => ({
-        name: site.stackName,
+    static readonly stack = (engine: DockerHost['engine']) => ({
+        name: engine.stackName,
         resources: Effect.gen(function* () {
             const {
                 domain,
                 preview: { address, ports, socket },
-            } = site;
+            } = engine;
             const secrets = yield* autheliaSecrets;
             const { tlsFile, ...defaultCertificate } = Record.map({ tlsFile: 'tls.yml', certFile: 'preview.crt', keyFile: 'preview.key' }, (file) => `/etc/traefik/${file}`);
-            const dockerHost = yield* DockerHost.#connect(site, (stackName, provider) => new Network(stackName, { name: getProject() }, { provider }).name);
+            const dockerHost = yield* DockerHost.#connect(engine, (stackName, provider) => new Network(stackName, { name: getProject() }, { provider }).name);
             const { authService } = DockerHost;
             const {
                 allowedEmails: [email],

@@ -1,21 +1,12 @@
-import { AccountToken, DnsRecord, getAccountApiTokenPermissionGroupsListOutput, getZoneOutput, ZoneDnssec, ZoneSetting } from '@pulumi/cloudflare';
-import { jsonStringify } from '@pulumi/pulumi';
-import { Record, Schema } from 'effect';
+import { DnsRecord, getZoneOutput, ZoneDnssec, ZoneSetting } from '@pulumi/cloudflare';
+import { createAccountToken } from '@rasm/web-hosting/deploy/create-account-token.node';
+import { Record } from 'effect';
 import type { Inventory } from '#/inventory';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const ZONE_SCOPE = 'com.cloudflare.api.account.zone';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodePermissionGroup = Schema.decodeUnknownPromise(Schema.Struct({ id: Schema.NonEmptyString }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const configureZone = ({ domain, hosts, publicServices, cloudflare: { accountId } }: Pick<Inventory, 'domain' | 'hosts' | 'publicServices' | 'cloudflare'>) => {
     const { zoneId } = getZoneOutput({ filter: { name: domain } });
-    const permissionGroups = getAccountApiTokenPermissionGroupsListOutput({ accountId, scope: ZONE_SCOPE }).results;
     return {
         zoneId,
         dnssec: new ZoneDnssec(domain, { zoneId, status: 'active' }),
@@ -29,11 +20,7 @@ const configureZone = ({ domain, hosts, publicServices, cloudflare: { accountId 
                 ...(ingress === null ? [] : [new DnsRecord(`${host}/HTTPS`, { ...common, type: 'HTTPS', data: { priority: 1, target: '.', value: `alpn="${ingress.alpn.join(',')}"${ingress.port === 443 ? '' : ` port=${ingress.port}`}` } })]),
             ];
         }),
-        dnsToken: new AccountToken(`${domain}-dns`, {
-            accountId,
-            name: `${domain} DNS edit`,
-            policies: [{ effect: 'allow', permissionGroups: ['DNS Write', 'Zone Read'].map((groupName) => permissionGroups.apply((available) => decodePermissionGroup(available.find(({ name }) => name === groupName)))), resources: jsonStringify(zoneId.apply((id) => ({ [`${ZONE_SCOPE}.${id}`]: '*' }))) }],
-        }),
+        dnsToken: createAccountToken(`${domain}-dns`, { accountId, title: `${domain} DNS edit`, scope: 'com.cloudflare.api.account.zone', permissions: ['DNS Write', 'Zone Read'], resources: [zoneId] }),
     };
 };
 

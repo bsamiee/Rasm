@@ -10,7 +10,7 @@ import { Xcconfig } from '@rasm/nx/xcconfig';
 import { createR2BucketRules } from '@rasm/web-hosting/deploy/create-r2-bucket-rules.node';
 import { createR2Credentials } from '@rasm/web-hosting/deploy/create-r2-credentials.node';
 import { Cause, Duration, Effect, Option, Record } from 'effect';
-import { Hosting } from '#/hosting';
+import { HostedApp } from '#/hosted-app';
 import { Inventory } from '#/inventory';
 import { createRepositories } from '#/repositories';
 import { configureTailnet } from '#/tailnet';
@@ -26,7 +26,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         nixCacheUrl: { hostname },
         secretReferences,
     } = inventory;
-    const receiver = yield* Hosting.webhook(hosted);
+    const receiver = yield* HostedApp.webhook(hosted);
     const feedHostname = yield* Xcconfig.setting(workspaceRoot, '.config/xcode/app.xcconfig', 'SPARKLE_FEED_URL').pipe(
         Effect.flatMap((feed) =>
             Effect.fromOption(

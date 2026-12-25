@@ -3,7 +3,7 @@
     "private": true,
     "description": "Pulumi programs for cloud resources, local containers, and app hosting",
     "type": "module",
-    "main": "./stacks.ts",
+    "main": "./program.ts",
     "imports": {
         "#/*": "./*.ts",
         "#/*.json": "./*.json"

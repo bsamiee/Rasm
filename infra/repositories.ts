@@ -133,10 +133,10 @@ const createRepositories = Effect.fnUntraced(function* ({ owner, name, project, 
         }),
     );
     const repository = createRepository(name, { environments: { release: { policy: main, secrets: [] }, deploy }, variables: { ...variables, NX_SELF_HOSTED_REMOTE_CACHE_SERVER: inventory.nxCacheUrl }, description });
-    const secrets = createProject(project, configs, { description });
+    const secretsProject = createProject(project, configs, { description });
     return {
         ...repository,
-        ...secrets,
+        ...secretsProject,
         project,
         repositories,
         projects,
@@ -145,8 +145,8 @@ const createRepositories = Effect.fnUntraced(function* ({ owner, name, project, 
             integration,
             syncTarget: 'repo',
             deleteBehavior: 'delete_from_target',
-            project: secrets.dopplerProject,
-            config: secrets.configs.release.config,
+            project: secretsProject.dopplerProject,
+            config: secretsProject.configs.release.config,
             repoName: repository.repository,
             environmentName: repository.environments.release.environment,
         }),

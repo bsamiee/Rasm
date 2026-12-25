@@ -1,6 +1,6 @@
 # [INFRASTRUCTURE]
 
-Forge describes the machines and their services. The [cloud program](../infra/cloud.ts) reads the standalone Forge flake selected by [the lock](../flake.lock) and manages the fleet and application resources in Pulumi Cloud. The [repository definitions](../infra/repositories.ts) hold every repository's settings, environments, variables and secret names.
+Forge describes the machines and their services. The [cloud program](../infra/cloud-resources.ts) reads the standalone Forge flake selected by [the lock](../flake.lock) and manages the fleet and application resources in Pulumi Cloud. The [repository definitions](../infra/repositories.ts) hold every repository's settings, environments, variables and secret names.
 
 ## [01]-[CLOUD]
 

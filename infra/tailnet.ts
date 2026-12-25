@@ -8,7 +8,7 @@ import type { Inventory } from '#/inventory';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tailscaleServices, repository, webhookUrl }: Pick<Inventory, 'serverTags' | 'tailscaleServices'> & Readonly<Record<'repository' | 'webhookUrl', string>>) {
-    const reachers = ['autogroup:member', ...serverTags];
+    const sources = ['autogroup:member', ...serverTags];
     const [{ devices = [] }, { users = [] }] = yield* Effect.all(
         [Effect.tryPromise({ try: () => getDevices(), catch: (cause) => new Cause.UnknownError(cause, 'Tailnet devices are unreadable') }), Effect.tryPromise({ try: () => getUsers({ role: 'owner' }), catch: (cause) => new Cause.UnknownError(cause, 'Tailnet owners are unreadable') })],
         { concurrency: 'unbounded' },
@@ -26,8 +26,8 @@ const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tailscaleSer
                         tagOwners: Record.fromIterableWith(serverTags, (tag) => [tag, []]),
                         autoApprovers: { exitNode: serverTags, services: Record.map(services, () => serverTags) },
                         grants: [
-                            { src: reachers, dst: ['*'], ip: ['*'] },
-                            { src: reachers, dst: serverTags, app: { 'tailscale.com/cap/relay': [] } },
+                            { src: sources, dst: ['*'], ip: ['*'] },
+                            { src: sources, dst: serverTags, app: { 'tailscale.com/cap/relay': [] } },
                         ],
                     },
                     undefined,

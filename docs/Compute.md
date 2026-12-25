@@ -16,7 +16,7 @@ Each part has one declaration, in a repository file or in Forge:
 |  [06]   | Worktree scripts   | `dev-setup` at creation, `boatparty release` after the last thread       | T3 Code policy, written by Forge         |
 |  [07]   | Base               | Saved snapshot new sandboxes start from                                  | `base` of a definition                   |
 |  [08]   | Shared stores      | Nix paths, Nx results and compiler objects                               | Forge services, written into `[run.env]` |
-|  [09]   | Account state      | Environment values, telemetry endpoint and runner access                 | `infra/cloud.ts`                         |
+|  [09]   | Account state      | Environment values, telemetry endpoint and runner access                 | `infra/cloud-resources.ts`               |
 |  [10]   | Runner labels      | Runner of each GitHub job by system                                      | Forge, written to `CI_RUNNERS`           |
 |  [11]   | Measures           | Panels and alerts for each machine and sandbox                           | Forge                                    |
 
@@ -249,7 +249,7 @@ Files cross by Git's rules:
 
 [SECRETS]:
 - `[sandbox] environment` names one Boat environment, holding each shared store's write credential and a registry sign-in
-- `infra/cloud.ts` writes one environment per repository from 1Password at `nx deploy @rasm/infra`, and `boatparty` handles no secret
+- `infra/cloud-resources.ts` writes one environment per repository from 1Password at `nx deploy @rasm/infra`, and `boatparty` handles no secret
 - Each apply that changes an environment replaces it whole as one version, so a variable dropped from `infra/repositories.ts` leaves Boat too
 - Each run moves its sandbox to that environment's newest version, so a changed value reaches a sandbox at its next command
 - `[run] github_token = true` serves a GitHub token from memory for one command's lifetime, for Git in steps and commands
