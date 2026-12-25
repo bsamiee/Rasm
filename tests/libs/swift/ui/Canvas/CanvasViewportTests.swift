@@ -28,33 +28,46 @@ struct CanvasViewportTests {
         expectNoDifference(CanvasZoomAction.zoomOut.applying(to: viewport, step: step), viewport)
     }
 
-    @Test func viewportThresholdsAndTransforms() throws {
-        let viewport = try #require(CanvasViewport(nearestSamplingMinimumZoom: 3, pixelGridMinimumZoom: 10))
-        #expect(!viewport.usesNearestSampling)
-        #expect(!viewport.showsPixelGrid)
-
-        expectNoDifference(CanvasViewport(scale: 0)?.scale, CanvasViewport.defaultScaleRange.lowerBound)
-        expectNoDifference(CanvasViewport(scaleRange: 0...1), nil)
-        expectNoDifference(CanvasViewport(scale: .nan), nil)
-        expectNoDifference(CanvasViewport(backingScale: 0), nil)
-        expectNoDifference(CanvasViewport(viewportSize: CGSize(width: -1, height: 100)), nil)
-        expectNoDifference(CanvasViewport(nearestSamplingMinimumZoom: 0), nil)
-        expectNoDifference(CanvasViewport(pixelGridMinimumZoom: .nan), nil)
-
-        let anchor = CGPoint(x: 120, y: 80)
-        let nearest = viewport.transformed(to: 3, anchoredAt: anchor)
-        let grid = nearest.transformed(to: 10, anchoredAt: anchor)
-        let rotated = grid.transformed(anchoredAt: anchor, rotation: .degrees(45))
-        let normalized = rotated.transformed(to: rotated.scale, anchoredAt: anchor, rotation: .degrees(540))
-        #expect(nearest.usesNearestSampling)
-        #expect(!nearest.showsPixelGrid)
-        #expect(grid.showsPixelGrid)
-        expectNoDifference(normalized.rotation.radians, .pi)
-        [nearest, grid, rotated, normalized].forEach { state in
-            let world = anchor.applying(state.viewportToWorld)
-            #expect(abs(world.x - anchor.x) < 1e-6)
-            #expect(abs(world.y - anchor.y) < 1e-6)
+    @Test(
+        arguments: [(1, 1, 1, 0, 1, true), (0, 1, 1, 0, 1, false), (1, .nan, 1, 0, 1, false), (1, 1, 0, 0, 1, false), (1, 1, 1, -1, 1, false), (1, 1, 1, 0, 0, false), (1, 1, 1, 0, .nan, false)]
+            as [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, Bool)]) func aViewportNothingCanBeDrawnInIsRefused(
+            smallestScale: CGFloat, scale: CGFloat, backingScale: CGFloat, width: CGFloat, threshold: CGFloat, isUsable: Bool
+        )
+    {
+        let viewports = [(threshold, 1), (1, threshold)].map { sampling, grid in
+            CanvasViewport(
+                scale: scale, backingScale: backingScale, viewportSize: CGSize(width: width, height: 100), scaleRange: smallestScale...2, nearestSamplingMinimumZoom: sampling,
+                pixelGridMinimumZoom: grid)
         }
+        expectNoDifference(viewports.map { viewport in viewport != nil }, [isUsable, isUsable])
+    }
+
+    @Test(arguments: [(0.1, 0.5), (0.5, 0.5), (3, 3), (4, 4), (9, 4)] as [(CGFloat, CGFloat)]) func aScaleOutsideItsRangeStopsAtTheNearestEnd(requested: CGFloat, reached: CGFloat) throws {
+        let viewport = try #require(CanvasViewport(scaleRange: 0.5...4))
+        expectNoDifference(viewport.transformed(to: requested, anchoredAt: .zero).scale, reached)
+        expectNoDifference(CanvasViewport(scale: requested, scaleRange: 0.5...4)?.scale, reached)
+    }
+
+    @Test(arguments: [(2.9, false, false), (3, true, false), (9.9, true, false), (10, true, true)] as [(CGFloat, Bool, Bool)]) func pixelsAndTheirGridAppearAtTheZoomTheCallerSets(
+        scale: CGFloat, showsPixels: Bool, showsGrid: Bool
+    ) throws {
+        let viewport = try #require(CanvasViewport(scale: scale, nearestSamplingMinimumZoom: 3, pixelGridMinimumZoom: 10))
+        expectNoDifference([viewport.usesNearestSampling, viewport.showsPixelGrid], [showsPixels, showsGrid])
+    }
+
+    @Test(arguments: [0.4, 3, 10] as [CGFloat], [0, 45, 200] as [Double]) func zoomingAndTurningKeepThePointUnderThePointer(scale: CGFloat, degrees: Double) throws {
+        let viewport = try #require(CanvasViewport(offset: CGPoint(x: -35, y: 60), scale: 1.5, rotation: .degrees(20)))
+        let pointer = CGPoint(x: 120, y: 80)
+        let turned = viewport.transformed(to: scale, anchoredAt: pointer, rotation: .degrees(degrees))
+        let landed = pointer.applying(viewport.viewportToWorld).applying(turned.worldToViewport)
+        #expect(hypot(landed.x - pointer.x, landed.y - pointer.y) < 1e-6)
+        let edge = CGVector(dx: turned.worldToViewport.a, dy: turned.worldToViewport.b)
+        #expect(hypot(edge.dx - scale * cos(degrees * .pi / 180), edge.dy - scale * sin(degrees * .pi / 180)) < 1e-6)
+    }
+
+    @Test(arguments: [(90, 90), (190, -170), (-190, 170), (450, 90)] as [(Double, Double)]) func aTurnReadsAsTheShorterWayRound(degrees: Double, read: Double) throws {
+        let viewport = try #require(CanvasViewport(rotation: .degrees(degrees)))
+        #expect(abs(viewport.rotation.degrees - read) < 1e-9)
     }
 
     @Test func resizingPastContentExtentsCentersOnlyTheBoundedAxes() throws {
