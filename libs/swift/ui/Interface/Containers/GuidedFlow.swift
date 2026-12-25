@@ -23,7 +23,7 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
     private let steps: IdentifiedArrayOf<GuidedStep<ID>>
     @Binding private var currentStepID: ID
     private let finishLabel: LocalizedStringResource?
-    private let onAdvance: @MainActor (GuidedStep<ID>) async throws -> Void
+    private let onAdvance: @MainActor (GuidedStep<ID>) async throws(any Error) -> Void
     private let onFinish: @MainActor (GuidedFlowOutcome) -> Void
     private let stepContent: (GuidedStep<ID>) -> StepContent
 
@@ -35,7 +35,7 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
     @AccessibilityFocusState private var isTitleFocused: Bool
 
     public init(
-        steps: [GuidedStep<ID>], currentStepID: Binding<ID>, finishLabel: LocalizedStringResource? = nil, onAdvance: @escaping @MainActor (GuidedStep<ID>) async throws -> Void = { _ in },
+        steps: [GuidedStep<ID>], currentStepID: Binding<ID>, finishLabel: LocalizedStringResource? = nil, onAdvance: @escaping @MainActor (GuidedStep<ID>) async throws(any Error) -> Void = { _ in },
         onFinish: @escaping @MainActor (GuidedFlowOutcome) -> Void, @ContentBuilder content: @escaping (GuidedStep<ID>) -> StepContent
     ) {
         self.steps = IdentifiedArray(steps, uniquingIDsWith: { first, _ in first })
