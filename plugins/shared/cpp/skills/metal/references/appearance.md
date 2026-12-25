@@ -67,18 +67,18 @@ Represent emitted radiance, transmittance, and geometric coverage as distinct qu
 
 ## [05]-[MATERIALS]
 
-Evaluate a material as one state its formation produced, then derive every channel from that state. Channels drawn from separate noise disagree at their boundaries, which reads as paint on plastic.
+Build a material from a reference of known physical size, in the order it formed:
+1. Read the reference before writing: feature sizes and their spread, relief depth, mean tone and its variation, and which marks belong to one event
+2. Take color, index, free path, and roughness from published measurements, and vary them within the spread of the substance
+3. List the stages that formed it, and mark each stage that reads neighbors as a pass over the relief
+4. Build height alone and light it gray at a grazing angle. Shape that fails there stays wrong under any color
+5. Derive color, roughness, moisture, and constituent from the same stages, then add films and deposits
+6. Render beside the reference at one metric scale under one light: a whole wall, a grazing view, and a close-up
+7. Fix the scale that reads as synthetic first, and match the reference's spread before adding contrast
 
-- Order stages as formation does: body, tooling, units and joints, damage, chemistry, deposits, wear, moisture. Each stage takes the prior state and returns the next
-- Cut loss into height first, then read color, roughness, and phase from the layer it exposes
-- Grow oxide, stain, and moss from sources by reaction or transport. One thresholded noise gives patches with no nucleation, front, or halo
-- Carry the properties a substance has: transmission depth, subsurface radius per channel, coat thickness, film thickness, fuzz, emission, and phase
-- State relief in meters and split it by scale: displacement for silhouette, normal below the mesh step, slope variance below a pixel
-- Give each octave of scale its own cause, from batch and weather above 1 m to grain and crystal below 1 mm
-- Draw sizes from a power law and vary shape, orientation, and clustering, as repeated marks of one size expose the generator
-- Section bodies from a metric volume (rings, veins, bedding, aggregate), so faces, edges, and neighboring units agree
-- Return state a later stage continues from (pores, moisture, oxide, wear, element identity) beside the channels
-
+- Reach a variety through values alone. Varieties needing a branch show a parameter the stage lacks
+- Tile the result over a wall many times its period and look from afar, where a repeat shows first
+- Move each control to its limits. A material that breaks there has wrong limits or lost a dependence between controls
 ## [06]-[TIME]
 
 Use elapsed scene time for authored motion, frame duration for integration, and jitter for sampling. Keep input time and distribution identities independent for a static field.

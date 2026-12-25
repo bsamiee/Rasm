@@ -8,7 +8,8 @@ Declare a function constant at program scope with `[[function_constant(index)]]`
 - Set required values in `MTLFunctionConstantValues` using each declared `MTLDataType`. Missing or mistyped values fail specialization
 - Use `MTL4SpecializedFunctionDescriptor` for functions declaring constants and `MTL4LibraryFunctionDescriptor` for functions without them
 - Condition optional bindings with `[[function_constant(flag)]]` and their reads with scalar `?:`
-- Call `is_function_constant_defined` inside functions. Program-scope evaluation can require global initialization
+- Call `is_function_constant_defined` inside functions
+- Name a constant of any scalar type in `function_constant(...)`, where a nonzero value keeps the binding
 - Use template arguments for array extents. Function constants become available at pipeline creation
 - Resolve entry points through `MTLLibrary.functionNames`, including namespace qualifiers or the explicit `[[host_name]]`
 
@@ -94,5 +95,5 @@ Separate finite producers and consumers into dispatches when completion needs ot
 - Explicit descriptor modes override explicit kernel modes. Plan scheduling from the resolved mode on the compiled pipeline
 - Use `[[persistent]]` or `optimizeForPersistentKernel` with a nonweak progress mode for long-lived kernels
 - Use a nonzero `recommendedPersistentThreadgroupsPerGridForThreadsPerThreadgroup:` result with the same group size used to obtain it
-- Set `#pragma METAL contention_relief` to `automatic` or `none` to override the descriptor where a function needs its own setting
+- Set `#pragma METAL contention_relief` to `automatic` or `none` at file scope before a function that overrides the descriptor
 - Functions in `default` take the descriptor's `contentionRelief`. Separately compiled functions keep their compiled setting

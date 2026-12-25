@@ -10,7 +10,8 @@ description: "Use when writing, reviewing, profiling, or debugging Metal shaders
 - [02]-[PIPELINES](references/pipelines.md): Pipeline states, archives, reflection, and forward progress
 - [03]-[TENSORS](references/tensors.md): Tensor kernels and machine learning passes
 - [04]-[FRAMEWORKS](references/frameworks.md): MPS, MPSGraph, MetalFX, Core Image, and SwiftUI shaders
-- [05]-[APPEARANCE](references/appearance.md): Effect controls, distributions, materials, filter support, lighting, color, and motion
+- [05]-[SHADING](references/shading.md): GPU families, composition, exact slopes, numeric modes, stencils, and exchange between threadgroups
+- [06]-[APPEARANCE](references/appearance.md): Effect controls, distributions, materials, filter support, lighting, color, and motion
 
 Use `cpp:interoperability` for host language bindings and `cpp:testing` for GPU test oracles.
 
@@ -21,14 +22,7 @@ Use the device the caller supplies, and create queues, libraries, and resources 
 - `-dead_strip_dylibs` drops CoreGraphics from a host using none of its symbols, and `-needed_framework CoreGraphics` keeps it
 - Pass the framework path from `find_library` to CMake's `$<LINK_LIBRARY:NEEDED_FRAMEWORK,...>` when links require targets or absolute paths
 
-Gate each kernel on the family Apple's Metal Feature Set Tables assign its functions, through `supportsFamily:` and never a device name. Paravirtual GPUs of virtual machines can report families below Apple7 and no Metal3, and the macOS 27 SDK deprecates `MTLGPUFamilyMac2` and the `MTLGPUFamilyCommon` cases:
-
-| [INDEX] | [CAPABILITY]                                                              | [FAMILY]             |
-| :-----: | :------------------------------------------------------------------------ | :------------------- |
-|  [01]   | SIMD-group permute (`simd_broadcast`, `simd_shuffle`, `simd_is_first`)    | `MTLGPUFamilyApple6` |
-|  [02]   | SIMD-group reduction (`simd_sum`, `simd_prefix_*`)                        | `MTLGPUFamilyApple7` |
-|  [03]   | SIMD-group matrix (`simdgroup_float8x8`, `simdgroup_multiply_accumulate`) | `MTLGPUFamilyApple7` |
-|  [04]   | `MTL4CommandQueue` and its encoders                                       | `MTLGPUFamilyMetal4` |
+Gate each kernel through `supportsFamily:` on the family Apple's Metal Feature Set Tables assign its functions, and never on a device name. Paravirtual GPUs of virtual machines can report families below Apple7 and no Metal3, and the macOS 27 SDK deprecates `MTLGPUFamilyMac2` and the `MTLGPUFamilyCommon` cases.
 
 - Kernels keep the SIMD-group functions their algorithm needs, and hosts refuse a device below its family as unsupported in place of a fallback kernel
 - Capabilities with a query of their own gate through it (`supportsRaytracing`, `supportsMetal4FX:`, `oidn::isMetalDeviceSupported(device)`)
@@ -88,75 +82,25 @@ Metal scalar and vector layouts map to these host types:
 
 ## [03]-[SHADING_LANGUAGE]
 
-Shading code is functional and expression-oriented, with transforms in value-returning functions and entry points performing resource reads, collectives, and writes. Use `[[stitchable]]` for functions that a stitching graph composes and `[[visible]]` for functions called through a `visible_function_table<Signature>`. Choose half precision where its range and rounding meet the error budget, then measure register pressure and occupancy.
+Shading code is functional and expression-oriented, with transforms in value-returning functions and entry points performing resource reads, collectives, and writes. Write each effect in this order:
+1. State the result as a function of place and pixel footprint, with no resource in its signature
+2. Name what varies and how often: compile time, pipeline, dispatch, element, or pixel. Bind each value at its own rate
+3. Return everything a consumer derives (value, slope, coverage, identity) from the one evaluation that knows it
+4. Choose the program's form by who orders its steps: a template for the library, a stitched graph for a user, a function table while it compiles
+5. Split passes where a step reads neighbors another step writes, and fuse every step between those points
+6. Count bytes per pass before arithmetic, as memory traffic outweighs most shading. Take the narrowest format its consumer accepts
+7. Draw the result at its smallest, usual, and largest size and at each control's limits, and rebuild what breaks
 
-Unqualified pointers and references can address `thread`, `threadgroup`, or `device` storage. Read a uniform record through `constant T&` and pass the values a transform uses. Keep large per-element records behind `const device T&` when a rejection test reads few fields.
+Settle a language question with a short probe compiled under the project's flags, and read library declarations where the toolchain keeps them:
 
-Choose the representation by what varies. A slider changes a uniform. Stable element identity selects its random draws. A coverage map changes a field across the image. A function constant can remove a resource binding or specialize a finite algorithm choice. Keep the function constant and its binding layout together when constructing the pipeline.
-
-Compose operations as values. A struct value works as a template argument, a callable record with a deduction guide nests layers without naming closure types, and a field written over a generic number returns its exact slope from a dual number.
-
-- Return height, normal, and slope variance from one evaluation of a field. Separate taps for a normal cost more and disagree with the height
-- Fold vector and matrix arithmetic into `constant constexpr` tables. Math functions (`sqrt`, `cos`, `min`) evaluate at run time alone
-- Replace inheritance, concepts, and template heads on lambdas, which the compiler refuses, with case overloads and function templates
-- Pack a unit normal and its tangent sign with `pack_float_to_snorm10a2`
-- Address tiles and cells in Morton order with `interleave`, which places neighbors in the same cache line
-
-Protect error-free transformations from reassociation at the start of the function body. TwoSum returns the rounded sum and its rounding error under round-to-nearest arithmetic with no overflow or flushing of subnormals.
-
-```metal
-static inline auto two_sum(const float a, const float b) -> float2 {
-#pragma METAL fp math_mode(safe)
-    const float sum = a + b;
-    const float delta = sum - a;
-    return float2(sum, (a - (sum - delta)) + (b - delta));
-}
+```bash
+rg -n "$member" "$(xcrun metal -print-resource-dir)/include/metal"
 ```
 
-- Recover a product's rounding error with `fma(a, b, -product)` after `product = a * b` rounds to the working precision
-
-Threads of different threadgroups exchange memory through `coherent(device)` and a release-acquire pair naming its `mem_flags`:
-
-```metal
-[[kernel]] void exchange(coherent(device) device atomic_uint* ready [[buffer(0)]],
-                         coherent(device) device uint* slots [[buffer(1)]],
-                         device uint* observed [[buffer(2)]],
-                         constant uint& round [[buffer(3)]],
-                         uint index [[thread_position_in_grid]],
-                         uint count [[threads_per_grid]]) {
-    const uint peer = count - 1U - index;
-    slots[index] = index;
-    atomic_store_explicit(&ready[index], round, memory_order_release, mem_flags::mem_device);
-    observed[index] = atomic_load_explicit(&ready[peer], memory_order_acquire, mem_flags::mem_device) == round ? slots[peer] : ~0U;
-}
-```
-
-- Dispatch an exact 1D grid, initialize flags to a value distinct from `round`, and finish prior readers and writers before reusing storage
-- Return `~0U` if an acquire load sees an unpublished flag
-- Use `?:` to read `slots[peer]` only after observing publication. `select` evaluates its arguments eagerly
-- Use `coherent(device)` for buffers and `memory_coherence_device` for textures when synchronizing access across threadgroups
-- Release and acquire operations fail to compile without `mem_flags`
-- `access::read_write` textures take `image.fence()` between one thread's write and its next read of the same texel
-
-Metal 4.1 sampler reads and texture atomics limit each offset component to `-8...7`. Add wider displacements to the signed coordinate before calling `read`, as in `image.read(edge, first + int2(tap))`. For a small stencil, fold over static tap offsets and let the sampler extend the edge. Dispatch one thread per destination texel across a destination that has the source dimensions and separate storage.
-
-```metal
-template <int... Tap>
-static inline auto binomial(const texture2d<half, access::read> image, const int2 p, integer_sequence<int, Tap...>) -> half4 {
-    constexpr sampler edge(coord::pixel, address::clamp_to_edge);
-    const auto weighted = [&](const int tap) {
-        const int2 offset(tap % 3 - 1, tap / 3 - 1);
-        const int2 weight = 2 - abs(offset);
-        return float4(image.read(edge, p, offset)) * float(weight.x * weight.y);
-    };
-    return half4((... + weighted(Tap)) * (1.0F / 16.0F));
-}
-
-[[kernel]] void
-blur(texture2d<half, access::read> source [[texture(0)]], texture2d<half, access::write> target [[texture(1)]], uint2 p [[thread_position_in_grid]]) {
-    target.write(binomial(source, int2(p), make_integer_sequence<int, 9>{}), p);
-}
-```
+- Trust the probe over C++ knowledge. MSL takes C++17 with gaps, and accepts some calls whose arguments the device leaves undefined
+- Use `[[stitchable]]` for functions a stitching graph composes and `[[visible]]` for functions called through a `visible_function_table<Signature>`
+- Choose half precision where its range and rounding meet the error budget, then measure register pressure and occupancy
+- Keep a function constant and the binding layout it changes together when constructing the pipeline
 
 Partitions reserve a contiguous range per SIMD-group at each end of the output, so every thread writes once. Initialize both counters to zero, size the output to the exact 1D grid, and synchronize before consuming the result. The order of SIMD-group reservations is unspecified.
 
@@ -179,21 +123,13 @@ Partitions reserve a contiguous range per SIMD-group at each end of the output, 
 ```
 
 - Whole-group collectives run before divergent branches. A reduction inside a branch includes only active lanes
-- `threads_per_simdgroup` stays full in a partial SIMD-group, where `simd_sum(1U)` counts the threads that run
 - Mask `simd_ballot` to `[[threads_per_simdgroup]]` before counting votes or selecting broadcast lanes. Bits above the group width are undefined
 - Preserve a pipeline's nonzero `requiredThreadsPerThreadgroup` in every dimension, including indirect dispatches
 - Size flexible groups from the pipeline's `threadExecutionWidth`, `maxTotalThreadsPerThreadgroup`, and scratch requirements
 - Dispatch independent elements with `dispatchThreads:threadsPerThreadgroup:` where the device supports nonuniform groups
 - Dispatch whole groups for fixed tiles and scans. Give inactive lanes the reduction identity and suppress their output writes
-- Allocate dynamic scratch with `setThreadgroupMemoryLength:atIndex:` in multiples of 16 bytes
 - For cooperative tile loads, stride by the actual `threads_per_threadgroup` at grid edges and keep every thread reaching each `threadgroup_barrier`
 - Lanes waiting on a lock can stall its holder. Prefer separate dispatches with barriers over cross-group spinning
-
-On GPUs supporting framebuffer fetch, read a render attachment at the current fragment with `[[color(N)]]`:
-
-```metal
-[[fragment]] auto composite(const half4 base [[color(0)]], const half4 overlay [[color(1)]]) -> half4 { return overlay + base * (1.0h - overlay.a); }
-```
 
 ## [04]-[COMPILATION_AND_ANALYSIS]
 
@@ -208,8 +144,6 @@ xcrun -sdk macosx metal --config "$metal_config" -frecord-sources "$air" -o "$me
 - Use `<CFGDIR>` in a config path relative to the config file. Compile runtime source offline with options matching its `MTLCompileOptions`
 - Record sources when compiling and linking. Use `-frecord-sources=flat` at link time to write a separate `.metallibsym` companion
 - Use `static inline` for unexported functions. Inspect optimized AIR with `-S -emit-llvm` for surviving self-calls
-- Keep variable-length folds at constant stack depth, as Shader Validation sets its own inlining and can keep a tail call the library build inlines
-- Pass a fold's state transition into one bounded traversal and keep collective steps uniform
 
 Inspect target GPU code with `metal-tt`. Compare the same specialization and architecture, and measure execution time separately.
 
@@ -221,23 +155,8 @@ xcrun metal-objdump -h -s --section=__compute "$kernel.gpu"
 ```
 
 - Constant buffer loads at fixed offsets can move to a GPU constant program. Inspect the translation before moving arithmetic to the host
-
-Math mode flags (`-fmetal-math-mode`, `MTLCompileOptions.mathMode`) permit these transformations:
-
-| [INDEX] | [PROPERTY]                         | [FAST]                    | [RELAXED]                 | [SAFE]                     |
-| :-----: | :--------------------------------- | :------------------------ | :------------------------ | :------------------------- |
-|  [01]   | NaN or infinity inputs and outputs | Undefined                 | Preserved                 | Preserved                  |
-|  [02]   | Reassociation of compensated sums  | Allowed                   | Allowed                   | Forbidden                  |
-|  [03]   | Contraction of `a * b + c`         | Allowed across statements | Allowed across statements | Allowed within expressions |
-
-- `-fmetal-math-fp32-functions=precise` (`MTLMathFloatingPointFunctionsPrecise`) selects precise FP32 `metal::` functions independently of math mode
-- `#pragma METAL fp math_mode(<mode>)` changes arithmetic in its scope. Called functions retain their settings
-- Set FP32 defaults with `MTL_MATH_FP32_FUNCTIONS` in Xcode. Explicit `fast::` and `precise::` calls retain their own precision
-- `-fmetal-rtz-fp-conversion` rounds narrowing floating-point conversions toward zero. Arithmetic keeps its rounding behavior
+- Time rival forms in one run, alternating them, and compare ratios, as clock changes and other GPU work move absolute times
 - `metal` derives target triple and language revision from `-mmacosx-version-min` or `MACOSX_DEPLOYMENT_TARGET`, so commands pass no `-std=metal*`
-- Use `#pragma METAL fp contract(off)` when separate rounding is required within an expression
-- Choose `metal::fast::` per call when its input domain, special values, and error meet the numerical contract
-- Use `precise::atan2` near zero, `sinpi`/`cospi`/`tanpi` for half turns, and `copysign(powr(abs(x), 1.0F / 3.0F), x)` where `metal::cbrt` is absent
 
 ## [05]-[COMMAND_QUEUES]
 
