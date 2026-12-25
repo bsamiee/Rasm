@@ -39,7 +39,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                 Option.match(
                     Record.get(products, application.product).pipe(
                         Option.map(Struct.get('host')),
-                        Option.filter((host) => Declarations.checked.includes(host)),
+                        Option.filter((host) => Declarations.typeCheckedHosts.includes(host)),
                     ),
                     {
                         onNone: () => Effect.void,
@@ -50,9 +50,9 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                             const describe = ({ line, text }: (typeof errors)[number]) => `${line.pipe(Option.flatMap(program.line), Option.match({ onNone: () => '', onSome: (at) => `line ${at}: ` }))}${text}`;
                             const refuse = Effect.gen(function* () {
                                 const { classes, enumerations } = catalog.index;
-                                const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(errors, ({ typeName }) => typeName))), [...classes, ...enumerations]);
-                                const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
-                                yield* Effect.forEach(linked, (link) => add(McpSchema.ResourceLink.make({ ...link, mimeType: 'application/json' })), { discard: true });
+                                const typeNames = Array.intersection(Array.dedupe(Array.getSomes(Array.map(errors, ({ typeName }) => typeName))), [...classes, ...enumerations]);
+                                const resourceLinks = [...Array.map(typeNames, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
+                                yield* Effect.forEach(resourceLinks, (link) => add(McpSchema.ResourceLink.make({ ...link, mimeType: 'application/json' })), { discard: true });
                                 return yield* new Cause.IllegalArgumentError([`${application.name} declarations refused the body before it ran:`, ...Array.map(errors, describe)].join('\n'));
                             });
                             yield* Array.isReadonlyArrayNonEmpty(errors) ? refuse : Effect.forEach(deprecated, (each) => add(McpSchema.TextContent.make({ text: describe(each) })), { discard: true });
@@ -64,7 +64,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
 }) {
     static readonly layer = Layer.effect(this, this.make);
     static readonly instruction = `Read a host object model before scripting it: atelier://object-model/{host} lists its classes and enumerations, atelier://object-model/{host}/{name} holds one with its members, for host ${Host.literals.join(', ')}.`;
-    static readonly checked: readonly string[] = ['photoshop', 'premierepro', 'indesign'];
+    static readonly typeCheckedHosts: readonly string[] = ['photoshop', 'premierepro', 'indesign'];
     static readonly resources = Declarations.useSync(({ index, declaration }) => {
         const completeHost = () => Effect.succeed([...Host.literals]);
         const listed = Server.resource`object-model/${McpSchema.param('host', Host)}`({
