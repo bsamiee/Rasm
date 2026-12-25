@@ -92,7 +92,7 @@ const slotOf = (viewed: (typeof PageModel.Type)['picture']) => Array.findFirstIn
 
 const showLayer = (model: typeof PageModel.Type, route: typeof SiteRoute.Type) => {
     const { editing, overviewed, picture: viewed, open } = layerOf(route);
-    return { editor: { ...model.editor, loaded: model.editor.loaded || editing }, overviewed: overviewed ?? model.overviewed, picture: viewed, pushed: model.pushed && open };
+    return { editor: { ...model.editor, loaded: model.editor.loaded || editing }, overviewed: overviewed ?? model.overviewed, picture: viewed, pushed: model.pushed && (open || !layerOf(model.route).open) };
 };
 
 const closeLayer = ({ pushed }: typeof PageModel.Type) => (pushed ? Router.Back.make() : Router.patchSearch(SiteRoute, work, { edit: undefined, overview: undefined, picture: undefined })).pipe(Command.asNoop);
@@ -209,9 +209,12 @@ const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: Pag
         PickedEntry: ($, { href }) => $.run(Router.Retry.make({ attempt: { _tag: 'Navigate', href, replace: false, scroll: false } }).pipe(Command.asNoop)),
         RestedEntry: ($, { visibleId }) => {
             const { project: current } = searched($.model.route);
-            return layerOf($.model.route).open ? $.model : $.run(Rest.make({ current, visibleId }));
+            return $.run(Rest.make({ current, visibleId }));
         },
-        LeftEntry: ($, { visibleId }) => $.run(Router.replace(SiteRoute, SiteRoute.Work({ search: { project: visibleId, composition: UndefinedOr.map(visibleId, (id) => $.model.selections[id]) } }), { scroll: false }).pipe(Command.asNoop)),
+        LeftEntry: ($, { visibleId }) =>
+            $.model.pushed || layerOf($.model.route).open
+                ? $.model
+                : $.run(Router.replace(SiteRoute, SiteRoute.Work({ search: { project: visibleId, composition: UndefinedOr.map(visibleId, (id) => $.model.selections[id]) } }), { scroll: false }).pipe(Command.asNoop)),
         SelectedComposition: ($, { project: entry, composition: compositionId }) => $.run(Router.patchSearch(SiteRoute, work, { project: entry, composition: compositionId, overview: undefined }, { history: layerOf($.model.route).overviewed === null ? 'push' : 'replace' }).pipe(Command.asNoop)),
         OpenedContactSheet: ($, { project: entry, composition: compositionId }) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { project: entry, composition: compositionId, overview: 'true' }, { history: 'push' }).pipe(Command.asNoop)),
         OpenedPicture: ($, { slot, ...search }) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { ...search, picture: slots[slot] }, { history: 'push' }).pipe(Command.asNoop)),

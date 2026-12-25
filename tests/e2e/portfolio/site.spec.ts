@@ -274,6 +274,23 @@ it('moves a zoomed sheet under a dragging pointer with Pan on, and leaves the pa
     await expect(drawing).toHaveCSS('touch-action', 'none');
 });
 
+([0, 1, 2, 3, 4, 5] as const).forEach((wait) =>
+    it(`opens a sheet pressed ${wait} frames after the scroll that brings it into view, and keeps it open`, { tag: ['@engines', '@webkit'] }, async ({ page }) => {
+        await visit(page);
+
+        await page.getByRole('button', { name: 'Expand drawing-set.pdf · Sheet 1 of 1' }).evaluate((button: HTMLButtonElement, count) => {
+            const press = (left: number): void => {
+                (left === 0 ? () => button.click() : () => requestAnimationFrame(() => press(left - 1)))();
+            };
+            button.scrollIntoView({ behavior: 'instant', block: 'center' });
+            press(count);
+        }, wait);
+
+        await expect(sheet(page).getByText('Harbour section', { exact: true })).toBeVisible();
+        await expect(page).toHaveURL(/[&?]picture=/v);
+    }),
+);
+
 it('says that an enlarged sheet is loading, why it failed, and opens it on a second try', { tag: ['@engines', '@webkit'] }, async ({ app, page, problems }) => {
     const file = `**/api/assets/${app.content.files[3].asset.id}`;
     const waiting = Promise.withResolvers<undefined>();
