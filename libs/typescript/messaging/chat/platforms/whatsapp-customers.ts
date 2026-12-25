@@ -1,5 +1,5 @@
 import { WhatsAppChat, type WhatsAppUpdate } from '@effect/chat-whatsapp';
-import { Array, Cause, Context, DateTime, Duration, Effect, Exit, Layer, Match, Option, Schema } from 'effect';
+import { Array, Cause, Context, DateTime, Duration, Effect, Equal, Exit, Layer, Match, Option, Schema } from 'effect';
 import { Chat, type ChatAdapter, ChatError, ChatHandler, ChatThread } from 'effect/chat';
 import { Persistable, Persistence } from 'effect/persistence';
 
@@ -49,8 +49,13 @@ class WhatsAppCustomers extends Context.Service<WhatsAppCustomers>()('@rasm/chat
                 .flatMap(Array.fromNullishOr)
                 .map((user) => WhatsAppChat.thread({ phoneNumberId, user }))
                 .filter((address) => !ChatThread.equals(address, thread));
-            yield* Effect.flatMap(Effect.forEach(others, closing), (closings) => keepLatest(thread, closings));
-            yield* customers.setMany([thread, ...others].map((address) => [new CustomerKey({ thread: address }), Exit.succeed({ thread, phone, userId })] as const));
+            const customer = Exit.succeed({ thread, phone, userId });
+            const keys = [thread, ...others].map((address) => new CustomerKey({ thread: address }));
+            const move = Effect.forEach(others, closing).pipe(
+                Effect.flatMap((closings) => keepLatest(thread, closings)),
+                Effect.andThen(customers.setMany(keys.map((key) => [key, customer] as const))),
+            );
+            yield* (yield* customers.getMany(keys)).every((held) => Equal.equals(held, customer)) ? Effect.void : move;
         });
 
         const remaining = (thread: ChatThread.ChatThread) =>

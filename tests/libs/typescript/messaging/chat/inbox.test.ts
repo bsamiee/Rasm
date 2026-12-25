@@ -75,6 +75,23 @@ layer(ChatTest.layer(), { buildPerTest: true })('Inbox', (methods) => {
     );
 
     methods.effect(
+        'works its queue again once the store of the queue answers',
+        Effect.fnUntraced(function* () {
+            const { fake, event } = yield* receive('request');
+            const [handled, outages] = yield* Effect.all([Ref.make(0), Ref.make(3)]);
+            const offline = Effect.fail(new PersistedQueue.PersistedQueueError({ message: 'store offline' }));
+            const failing = Layer.effect(
+                PersistedQueue.PersistedQueueStore,
+                Effect.map(PersistedQueue.PersistedQueueStore, (store) => ({ ...store, take: (options) => Effect.flatMap(Ref.getAndUpdate(outages, Number.decrement), (left) => (left > 0 ? offline : store.take(options))) })),
+            ).pipe(Layer.provide(PersistedQueue.layerStoreMemory));
+            const inbox = Inbox.layerQueued(() => Ref.update(handled, Number.increment), { concurrency: 1 }).pipe(Layer.provide(PersistedQueue.layer), Layer.provide(failing));
+            yield* Effect.andThen(fake.deliver(event), TestClock.adjust('1 minute')).pipe(Effect.provide([inbox, Logger.layer([Logger.consoleLogFmt])]));
+            const lines = (yield* TestConsole.logLines).filter((line) => Formatter.format(line).includes('store offline'));
+            assert.deepStrictEqual([yield* Ref.get(handled), lines.length], [1, 3]);
+        }),
+    );
+
+    methods.effect(
         'handles a queued event again after its handler failed',
         Effect.fnUntraced(function* () {
             const { fake, event } = yield* receive('request');

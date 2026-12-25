@@ -1,7 +1,7 @@
 import { WhatsAppChat, WhatsAppUpdate } from '@effect/chat-whatsapp';
 import { assert, it } from '@effect/vitest';
 import { WhatsAppCustomers } from '@rasm/chat/platforms/whatsapp-customers';
-import { Array, DateTime, Duration, Effect, Formatter, Layer, Logger, Option, Redacted, Ref, Schema } from 'effect';
+import { Array, Context, DateTime, Duration, Effect, Formatter, Layer, Logger, Number, Option, Redacted, Ref, Schema } from 'effect';
 import { Chat, ChatError } from 'effect/chat';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { Persistence } from 'effect/persistence';
@@ -59,6 +59,24 @@ it.effect(
         yield* update(alias('US.7', '15551234567'));
         assert.deepStrictEqual(yield* Effect.forEach([at('15551234567'), at('US.1')], resolve), [at('US.7'), at('US.3')]);
     }, Effect.provide(customers())),
+);
+
+it.effect(
+    'writes a customer once, however many statuses repeat who it is',
+    Effect.fnUntraced(function* () {
+        const { graph } = yield* openGraph();
+        const writes = yield* Ref.make(0);
+        const counted = Layer.effect(
+            Persistence.BackingPersistence,
+            Effect.map(Persistence.BackingPersistence, ({ make }) => ({ make: (storeId) => Effect.map(make(storeId), (store) => ({ ...store, setMany: (entries) => Effect.andThen(Ref.update(writes, Number.increment), store.setMany(entries)) })) })),
+        ).pipe(Layer.provide(Persistence.layerBackingMemory));
+        const store = Persistence.layer.pipe(Layer.provide(counted));
+        const { update, resolve } = yield* Effect.map(Layer.build(WhatsAppCustomers.layer().pipe(Layer.provide(graph), Layer.provide(store))), Context.get(WhatsAppCustomers));
+        yield* Effect.replicateEffect(update(alias('US.1', '15551234567')), 3, { discard: true });
+        assert.strictEqual(yield* Ref.get(writes), 1);
+        yield* update(alias('US.2', '15551234567'));
+        assert.deepStrictEqual([yield* Ref.get(writes), yield* resolve(at('15551234567'))], [2, at('US.2')]);
+    }),
 );
 
 it.effect.each([

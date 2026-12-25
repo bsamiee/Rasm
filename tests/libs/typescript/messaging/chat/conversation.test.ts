@@ -1,8 +1,8 @@
 import { assert, layer } from '@effect/vitest';
 import { assertSome } from '@effect/vitest/utils';
 import { Conversation } from '@rasm/chat/conversation';
-import { Array, Deferred, Effect, Fiber, Layer, Option, Ref, Schema, Stream } from 'effect';
-import { Prompt, Response } from 'effect/ai';
+import { Array, Deferred, Effect, Fiber, Layer, Option, Ref, Schema, Stream, Struct } from 'effect';
+import { LanguageModel, Prompt, Response, Tool, Toolkit } from 'effect/ai';
 import { Chat, ChatError, ChatInteraction, ChatTest } from 'effect/chat';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -16,6 +16,14 @@ const open = Effect.fnUntraced(function* (kind?: Parameters<ChatTest.ChatTest['S
     const thread = yield* fake.makeThread(kind);
     return { fake, thread, conversation: new Conversation({ thread }), texts: Effect.map(fake.messages(thread), (messages) => messages.map(({ text }) => text)) };
 });
+
+const asking = Layer.effect(
+    LanguageModel.LanguageModel,
+    LanguageModel.make({
+        generateText: () => Effect.succeed([{ type: 'text', text: 'Reviewed' }]),
+        streamText: () => Stream.make({ type: 'text-start', id: 't' } as const, { type: 'text-delta', id: 't', delta: 'I need to review it' } as const, { type: 'text-end', id: 't' } as const, { type: 'tool-call', id: 't9', name: 'review', params: { document: '9' } } as const),
+    }),
+);
 
 const decided = Effect.fnUntraced(function* (options?: Parameters<typeof Conversation.layerApprovals>[1]) {
     const decisions = yield* Ref.make(Array.empty<readonly [typeof Conversation.Decision.Type, Prompt.ToolMessage]>());
@@ -45,21 +53,21 @@ layer(ChatTest.layer(), { buildPerTest: true })('Conversation', (methods) => {
     );
 
     methods.effect(
-        'spends one file budget across messages on the files it takes, naming why each other was left out',
+        'spends one file budget on the files it takes, the latest message first, naming why each other was left out',
         Effect.fnUntraced(function* () {
             const { fake, thread, conversation } = yield* open();
+            yield* fake.userPosts(thread, { text: 'first', files: [file('old.txt')] });
             yield* fake.userPosts(thread, { text: '', files: [file('ignored.bin'), file('large.txt', [1, 2, 3]), file('report.txt')] });
-            yield* fake.userPosts(thread, { text: 'second', files: [file('extra.txt')] });
             const { prompt, skippedAttachments } = yield* conversation.readPrompt({ ...plain, attachments: { maxSize: 2, maxFiles: 1, accept: ({ name }) => name?.endsWith('.txt') === true } });
             assert.deepStrictEqual(
                 skippedAttachments.map(({ attachment, reason }) => [attachment.name, reason._tag]),
                 [
+                    ['old.txt', 'OverLimit'],
                     ['ignored.bin', 'Filtered'],
                     ['large.txt', 'TooLarge'],
-                    ['extra.txt', 'OverLimit'],
                 ],
             );
-            assert.deepStrictEqual(prompt.content, [Prompt.userMessage({ content: [Prompt.filePart({ mediaType: 'text/plain', fileName: 'report.txt', data: Uint8Array.of(65, 66) })] }), user('second')]);
+            assert.deepStrictEqual(prompt.content, [user('first'), Prompt.userMessage({ content: [Prompt.filePart({ mediaType: 'text/plain', fileName: 'report.txt', data: Uint8Array.of(65, 66) })] })]);
         }),
     );
 
@@ -83,6 +91,7 @@ layer(ChatTest.layer(), { buildPerTest: true })('Conversation', (methods) => {
             const call = Response.makePart('tool-call', { id: 't9', name: 'review', params: { document: '9' }, providerExecuted: false });
             const reply = yield* conversation.reply(
                 Stream.make(
+                    Response.makePart('text-start', { id: 't' }),
                     Response.makePart('text-delta', { id: 't', delta: 'First ' }),
                     call,
                     Response.toolApprovalRequestPart({ approvalId: 'a1', toolCallId: 't9' }),
@@ -95,6 +104,27 @@ layer(ChatTest.layer(), { buildPerTest: true })('Conversation', (methods) => {
             assertSome(reply.finishReason, 'stop');
             yield* Effect.forEach(reply.approvalRequests, (request) => conversation.requestApproval({ ...request, summary: 'Check it', edit: reply.markdown.parts.at(-1) }));
             assert.deepStrictEqual(yield* texts, ['First second\n\nTool `review` (`t9`) requires approval.\n\nCheck it']);
+        }),
+    );
+
+    methods.effect(
+        'lets a model run the tool it asked for once its own words and the decision are put to it',
+        Effect.fnUntraced(function* () {
+            const { fake, conversation } = yield* open();
+            const reviewed = yield* Ref.make(Array.empty<string>());
+            const toolkit = Toolkit.make(Tool.make('review', { parameters: Schema.Struct({ document: Schema.String }), success: Schema.String, needsApproval: true }));
+            const handlers = toolkit.toLayer({ review: ({ document }) => Effect.as(Ref.update(reviewed, Array.append(document)), 'fine') });
+            const reply = yield* conversation.reply(LanguageModel.streamText({ prompt: 'Review document 9', toolkit })).pipe(Effect.provide([asking, handlers]));
+            const [messageId] = yield* Effect.forEach(reply.approvalRequests, (request) => Effect.map(conversation.requestApproval(request), Struct.get('messageId')));
+            const { decisions, approvals } = yield* decided();
+            yield* fake.click(messageId ?? 'nothing asked', 'tool_approve', { userId: 'reviewer' }).pipe(
+                Effect.flatMap((click) => fake.interact(click)),
+                Effect.provide(approvals),
+            );
+            assert.deepStrictEqual(yield* Ref.get(reviewed), []);
+            const answers = (yield* Ref.get(decisions)).map(([, message]) => message);
+            yield* LanguageModel.generateText({ prompt: Prompt.concat(reply.prompt, Prompt.fromMessages(answers)), toolkit }).pipe(Effect.provide([asking, handlers]));
+            assert.deepStrictEqual(yield* Ref.get(reviewed), ['9']);
         }),
     );
 
