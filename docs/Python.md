@@ -250,7 +250,7 @@ Tool behavior that decides where each setting sits:
 Inference rules:
 - Member checkers use `--frozen`. Each workspace checks its lock with `uv lock --check`. Ty and pytest use `--locked` so stale manifests stop the run
 - Each graph reads a lock through one `uv workspace metadata` call. Locks lacking a member get a warning and no checker, test, or build target
-- Tasks sync their environment through `uv run --exact`, and uv's lock on it orders tasks sharing one
+- Tasks sync their environment through `uv sync` and start in it through `uv run --no-sync`, and uv's lock on it orders tasks sharing one
 - Executors add the toolchain digest to the environment path at runtime. Nx hashes options for each project and its dependents
 - Executor `check` runs the missed members of a batch in one process per command and gives each its own findings
 - Syntax errors stop a process, and members they leave unchecked are skipped and run again

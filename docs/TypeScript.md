@@ -102,7 +102,7 @@ Each check compiles the files one project owns under each runtime listing them:
 - Generators (`codegen.ts`) run in Node, are checked with their project and stay out of its output and tarball
 - New folders of a runtime other than their parent's take an `include` line there and an `exclude` line in the config listing the parent
 - Nx hashes the first of a root `tsconfig.base.json` and `tsconfig.json` into every task of every language, so options sit outside both
-- Builds hash reachable runtime configs without editor plugins. Oxlint reads the full configs, including plugins
+- Builds hash every config of the solution, those their programs reach without editor plugins and the others without `compilerOptions`. Oxlint reads the full configs, including plugins
 - Editors and Oxlint pick a file's program through the references of `tsconfig.json`, which requires `composite` in each runtime
 
 | [INDEX] | [OPTION]                             | [VALUE]                   | [REASON]                                                        |
