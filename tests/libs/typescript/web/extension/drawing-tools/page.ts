@@ -1,7 +1,9 @@
 import { ContentUi } from '@rasm/web-extension/content-ui';
-import { Scripting } from '@rasm/web-extension/scripting';
-import { Storage } from '@rasm/web-extension/storage';
-import { Effect, Fiber, Option, Schema, Stream } from 'effect';
+import { layerKeyValueStore } from '@rasm/web-extension/layer-key-value-store';
+import { localize } from '@rasm/web-extension/localize';
+import { openPort } from '@rasm/web-extension/open-port';
+import { openStorage } from '@rasm/web-extension/open-storage';
+import { Effect, Logger, Option, Queue, Schema, Stream } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
 import { Message } from '#/drawing-tools/message';
 import { path } from '#/drawing-tools/overlay?script';
@@ -23,5 +25,5 @@ const findTab = async (url: string) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const modules = { Effect, Fiber, KeyValueStore, Message, Option, Schema, Scripting, Storage, Stream, findTab, injectOverlay: async (url: string) => Effect.runPromise(Scripting.inject({ tabId: await findTab(url) }, { kind: 'script', file: path })) };
+const modules = { Effect, KeyValueStore, Logger, Message, Option, Queue, Schema, Stream, findTab, layerKeyValueStore, localize, openPort, openStorage, injectOverlay: async (url: string) => browser.scripting.executeScript({ target: { tabId: await findTab(url) }, files: [path] }) };
 Object.assign(globalThis, { modules: { ...modules, ContentUi } });

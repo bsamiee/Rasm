@@ -5,14 +5,13 @@ import stylesheet from '#/toast.css?inline';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const showToast = ({ text, zoom, share }: { readonly text: string; readonly zoom: number; readonly share?: { readonly url: string; readonly label: string; readonly glyph: string } }): boolean =>
-    Option.match(ContentUi.open({ tag: 'mezrab-toast', surface: 'output', mode: 'open', css: stylesheet, zoom }), {
-        onNone: () => false,
-        onSome: ({ surface }) => {
+    Option.exists(ContentUi.open({ tag: 'mezrab-toast', surface: 'output', mode: 'open', css: stylesheet, zoom }), (toast) => {
+            const { surface } = toast;
             const label = surface.querySelector('span') ?? document.createElement('span');
             const { title } = document;
             const data = { url: share?.url ?? location.href, ...(title !== '' && { title }) };
             const offer = share !== undefined && 'share' in navigator && 'canShare' in navigator && navigator.canShare(data) ? share : undefined;
-            const hide = (): void => ContentUi.close(surface);
+            const hide = (): void => toast.close();
             label.textContent = text;
             surface.replaceChildren(
                 label,
@@ -39,7 +38,6 @@ const showToast = ({ text, zoom, share }: { readonly text: string; readonly zoom
                 });
             surface.ariaNotify(text);
             return surface.matches(':popover-open');
-        },
     });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -12,13 +12,14 @@ const Target = Schema.TaggedUnion({ Tab: { tabId: Schema.Int, windowId: Schema.I
 const SNAPSHOT = { tabs: Schema.Array(Rank.Tab), closed: Schema.Array(Rank.Closed) };
 const CSS = Struct.Record(['css'], Schema.String);
 const KEY = Struct.Record(['key'], Schema.String);
+const PANEL = Struct.Record(['panelBlock'], Schema.Finite);
 
 const Message = {
     Mode,
     Phase,
     ActionKind,
     Target,
-    HostIn: Schema.TaggedUnion({ Open: { ...KEY, ...Struct.Record(['src', 'title', 'style', 'css'], Schema.String), reveal: Schema.Boolean }, Reveal: KEY, Theme: CSS, Var: { name: Schema.Literals(['--page-zoom', '--panel-block']), value: Schema.String }, [release.message.close]: KEY }),
+    HostIn: Schema.TaggedUnion({ Open: { ...KEY, ...CSS, ...PANEL, ...Struct.Record(['src', 'title'], Schema.String), zoom: Schema.Finite, reveal: Schema.Boolean }, Reveal: KEY, Theme: CSS, Resize: PANEL, [release.message.close]: KEY }),
     HostOut: Schema.TaggedUnion({ Mounted: KEY, Blurred: KEY, Released: KEY, Dismissed: KEY }),
     ViewIn: Schema.TaggedUnion({
         Init: { hostTabId: Schema.Int, hostWindowId: Schema.Int, by: Schema.Int, phase: Phase, ...CSS, ...SNAPSHOT },
@@ -30,7 +31,7 @@ const Message = {
         Thumb: { url: Schema.String, blob: Schema.instanceOf(Blob) },
         Close: {},
     }),
-    ViewOut: Schema.TaggedUnion({ Ready: KEY, Painted: {}, Resize: Struct.Record(['panelBlock'], Schema.Finite), Latched: {}, Unlatched: {}, Commit: { target: Target }, Cancel: {}, Action: { kind: ActionKind, tabId: Schema.Int } }),
+    ViewOut: Schema.TaggedUnion({ Ready: KEY, Painted: {}, Resize: PANEL, Latched: {}, Unlatched: {}, Commit: { target: Target }, Cancel: {}, Action: { kind: ActionKind, tabId: Schema.Int } }),
     SubframeRelease: Schema.TaggedStruct(release.message.released, KEY),
 } as const;
 

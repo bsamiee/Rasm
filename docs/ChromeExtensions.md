@@ -14,12 +14,17 @@ Extensions sit in `products/apps/chrome/<name>/`, each file stating one part of 
 - `PRIVACY.md` — privacy policy the store item links, served by GitHub
 - `README.md` — behavior a user receives
 
-Extension code shares `@rasm/web-extension`:
-- `ContentUi` draws content-script UI as a manual popover in a shadow root, restores page focus on close, and releases itself when removed
-- `Zoom.forward` in the service worker and `Zoom.follow` in the content UI hold that UI at Chrome's own size under page zoom
+Extension code shares `@rasm/web-extension`, one operation per subpath:
+- `ContentUi.open` draws content-script UI as a manual popover in a shadow root, closed to page scripts unless `mode` opens it
+- `ContentUi` returns page focus on close, gives a frame's keyboard back to the page, and leaves the page once its closing motion ends
+- `deferred` lays a surface out unseen and inert until `reveal`, so a frame inside it paints first
 - `ContentUi` sets `--page-zoom` and incognito `data-incognito` on its popover, which its base stylesheet reads for `zoom` and `color-scheme`
-- `localize` sets `lang` and `dir` from the extension's UI language and fills `data-message` elements from `_locales`
-- `Shortcut.held` detects modifier-key clicks, and `ExtensionError` wraps browser extension API failures as Effect tagged errors
+- `forwardPageZoom` in the service worker sends each zoom change to that UI, which holds Chrome's own size under page zoom
+- `localize` sets `lang` and `dir` from the extension's UI language, fills `data-message` elements, and writes `data-message-<attribute>` attributes
+- `listen` runs an effect per Chrome event until its scope closes, starting inside the event so a user gesture still holds
+- `openPort` decodes and encodes the messages of a port, and `openStorage` the items of a storage area by the fields of a schema
+- `layerKeyValueStore` serves a storage area as Effect's `KeyValueStore`
+- `ExtensionError` wraps browser extension API failures as Effect tagged errors
 
 Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a suite write store images:
 - `ChromeExtension.test` (`@rasm/testing/playwright/chrome-extension`) loads one Chromium per worker and uninstalls the build per test

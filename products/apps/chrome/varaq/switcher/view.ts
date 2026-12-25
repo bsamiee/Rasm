@@ -1,6 +1,6 @@
 import { Query } from '@rasm/search/query';
-import { ContentUi } from '@rasm/web-extension/content-ui';
-import { Scripting } from '@rasm/web-extension/scripting';
+import { localize } from '@rasm/web-extension/localize';
+import { openPort } from '@rasm/web-extension/open-port';
 import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
@@ -442,7 +442,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
 const Switcher = {
     run: ({ mode, key }: { readonly mode: typeof Message.Mode.Type; readonly key: string }): void => {
         const root = document.documentElement;
-        ContentUi.localize(root);
+        localize(root);
         root.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
         const portLayer = Layer.effect(
             VaraqPort,
@@ -455,7 +455,7 @@ const Switcher = {
                 );
                 document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
                 const closed = yield* Deferred.make<void>();
-                const channel = yield* Scripting.port(browser.runtime.connect({ name: Defaults.ports[mode] }), Message.ViewIn, { outgoing: Message.ViewOut });
+                const channel = yield* openPort(browser.runtime.connect({ name: Defaults.ports[mode] }), { incoming: Message.ViewIn, outgoing: Message.ViewOut });
                 const send = (payload: typeof Message.ViewOut.Type): Effect.Effect<void> => Deferred.isDone(closed).pipe(Effect.flatMap((done) => (done ? Effect.void : Effect.ignoreCause(channel.send(payload)))));
                 yield* send(Message.ViewOut.cases.Ready.make({ key }));
                 const incoming = channel.messages.pipe(

@@ -1,4 +1,4 @@
-import { Scripting } from '@rasm/web-extension/scripting';
+import { forwardPageZoom } from '@rasm/web-extension/forward-page-zoom';
 import { Effect, Schema } from 'effect';
 import { Message } from '#/drawing-tools/message';
 
@@ -8,7 +8,7 @@ const isDone = Schema.is(Message.cases.Done);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-Scripting.forwardZoom().pipe(Effect.andThen(Effect.never), Effect.scoped, Effect.runFork);
+forwardPageZoom.pipe(Effect.andThen(Effect.never), Effect.scoped, Effect.runFork);
 browser.runtime.onConnect.addListener((port) => {
     port.onMessage.addListener((message: unknown) => {
         port.postMessage(message);

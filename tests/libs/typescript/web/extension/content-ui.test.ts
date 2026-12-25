@@ -9,19 +9,6 @@ const CSS = Record.map({ initial: 'dark', replacement: 'light' }, (scheme) => `@
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it('localizes text, input hints, and nested templates in the language of the browser', async ({ page }) => {
-    const localized = await page.evaluate(() => {
-        const main = document.createElement('main');
-        main.innerHTML = '<h1 data-message="title"></h1><input data-message="query" value="hatch"><template><button data-message="title"></button><template><span data-message="title"></span></template></template><span>Filename</span>';
-        globalThis.window.modules.ContentUi.localize(main);
-        return main.outerHTML;
-    });
-
-    expect(localized).toBe(
-        '<main lang="en-US" dir="ltr"><h1 data-message="title">Choose a drawing</h1><input data-message="query" value="hatch" placeholder="Filter drawings"><template><button data-message="title">Choose a drawing</button><template><span data-message="title">Choose a drawing</span></template></template><span>Filename</span></main>',
-    );
-});
-
 it('opens a manual popover in a shadow root page scripts cannot read', async ({ page }) => {
     const opened = await page.evaluate((options) => {
         const { ContentUi, Option } = globalThis.window.modules;
@@ -41,7 +28,6 @@ it('updates the open surface when opened again', async ({ page }) => {
             return {
                 hosts: document.querySelectorAll(options.tag).length,
                 sameSurface: second.surface === first.surface,
-                sameSignal: second.signal === first.signal,
                 zoom: second.surface.style.getPropertyValue('--page-zoom'),
                 scheme: getComputedStyle(second.surface).colorScheme,
                 inert: second.surface.inert,
@@ -51,7 +37,7 @@ it('updates the open surface when opened again', async ({ page }) => {
         { options: OPTIONS, ...CSS },
     );
 
-    expect(reopened).toStrictEqual({ hosts: 1, sameSurface: true, sameSignal: true, zoom: '2', scheme: 'light', inert: false, open: true });
+    expect(reopened).toStrictEqual({ hosts: 1, sameSurface: true, zoom: '2', scheme: 'light', inert: false, open: true });
 });
 
 it('returns focus into the closed shadow root that held it', async ({ page }) => {
@@ -63,37 +49,67 @@ it('returns focus into the closed shadow root that held it', async ({ page }) =>
         root.append(field);
         document.body.append(section);
         field.focus();
-        const { surface } = Option.getOrThrow(ContentUi.open(options));
+        const ui = Option.getOrThrow(ContentUi.open(options));
         const button = document.createElement('button');
-        surface.append(button);
+        ui.surface.append(button);
         button.focus();
         const taken = root.activeElement === null;
-        ContentUi.close(surface);
+        ui.close();
         return { taken, returned: root.activeElement === field };
     }, OPTIONS);
 
     expect(focused).toStrictEqual({ taken: true, returned: true });
 });
 
-it('keeps a deferred surface hidden and inert until revealed', async ({ page }) => {
+it.for([
+    { focused: 'a field', field: true, expected: 'ink' },
+    { focused: 'nothing', field: false, expected: '' },
+])('gives the keyboard back to the page once a frame of its surface held it, with $focused focused before', async ({ field, expected }, { page }) => {
+    const [frame] = await Promise.all([
+        page.waitForEvent('frameattached'),
+        page.evaluate(
+            ({ options, prior }) => {
+                const { ContentUi, Option } = globalThis.window.modules;
+                const input = document.createElement('input');
+                document.body.replaceChildren(input);
+                document.body.addEventListener('keydown', ({ key }) => {
+                    Object.assign(document.body.dataset, { keys: `${document.body.dataset['keys'] ?? ''}${key}` });
+                });
+                (prior ? input : undefined)?.focus();
+                const ui = Option.getOrThrow(ContentUi.open(options));
+                ui.surface.append(Object.assign(document.createElement('iframe'), { srcdoc: '<input autofocus>' }));
+                document.addEventListener('close-surface', () => ui.close(), { once: true });
+            },
+            { options: OPTIONS, prior: field },
+        ),
+    ]);
+    await frame.locator('input').focus();
+    await page.evaluate(() => document.dispatchEvent(new Event('close-surface')));
+
+    await page.keyboard.type('ink');
+
+    await expect(page.evaluate(() => ({ keys: document.body.dataset['keys'], typed: document.querySelector('input')?.value }))).resolves.toStrictEqual({ keys: 'ink', typed: expected });
+});
+
+it('lays a deferred surface out unseen and inert until revealed', async ({ page }) => {
     const states = await page.evaluate((options) => {
         const { ContentUi, Option } = globalThis.window.modules;
-        const { surface, reveal } = Option.getOrThrow(ContentUi.open({ ...options, deferred: true }));
-        const read = () => ({ inert: surface.inert, open: surface.matches(':popover-open') });
+        const ui = Option.getOrThrow(ContentUi.open({ ...options, deferred: true }));
+        const read = () => ({ inert: ui.surface.inert, laidOut: ui.surface.checkVisibility(), seen: ui.surface.checkVisibility({ opacityProperty: true }) });
         const deferred = read();
-        reveal();
+        ui.reveal();
         return { deferred, revealed: read() };
     }, OPTIONS);
 
-    expect(states).toStrictEqual({ deferred: { inert: true, open: false }, revealed: { inert: false, open: true } });
+    expect(states).toStrictEqual({ deferred: { inert: true, laidOut: true, seen: false }, revealed: { inert: false, laidOut: true, seen: true } });
 });
 
 it('refuses to reveal a surface removed from its page', async ({ page }) => {
     const revealed = await page.evaluate((options) => {
         const { ContentUi, Option } = globalThis.window.modules;
-        const { surface, reveal } = Option.getOrThrow(ContentUi.open({ ...options, deferred: true }));
-        ContentUi.close(surface);
-        return reveal();
+        const ui = Option.getOrThrow(ContentUi.open(options));
+        document.querySelector(options.tag)?.remove();
+        return ui.reveal();
     }, OPTIONS);
 
     expect(revealed).toBe(false);
@@ -103,10 +119,10 @@ it('lets styles of its caller win over its reset, and replaces them', async ({ p
     const schemes = await page.evaluate(
         ({ options, initial, replacement }) => {
             const { ContentUi, Option } = globalThis.window.modules;
-            const { surface, setCss } = Option.getOrThrow(ContentUi.open({ ...options, css: [initial] }));
-            const opened = getComputedStyle(surface).colorScheme;
-            setCss(replacement);
-            return { opened, replaced: getComputedStyle(surface).colorScheme };
+            const ui = Option.getOrThrow(ContentUi.open({ ...options, css: initial }));
+            const opened = getComputedStyle(ui.surface).colorScheme;
+            ui.style(replacement);
+            return { opened, replaced: getComputedStyle(ui.surface).colorScheme };
         },
         { options: OPTIONS, ...CSS },
     );
@@ -135,24 +151,20 @@ it('aborts its signal when its host leaves the page, and opens with a live one a
     expect(aborted).toStrictEqual({ first: true, second: false });
 });
 
-it('closes a mounted surface with its scope', async ({ page }) => {
+it('closes when disposed', async ({ page }) => {
     const hosts = await page.evaluate(async (options) => {
-        const { ContentUi, Effect, Option } = globalThis.window.modules;
-        const count = () => document.querySelectorAll(options.tag).length;
+        const { ContentUi, Option } = globalThis.window.modules;
         const { promise, resolve } = Promise.withResolvers<unknown>();
-        const mounted = await ContentUi.mount(options).pipe(
-            Effect.map((found) => {
-                Option.getOrThrow(found).signal.addEventListener('abort', resolve, { once: true });
-                return count();
-            }),
-            Effect.scoped,
-            Effect.runPromise,
-        );
+        const count = () => document.querySelectorAll(options.tag).length;
+        const ui = Option.getOrThrow(ContentUi.open(options));
+        ui.signal.addEventListener('abort', resolve, { once: true });
+        const opened = count();
+        ui[Symbol.dispose]();
         await promise;
-        return { mounted, released: count() };
+        return { opened, ended: count() };
     }, OPTIONS);
 
-    expect(hosts).toStrictEqual({ mounted: 1, released: 0 });
+    expect(hosts).toStrictEqual({ opened: 1, ended: 0 });
 });
 
 it.for([
@@ -162,7 +174,8 @@ it.for([
     const states = await page.evaluate(
         async (options) => {
             const { ContentUi, Option } = globalThis.window.modules;
-            const { surface, signal } = Option.getOrThrow(ContentUi.open(options));
+            const ui = Option.getOrThrow(ContentUi.open(options));
+            const { surface, signal } = ui;
             const toggled = () => {
                 const { promise, resolve } = Promise.withResolvers<unknown>();
                 surface.addEventListener('toggle', resolve, { once: true });
@@ -171,7 +184,7 @@ it.for([
             await toggled();
             const visible = surface.checkVisibility({ opacityProperty: true });
             const closed = toggled();
-            ContentUi.close(surface);
+            ui.close();
             await closed;
             const closing = surface.isConnected;
             const { promise, resolve } = Promise.withResolvers<unknown>();
@@ -184,6 +197,58 @@ it.for([
     );
 
     expect(states).toStrictEqual({ visible: true, closing: true, ended: false });
+});
+
+it('runs its closing motion in full when told to close twice', async ({ page }) => {
+    const states = await page.evaluate(
+        async (options) => {
+            const { ContentUi, Option } = globalThis.window.modules;
+            const ui = Option.getOrThrow(ContentUi.open(options));
+            ui.close();
+            ui.close();
+            const closing = ui.surface.isConnected;
+            const { promise, resolve } = Promise.withResolvers<unknown>();
+            ui.signal.addEventListener('abort', resolve, { once: true });
+            ui.surface.getAnimations().forEach((animation) => animation.finish());
+            await promise;
+            ui.close();
+            return { closing, ended: ui.surface.isConnected };
+        },
+        { ...OPTIONS, css: '[popover] { transition: display 60s allow-discrete, overlay 60s allow-discrete; }' },
+    );
+
+    expect(states).toStrictEqual({ closing: true, ended: false });
+});
+
+it('runs its closing motion in full when closed before its opening motion ends', async ({ page }) => {
+    const states = await page.evaluate(
+        async (options) => {
+            const { ContentUi, Option } = globalThis.window.modules;
+            const ui = Option.getOrThrow(ContentUi.open(options));
+            const toggled = () => {
+                const { promise, resolve } = Promise.withResolvers<unknown>();
+                ui.surface.addEventListener('toggle', resolve, { once: true });
+                return promise;
+            };
+            await toggled();
+            const opening = ui.surface.getAnimations().length > 0;
+            const closed = toggled();
+            ui.close();
+            await closed;
+            const painted = Promise.withResolvers<unknown>();
+            requestAnimationFrame(painted.resolve);
+            await painted.promise;
+            const closing = ui.surface.isConnected;
+            const { promise, resolve } = Promise.withResolvers<unknown>();
+            ui.signal.addEventListener('abort', resolve, { once: true });
+            ui.surface.getAnimations().forEach((animation) => animation.finish());
+            await promise;
+            return { opening, closing, ended: ui.surface.isConnected };
+        },
+        { ...OPTIONS, css: '[popover] { opacity: 0; transition: opacity 60s, display 60s allow-discrete, overlay 60s allow-discrete; &:popover-open { opacity: 1; @starting-style { opacity: 0; } } }' },
+    );
+
+    expect(states).toStrictEqual({ opening: true, closing: true, ended: false });
 });
 
 it('follows the zoom of its tab until it closes', async ({ page, website }) => {

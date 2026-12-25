@@ -1,4 +1,5 @@
-import { Function, MutableRef, UndefinedOr } from 'effect';
+import { ContentUi } from '@rasm/web-extension/content-ui';
+import { MutableRef, Option } from 'effect';
 import { Defaults } from '#/defaults';
 import type { Message } from '#/message';
 import { release } from '#/overlay/release';
@@ -9,96 +10,54 @@ const GUARD = Symbol.for(Defaults.ports.overlay);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const deepActive = (root: DocumentOrShadowRoot): Element | null => {
-    const active = root.activeElement;
-    const shadow = active instanceof HTMLElement ? browser.dom.openOrClosedShadowRoot(active) : null;
-    return shadow === null ? active : (deepActive(shadow) ?? active);
-};
-
-const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.Open.Type, doc: HTMLDocument) => {
-    const emit = (_tag: (typeof Message.HostOut.Type)['_tag']): void => port.postMessage({ _tag, key: open.key });
-    doc.querySelector(Defaults.ports.overlay)?.remove();
-    const host = doc.createElement(Defaults.ports.overlay);
-    const surface = doc.createElement('div');
-    const frame = doc.createElement('iframe');
-    const sheet = new CSSStyleSheet();
-    const applyCss = (text: string): void => sheet.replaceSync(text);
-    const input = new AbortController();
-    const inOpts = { capture: true, signal: input.signal };
-    const prior = deepActive(doc);
-    applyCss(open.css);
-    surface.popover = 'manual';
-    surface.inert = !open.reveal;
-    frame.autofocus = open.reveal;
-    surface.style.cssText = open.style;
-    surface.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
-    frame.src = open.src;
-    frame.title = open.title;
-    frame.allow = 'keyboard-map';
-    surface.append(frame);
-    const shadow = host.attachShadow({ mode: 'closed' });
-    shadow.adoptedStyleSheets = [sheet];
-    shadow.append(surface);
-    doc.documentElement.append(host);
-    surface.addEventListener('beforetoggle', ({ newState }) => {
-        const restore = newState === 'closed' && doc.activeElement === host;
-        (restore ? globalThis : undefined)?.focus();
-        (restore && (prior instanceof HTMLElement || prior instanceof SVGElement) ? prior : undefined)?.focus({ preventScroll: true });
-    });
-    surface.addEventListener('pointerdown', ({ target }) => (target === surface ? emit('Dismissed') : undefined), inOpts);
-    release.listen(input.signal, () => emit('Released'));
-    input.signal.addEventListener(
-        'abort',
-        () => {
-            surface.togglePopover(false);
-            const animations = doc.hidden || surface.inert ? [] : surface.getAnimations({ subtree: true });
-            Promise.allSettled(animations.map(({ finished }) => finished))
-                .then(() => host.remove())
-                .catch(reportError);
-        },
-        { once: true },
-    );
-    surface.showPopover();
+const mountPanel = (ui: ContentUi<'div'>, { src, title, panelBlock, reveal }: typeof Message.HostIn.cases.Open.Type, emit: (_tag: (typeof Message.HostOut.Type)['_tag']) => void) => {
+    const { surface } = ui;
+    const listening = new AbortController();
+    const options = { capture: true, signal: listening.signal };
+    const frame = Object.assign(document.createElement('iframe'), { src, title, allow: 'keyboard-map' } satisfies Partial<HTMLIFrameElement>);
+    const resize = (block: number): void => surface.style.setProperty('--panel-block', `${block}px`);
+    resize(panelBlock);
+    surface.replaceChildren(frame);
+    surface.addEventListener('pointerdown', ({ target }) => (target === surface ? emit('Dismissed') : undefined), options);
+    release.listen(listening.signal, () => emit('Released'));
+    (reveal ? frame : undefined)?.focus();
     emit('Mounted');
     return {
-        Close: () => input.abort(),
+        Close: () => {
+            listening.abort();
+            ui.close();
+        },
         Reveal: () => {
-            surface.inert = false;
+            ui.reveal();
             frame.contentWindow?.focus();
         },
-        Theme: ({ css }: typeof Message.HostIn.cases.Theme.Type) => applyCss(css),
-        Var: ({ name, value }: typeof Message.HostIn.cases.Var.Type) => surface.style.setProperty(name, value),
+        Theme: ({ css }: typeof Message.HostIn.cases.Theme.Type) => ui.style(css),
+        Resize: (message: typeof Message.HostIn.cases.Resize.Type) => resize(message.panelBlock),
     } as const;
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-(GUARD in globalThis || !Reflect.set(globalThis, GUARD, true) ? undefined : browser.runtime.onConnect)?.addListener((candidate) => {
-    UndefinedOr.match(candidate.name === Defaults.hostPort ? candidate : undefined, {
-        onUndefined: Function.constVoid,
-        onDefined: (port) => {
-            const mount = MutableRef.make<ReturnType<typeof mountHost> | undefined>(undefined);
-            const close = () => MutableRef.get(mount)?.Close();
-            const receive: { readonly [K in (typeof Message.HostIn.Type)['_tag']]: (message: Extract<typeof Message.HostIn.Type, { readonly _tag: K }>) => void } = {
-                Open: (open) => {
-                    close();
-                    UndefinedOr.match(document.hasFocus() && document instanceof HTMLDocument ? document : undefined, {
-                        onUndefined: () => {
-                            port.postMessage({ _tag: 'Blurred', key: open.key });
-                            port.disconnect();
-                        },
-                        onDefined: (doc) => {
-                            MutableRef.set(mount, mountHost(port, open, doc));
-                        },
-                    });
+(GUARD in globalThis || !Reflect.set(globalThis, GUARD, true) ? undefined : browser.runtime.onConnect)?.addListener((port) => {
+    const panel = MutableRef.make<ReturnType<typeof mountPanel> | undefined>(undefined);
+    const close = () => MutableRef.get(panel)?.Close();
+    const receive: { readonly [K in (typeof Message.HostIn.Type)['_tag']]: (message: Extract<typeof Message.HostIn.Type, { readonly _tag: K }>) => void } = {
+        Open: (open) => {
+            const emit = (_tag: (typeof Message.HostOut.Type)['_tag']): void => port.postMessage({ _tag, key: open.key });
+            close();
+            Option.match(document.hasFocus() ? ContentUi.open({ tag: Defaults.ports.overlay, surface: 'div', css: open.css, zoom: open.zoom, deferred: !open.reveal }) : Option.none(), {
+                onNone: () => {
+                    emit('Blurred');
+                    port.disconnect();
                 },
-                Close: close,
-                Reveal: () => MutableRef.get(mount)?.Reveal(),
-                Theme: (message) => MutableRef.get(mount)?.Theme(message),
-                Var: (message) => MutableRef.get(mount)?.Var(message),
-            };
-            port.onMessage.addListener(<K extends (typeof Message.HostIn.Type)['_tag']>(message: Extract<typeof Message.HostIn.Type, { readonly _tag: K }>) => receive[message._tag](message));
-            port.onDisconnect.addListener(close);
+                onSome: (ui) => MutableRef.set(panel, mountPanel(ui, open, emit)),
+            });
         },
-    });
+        Close: close,
+        Reveal: () => MutableRef.get(panel)?.Reveal(),
+        Theme: (message) => MutableRef.get(panel)?.Theme(message),
+        Resize: (message) => MutableRef.get(panel)?.Resize(message),
+    };
+    (port.name === Defaults.hostPort ? port.onMessage : undefined)?.addListener(<K extends (typeof Message.HostIn.Type)['_tag']>(message: Extract<typeof Message.HostIn.Type, { readonly _tag: K }>) => receive[message._tag](message));
+    port.onDisconnect.addListener(close);
 });

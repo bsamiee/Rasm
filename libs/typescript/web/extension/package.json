@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-extension",
     "version": "0.1.0",
-    "description": "Chrome MV3 extension primitives for content UI, events, programmatic scripting, storage, and Vite bundling",
+    "description": "Chrome MV3 extension primitives for events, ports, storage, localization, content UI, and Vite bundling",
     "files": [
         "client.d.ts",
         "dist/**/*.js",
@@ -19,12 +19,15 @@
         "./content-ui": "./content-ui.ts",
         "./devtools.node": "./devtools.node.ts",
         "./errors": "./errors.ts",
-        "./events": "./events.ts",
+        "./forward-page-zoom": "./forward-page-zoom.ts",
+        "./layer-key-value-store": "./layer-key-value-store.ts",
+        "./listen": "./listen.ts",
         "./listing": "./listing.ts",
+        "./localize": "./localize.ts",
         "./manifest": "./manifest.ts",
         "./manifest.node": "./manifest.node.ts",
-        "./scripting": "./scripting.ts",
-        "./storage": "./storage.ts",
+        "./open-port": "./open-port.ts",
+        "./open-storage": "./open-storage.ts",
         "./vite.node": "./vite.node.ts",
         "./web-store": "./web-store.ts",
         "./package.json": "./package.json"

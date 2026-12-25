@@ -1,8 +1,7 @@
 import { ExtensionError } from '@rasm/web-extension/errors';
-import { ExtensionEvents } from '@rasm/web-extension/events';
-import { Storage } from '@rasm/web-extension/storage';
-import { Array, Effect, Function, HashMap, MutableRef, Option, Record, Result, Semaphore, Stream, Struct } from 'effect';
-import { Defaults } from '#/defaults';
+import { listen } from '@rasm/web-extension/listen';
+import { openStorage } from '@rasm/web-extension/open-storage';
+import { Array, Effect, Function, HashMap, MutableRef, Option, Queue, Record, Result, Schema, Semaphore, Stream, Struct } from 'effect';
 import type { Message } from '#/message';
 import { Rank, RankLedger } from '#/rank';
 
@@ -10,6 +9,7 @@ import { Rank, RankLedger } from '#/rank';
 
 const visitLock = Semaphore.makeUnsafe(1);
 const lineage = MutableRef.make(HashMap.empty<number, number>());
+const storage = openStorage('session', Schema.Struct({ visits: Schema.optionalKey(RankLedger) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,15 +33,13 @@ const advance = (held: RankLedger, change: typeof Rank.Change.Type) =>
         (state, window) => read('window tab', () => browser.tabs.query({ active: true, windowId: window })).pipe(Effect.map((tabs) => tabs.reduce((current, { id, windowId }) => (id === undefined ? current : Rank.record(current, Rank.Change.cases.Activated.make({ tabId: id, windowId }))), state))),
     ).pipe(Effect.map((sampled) => Rank.record(sampled, change)));
 
-const ledger = Storage.get('session', Defaults.storage.visits, RankLedger).pipe(
-    Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.flatMap(focusedTabs, (tabs) => Effect.reduce(tabs, Function.constant(RankLedger.empty), (held, { windowId }) => advance(held, Rank.Change.cases.Focused.make({ windowId })))) })),
-);
+const ledger = Effect.flatMap(storage.get, ({ visits }) => (visits === undefined ? Effect.flatMap(focusedTabs, (tabs) => Effect.reduce(tabs, Function.constant(RankLedger.empty), (held, { windowId }) => advance(held, Rank.Change.cases.Focused.make({ windowId })))) : Effect.succeed(visits)));
 
 const settle = (change: typeof Rank.Change.Type) =>
     visitLock.withPermit(
         ledger.pipe(
             Effect.flatMap((held) => advance(held, change)),
-            Effect.flatMap((next) => Storage.set('session', { [Defaults.storage.visits]: next })),
+            Effect.flatMap((visits) => storage.set({ visits })),
         ),
     );
 
@@ -70,7 +68,7 @@ const Tabs = {
     isInjectableUrl: (url: string | undefined, fileAllowed: boolean): boolean => Option.fromNullishOr(URL.parse(url ?? '')).pipe(Option.exists((parsed) => Record.get(INJECTABLE_PROTOCOLS, parsed.protocol).pipe(Option.exists((check) => check(parsed, fileAllowed))))),
     track: Effect.all(
         [
-            ExtensionEvents.handle(browser.tabs.onReplaced, (added, removed) => {
+            listen(browser.tabs.onReplaced, (added, removed) => {
                 MutableRef.update(lineage, (links) =>
                     links.pipe(
                         HashMap.map((to) => (to === removed ? added : to)),
@@ -79,15 +77,15 @@ const Tabs = {
                 );
                 return settle(Rank.Change.cases.Replaced.make({ added, removed }));
             }),
-            ExtensionEvents.handle(browser.tabs.onRemoved, (tabId) => {
+            listen(browser.tabs.onRemoved, (tabId) => {
                 MutableRef.update(
                     lineage,
                     HashMap.filter((to) => to !== tabId),
                 );
                 return settle(Rank.Change.cases.Removed.make({ tabId }));
             }),
-            ExtensionEvents.handle(browser.tabs.onActivated, (activated) => settle(Rank.Change.cases.Activated.make(activated))),
-            ExtensionEvents.handle(browser.windows.onFocusChanged, (windowId) => (windowId === browser.windows.WINDOW_ID_NONE ? Effect.void : settle(Rank.Change.cases.Focused.make({ windowId }))), { windowTypes: ['normal'] }),
+            listen(browser.tabs.onActivated, (activated) => settle(Rank.Change.cases.Activated.make(activated))),
+            listen(browser.windows.onFocusChanged, (windowId) => (windowId === browser.windows.WINDOW_ID_NONE ? Effect.void : settle(Rank.Change.cases.Focused.make({ windowId }))), { windowTypes: ['normal'] }),
         ],
         { discard: true },
     ),
@@ -120,15 +118,28 @@ const Tabs = {
     activate: (tabId: number, windowId: number) => ExtensionError.call('tab activation', () => Promise.all([browser.tabs.update(tabId, { active: true }), browser.windows.update(windowId, { focused: true })])).pipe(Effect.asVoid),
     restoreClosed: (sessionId: string) => withSessions(undefined, (sessions) => ExtensionError.call('restore closed tab', () => sessions.restore(sessionId)).pipe(Effect.asVoid)),
     perform: ({ kind, tabId }: typeof Message.ViewOut.cases.Action.Type, hostTabId: number): Effect.Effect<void, ExtensionError> => ACTION_HANDLERS[kind](tabId, hostTabId),
-    changes: Stream.mergeAll(
-        [
-            ...[browser.tabs.onCreated, browser.tabs.onUpdated, browser.tabs.onRemoved, browser.tabs.onReplaced, browser.tabs.onMoved, browser.tabs.onAttached, browser.tabs.onDetached, browser.tabs.onActivated, browser.tabGroups.onUpdated].map((event: chrome.events.Event<(...args: readonly unknown[]) => void>) =>
-                ExtensionEvents.stream(event),
-            ),
-            ...Array.fromNullishOr(browser.sessions).map(({ onChanged }) => ExtensionEvents.stream(onChanged)),
-        ],
-        { concurrency: 'unbounded' },
-    ).pipe(Stream.map(Function.constVoid), Stream.buffer({ capacity: 1, strategy: 'sliding' })),
+    changes: Stream.callback<void>(
+        (queue) => {
+            const notify = () => Queue.offer(queue, undefined);
+            const { onCreated, onUpdated, onRemoved, onReplaced, onMoved, onAttached, onDetached, onActivated } = browser.tabs;
+            return Effect.all(
+                [
+                    listen(onCreated, notify),
+                    listen(onUpdated, notify),
+                    listen(onRemoved, notify),
+                    listen(onReplaced, notify),
+                    listen(onMoved, notify),
+                    listen(onAttached, notify),
+                    listen(onDetached, notify),
+                    listen(onActivated, notify),
+                    listen(browser.tabGroups.onUpdated, notify),
+                    ...Array.fromNullishOr(browser.sessions).map(({ onChanged }) => listen(onChanged, notify)),
+                ],
+                { discard: true },
+            );
+        },
+        { bufferSize: 1, strategy: 'sliding' },
+    ),
     current: Effect.map(focusedTabs, Array.head),
 } as const;
 
