@@ -261,7 +261,7 @@ public actor ApplicationSession {
         language = localization.map { localization in Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: localization)) } ?? Locale.current.language
         build = bundle?.object(forInfoDictionaryKey: kCFBundleVersionKey as String) as? String
         applicationElement = AXUIElementCreateApplication(instance.process.pid)
-        accessibility = AccessibilityService(connection: connection, policy: .init(messagingTimeout: policy.messagingTimeout))
+        accessibility = connection.accessibility
         activation = (instance.isActive, instance.isHidden)
         state = .running(InstanceState.Activity(status: .launching, active: instance.isActive, windows: [], usage: nil, statusItems: nil))
         serial = ProcessSerial.of(instance.process.pid)

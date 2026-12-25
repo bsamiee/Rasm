@@ -140,7 +140,7 @@ extension ApplicationSession {
         case nil: await relinquish()
         }
         observer?[case: \.success]?.invalidate()
-        accessibility.shutdown()
+        accessibility.retire(instance.process.pid)
         observer = nil
         observations = []
         _ = pendingNotifications.withLock { queued in exchange(&queued, with: [:]) }

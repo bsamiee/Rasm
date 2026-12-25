@@ -115,6 +115,8 @@ public struct AccessibilityNotification: Sendable {
 
     public func forget(_ elements: some Sequence<AXUIElement>, of pid: pid_t) { workers.withLock { table in table?[pid]?.worker }?.forget(elements) }
 
+    public func retire(_ pid: pid_t) { workers.withLock { table in table?.removeValue(forKey: pid) }?.retire() }
+
     public func shutdown() { workers.withLock { table in table.take() }?.values.forEach { held in held.retire() } }
 
     // --- [ACCESS]

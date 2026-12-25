@@ -150,7 +150,6 @@ public actor SessionRegistry {
     private let launches = AsyncLock(keyedBy: String.self)
     private let followers = Broadcast<ApplicationSession>()
     private let connection: Result<ServerConnection, AutomationError>
-    private let accessibility: AccessibilityService?
     private let tables: URL
     private let policy: SessionPolicy
     nonisolated let foregroundGrant: ForegroundGrant
@@ -159,10 +158,7 @@ public actor SessionRegistry {
 
     private init(
         connection: Result<ServerConnection, AutomationError>, tables: URL, foregroundGrant: ForegroundGrant, dictionaries: ScriptingDictionaries, policy: SessionPolicy, refused: [AutomationError]
-    ) {
-        (self.connection, self.tables, self.foregroundGrant, self.dictionaries, self.policy, self.refused) = (connection, tables, foregroundGrant, dictionaries, policy, refused)
-        accessibility = connection[case: \.success].map { active in AccessibilityService(connection: active, policy: .init(messagingTimeout: policy.messagingTimeout)) }
-    }
+    ) { (self.connection, self.tables, self.foregroundGrant, self.dictionaries, self.policy, self.refused) = (connection, tables, foregroundGrant, dictionaries, policy, refused) }
 
     // --- [LIFECYCLE]
 
@@ -249,7 +245,7 @@ public actor SessionRegistry {
         let sessions = held.take()
         pending.continuation.finish()
         followers.finish()
-        accessibility?.shutdown()
+        connection[case: \.success]?.accessibility.shutdown()
         sessions?.values.forEach { entry in entry.stop.continuation.finish() }
     }
 
@@ -582,14 +578,14 @@ public actor SessionRegistry {
                     case let message?: message.state.map { state in Change.watched(instance: update.instance, state: TrackedState(state: state, language: update.language)) }
                     }
                 }))
-        return changes.reductions(into: Inventory()) { [accessibility] inventory, change in
+        return changes.reductions(into: Inventory()) { [connection] inventory, change in
             switch change {
             case .recount:
                 let windows = listing()
                 inventory.counts =
-                    switch accessibility {
-                    case let service?: await Result { () async throws(AutomationError) in try await InstanceState.Activity.statusItems(using: service) }
-                    case nil: .success([:])
+                    switch connection {
+                    case .success(let connection): await Result { () async throws(AutomationError) in try await InstanceState.Activity.statusItems(using: connection.accessibility) }
+                    case .failure: .success([:])
                     }
                 inventory.list(windows, matching: matching)
             case .relist: inventory.list(listing(), matching: matching)

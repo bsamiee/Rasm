@@ -14,9 +14,9 @@ public final class MenuBarClearanceMonitor: Sendable {
     private let accessibility: AccessibilityService
     private let maximumStatusItemWidthFraction: Double
 
-    public init(connection: ServerConnection, messagingTimeout: Duration = .milliseconds(250), maximumStatusItemWidthFraction: Double = 0.5) {
+    public init(connection: ServerConnection, messagingTimeout: Duration? = nil, maximumStatusItemWidthFraction: Double = 0.5) {
         (self.connection, self.maximumStatusItemWidthFraction) = (connection, maximumStatusItemWidthFraction)
-        accessibility = AccessibilityService(connection: connection, policy: .init(messagingTimeout: max(.milliseconds(1), messagingTimeout)))
+        accessibility = messagingTimeout.map { limit in AccessibilityService(connection: connection, policy: .init(messagingTimeout: max(.milliseconds(1), limit))) } ?? connection.accessibility
     }
 
     public func clearances(menusOf owner: pid_t? = nil) async -> [MenuBarClearance] {
