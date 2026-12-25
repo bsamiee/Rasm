@@ -377,26 +377,33 @@ Tags:
 
     - { Name: shader_image_pairing, SwiftName: ImagePairing, EnumKind: CFClosedEnum }
     - { Name: shader_particle_emitter, SwiftName: ParticleEmitter, EnumKind: CFClosedEnum }
-    - Name: shader_particle_uniforms
-      SwiftName: ParticleUniforms
+    - { Name: shader_particle_emission, SwiftName: ParticleEmission }
+    - { Name: shader_particle_occasion, SwiftName: ParticleOccasion, EnumKind: CFClosedEnum }
+    - Name: shader_particle_births
+      SwiftName: ParticleBirthsRecord
       Fields:
+          - { Name: per_burst, SwiftName: perBurst }
+          - { Name: newest_age, SwiftName: newestAge }
+    - Name: shader_particle_system
+      SwiftName: ParticleSystemRecord
+      Fields:
+          - { Name: curl_strength, SwiftName: curlStrength }
+          - { Name: curl_scale, SwiftName: curlScale }
           - { Name: delta_time, SwiftName: deltaTime }
-          - { Name: birth_probability, SwiftName: birthProbability }
-          - { Name: frame_seed, SwiftName: frameSeed }
+    - Name: shader_particle_flight
+      SwiftName: ParticleFlightRecord
+      Fields:
+          - { Name: fade_start, SwiftName: fadeStart }
+          - { Name: first_ramp, SwiftName: firstRamp }
+          - { Name: faces_motion, SwiftName: facesMotion }
     - Name: shader_particle_state
       SwiftName: ParticleState
       Fields:
           - { Name: position_velocity, SwiftName: positionVelocity }
     - Name: shader_particle_flock
-      SwiftName: ParticleFlock
+      SwiftName: ParticleFlockRecord
       Fields:
           - { Name: cell_size, SwiftName: cellSize }
-    - { Name: shader_particle_emission, SwiftName: ParticleEmission }
-    - Name: shader_particle_forces
-      SwiftName: ParticleForce
-      Fields:
-          - { Name: curl_strength, SwiftName: curlStrength }
-          - { Name: curl_scale, SwiftName: curlScale }
     - { Name: shader_image_placement, SwiftName: ImagePlacement }
     - Name: shader_image_particle_motion
       SwiftName: ImageParticleMotion

@@ -15,7 +15,7 @@ public struct TransitionPair: Sendable {
     public let output: any MTLTexture
     public let context: EffectContext
     public let budget: EffectBudget
-    internal let frame: PairFrame
+    internal let frame: EffectsLayout.TransitionFrame
 
     public var progress: Double { Double(frame.progress) }
 }
@@ -31,14 +31,16 @@ public enum RenderedImageTransition: Sendable {
         public var seed: UInt32 = 1
 
         public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
-            let reach = max(0, radius) * max(0, sin(CGFloat(pair.progress) * .pi))
-            let texels = (2 * ceil(reach / aperture.squeeze) + 1) * (2 * ceil(reach) + 1)
-            let samples = UInt32(min(CGFloat(min(max(1, taps), 256)), texels))
-            let footprint = reach / (sqrt(CGFloat(samples)) * min(1, aperture.squeeze))
-            let record = BokehDissolveRecord(
-                iris: aperture.record, radius: Float(reach), level: Float(log2(max(1, footprint))), highlightGain: Float(max(0, highlightGain)),
-                phase: Float((Double(seed) * (3 - sqrt(5.0))).truncatingRemainder(dividingBy: 2) * .pi), taps: samples)
-            try encodePair("bokeh_dissolve", .value(record), frame: pair.frame, from: pair.source, to: pair.destination, into: pair.output, graph: &graph, filtering: footprint)
+            let samples = UInt32(min(max(1, taps), 256))
+            let envelope = 4 * CGFloat(pair.progress) * (1 - CGFloat(pair.progress))
+            let footprint = envelope * max(0, radius) * (.pi / CGFloat(samples)).squareRoot()
+            var record = CameraTransition()
+            (record.frame.taps, record.frame.seed, record.frame.highlights) = (samples, seed, Float(max(0, highlightGain)))
+            record.frame.shutter.interval = 1
+            record.iris = aperture.record
+            record.defocus = Float(max(0, radius) / CGFloat(min(pair.output.width, pair.output.height)))
+            record.dissolve = 1
+            try encodePair(record, frame: pair.frame, from: pair.source, to: pair.destination, into: pair.output, graph: &graph, filtering: footprint)
         }
     }
 
@@ -51,8 +53,11 @@ public enum RenderedImageTransition: Sendable {
         public var maximumTravel: CGFloat = 0.4
 
         public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
-            let record = FlowMorphRecord(consistency: Float(max(0.0001, consistency)), strength: transitionProgress(strength), maximumTravel: Float(max(0.0002, maximumTravel)))
-            try encodePair("flow_morph", .value(record), frame: pair.frame, from: pair.source, to: pair.destination, into: pair.output, graph: &graph, maps: (forward, backward, confidence))
+            var record = MorphTransition()
+            (record.frame.taps, record.frame.shutter.interval) = (1, 1)
+            (record.consistency, record.strength) = (Float(max(0.0001, consistency)), transitionProgress(strength))
+            record.longest = Float(max(0.0002, maximumTravel))
+            try encodePair(record, frame: pair.frame, from: pair.source, to: pair.destination, into: pair.output, graph: &graph, maps: (forward, backward, confidence))
         }
     }
 
@@ -65,8 +70,10 @@ public enum RenderedImageTransition: Sendable {
 
         public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
             let samples = min(64, max(4, Int(Double(min(64, max(4, steps))) * pair.budget.sampleScale)))
-            let record = DepthPushRecord(distance: Float(max(0, strength)), angle: Float(direction.radians), steps: UInt32(samples))
-            try encodePair("depth_push", .value(record), frame: pair.frame, from: pair.source, to: pair.destination, into: pair.output, graph: &graph, maps: (from, to, nil))
+            var record = ParallaxTransition()
+            (record.frame.taps, record.frame.shutter.interval) = (1, 1)
+            (record.distance, record.angle, record.steps) = (Float(max(0, strength)), Float(direction.radians), UInt32(samples))
+            try encodePair(record, frame: pair.frame, from: pair.source, to: pair.destination, into: pair.output, graph: &graph, maps: (from, to, nil))
         }
     }
 }
@@ -78,7 +85,7 @@ extension RenderedTransition {
         from source: any MTLTexture, progress: CGFloat, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil,
         pixels: (source: PixelEncoding?, destination: PixelEncoding?, output: PixelEncoding?) = (nil, nil, nil), context: EffectContext = .idle, budget: EffectBudget = .full
     ) throws(RenderingError) {
-        let frame = PairFrame(pixels, progress: transitionProgress(progress), from: source, to: destination, into: output)
+        let frame = EffectsLayout.TransitionFrame(pixels, progress: transitionProgress(progress), from: source, to: destination, into: output)
         try budget.prefersTransitionCrossfade
             ? ImageTransition.LinearCrossfade().encode(from: source, progress: progress, into: output, graph: &graph, to: destination, pixels: pixels, context: context, budget: budget)
             : encode(TransitionPair(source: source, destination: destination, output: output, context: context, budget: budget, frame: frame), into: &graph)

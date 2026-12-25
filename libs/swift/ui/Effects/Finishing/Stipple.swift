@@ -45,9 +45,8 @@ extension FinishingEffect {
             let storage = try session.resources(of: Self.self, for: (width, height, dotCount, seed, jitter), in: graph) { allocator throws(RenderingError) in
                 (
                     hasDots: OSAllocatedUnfairLock(initialState: false),
-                    seeds: try (0..<2).map { index throws(RenderingError) in
-                        try allocator.texture(width: columns, height: rows, pixelFormat: .rg32Float, label: "Finishing.StippleSeeds.\(index)")
-                    }, state: try allocator.buffer(of: UInt32.self, count: pixels + Int(stipple_sum_words) * dotCount, label: "Finishing.StippleState")
+                    seeds: try (0..<2).map { index throws(RenderingError) in try allocator.texture(width: columns, height: rows, pixelFormat: .rg32Float, label: "Finishing.StippleSeeds.\(index)") },
+                    state: try allocator.buffer(of: UInt32.self, count: pixels + Int(stipple_sum_words) * dotCount, label: "Finishing.StippleState")
                 )
             }
             let (labels, neighbors, field) = try EffectLibrary.jumpFlood(width: width, height: height, session: session, in: graph)
@@ -61,8 +60,8 @@ extension FinishingEffect {
             let record = Pass.Argument.value(
                 StipplingParameters(
                     ink: light(ink), paper: light(paper), luminance: .init(x: weights.x, y: weights.y, z: weights.z), leastRadius: min(radius.lowerBound, maximum),
-                    greatestRadius: min(radius.upperBound, maximum), jitter: jitter, relaxation: relaxation, power: densityPower, faint: faintDotThreshold, width: UInt32(width), height: UInt32(height),
-                    columns: UInt32(columns), rows: UInt32(rows), dots: UInt32(dotCount), seed: seed))
+                    greatestRadius: min(radius.upperBound, maximum), jitter: jitter, relaxation: relaxation, power: densityPower, faint: faintDotThreshold, width: UInt32(width),
+                    height: UInt32(height), columns: UInt32(columns), rows: UInt32(rows), dots: UInt32(dotCount), seed: seed))
             let state = Pass.Argument.buffer(storage.state)
             func stage(_ kernel: String, _ textures: [(any MTLTexture)?], width: Int? = nil, height: Int? = nil) -> Pass {
                 Pass(
@@ -81,7 +80,8 @@ extension FinishingEffect {
             try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, graph throws(RenderingError) in
                 let settled = max(0, Int(rounds) - 1)
                 let first = settled.isMultiple(of: 2) ? storage.seeds[0] : storage.seeds[1]
-                let settling = [Pass("stipple_seeds", bindings: Pass.bindings([first], buffers: [record]), library: .rendering)]
+                let settling =
+                    [Pass("stipple_seeds", bindings: Pass.bindings([first], buffers: [record]), library: .rendering)]
                     + (0..<settled).flatMap { index in
                         let here = (settled - index) % 2
                         return round(input, from: storage.seeds[here], into: storage.seeds[1 - here])

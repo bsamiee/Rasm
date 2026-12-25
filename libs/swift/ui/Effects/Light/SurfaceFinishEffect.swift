@@ -178,9 +178,8 @@ public enum SurfaceFinishEffect: Sendable {
                 direction: light.direction, intensity: 1, color: EffectContext.color(inLinearDisplayP3: light.beam(specularColor, in: context)), angularRadius: light.angularRadius)
             let room = MaterialLighting(roughness: Float(roughness), environment: 1, lights: [lamp]).illumination(in: context)
             let record = Coat(
-                room: room.record, center: highlight.resolve(context), pitch: pointwiseMax(.zero, brushFrequency), angle: Float(brushAngle.radians),
-                roughness: Float(min(max(roughness, 0.02), 1)), metalness: Float(min(max(metalness, 0), 1)), brush: Float(min(max(brushAmount, 0), 0.99)), intensity: max(0, highlightStrength),
-                dome: max(0, dome), relief: max(0, relief), seed: seed)
+                room: room.record, center: highlight.resolve(context), pitch: pointwiseMax(.zero, brushFrequency), angle: Float(brushAngle.radians), roughness: Float(min(max(roughness, 0.02), 1)),
+                metalness: Float(min(max(metalness, 0), 1)), brush: Float(min(max(brushAmount, 0), 0.99)), intensity: max(0, highlightStrength), dome: max(0, dome), relief: max(0, relief), seed: seed)
             return EffectDraw(FinishFunction.coat, record, payload: room.lamps, colors: [context.resolveRGBA(tint)])
         }
     }
@@ -201,7 +200,8 @@ public enum SurfaceFinishEffect: Sendable {
             let duty = 1 / (1 + abs(sweepsPerSecond) * max(0, pause))
             let phase = sweepsPerSecond.isFinite && duty > 0 ? min(1, Double(turn(context.time * abs(sweepsPerSecond) * duty)) / duty) : 0
             let travelled = progress.map { value in min(max(value, 0), 1) } ?? CGFloat(sweepsPerSecond >= 0 ? phase : 1 - phase)
-            let record = EffectsLayout.Sweep(axis: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), progress: Float(travelled), width: Float(max(0.02, width)), intensity: Float(max(0, intensity)))
+            let record = EffectsLayout.Sweep(
+                axis: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), progress: Float(travelled), width: Float(max(0.02, width)), intensity: Float(max(0, intensity)))
             return EffectDraw(FinishFunction.sweep, record, colors: [context.resolveRGBA(tint ?? .white)])
         }
     }
@@ -221,8 +221,8 @@ public enum SurfaceFinishEffect: Sendable {
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let record = Glare(
-                center: position.resolve(context), radius: radius.isFinite ? Float(max(radius, 0)) : 0, intensity: intensity.isFinite ? Float(max(intensity, 0)) : 0,
-                arms: Float(max(arms, 0)), sharpness: max(sharpness, 0), core: max(core, 0.001), star: max(star, 0))
+                center: position.resolve(context), radius: radius.isFinite ? Float(max(radius, 0)) : 0, intensity: intensity.isFinite ? Float(max(intensity, 0)) : 0, arms: Float(max(arms, 0)),
+                sharpness: max(sharpness, 0), core: max(core, 0.001), star: max(star, 0))
             return EffectDraw(FinishFunction.glare, record, colors: [context.resolveRGBA(tint ?? .white)])
         }
     }
@@ -255,13 +255,12 @@ extension FoilRelief {
     public static let sunburst = shader_foil_relief_sunburst
 
     fileprivate func scaled(_ scale: Float, depth: Float) -> Self {
-        Self(
-            lines: lines * scale, arms: arms, winding: winding * scale, core: core, fading: fading, waves: waves * depth, clouds: clouds * depth, facets: facets * depth, grain: grain * scale)
+        Self(lines: lines * scale, arms: arms, winding: winding * scale, core: core, fading: fading, waves: waves * depth, clouds: clouds * depth, facets: facets * depth, grain: grain * scale)
     }
 }
 
-extension FoilRelief: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { left.isIdentical(to: right) } }
-extension Grating: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { left.isIdentical(to: right) } }
+extension FoilRelief: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension Grating: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension Scatter {
     public static let foilStars = Self(spacing: 0.025, size: 0.0012, density: 0.22, brightness: -2, levels: 3, rise: 0.65)

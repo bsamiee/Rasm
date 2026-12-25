@@ -84,9 +84,9 @@ public enum OpticsEffect: Sendable {
 
         public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
             let record = BokehBlur(
-                radius: circleOfConfusion.record(at: context.time, scale: size.shortSide), pupil: pupil, highlights: Float(min(max(0, highlightBoost), 16)), taps: Float(min(budget.maxBlurTaps + 5, 256)))
-            return EffectDraw(
-                OpticsFunction.bokeh, record, images: [circleOfConfusion.follows?.picture(in: size)?.image], reach: .square(abs(record.radius.value) * record.pupil.iris.maximumRadius))
+                radius: circleOfConfusion.record(at: context.time, scale: size.shortSide), pupil: pupil, highlights: Float(min(max(0, highlightBoost), 16)),
+                taps: Float(min(budget.maxBlurTaps + 5, 256)))
+            return EffectDraw(OpticsFunction.bokeh, record, images: [circleOfConfusion.follows?.picture(in: size)?.image], reach: .square(abs(record.radius.value) * record.pupil.iris.maximumRadius))
         }
 
         public func encode(
@@ -193,7 +193,7 @@ public enum OpticsEffect: Sendable {
         }
 
         public func encode(
-            source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+            source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
         ) throws(RenderingError) {
             let pixels = CGSize(width: source.width, height: source.height)
             let record = parameters(in: pixels)
@@ -303,8 +303,7 @@ public enum OpticsEffect: Sendable {
 
         public func draw(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> EffectDraw {
             let record = record(in: budget)
-            return EffectDraw(
-                BlurFunction.directional, record, reach: CGSize(width: CGFloat(abs(record.travel.x) + abs(record.zoom)), height: CGFloat(abs(record.travel.y) + abs(record.zoom))))
+            return EffectDraw(BlurFunction.directional, record, reach: CGSize(width: CGFloat(abs(record.travel.x) + abs(record.zoom)), height: CGFloat(abs(record.travel.y) + abs(record.zoom))))
         }
 
         public func recipe(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> BlurEffect.Recipe {
@@ -346,8 +345,7 @@ public enum OpticsEffect: Sendable {
             let group = MTLSize(width: tile / FourierTiles.samplesPerLane, height: lines, depth: 1)
             func grid(rows: Int, slices: Int = 1) -> Pass.Grid { .threadgroups(MTLSize(width: 1, height: 1 + (rows - 1) / lines, depth: slices), threadsPerThreadgroup: group) }
 
-            let spectrum = try session.resources(of: Diffraction.self, for: (aperture, halfPSF, core.bitPattern, spectralSpread.bitPattern, displayP3), in: graph) {
-                allocator throws(RenderingError) in
+            let spectrum = try session.resources(of: Diffraction.self, for: (aperture, halfPSF, core.bitPattern, spectralSpread.bitPattern, displayP3), in: graph) { allocator throws(RenderingError) in
                 let texture = try allocator.texture(width: tile, height: tile, pixelFormat: .rgba32Float, label: "Diffraction.Spectrum", slices: 2)
                 return (texture: texture, submitted: OSAllocatedUnfairLock(initialState: false))
             }
@@ -387,9 +385,14 @@ public enum OpticsEffect: Sendable {
                 let columns = MTLSize(width: width * (tile / lines), height: 1, depth: atlas.inverse.arrayLength)
                 let output = MTLSize(width: width, height: 1 + (step - 1) / lines, depth: 1)
                 return [
-                    Pass("fourier_tile_rows", bindings: Pass.bindings([atlas.forward, source], buffers: [.value(layout)]), library: .rendering, grid: .threadgroups(rows, threadsPerThreadgroup: group)),
-                    Pass("fourier_tile_columns", bindings: Pass.bindings([atlas.inverse, atlas.forward, spectrum.texture]), library: .rendering, grid: .threadgroups(columns, threadsPerThreadgroup: group)),
-                    Pass("fourier_tile_resolve", bindings: Pass.bindings([destination, source, atlas.inverse], buffers: [.value(layout)]), library: .rendering, grid: .threadgroups(output, threadsPerThreadgroup: group))
+                    Pass(
+                        "fourier_tile_rows", bindings: Pass.bindings([atlas.forward, source], buffers: [.value(layout)]), library: .rendering, grid: .threadgroups(rows, threadsPerThreadgroup: group)),
+                    Pass(
+                        "fourier_tile_columns", bindings: Pass.bindings([atlas.inverse, atlas.forward, spectrum.texture]), library: .rendering,
+                        grid: .threadgroups(columns, threadsPerThreadgroup: group)),
+                    Pass(
+                        "fourier_tile_resolve", bindings: Pass.bindings([destination, source, atlas.inverse], buffers: [.value(layout)]), library: .rendering,
+                        grid: .threadgroups(output, threadsPerThreadgroup: group))
                 ]
             }
         default: return [Pass.copy(from: source, to: destination)]

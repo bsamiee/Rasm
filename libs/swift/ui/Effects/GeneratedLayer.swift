@@ -36,8 +36,7 @@ internal enum GeneratedLayer {
         let palette = try EffectLibrary.table(.init([colors.map { color in EffectContext.convertLinearDisplayP3(color, to: space) }]), on: device)
         let pixels = SIMD2(Float(source.width), Float(source.height))
         let side = max(1, pixels.min())
-        var record = PopulationLayer(
-            population: PopulationParameters(elements: population.elements.elements, clusters: population.clusters, cluster: population.cluster), sprite: population.sprite)
+        var record = PopulationLayer(population: PopulationParameters(elements: population.elements.elements, clusters: population.clusters, cluster: population.cluster), sprite: population.sprite)
         record.sprite.frame = PackedFloat3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, 1 / side), -pixels / (2 * side)))
         record.sprite.within = PackedFloat3x2(rows: (SIMD2(side / pixels.x, 0), SIMD2(0, side / pixels.y), SIMD2(repeating: 0.5)))
         record.sprite.extent = pixels
@@ -75,7 +74,7 @@ internal enum GeneratedLayer {
 }
 
 extension DistanceFieldInstruction {
-    internal static func roundedBox(half: SIMD2<Float>, corner: Float) -> Self { Self(operation: .box, frame: .identity, first: SIMD4(half, corner, 0), second: .zero) }
+    internal static func roundedBox(half: SIMD2<Float>, corner: Float) -> Self { Self(operation: .box, frame: .identity, first: SIMD4(half.x, half.y, corner, 0), second: .zero) }
 
     internal var reach: SIMD2<Float> { SIMD2(first.x, first.y) }
 

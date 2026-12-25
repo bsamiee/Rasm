@@ -97,29 +97,31 @@ public enum PathVisualization: Sendable {
             self.treatment = treatment
         }
 
-        fileprivate func packed(with span: SIMD2<UInt32>) -> [SIMD4<Float>] {
+        fileprivate func record(over span: SIMD2<UInt32>) -> StrokeTrack {
             let bounds = geometry.bounds
-            let load = SIMD2(Float(bitPattern: span.x), Float(bitPattern: span.y))
+            var track = StrokeTrack()
+            (track.vertices, track.progress, track.spacing, track.arrowApex) = (span, 1, 1, 0)
+            func grown(by extent: Float) { (track.origin, track.size) = (bounds.lowHalf - extent, bounds.highHalf + 2 * extent) }
             switch treatment {
-            case .reveal(let progress, let color): return [bounds + SIMD4(-1, -1, 2, 2), SIMD4(load.x, load.y, 0, 0), SIMD4(RasterVisualization.unit(progress), 0, 0, 0), color, .zero, .zero, .zero]
+            case .reveal(let progress, let color):
+                grown(by: 1)
+                (track.color, track.progress) = (color, RasterVisualization.unit(progress))
             case .pigment(let medium, let radius, let tilt, let progress):
-                return [
-                    bounds + SIMD4(-1, -1, 2, 2), SIMD4(load.x, load.y, 0, 0), SIMD4(RasterVisualization.unit(progress), -1, max(0.001, radius), Float(bitPattern: medium.seed)), medium.color,
-                    SIMD4(tilt.x, tilt.y, 0, 0)
-                ] + [medium.uniforms.grain, medium.uniforms.paper]
+                grown(by: 1)
+                (track.color, track.medium, track.tilt) = (medium.color, medium.uniforms, tilt)
+                (track.pressureRadius, track.progress) = (max(0.001, radius), RasterVisualization.unit(progress))
             case .link(let color, let highlight, let spacing, let pulseLength, let speed, let time, let arrow, let reduced, let feather, let apex):
                 let repeatLength = spacing.isFinite ? max(spacing, 1) : 1
                 let travel = Double(speed) * Double(time)
-                let phase = travel.isFinite ? Float(travel.truncatingRemainder(dividingBy: Double(repeatLength))) : 0
-                let arrow = arrow.indices.allSatisfy { arrow[$0].isFinite } ? simd_max(arrow, .zero) : .zero
-                let apex = apex.isFinite ? min(max(apex, -1), 1) : 0
-                let extent = simd_length(SIMD2(2 * arrow.x, (1 + abs(apex)) * arrow.y)) + 1
-                let pulse = reduced ? 0 : min(max(pulseLength, 0), repeatLength)
-                return [
-                    bounds + SIMD4(-extent, -extent, 2 * extent, 2 * extent), SIMD4(load.x, load.y, arrow.x, arrow.y), SIMD4(-1, repeatLength, pulse, phase), color, highlight,
-                    SIMD4(feather.isFinite ? max(0, feather) : 1, apex, 0, 0), .zero
-                ]
+                let tip = arrow.x.isFinite && arrow.y.isFinite ? simd_max(arrow, .zero) : .zero
+                let cut: Float = apex.isFinite ? min(max(apex, -1), 1) : 0
+                grown(by: simd_length(SIMD2(2 * tip.x, (1 + abs(cut)) * tip.y)) + 1)
+                (track.color, track.highlight, track.arrow, track.arrowApex) = (color, highlight, tip, cut)
+                (track.spacing, track.pulseLength) = (repeatLength, reduced ? 0 : min(max(pulseLength, 0), repeatLength))
+                track.pulsePhase = travel.isFinite ? Float(travel.truncatingRemainder(dividingBy: Double(repeatLength))) : 0
+                track.pulseFeather = feather.isFinite ? max(0, feather) : 1
             }
+            return track
         }
     }
 
@@ -132,24 +134,25 @@ public enum PathVisualization: Sendable {
         }
         let points = active.map(\.geometry.vertices)
         let spans = try RasterVisualization.spans(points)
-        let layout = zip(active, spans).flatMap { track, span in track.packed(with: span) }
-        let pieces = spans.enumerated().flatMap { index, span -> [SIMD2<UInt32>] in
+        let layout = zip(active, spans).map { track, span in track.record(over: span) }
+        let pieces = spans.enumerated().flatMap { index, span -> [StrokePiece] in
             let path = UInt32(index)
-            return (span.x..<max(span.x + 1, span.y - 1)).map { vertex in SIMD2(path, vertex) } + [SIMD2(path, .max)]
+            return (span.x..<max(span.x + 1, span.y - 1)).map { vertex in StrokePiece(track: path, vertexIndex: vertex) } + [StrokePiece(track: path, vertexIndex: .max)]
         }
+        let marked = points.joined().map { point in StrokeVertex(at: point.lowHalf, radius: point.z, along: point.w) }
         let paths = Pass.Argument.buffer(try target.device.buffer(copying: layout.span, label: "StrokeStyles"))
-        let vertices = Pass.Argument.buffer(try target.device.buffer(copying: points.flatMap(\.self).span, label: "StrokeVertices"))
-        let marks = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: target.width, height: target.height, mipmapped: false)
+        let vertices = Pass.Argument.buffer(try target.device.buffer(copying: marked.span, label: "StrokeVertices"))
+        let marks = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg16Float, width: target.width, height: target.height, mipmapped: false)
         marks.storageMode = .memoryless
         marks.usage = .renderTarget
         descriptor.colorAttachments[1].texture = try target.device.texture(marks, label: "StrokeMarks")
         descriptor.colorAttachments[1].loadAction = .clear
         descriptor.colorAttachments[1].storeAction = .dontCare
         let draw = Pass.RenderCommand.draw(
-            .functions(vertex: "stroke_vertex", fragment: "stroke_draw", library: .bundle(EffectLibrary.bundle), constants: [0: .bool(substrate != nil)]),
+            .functions(vertex: "stroke_vertex", fragment: "stroke_fragment", library: .bundle(EffectLibrary.bundle), constants: [0: .bool(substrate != nil)]),
             .primitives(.triangleStrip, vertexCount: 4, instances: pieces.count),
-            vertexBindings: [.buffer(1): .value(RasterVisualization.extent(target)), .buffer(3): .buffer(try target.device.buffer(copying: pieces.span, label: "StrokePieces"))],
-            fragmentBindings: substrate.map { [.texture(0): .texture($0.height), .buffer(3): $0.bounds, .buffer(4): $0.scale] } ?? [:], sharedBindings: [.buffer(0): paths, .buffer(2): vertices])
+            vertexBindings: [.buffer(3): .value(RasterVisualization.extent(target)), .buffer(2): .buffer(try target.device.buffer(copying: pieces.span, label: "StrokePieces"))],
+            fragmentBindings: substrate.map { [.texture(0): .texture($0.height), .buffer(2): $0.page] } ?? [:], sharedBindings: [.buffer(0): paths, .buffer(1): vertices])
         return .render(descriptor: descriptor, label: "Strokes") { draw }
     }
 }

@@ -120,8 +120,8 @@ public struct Material: Sendable {
     var images: [any MTLTexture] { nodes.flatMap(\.varying).compactMap(\.pattern.image) }
 
     @unsafe func graph(in library: MaterialLibrary, arena: Arena) throws(RenderingError) -> UnsafePointer<MaterialGraph> {
-        let records = try nodes.map { node throws(RenderingError) in
-            let varying = try node.varying.map { control throws(RenderingError) in
+        let records = try unsafe nodes.map { node throws(RenderingError) in
+            let varying = try unsafe node.varying.map { control throws(RenderingError) in
                 switch library.stages[node.stage]?.parameters[control.parameter] {
                 case let place?:
                     unsafe MaterialVarying(
@@ -129,7 +129,7 @@ public struct Material: Sendable {
                 case nil: throw .functionNotFound(["\(node.stage).\(control.parameter)"])
                 }
             }
-            let entries = node.entries.sorted { $0.key < $1.key }.map { place, name in unsafe MaterialEntry(place: arena.copy(place.utf8CString), name: arena.copy(name.utf8CString)) }
+            let entries = unsafe node.entries.sorted { $0.key < $1.key }.map { place, name in unsafe MaterialEntry(place: arena.copy(place.utf8CString), name: arena.copy(name.utf8CString)) }
             return unsafe MaterialNode(
                 stage: arena.copy(node.stage.utf8CString), record: UnsafeRawPointer(arena.copy(node.record)), size: node.record.count, varying: arena.copy(varying), varyingCount: varying.count,
                 before: UInt32(node.before), second: UInt32(node.second), base: node.base.map { unsafe arena.copy($0.utf8CString) }, name: node.name.map { unsafe arena.copy($0.utf8CString) },

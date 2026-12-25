@@ -6,6 +6,7 @@ internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 public import SwiftUI
 internal import simd
 
@@ -107,12 +108,13 @@ public enum ImageTransition: Sendable {
             self.taper = taper.isFinite ? min(max(0, taper), 1) : 0
         }
 
-        fileprivate func along(_ travel: Double, taps: Int, seed: UInt32, budget: EffectBudget) -> TransitionShutter {
-            let start = Float(Double(interval.lowerBound) * travel)
-            let end = Float(Double(interval.upperBound) * travel)
-            let phase = (end - start).isFinite ? SIMD2(start, end) : .zero
-            let count = Int(Double(min(max(1, taps), 48)) * budget.sampleScale)
-            return TransitionShutter(interval: phase, taper: taper, taps: UInt32(min(max(1, count), 48)), seed: seed)
+        fileprivate func parameters(exposing share: Double) -> ShutterParameters {
+            let length = interval.upperBound - interval.lowerBound
+            var shutter = ShutterParameters()
+            (shutter.interval, shutter.exposure) = (1, Float(share) * length)
+            (shutter.opening, shutter.closing) = (taper / 2, taper / 2)
+            shutter.phase = length > 0 ? (interval.upperBound + interval.lowerBound) / (2 * length) : 0
+            return shutter
         }
     }
 
@@ -120,15 +122,18 @@ public enum ImageTransition: Sendable {
         public let light: MaterialLighting.Light
         public let roughness: Float
         public let occlusion: Float
+        public let refractiveIndex: Float
 
-        public init(light: MaterialLighting.Light = .key, roughness: Float = 0.48, occlusion: Float = 0.24) {
+        public init(light: MaterialLighting.Light = .key, roughness: Float = 0.48, occlusion: Float = 0.24, refractiveIndex: Float = 1.5) {
+            self.refractiveIndex = min(max(refractiveIndex, 1), 3)
             self.light = light
             self.roughness = min(max(roughness, 0.05), 1)
             self.occlusion = min(max(occlusion, 0), 1)
         }
 
-        fileprivate func record(ambient: Float, context: EffectContext) -> TransitionMaterial {
-            TransitionMaterial(light: light.record(in: context), ambient: ambient, roughness: roughness, occlusion: occlusion)
+        fileprivate func record(ambient: Float, context: EffectContext) -> TransitionLight {
+            let lamp = light.record(in: context)
+            return TransitionLight(direction: lamp.direction, color: lamp.color, ambient: ambient, roughness: roughness, ior: refractiveIndex, shadow: occlusion)
         }
     }
 
@@ -137,7 +142,14 @@ public enum ImageTransition: Sendable {
     @MemberwiseInit(.public) public struct LinearCrossfade: PairedTransition {
         public var highlightWeight: CGFloat = 0
 
-        public func draw(in _: TransitionStage) -> TransitionDraw { TransitionDraw(.linearCrossfade, LinearCrossfadeRecord(highlightWeight: positive(highlightWeight))) }
+        public func draw(in stage: TransitionStage) -> TransitionDraw {
+            let lag = positive(highlightWeight) / (1 + positive(highlightWeight))
+            return TransitionDraw { (record: inout OrderTransition) in
+                record.order.coverage = Coverage.light(1...1, softness: 1).record(at: stage.context.time)
+                record.order.influence = lag > 0 ? 1 : 0
+                record.trailing.duration = 1 - lag
+            }
+        }
     }
 
     @MemberwiseInit(.public) public struct DisplaceCrossfade: PairedTransition {
@@ -146,18 +158,25 @@ public enum ImageTransition: Sendable {
         public var angle: Angle = .zero
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
-            let shift = max(0, strength)
-            let (kind, grid, frequency, seed, blur): (TransitionDisplacement, TransitionFieldGrid?, CGFloat, UInt32, CGFloat) =
+            let shift = positive(strength)
+            let (grid, blur): (TransitionFieldGrid?, CGFloat) =
                 switch displacement {
-                case .noise(let frequency, let seed): (.noise, nil, max(0.01, frequency), seed, 0)
-                case .luminance(let radius): (.luminance, nil, 0, 0, max(1, radius))
-                case .sampled(let grid): (.sampled, grid, 0, 0, 0)
+                case .noise: (nil, 0)
+                case .luminance(let radius): (nil, max(1, radius))
+                case .sampled(let grid): (grid, 0)
                 }
-            let record = DisplaceCrossfadeRecord(
-                displacement: stage.readsField ? .sampled : kind, reach: Float(shift), angle: Float(angle.radians), frequency: Float(frequency), blurRadius: Float(blur), seed: seed)
-            let travel = SIMD2(repeating: Double(shift) * sqrt(2) * stage.progress)
-            let halo = SIMD2(repeating: Double(blur)) * (stage.extent / min(stage.extent.x, stage.extent.y))
-            return TransitionDraw(.displaceCrossfade, record, reach: travel + halo, grid: grid, readsField: true)
+            return TransitionDraw(reach: SIMD2(repeating: Double(shift) * 2.squareRoot() + Double(blur)), grid: grid, readsField: true) { (record: inout OrderTransition) in
+                record.trailing.duration = 1
+                record.flow.angle = Float(angle.radians)
+                switch displacement {
+                case _ where stage.readsField: record.flow.sampled = shift
+                case .noise(let frequency, let seed):
+                    record.frame.seed = seed
+                    (record.flow.turbulence, record.flow.eddies) = (shift, positive(max(0.1, frequency)))
+                case .luminance: (record.flow.gradient, record.flow.gradientWidth) = (shift, positive(blur))
+                case .sampled: record.flow.sampled = shift
+                }
+            }
         }
     }
 
@@ -170,16 +189,13 @@ public enum ImageTransition: Sendable {
         public var shutter: Shutter = Shutter()
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
-            let extent = stage.extent
-            let middle = center.normalized
-            let envelope = sin(.pi * stage.progress)
-            let zoom = 1 / (1 + Double(positive(strength)) * envelope)
-            let exposure = shutter.along((1 - zoom) * Double(positive(blur)) * envelope, taps: taps, seed: seed, budget: stage.budget)
-            let start = Float(zoom) - 1 + exposure.interval.x
-            let end = Float(zoom) - 1 + exposure.interval.y
-            let farthest = SIMD2(Double(max(middle.x, 1 - middle.x)), Double(max(middle.y, 1 - middle.y)))
-            let reach: SIMD2<Double> = Double(max(abs(start), abs(end))) * extent * farthest
-            return TransitionDraw(.crossZoom, CrossZoomRecord(center: middle, scale: Float(zoom), shutter: exposure), reach: simd_min(extent, reach), minifies: true)
+            let stops = 2 * log2(1 + Double(positive(strength)))
+            let share = stops > 0 ? Double(positive(blur)) * (1 - exp2(-stops / 2)) / (stops * log(2)) : 0
+            return TransitionDraw(reach: stage.extent, footprint: exp2(CGFloat(stops) / 2)) { (record: inout CameraTransition) in
+                (record.frame.seed, record.frame.taps) = (seed, stage.taps(taps))
+                record.frame.shutter = shutter.parameters(exposing: share)
+                (record.center, record.zoom, record.dissolve) = (center.normalized, Float(stops), 1)
+            }
         }
     }
 
@@ -192,14 +208,14 @@ public enum ImageTransition: Sendable {
         public var shutter: Shutter = Shutter()
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
-            let p = stage.progress
-            let travel = positive(abs(distance))
-            let radians = Float(angle.radians)
-            let rotation = radians.isFinite ? radians : 0
-            let exposure = shutter.along(Double(positive(blur)) * 6 * p * (1 - p), taps: taps, seed: seed, budget: stage.budget)
-            let span = Double(travel) * max(abs(p + Double(exposure.interval.x)), abs(p + Double(exposure.interval.y)))
-            let reach = SIMD2(span * abs(cos(Double(rotation))), span * abs(sin(Double(rotation))))
-            return TransitionDraw(.whipPan, WhipPanRecord(distance: travel, angle: rotation, shutter: exposure), reach: simd_min(stage.extent, reach), minifies: true)
+            let radians = angle.radians.isFinite ? angle.radians : 0
+            let travel = Double(positive(abs(distance)))
+            return TransitionDraw(reach: simd_min(stage.extent, SIMD2(repeating: travel)), footprint: 1) { (record: inout CameraTransition) in
+                (record.frame.seed, record.frame.taps) = (seed, stage.taps(taps))
+                record.frame.shutter = shutter.parameters(exposing: 1.5 * Double(positive(blur)))
+                record.travel = SIMD2<Float>(SIMD2(cos(radians), sin(radians)) * travel / stage.extent)
+                record.dissolve = 1
+            }
         }
     }
 
@@ -210,9 +226,19 @@ public enum ImageTransition: Sendable {
         public var lift: CGFloat = 0.85
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
-            let record = GenieWarpRecord(
-                flow: stage.flow(toward: toward), target: transitionProgress(at), pinch: min(transitionProgress(pinch), Float(1).nextDown), lift: min(transitionProgress(lift), Float(1).nextDown))
-            return TransitionDraw(.genie, record, reach: stage.extent)
+            let quarter: UInt32 =
+                switch toward.physical(in: stage.context.isRTL ? .rightToLeft : .leftToRight) {
+                case .bottom: 0
+                case .leading: 1
+                case .top: 2
+                case .trailing: 3
+                }
+            return TransitionDraw(reach: stage.extent) { (record: inout GenieTransition) in
+                record.target = transitionProgress(at)
+                record.pinch = min(transitionProgress(pinch), Float(1).nextDown)
+                record.lift = min(transitionProgress(lift), Float(1).nextDown)
+                record.edge = quarter
+            }
         }
     }
 
@@ -223,11 +249,13 @@ public enum ImageTransition: Sendable {
         public var falloff: Float = 2
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
-            let radius = max(Float.ulpOfOne, positive(radius))
-            let turn = Float(angle.radians)
-            let record = SwirlRecord(center: center.normalized, radius: radius, angle: turn.isFinite ? turn : 0, falloff: falloff.isFinite ? max(falloff, Float.ulpOfOne) : 2)
-            let support = 2 * min(stage.extent.x, stage.extent.y) * Double(radius)
-            return TransitionDraw(.swirl, record, reach: simd_min(stage.extent, SIMD2(repeating: support)))
+            let support = 2 * Double(stage.side * positive(radius))
+            return TransitionDraw(reach: simd_min(stage.extent, SIMD2(repeating: support))) { (record: inout OrderTransition) in
+                record.trailing.duration = 1
+                (record.flow.center, record.flow.radius) = (center.normalized, positive(radius))
+                record.flow.turn = Float(angle.radians).isFinite ? Float(angle.radians) : 0
+                record.flow.falloff = falloff.isFinite ? max(falloff, 0.1) : 2
+            }
         }
     }
 
@@ -236,10 +264,13 @@ public enum ImageTransition: Sendable {
         public var steps: Int? = nil
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
-            let envelope = sin(.pi * stage.progress)
+            let envelope = 4 * stage.progress * (1 - stage.progress)
             let share = steps.map { count in (envelope * Double(max(1, count))).rounded(.up) / Double(max(1, count)) } ?? envelope
-            let width = 1 + (max(1, positive(maxBlockSize)) - 1) * Float(share)
-            return TransitionDraw(.pixelate, PixelateRecord(block: width), reach: SIMD2(repeating: Double(width) / 2))
+            let block = envelope > 0 ? positive(maxBlockSize) * Float(share / envelope) : positive(maxBlockSize)
+            return TransitionDraw(reach: SIMD2(repeating: Double(block) / 2), footprint: CGFloat(Double(block) * envelope)) { (record: inout CameraTransition) in
+                record.mosaic = block
+                record.dissolve = 1
+            }
         }
     }
 
@@ -257,10 +288,14 @@ public enum ImageTransition: Sendable {
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
             let refraction = positive(edge?.refraction ?? 0)
-            let record = MapWipeRecord(
-                leading: stage.ink(edge?.leading, drawnBy: .arriving), trailing: stage.ink(edge?.trailing, drawnBy: .arriving), map: stage.record(of: map), softness: positive(softness),
-                edge: positive(edge?.width ?? 0), inverted: inverted ? 1 : 0, refraction: refraction)
-            return TransitionDraw(.mapWipe, record, reach: SIMD2(repeating: Double(refraction)), order: map)
+            return TransitionDraw(reach: SIMD2(repeating: Double(refraction)), order: map) { (record: inout OrderTransition) in
+                record.frame.seed = map.seed
+                record.order = stage.record(of: map)
+                record.order.inverted = inverted ? 1 : 0
+                record.change(over: positive(softness), band: max(0, positive(edge?.width ?? 0) - positive(softness)), refraction: refraction)
+                record.trailing.emission = stage.ink(edge?.leading, drawnBy: .arriving).weighted
+                record.leading.emission = stage.ink(edge?.trailing, drawnBy: .arriving).weighted
+            }
         }
     }
 
@@ -281,12 +316,17 @@ public enum ImageTransition: Sendable {
             let flow = stage.flow(toward: edge.opposite)
             let length = stage.length(along: flow)
             let band = meniscus.fraction(of: length)
-            let reach = band > 0 ? positive(refraction) : 0
-            let softness = feather.fraction(of: length)
-            let record = LiquidWipeRecord(
-                highlight: stage.context.resolveLinearSRGB(highlight), flow: flow, amplitude: min(positive(amplitude), (1 + 2 * softness) / .pi), reach: reach, feather: softness, band: band,
-                frequency: positive(frequency), seed: seed, highlightWidth: highlightWidth.fraction(of: length))
-            return TransitionDraw(.liquidWipe, record, reach: stage.reach(along: flow) * Double(reach))
+            let bend = band > 0 ? positive(refraction) : 0
+            return TransitionDraw(reach: SIMD2(repeating: Double(bend))) { (record: inout OrderTransition) in
+                record.frame.seed = seed
+                record.order = .linear(atan2(flow.y, flow.x)) { order in
+                    order.roughness = transitionProgress(amplitude)
+                    order.grain = positive(frequency)
+                    order.smoothness = 1
+                }
+                record.change(over: feather.fraction(of: length), band: max(band, highlightWidth.fraction(of: length)), refraction: bend)
+                record.trailing.emission = stage.context.resolveLinearSRGB(highlight).weighted
+            }
         }
     }
 
@@ -299,10 +339,13 @@ public enum ImageTransition: Sendable {
         public func draw(in stage: TransitionStage) -> TransitionDraw {
             let flow = stage.flow(toward: edge.opposite)
             let length = stage.length(along: flow)
-            let record = CrosswarpRecord(
-                flow: flow, compression: min(transitionProgress(compression), Float(1).nextDown), curvature: positive(curvature), feather: feather.fraction(of: length),
-                pixel: max(Float.ulpOfOne, Float(1.5 * stage.context.pixelLength / max(1, length))))
-            return TransitionDraw(.crosswarp, record, reach: stage.reach(along: flow) * stage.extent)
+            let across = flow.y == 0 ? stage.extent.y : stage.extent.x
+            let tilt = atan(positive(curvature) * Float(Double(length) / across))
+            return TransitionDraw(reach: stage.reach(along: flow) * stage.extent) { (record: inout OrderTransition) in
+                record.order = .linear(atan2(flow.y, flow.x) - tilt)
+                record.change(over: feather.fraction(of: length))
+                record.flow.drift = -flow * (transitionProgress(compression) * Float(length))
+            }
         }
     }
 
@@ -314,7 +357,12 @@ public enum ImageTransition: Sendable {
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
             let turn = Turn(about: center.normalized, over: stage.extent, from: start, clockwise: clockwise)
-            return TransitionDraw(.radialSweep, RadialSweepRecord(center: center.normalized, start: turn.start, direction: clockwise ? 1 : -1, feather: positive(feather), span: turn.span))
+            return TransitionDraw { (record: inout OrderTransition) in
+                record.order.center = center.normalized
+                record.order.angle = turn.start
+                record.order.winding = clockwise ? 1 : -1
+                record.change(over: positive(feather))
+            }
         }
     }
 
@@ -328,12 +376,16 @@ public enum ImageTransition: Sendable {
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
             let flow = stage.flow(toward: edge.opposite)
-            let size = SIMD2(positive(grain.width), positive(grain.height))
-            let turned = flow.y == 0 ? size : SIMD2(size.y, size.x)
-            let record = WindDissolveRecord(
-                flow: flow, grain: simd_clamp(turned, SIMD2(repeating: Float(stage.context.pixelLength)), SIMD2<Float>(stage.extent)), reach: positive(distance), noise: transitionProgress(edgeNoise),
-                feather: positive(feather), seed: seed)
-            return TransitionDraw(.windDissolve, record, reach: stage.reach(along: flow) * (Double(record.reach) * stage.progress))
+            let cell = max(Float(stage.context.pixelLength), positive(min(grain.width, grain.height)))
+            return TransitionDraw(reach: stage.reach(along: flow) * Double(positive(distance))) { (record: inout OrderTransition) in
+                record.frame.seed = seed
+                record.order = .linear(atan2(flow.y, flow.x))
+                record.order.scatter = transitionProgress(edgeNoise)
+                record.order.cell = cell / stage.side
+                record.order.stretch = positive(max(grain.width, grain.height)) / cell
+                record.change(over: positive(feather))
+                record.flow.drift = flow * positive(distance)
+            }
         }
     }
 
@@ -342,17 +394,23 @@ public enum ImageTransition: Sendable {
         public var stagger: CGFloat = 0.4
         public var feather: CGFloat = 0.04
         public var order: Map = .direction(.degrees(45))
-        public var power: Float = 1
         public var inverted: Bool = false
 
         public var drivers: EffectDriver { order.drivers }
         public var readsPicture: Bool { order.shape?.readsPicture == true }
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
-            let record = GeometricGridRecord(
-                order: stage.record(of: order), cell: max(Float(stage.context.pixelLength), positive(cellSize)), stagger: positive(stagger), feather: positive(feather), power: min(max(1, power), 16),
-                inverted: inverted ? 1 : 0)
-            return TransitionDraw(.geometricGrid, record, order: order)
+            let spread = 1 + positive(stagger)
+            return TransitionDraw(order: order) { (record: inout OrderTransition) in
+                record.frame.seed = order.seed
+                record.order = stage.record(of: order)
+                record.order.cell = max(Float(stage.context.pixelLength), positive(cellSize)) / stage.side
+                record.order.cellCorners = 4
+                record.order.cellAngle = .pi / 4
+                record.order.growth = -1 / spread
+                record.order.inverted = inverted ? 1 : 0
+                record.change(over: positive(feather) / spread)
+            }
         }
     }
 
@@ -365,9 +423,14 @@ public enum ImageTransition: Sendable {
         public var feather: CGFloat = 0.1
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
-            let record = FluidDustRecord(
-                flow: stage.flow(toward: edge.opposite), drift: positive(drift), noise: transitionProgress(edgeNoise), feather: positive(feather), frequency: positive(frequency), seed: seed)
-            return TransitionDraw(.fluidDust, record, reach: SIMD2(repeating: Double(record.drift) * stage.progress))
+            let flow = stage.flow(toward: edge.opposite)
+            return TransitionDraw(reach: SIMD2(repeating: Double(positive(drift)))) { (record: inout OrderTransition) in
+                record.frame.seed = seed
+                record.order = .linear(atan2(flow.y, flow.x))
+                (record.order.roughness, record.order.grain) = (transitionProgress(edgeNoise), positive(frequency))
+                record.change(over: positive(feather))
+                (record.flow.turbulence, record.flow.eddies) = (positive(drift), positive(frequency))
+            }
         }
     }
 
@@ -387,10 +450,13 @@ public enum ImageTransition: Sendable {
         public func draw(in stage: TransitionStage) -> TransitionDraw {
             let extent = stage.extent
             let share = { (rect: CGRect) in SIMD4(Float(rect.minX / extent.x), Float(rect.minY / extent.y), Float(rect.width / extent.x), Float(rect.height / extent.y)) }
-            let record = ContainerMorphRecord(
-                fromRect: share(from), toRect: share(to), shadow: stage.context.resolveLinearSRGB(shadow), fromRadius: positive(fromRadius), toRadius: positive(toRadius),
-                overlap: transitionProgress(overlap), pixelLength: Float(stage.context.pixelLength), shadowFeather: positive(shadowFeather))
-            return TransitionDraw(.containerMorph, record, reach: extent)
+            return TransitionDraw(reach: extent) { (record: inout ContainerTransition) in
+                record.frame.fit = .covering
+                (record.fromRect, record.toRect) = (share(from), share(to))
+                record.shadow = stage.context.resolveLinearSRGB(shadow)
+                (record.fromRadius, record.toRadius) = (positive(fromRadius), positive(toRadius))
+                (record.dissolve, record.shadowFeather) = (transitionProgress(overlap), positive(shadowFeather))
+            }
         }
     }
 
@@ -400,17 +466,20 @@ public enum ImageTransition: Sendable {
         public var back: Color = .white.opacity(0.7)
         public var shadow: CGFloat = 0.35
         public var shade: CGFloat = 0.56
+        public var perspective: CGFloat = 0
         public var material: Material = Material()
 
         public var authoredColors: Set<Color> { [back, material.light.color] }
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
-            let bend = max(0.5, positive(radius))
-            let record = PageCurlRecord(
-                back: stage.context.resolveLinearSRGB(back), corner: corner.position(isRTL: stage.context.isRTL).normalized, radius: bend, shadow: transitionProgress(shadow),
-                material: material.record(ambient: transitionProgress(shade), context: stage.context))
-            let reach: SIMD2<Double> = stage.extent * (Double(bend) * .pi / simd_length(stage.extent))
-            return TransitionDraw(.pageCurl, record, reach: reach)
+            TransitionDraw(reach: stage.extent) { (record: inout PageTransition) in
+                record.light = material.record(ambient: transitionProgress(shade), context: stage.context)
+                record.light.shadow = transitionProgress(shadow)
+                record.back = stage.context.resolveLinearSRGB(back)
+                record.corner = corner.position(isRTL: stage.context.isRTL).normalized
+                record.radius = max(0.5, positive(radius)) / stage.side
+                record.perspective = transitionProgress(perspective)
+            }
         }
     }
 
@@ -423,6 +492,9 @@ public enum ImageTransition: Sendable {
         public var perspective: CGFloat = 0.35
         public var ground: Color = .clear
         public var shade: CGFloat = 0.65
+        public var thickness: CGFloat = 0
+        public var lift: CGFloat = 0
+        public var recede: CGFloat = 0
         public var material: Material = Material()
 
         public var drivers: EffectDriver { delay.drivers }
@@ -432,11 +504,16 @@ public enum ImageTransition: Sendable {
         public func draw(in stage: TransitionStage) -> TransitionDraw {
             let across = min(max(columns, 1), 512)
             let down = min(max(rows ?? Int((Double(across) * min(stage.extent.y / stage.extent.x, 512)).rounded()), 1), 512)
-            let count = SIMD2(Double(across), Double(down))
-            let record = TileFlipRecord(
-                ground: stage.ink(ground, drawnBy: .leaving), map: stage.record(of: delay), count: SIMD2<Float>(count), angle: Float(axis.radians), perspective: positive(perspective),
-                delay: min(0.95, transitionProgress(delayAmount)), material: material.record(ambient: transitionProgress(shade), context: stage.context))
-            return TransitionDraw(.tileFlip, record, reach: stage.extent / count, order: delay)
+            return TransitionDraw(reach: stage.extent, order: delay) { (record: inout PrismTransition) in
+                record.frame.seed = delay.seed
+                record.order = stage.record(of: delay)
+                record.light = material.record(ambient: transitionProgress(shade), context: stage.context)
+                record.ground = stage.ink(ground, drawnBy: .leaving)
+                record.count = SIMD2(Float(across), Float(down))
+                (record.angle, record.turn) = (Float(axis.radians), .pi)
+                (record.perspective, record.stagger) = (transitionProgress(perspective), min(0.95, transitionProgress(delayAmount)))
+                (record.thickness, record.lift, record.recede) = (transitionProgress(thickness), transitionProgress(lift), transitionProgress(recede))
+            }
         }
     }
 
@@ -445,17 +522,21 @@ public enum ImageTransition: Sendable {
         public var axis: Angle = .zero
         public var depth: CGFloat = 0.35
         public var shade: CGFloat = 0.45
+        public var swing: CGFloat = 0
+        public var thickness: CGFloat = 0
+        public var recede: CGFloat = 0
         public var material: Material = Material()
 
         public var authoredColors: Set<Color> { [material.light.color] }
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
-            let count = min(max(folds, 1), 128)
-            let direction = SIMD2(abs(cos(axis.radians)), abs(sin(axis.radians)))
-            let surface = material.record(ambient: 1 - transitionProgress(shade), context: stage.context)
-            let record = PanelFoldRecord(folds: Float(count), angle: Float(axis.radians), depth: positive(depth), material: surface)
-            let reach: SIMD2<Double> = direction * stage.extent * (direction.sum() / Double(count))
-            return TransitionDraw(.panelFold, record, reach: reach)
+            TransitionDraw(reach: stage.extent) { (record: inout PanelTransition) in
+                record.light = material.record(ambient: 1 - transitionProgress(shade), context: stage.context)
+                record.angle = Float(axis.radians)
+                record.count = Float(min(max(folds, 1), 64))
+                record.perspective = transitionProgress(depth)
+                (record.swing, record.thickness, record.recede) = (transitionProgress(swing), transitionProgress(thickness), transitionProgress(recede))
+            }
         }
     }
 }
@@ -499,7 +580,6 @@ extension UnitPoint { fileprivate var normalized: SIMD2<Float> { SIMD2(transitio
 
 private struct Turn {
     let start: Float
-    let span: Float
 
     init(about center: SIMD2<Float>, over extent: SIMD2<Double>, from stated: Angle, clockwise: Bool = true) {
         let center = SIMD2<Double>(center) * extent
@@ -509,39 +589,78 @@ private struct Turn {
         let isInside = center.x > 0 && center.x < extent.x && center.y > 0 && center.y < extent.y
         let margin = 1e-4
         switch gaps.max(by: { first, second in first.far - first.near < second.far - second.near }) {
-        case let hidden? where !isInside:
-            start = Float(clockwise ? hidden.far - margin : hidden.near + margin)
-            span = Float(2 * .pi - (hidden.far - hidden.near) + 2 * margin)
-        case nil, .some:
-            start = stated.radians.isFinite ? Float(stated.radians.truncatingRemainder(dividingBy: 2 * .pi)) : 0
-            span = 2 * .pi
+        case let hidden? where !isInside: start = Float(clockwise ? hidden.far - margin : hidden.near + margin)
+        case nil, .some: start = stated.radians.isFinite ? Float(stated.radians.truncatingRemainder(dividingBy: 2 * .pi)) : 0
         }
     }
 }
 
 extension ImageTransition.Map {
-    internal func record(at time: Double, over extent: SIMD2<Double>) -> TransitionMap {
+    internal func record(at time: Double, over extent: SIMD2<Double>) -> OrderUniforms {
         switch self {
         case .coverage(let coverage, let angle, let influence):
-            TransitionMap(coverage: coverage.record(at: time), origin: .zero, angle: Float(angle.radians), frequency: 0, kind: .coverage, seed: 0, influence: transitionProgress(influence))
-        case .direction(let angle): TransitionMap(coverage: CoverageUniforms(), origin: .zero, angle: Float(angle.radians), frequency: 0, kind: .direction, seed: 0, influence: 0)
-        case .radial(let center): TransitionMap(coverage: CoverageUniforms(), origin: center.normalized, angle: 0, frequency: 0, kind: .radial, seed: 0, influence: 0)
+            .linear(Float(angle.radians)) { order in
+                order.coverage = coverage.record(at: time)
+                order.influence = transitionProgress(influence)
+            }
+        case .direction(let angle): .linear(Float(angle.radians))
+        case .radial(let center): OrderUniforms { order in order.center = center.normalized }
         case .clock(let center, let start):
-            {
-                let turn = Turn(about: center.normalized, over: extent, from: start)
-                return TransitionMap(coverage: CoverageUniforms(), origin: center.normalized, angle: turn.start, frequency: turn.span, kind: .clock, seed: 0, influence: 0)
-            }()
+            OrderUniforms { order in
+                order.center = center.normalized
+                order.angle = Turn(about: center.normalized, over: extent, from: start).start
+                order.winding = 1
+            }
         case .blinds(let count, let angle, let stagger):
-            TransitionMap(coverage: CoverageUniforms(), origin: .zero, angle: Float(angle.radians), frequency: Float(max(1, count)), kind: .blinds, seed: 0, influence: positive(stagger))
-        case .grid(let count): TransitionMap(coverage: CoverageUniforms(), origin: .zero, angle: 0, frequency: Float(max(1, count)), kind: .grid, seed: 0, influence: 0)
-        case .noise(let frequency, let seed): TransitionMap(coverage: CoverageUniforms(), origin: .zero, angle: 0, frequency: Float(max(0.01, frequency)), kind: .noise, seed: seed, influence: 0)
+            .linear(Float(angle.radians)) { order in
+                order.repeats = Float(min(max(1, count), 256))
+                order.scatter = transitionProgress(stagger)
+            }
+        case .grid(let count):
+            OrderUniforms { order in
+                order.cell = 1 / Float(max(1, count))
+                order.growth = 1
+            }
+        case .noise(let frequency, _):
+            OrderUniforms { order in
+                order.roughness = 1
+                order.grain = Float(max(0.1, frequency))
+            }
         case .sampled: .sampled
         }
     }
 
     internal var shape: Coverage? { self.coverage?.0 }
 
+    fileprivate var seed: UInt32 { self.noise?.seed ?? 0 }
+
     fileprivate var drivers: EffectDriver { shape?.drivers ?? [] }
 }
 
-extension TransitionMap { internal static let sampled = Self(coverage: CoverageUniforms(), origin: .zero, angle: 0, frequency: 0, kind: .sampled, seed: 0, influence: 0) }
+extension OrderUniforms {
+    internal static let sampled = Self { order in order.influence = 1 }
+
+    fileprivate init(_ fill: (inout Self) -> Void) {
+        self.init()
+        fill(&self)
+    }
+
+    fileprivate static func linear(_ angle: Float, _ fill: (inout Self) -> Void = { _ in }) -> Self {
+        Self { order in
+            order.center = SIMD2(repeating: 0.5)
+            order.corners = 1
+            order.angle = angle
+            fill(&order)
+        }
+    }
+}
+
+extension OrderTransition {
+    fileprivate mutating func change(over feather: Float, band: Float = 0, refraction: Float = 0) {
+        let span = 1 + 2 * (feather + band)
+        (leading.duration, leading.ahead, leading.refraction) = (2 * feather / span, band / span, refraction)
+        (trailing.duration, trailing.behind, trailing.refraction) = (leading.duration, leading.ahead, -refraction)
+    }
+}
+
+extension SIMD4<Float> { fileprivate var weighted: Self { Self(x * w, y * w, z * w, w) } }

@@ -1,8 +1,8 @@
-public import CoreGraphics
 internal import Color
+public import CoreGraphics
 internal import Darwin
 internal import EffectsLayout
-internal import ImagingLayout
+public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -218,8 +218,8 @@ public enum FinishingEffect: Sendable {
         }
 
         public var spacing: Float
-        public var primaryAngle: Angle
-        public var crossAngle: Angle
+        public var first: EngravedLines = .first
+        public var crossing: EngravedLines = .crossing
         public var bend: Float
         public var ink: Color
         public var paper: Color
@@ -241,7 +241,7 @@ public enum FinishingEffect: Sendable {
                 case (true, .height): 1
                 case (true, .encodedNormal): 2
                 }
-            return EngravingParameters(angles: SIMD2(primaryAngle.turned, crossAngle.turned), spacing: spacing.held(from: .ulpOfOne, or: 1), bend: bend.isFinite ? bend : 0, relief: kind)
+            return EngravingParameters(first: first, crossing: crossing, spacing: spacing.held(from: .ulpOfOne, or: 1), bend: bend.isFinite ? bend : 0, relief: kind)
         }
 
         public func encode(
@@ -259,6 +259,8 @@ public enum FinishingEffect: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EngravedLines: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension Angle { internal var turned: Float { radians.isFinite ? Float(radians.truncatingRemainder(dividingBy: 2 * .pi)) : 0 } }
 

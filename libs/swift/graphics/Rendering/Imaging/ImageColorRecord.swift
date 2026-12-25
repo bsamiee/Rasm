@@ -201,7 +201,7 @@ extension PictureDamage {
 }
 
 extension FlickerStops {
-    public static let standard = Self(depth: 0.03, position: 0, octaves: .init(detail: 1, roughness: 0.5, lacunarity: 2), seed: .init(seed: 0, period: 0, stream: Self.self))
+    public static let standard = Self(depth: 0.03, position: 0, octaves: .init(detail: 1, roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0), seed: .init(seed: 0, period: 0, stream: Self.self))
 }
 
 // --- [LIGHT] ---------------------------------------------------------------------------

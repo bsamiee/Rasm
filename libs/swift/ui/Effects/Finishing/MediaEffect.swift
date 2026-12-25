@@ -10,7 +10,7 @@ internal import MemberwiseInit
 public import Rendering
 public import ShadingLayout
 public import SwiftUI
-public import simd
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -221,9 +221,7 @@ public enum MediaEffect: Sendable {
 
         public var drivers: EffectDriver { .clock }
 
-        public static func == (lhs: Self, rhs: Self) -> Bool {
-            Data(elements: [lhs.path]) == Data(elements: [rhs.path]) && (lhs.generations, lhs.dropouts) == (rhs.generations, rhs.dropouts)
-        }
+        public static func == (lhs: Self, rhs: Self) -> Bool { Data(elements: [lhs.path]) == Data(elements: [rhs.path]) && (lhs.generations, lhs.dropouts) == (rhs.generations, rhs.dropouts) }
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let shown = path.advanced(by: context.time)
@@ -236,8 +234,8 @@ public enum MediaEffect: Sendable {
         ) throws(RenderingError) {
             var shown = path.advanced(by: context.time)
             shown.tape.dropouts = dropouts.map { lost in Float(lost.value) } ?? shown.tape.dropouts
-            try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { [shown] input, output, _ throws(RenderingError) in
-                try shown.passes(from: input, into: output, generations: generations)
+            try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) {
+                [shown] input, output, _ throws(RenderingError) in try shown.passes(from: input, into: output, generations: generations)
             }
         }
     }
@@ -284,8 +282,8 @@ public enum MediaEffect: Sendable {
             let glitch = GlitchParameters(
                 blocks: blocks.elements, shift: displacement * scale, freeze: freeze, heading: heading.direction, split: fringe * scale, lean: .init(x: 1, y: 0, z: -1),
                 follow: .init(x: split.x, y: 1, z: split.y), weights: SIMD2(luma.x, luma.z), aspect: Float(max(aspect, 0.125)), snap: max(0, snap) * scale, band: max(0, tearing.band) * scale,
-                tear: tearing.tear * scale, drift: tearing.drift * scale, torn: min(max(tearing.share, 0), 1), ragged: tearing.ragged * scale, strip: max(0, tearing.strip) * scale, jitter: unit(jitter),
-                smear: unit(smear), luma: unit(corruption), chroma: unit(corruption), stops: Float(min(max(0, stops), 16)), wrap: wrap)
+                tear: tearing.tear * scale, drift: tearing.drift * scale, torn: min(max(tearing.share, 0), 1), ragged: tearing.ragged * scale, strip: max(0, tearing.strip) * scale,
+                jitter: unit(jitter), smear: unit(smear), luma: unit(corruption), chroma: unit(corruption), stops: Float(min(max(0, stops), 16)), wrap: wrap)
             return (glitch, blocks)
         }
 
@@ -386,8 +384,7 @@ public enum MediaEffect: Sendable {
                 case (nil, .blueNoise): .init(.sequence, period: period)
                 case (nil, .whiteNoise): .init(.white, period: period)
                 }
-            let record = QuantizationParameters(
-                maxCode: Float(max(2, levels)) - 1, amount: Float(min(max(spread, 0), 2)), evenness: 0, keptHue: 0, curve: .linear, mixture: 0, dither: pattern)
+            let record = QuantizationParameters(maxCode: Float(max(2, levels)) - 1, amount: Float(min(max(spread, 0), 2)), evenness: 0, keptHue: 0, curve: .linear, mixture: 0, dither: pattern)
             let step = ColorDrawing.Step(record) { _ throws(RenderingError) in try .quantized(record, thresholds: image) }
             try ColorDrawing(MediaFunction.dither.name, in: .signal, steps: [step]).encode(source: source, destination: destination, context: context, session: session, into: &graph)
         }
@@ -419,8 +416,7 @@ public enum MediaEffect: Sendable {
         private func record(shortSide: Float, pixel: Float) -> EffectsLayout.Mosaic {
             let share = shortSide / 1080
             return EffectsLayout.Mosaic(
-                block: max(pixel, Float(blockSize) * share),
-                finish: MosaicFinish(grout: Float(max(0, groutWidth)) * share, bevel: Float(max(0, bevel)) * share, light: light.direction * 0.65))
+                block: max(pixel, Float(blockSize) * share), finish: MosaicFinish(grout: Float(max(0, groutWidth)) * share, bevel: Float(max(0, bevel)) * share, light: light.direction * 0.65))
         }
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
@@ -456,7 +452,7 @@ public enum MediaEffect: Sendable {
         }
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = GlyphMosaic(pitch: pitch(shortSide: size.shortSide, pixel: Float(context.pixelLength)), follow: unit(followEdges))
+            let record = GlyphMosaic(pitch: pitch(shortSide: size.shortSide, pixel: Float(context.pixelLength)), follow: unit(followEdges), tinted: foregroundTint == nil ? 0 : 1)
             let atlas = MediaEffect.glyphs.map { Image(decorative: $0, scale: 1) }
             return EffectDraw(MediaFunction.glyphs, record, colors: colors(in: context), images: [atlas], reach: .square(1.5 * record.pitch))
         }
@@ -482,8 +478,8 @@ public enum MediaEffect: Sendable {
                 luminance: .init(x: luma.x, y: luma.y, z: luma.z), coloring: foregroundTint == nil ? .input : .text, saturation: 0, jitter: 0, side: UInt32(atlas.height),
                 seed: .init(seed: 0, period: 0, stream: GlyphTiles.self), alignment: .init())
             let effect = try ImageMosaic.glyphs(
-                atlas: atlas, glyphCount: atlas.width / atlas.height, cell: SIMD2(repeating: pitch(shortSide: Float(min(source.width, source.height)), pixel: 1)),
-                colors: palette, settings: settings, followEdges: unit(followEdges))
+                atlas: atlas, glyphCount: atlas.width / atlas.height, cell: SIMD2(repeating: pitch(shortSide: Float(min(source.width, source.height)), pixel: 1)), colors: palette, settings: settings,
+                followEdges: unit(followEdges))
             try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
                 try effect.passes(from: input, into: output)
             }

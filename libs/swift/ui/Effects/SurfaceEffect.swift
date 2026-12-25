@@ -164,7 +164,7 @@ extension InlineSurfaceEffect { public func passes(context: EffectContext, budge
     public var drivers: EffectDriver { metadata.drivers }
     public var authoredColors: Set<Color> { metadata.authoredColors }
     public var degradesOnReduceTransparency: Bool { metadata.degradesOnReduceTransparency }
-    public var resolvesOverTime: Bool { entries.contains { entry in entry.effect.resolvesOverTime } }
+    public var resolvesOverTime: Bool { entries.contains(where: \.effect.resolvesOverTime) }
 
     public var steps: [Self] { entries.indices.map { last in Self(entries.prefix(through: last).map { entry in (entry.effect, entry.key) }) } }
 
@@ -236,7 +236,7 @@ public struct ImageEffectChain: ComputeEffect {
         degradesOnReduceTransparency = effects.contains(where: \.degradesOnReduceTransparency)
     }
 
-    public var withoutFlashes: Self { Self(effects.map { effect in effect.withoutFlashes }) }
+    public var withoutFlashes: Self { Self(effects.map(\.withoutFlashes)) }
 
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph

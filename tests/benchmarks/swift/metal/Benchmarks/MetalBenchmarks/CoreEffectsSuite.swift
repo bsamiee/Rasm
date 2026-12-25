@@ -6,6 +6,7 @@ internal import EffectsLayout
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 internal import VectorLayout
 internal import simd
@@ -33,16 +34,18 @@ private struct LiquidRow: Sendable {
 private let blurs: [(name: String, scale: String, blur: any DrawnEffect)] = [
     ("gaussian", "r4", BlurEffect.Gaussian(radius: 4)), ("gaussian", "r16", BlurEffect.Gaussian(radius: 16)), ("dualKawase", "p2", BlurEffect.DualKawase(radius: 24, passes: 2)),
     ("dualKawase", "p4", BlurEffect.DualKawase(radius: 24, passes: 4)), ("progressive", "r24", BlurEffect.Progressive(radius: Varying(24, follows: .linear(start: .top, end: .bottom)))),
-    ("backdrop", "r28", BlurEffect.Backdrop(radius: 28)), ("directional", "s20", BlurEffect.Directional(strength: 20)), ("spectralRainbow", "s12", BlurEffect.SpectralRainbow(spread: 12))
+    ("backdrop", "r28", BlurEffect.Backdrop(radius: 28)), ("directional", "s20", BlurEffect.Directional(zoom: 20)), ("spectralRainbow", "s12", BlurEffect.Directional(travel: 12, zoom: 0, dispersion: 1))
 ]
 
+private let flint = LensGlass(curve: dielectric_n_sf11.index, index: 0, spread: 2.5)
+
 private let glasses: KeyValuePairs<[String: String], any DrawnEffect> = [
-    ["variant": "clearGlass", "frost": "0"]: GlassEffect.Clear(refraction: .dome(material: .flint), frost: 0),
-    ["variant": "clearGlass", "frost": "12"]: GlassEffect.Clear(refraction: .dome(material: .flint), frost: 12), ["variant": "liquidLens"]: GlassEffect.Lens(thickness: 28, material: .crown),
+    ["variant": "clearGlass", "frost": "0"]: GlassEffect.Clear(refraction: .dome(glass: flint), frost: 0),
+    ["variant": "clearGlass", "frost": "12"]: GlassEffect.Clear(refraction: .dome(glass: flint), frost: 12), ["variant": "liquidLens"]: GlassEffect.Lens(thickness: 28),
     ["variant": "enclosureBevel"]: GlassEffect.Bevel(), ["variant": "reliefSurface"]: GlassEffect.Relief()
 ]
 
-private let ribProfiles: KeyValuePairs<String, RibProfile> = ["rounded": .rounded, "reeded": .reeded, "block": .block]
+private let ribs: KeyValuePairs<String, (crown: Float, shoulder: Float)> = ["rounded": (0, 1), "reeded": (1, 1), "block": (0, 0.28)]
 
 private let liquids: KeyValuePairs<String, any DrawnEffect> = [
     "organicLiquidGlass": LiquidDynamicsEffect.OrganicGlass(), "orbitingDrops": LiquidDynamicsEffect.OrbitingDrops(), "droplets": LiquidDynamicsEffect.Droplets(),
@@ -51,7 +54,7 @@ private let liquids: KeyValuePairs<String, any DrawnEffect> = [
 
 private let lights: KeyValuePairs<String, any DrawnEffect> = [
     "bloom": LightingEffect.Bloom(), "halation": LightingEffect.Halation(), "lensFlare": LightingEffect.LensFlare(), "godRays": LightingEffect.GodRays(),
-    "rimLight": LightingEffect.LayerStyles.rimLight(), "layerStylesSDF": LightingEffect.LayerStyles(outerGlow: .init(radius: 6, opacity: 0.65), innerGlow: .init(radius: 6, opacity: 0.25)),
+    "rimLight": LightingEffect.RimLight(), "layerStylesSDF": LightingEffect.LayerStyles(outerGlow: .init(radius: 6, opacity: 0.65), innerGlow: .init(radius: 6, opacity: 0.25)),
     "backlitIconTile": LightingEffect.BacklitIconTile(), "ambientWash": LightingEffect.AmbientWash(), "radianceCascades": LightingEffect.RadianceCascades(),
     "indirectLighting": LightingEffect.IndirectLighting()
 ]
@@ -71,7 +74,7 @@ private let gradeCatalog: KeyValuePairs<String, any DrawnEffect> = [
     "falseColorThermal": ColorGradeEffect.GradientMap.thermal, "chromaKey": ColorGradeEffect.ChromaKey(keyColor: .green), "vignette": ColorGradeEffect.Vignette()
 ]
 
-private let toneMaps: KeyValuePairs<String, ColorGradeEffect.ToneMap.Curve> = ["aces": .aces, "pbrNeutral": .pbrNeutral, "reinhard": .reinhard(), "filmic": .filmic(), "bt2390": .bt2390()]
+private let toneMaps: KeyValuePairs<String, ColorGradeEffect.ToneMap.Curve> = ["aces": .aces(), "pbrNeutral": .pbrNeutral, "reinhard": .reinhard(), "filmic": .filmic(), "bt2390": .bt2390()]
 
 private let thresholds: KeyValuePairs<String, ColorGradeEffect.Threshold.Mode> = ["threshold": .threshold, "edgeContour": .edgeContour]
 
@@ -87,8 +90,8 @@ private func warmCube() throws(RenderingError) -> ColorCube {
         })
 }
 
-private let foils: KeyValuePairs<String, SurfaceFinishEffect.Relief> = [
-    "flat": .flat, "etched": .etched(), "liquid": .liquid(), "crackedIce": .crackedIce(), "spiral": .spiral(), "sunburst": .sunburst(), "lattice": .lattice(), "rings": .rings()
+private let foils: KeyValuePairs<String, FoilRelief> = [
+    "flat": .flat, "etched": .etched, "liquid": .liquid, "crackedIce": .crackedIce, "spiral": .spiral, "sunburst": .sunburst
 ]
 
 private let finishCatalog: KeyValuePairs<[String: String], any DrawnEffect> = [
@@ -119,7 +122,7 @@ internal enum CoreEffectsSuite {
 
         glasses.forEach { tags, glass in registerEffect("GlassEffect.encode", tags: tags) { _ in glass } }
 
-        ribProfiles.forEach { name, profile in registerEffect("FlutedGlassEffect.encode", tags: ["profile": name]) { _ in FlutedGlassEffect(profile: profile) } }
+        ribs.forEach { name, rib in registerEffect("FlutedGlassEffect.encode", tags: ["profile": name]) { _ in FlutedGlassEffect(crown: rib.crown, shoulder: rib.shoulder) } }
 
         liquids.forEach { name, liquid in registerEffect("LiquidDynamicsEffect.encode", tags: ["variant": name]) { _ in liquid } }
 

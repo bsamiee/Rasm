@@ -1,14 +1,14 @@
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
-public import ImagingLayout
+internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
 public import SwiftUI
-public import simd
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -68,7 +68,11 @@ public enum WarpEffect: Sendable {
         public var advection: Float = 0
         public var turn: Angle = .zero
 
-        internal var layout: NoiseOctaves { NoiseOctaves(detail: min(max(0, detail), 15), roughness: min(max(0, roughness), 1), lacunarity: max(1, lacunarity), damping: min(max(0, damping), 100), advection: min(max(-10, advection), 10), turn: Float(turn.radians)) }
+        internal var layout: NoiseOctaves {
+            NoiseOctaves(
+                detail: min(max(0, detail), 15), roughness: min(max(0, roughness), 1), lacunarity: max(1, lacunarity), damping: min(max(0, damping), 100), advection: min(max(-10, advection), 10),
+                turn: Float(turn.radians))
+        }
     }
 
     @MemberwiseInit(.public) public struct Noise: Equatable, Sendable {
@@ -614,8 +618,7 @@ extension CoordinateWarp {
     public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         warp(in: size, pointLength: 1, context: context).flatMap { warp in
             switch Result(catching: { () throws(RenderingError) in try ImageWarp.chain(warp.maps) }) {
-            case .success(let maps):
-                EffectDraw(warp: .warp, warp.share.record(at: context.time), payload: Data(maps), images: [warp.share.follows?.picture(in: size)?.image], reach: warp.reach)
+            case .success(let maps): EffectDraw(warp: .warp, warp.share.record(at: context.time), payload: Data(maps), images: [warp.share.follows?.picture(in: size)?.image], reach: warp.reach)
             case .failure: nil
             }
         } ?? .unchanged

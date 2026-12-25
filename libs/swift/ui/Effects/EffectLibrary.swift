@@ -20,9 +20,8 @@ public enum EffectLibrary: Sendable {
     internal static let shaderLibrary = ShaderLibrary.bundle(bundle.resources)
 
     private static let families: [any EffectFunction.Type] = [
-        CoverageFunction.self, MediaFunction.self, ColorFunction.self, GradeFunction.self, MaterialFunction.self, BlurFunction.self, OpticsFunction.self, GlassFunction.self, LiquidFunction.self,
-        FinishFunction.self, LightFunction.self, WarpFunction.self, InterfaceFunction.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self,
-        TransitionFunction.self
+        CoverageFunction.self, MediaFunction.self, ColorDrawing.Function.self, BlurFunction.self, OpticsFunction.self, GlassFunction.self, LiquidFunction.self, FinishFunction.self, LightFunction.self,
+        WarpFunction.self, InterfaceFunction.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self, TransitionFunction.self
     ]
 
     // --- [PIPELINES]
@@ -113,12 +112,8 @@ public enum EffectLibrary: Sendable {
                 output: needsEncoding ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Light.Filtered") : nil
             )
         }
-        let imported = linear.input.map { texture in
-            pass("blur_import_source", textures: [texture, source], buffers: [.value(BlurImport(origin: .zero, encoding: color.displayEncoding))])
-        }
-        let presented = linear.output.map { texture in
-            pass("blur_resolve", textures: [destination, texture], buffers: [.value(color.linear.displayEncoding), .value(target.displayEncoding)])
-        }
+        let imported = linear.input.map { texture in pass("blur_import_source", textures: [texture, source], buffers: [.value(BlurImport(origin: .zero, encoding: color.displayEncoding))]) }
+        let presented = linear.output.map { texture in pass("blur_resolve", textures: [destination, texture], buffers: [.value(color.linear.displayEncoding), .value(target.displayEncoding)]) }
         let filtering = try passes(linear.input ?? source, linear.output ?? destination, &graph)
         try encode([imported].compactMap(\.self) + filtering + [presented].compactMap(\.self), into: &graph)
     }

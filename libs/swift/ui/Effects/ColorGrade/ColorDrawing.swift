@@ -6,7 +6,7 @@ internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
-public import SwiftUI
+internal import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,7 +22,7 @@ public struct ColorDrawing: Sendable {
             ColorWheelParameters.function, SigmoidToneCurveParameters.function, SegmentedToneCurveParameters.function, DragoToneCurveParameters.function, ToneCurveParameters.function,
             ExtendedReinhardToneCurveParameters.function, HableToneCurveParameters.function, EETFParameters.function, "range_eetf", "range_aces_fitted", "range_pbr_neutral",
             "range_tone_curve_reinhard", "range_tone_curve_hable", ColorFillParameters.function, ChromaKeyParameters.function, ThresholdMatteParameters.function, LensVignette.function,
-            CloudLayer.function
+            ImagingLayout.CloudLayer.function
         ].map(Self.init(name:))
 
         let name: String
@@ -105,9 +105,8 @@ extension ColorEffect {
 private struct StatedColor: ComputeEffect {
     let drawing: ColorDrawing
 
-    func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
-        try drawing.encode(source: source, destination: destination, context: context, session: session, into: &graph)
-    }
+    func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError)
+    { try drawing.encode(source: source, destination: destination, context: context, session: session, into: &graph) }
 }
 
 extension ColorDrawing {
@@ -163,7 +162,7 @@ extension EffectLibrary {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: table.width, height: table.height, mipmapped: false)
         (descriptor.storageMode, descriptor.usage) = (.shared, .shaderRead)
         let texture = try device.texture(descriptor, label: "Effects.Table")
-        table.texels.withUnsafeBytes { texels in
+        unsafe table.texels.withUnsafeBytes { texels in
             unsafe texels.baseAddress.map { address in
                 unsafe texture.replace(
                     region: MTLRegionMake2D(0, 0, descriptor.width, descriptor.height), mipmapLevel: 0, withBytes: address, bytesPerRow: descriptor.width * MemoryLayout<SIMD4<Float>>.stride)

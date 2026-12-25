@@ -7,8 +7,8 @@ internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
-public import SwiftUI
 internal import ShadingLayout
+public import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -362,7 +362,9 @@ public enum LightingEffect: Sendable {
             record.frame = PackedFloat3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, 1 / side), -pixels / (2 * side)))
             record.spectra = spectra
             let gain = { (stage: FlareAppearance.Stage) in max(0, stage.gain) * Float(max(0, intensity)) }
-            (record.hotspotGain, record.hotspotSize, record.hotspotBand) = (gain(appearance.hotspot), Float(max(0, hotspotRadius)), max(0, appearance.hotspotSoftness) * Float(max(0, hotspotRadius)) * side)
+            (record.hotspotGain, record.hotspotSize, record.hotspotBand) = (
+                gain(appearance.hotspot), Float(max(0, hotspotRadius)), max(0, appearance.hotspotSoftness) * Float(max(0, hotspotRadius)) * side
+            )
             (record.starburstGain, record.starburstLength) = (gain(appearance.starburst), max(0, appearance.starburstLength))
             (record.starburstDensity, record.starburstSharpness) = (max(0, appearance.starburstDensity), max(0, appearance.starburstSharpness))
             record.shimmer = Float(context.time) * appearance.shimmerRate
@@ -593,16 +595,15 @@ public enum LightingEffect: Sendable {
         LightSource(coverage: coverage.record(at: context.time), bright: BrightPassParameters(threshold: max(threshold, 0), knee: min(max(knee, 0), max(threshold, 0))))
     }
 
-    fileprivate static func join(
-        _ context: EffectContext, source: (any MTLTexture)? = nil, destination: (any MTLTexture)? = nil, intensity: Float, core: Float = 0, occlusion: Float = 0
-    ) -> GlareJoin {
+    fileprivate static func join(_ context: EffectContext, source: (any MTLTexture)? = nil, destination: (any MTLTexture)? = nil, intensity: Float, core: Float = 0, occlusion: Float = 0) -> GlareJoin
+    {
         let encoding = { (texture: (any MTLTexture)?) in texture.map { context.destination.stored(in: $0.pixelFormat).displayEncoding } ?? context.destination.displayEncoding }
         return GlareJoin(source: encoding(source), destination: encoding(destination), intensity: intensity, core: core, occlusion: occlusion)
     }
 
     fileprivate static func spread(
-        source: any MTLTexture, mask: (any MTLTexture)?, selection: LightSource, destination: any MTLTexture, intensity: Float, core: Float, occlusion: Float, tint: SIMD4<Float>,
-        opacity: Float = 0, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph,
+        source: any MTLTexture, mask: (any MTLTexture)?, selection: LightSource, destination: any MTLTexture, intensity: Float, core: Float, occlusion: Float, tint: SIMD4<Float>, opacity: Float = 0,
+        context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph,
         filtering: (any MTLTexture, any MTLTexture, inout PassGraph) throws(RenderingError) -> (first: any MTLTexture, green: (any MTLTexture)?, blue: (any MTLTexture)?)
     ) throws(RenderingError) {
         try destination.requireExtent(of: [source])
@@ -631,9 +632,7 @@ public enum LightingEffect: Sendable {
                     try allocator.texture(width: source.width, height: source.height, pixelFormat: .r16Float, label: "Light.Coverage")
                 }
             }
-        try coverage.map { baked throws(RenderingError) in
-            try EffectDraw(CoverageFunction.coverage, shape).encode(source: source, destination: baked, context: context, into: &graph, image: mask)
-        }
+        try coverage.map { baked throws(RenderingError) in try EffectDraw(CoverageFunction.coverage, shape).encode(source: source, destination: baked, context: context, into: &graph, image: mask) }
         let settings = GlareSource(bright: selection.bright, opacity: opacity, encoding: context.destination.stored(in: source.pixelFormat).displayEncoding)
         try EffectLibrary.encode(ImageOptics.glareSource(source, into: selected, settings: settings, coverage: coverage), into: &graph)
         return selected
@@ -648,8 +647,8 @@ public enum LightingEffect: Sendable {
         let interval = max(range, 1) * 3 / Float((1 << (count * 2)) - 1)
         let selection = emission(Float(max(threshold, 0)), knee: 0.25, coverage: .whole, context: context)
         try spread(
-            source: source, mask: nil, selection: selection, destination: destination, intensity: Float(max(gain, 0)), core: 0, occlusion: Float(min(max(occlusion, 0), 1)), tint: SIMD4(repeating: 1), opacity: 1,
-            context: context, session: session, into: &graph
+            source: source, mask: nil, selection: selection, destination: destination, intensity: Float(max(gain, 0)), core: 0, occlusion: Float(min(max(occlusion, 0), 1)), tint: SIMD4(repeating: 1),
+            opacity: 1, context: context, session: session, into: &graph
         ) { selected, output, graph throws(RenderingError) in
             try FieldImageEffect.radiance(baseInterval: interval, probeSpacing: max(1, spacing), maximumLevels: count, falloff: Float(max(falloff, 0) * context.pixelLength)).encode(
                 source: selected, destination: output, context: context, budget: budget, session: session, into: &graph)

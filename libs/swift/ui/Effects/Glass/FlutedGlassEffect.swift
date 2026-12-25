@@ -34,9 +34,9 @@ public import SwiftUI
             in: context, lens: glass.held, reflectance: pointwiseMax(reflectance, .zero) * min(max(highlight, 0), 1), transmission: .clear, thickness: thickness, lift: thickness,
             frost: Float(max(blur, 0)), opacity: min(max(strength, 0), 1))
         let record = FlutedGlass(
-            glass: body.record, across: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), contrast: SIMD2(textContrast.lowerBound, textContrast.upperBound),
-            crown: min(max(crown, 0), 1), pitch: Float(max(pitch, context.pixelLength)), phase: Float(phase.truncatingRemainder(dividingBy: 1)), legibility: min(max(preservesText, 0), 1),
-            crossBlur: max(0, crossBlur), valley: min(max(valleyTransmittance, 0), 1), shoulder: min(max(shoulder, 0), 1))
+            glass: body.record, across: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), contrast: SIMD2(textContrast.lowerBound, textContrast.upperBound), crown: min(max(crown, 0), 1),
+            pitch: Float(max(pitch, context.pixelLength)), phase: Float(phase.truncatingRemainder(dividingBy: 1)), legibility: min(max(preservesText, 0), 1), crossBlur: max(0, crossBlur),
+            valley: min(max(valleyTransmittance, 0), 1), shoulder: min(max(shoulder, 0), 1))
         return EffectDraw(GlassFunction.fluted, record, payload: body.lamps, reach: body.reach())
     }
 }

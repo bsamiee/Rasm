@@ -1,8 +1,8 @@
 public import Color
+internal import CoreGraphics
 public import EffectsLayout
 internal import Foundation
-public import CoreGraphics
-public import ImagingLayout
+internal import ImagingLayout
 public import Rendering
 internal import ShadingLayout
 internal import SwiftUI
@@ -26,8 +26,7 @@ extension ColorGradeEffect {
             let table = ColorDrawing.Table(stock)
             bytes = stock.texels
             drawing = ColorDrawing(
-                FilmParameters.function, in: .linear,
-                steps: [.init(FilmParameters(), tables: [table]) { device throws(RenderingError) in try .film(table: EffectLibrary.table(table, on: device)) }])
+                FilmParameters.function, in: .linear, steps: [.init(FilmParameters(), tables: [table]) { device throws(RenderingError) in try .film(table: EffectLibrary.table(table, on: device)) }])
         }
 
         public func drawing(in _: CGSize, context _: EffectContext) -> ColorDrawing { drawing }

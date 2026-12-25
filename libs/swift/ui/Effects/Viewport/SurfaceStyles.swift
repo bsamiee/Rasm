@@ -1,26 +1,22 @@
 public import EffectsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
+public import ShadingLayout
 internal import simd
 
 // --- [PRINT] ---------------------------------------------------------------------------
 
-extension SurfacePrint: ViewportRecord {
+extension SurfaceMarkParameters: ViewportRecord {
     public static let function = "viewport_surface_print"
 
-    public static let hatch = Self(
-        paper: SIMD4(0.96, 0.94, 0.9, 1), ink: SIMD4(0.1, 0.1, 0.12, 1), spacing: 6, angle: 0.5, wobble: 0.2, crossThreshold: 0.2, lineShare: 0.43, crossSoftness: 0.2, contrast: 1, maximumRadius: 0.5,
-        mark: .hatch, projection: PrintProjectionRecord(sharpness: 0, gamma: 1, minimumAspect: 0.2))
+    public static let standard = Self(
+        spacing: 6, angle: 0.5, wobble: 0.2, width: 0.43, crossThreshold: 0.2, crossSoftness: 0.2, contrast: 1, radius: 0.5, paper: SIMD4(0.96, 0.94, 0.9, 1), ink: SIMD4(0.1, 0.1, 0.12, 1),
+        projection: PrintProjectionRecord(sharpness: 0, gamma: 1, minimumAspect: 0.2))
 
-    public static let dots = hatch.with { print in
-        print.mark = .dots
-        print.projection.minimumAspect = 0.1
-    }
-
-    public func pass(_ surface: ViewportSurfaces, shade: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        let isValid = projection.sharpness.isFinite && projection.sharpness >= 0 && (1 / projection.gamma).isNormal && projection.gamma > 0 && (0...1).contains(projection.minimumAspect)
-        try RenderingError.require(isValid, .parameters)
+    public func pass(_ surface: ViewportSurfaces, shade: any MTLTexture, as mark: SurfaceMark = .hatch, into target: any MTLTexture) throws(RenderingError) -> Pass {
+        let isShaped = projection.sharpness.isFinite && projection.sharpness >= 0 && (0...1).contains(projection.minimumAspect)
+        try RenderingError.require(isShaped && projection.gamma > 0 && (1 / projection.gamma).isNormal && spacing >= 1, .parameters)
         return try pass(into: target, reading: surface.textures + [shade], constants: [1: .bool(mark == .dots)])
     }
 }
@@ -31,40 +27,55 @@ extension ReferenceGrid: CameraRecord {
     public static let function = "viewport_reference_grid"
 
     public static let standard = Self(
-        camera: .init(), plane: .init(), minor: SIMD4(0.4, 0.4, 0.45, 0.4), major: SIMD4(0.6, 0.6, 0.7, 0.7), horizontal: SIMD4(0.9, 0.2, 0.2, 1), vertical: SIMD4(0.2, 0.85, 0.3, 1), unit: 1,
-        lineWidth: 1, majorWidthScale: 1.4, fadeDistance: 100, subdivisions: 10)
+        camera: .init(), plane: .init(), minor: SIMD4(0.4, 0.4, 0.45, 0.4), major: SIMD4(0.6, 0.6, 0.7, 0.7), horizontal: SIMD4(0.9, 0.2, 0.2, 1), vertical: SIMD4(0.2, 0.85, 0.3, 1),
+        spacing: 1, subdivisions: 10, minorWidth: 1, majorWidth: 1.4, reach: 100)
 
     public func pass(on plane: ViewportPlane, behind positions: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try seen(from: camera).with { $0.plane = plane.uniforms }.pass(into: target, reading: [positions])
+        try seen(from: camera, in: target).with { $0.plane = plane.uniforms }.pass(into: target, reading: [positions])
     }
 }
 
-extension IsolineShade: ViewportRecord {
+extension IsolineBand: ViewportRecord {
     public static let function = "viewport_isoline_band"
 
-    public static let standard = Self(ink: SIMD4(0.08, 0.08, 0.1, 1), range: SIMD2(0, 1), origin: 0, interval: 0.1, lineWidth: 1, indexWidthScale: 1.8, fill: 0.5, indexEvery: 5, channel: .red)
+    public static let standard = Self(
+        lines: IsolineParameters(interval: 0.1, indexEvery: 5, origin: 0, width: 1, indexWidth: 1.8, banding: 0.5, range: SIMD2(0, 1), ink: SIMD4(0.08, 0.08, 0.1, 1)), channel: .red)
 
     public func pass(_ scalar: any MTLTexture, ramp: any MTLTexture, labels: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try pass(into: target, reading: [scalar], tables: [ramp], masks: [labels].compactMap(\.self), constants: [0: .bool(labels != nil)])
     }
 }
 
-extension AngleMap: ViewportRecord {
-    public static let function = "viewport_surface_angle_map"
+extension SurfaceAngle: ViewportRecord { public static let function = "viewport_surface_angle" }
+extension AngleBands: ViewportRecord { public static let function = "viewport_angle_bands" }
 
-    public static let standard = Self(axis: SIMD3(0, 0, 1), north: SIMD3(0, 1, 0), range: SIMD2(0, .pi / 2), opacity: 1, bands: 12, measure: .slope, faceted: 0)
+@MemberwiseInit(.public) public struct AngleMap: Sendable {
+    public enum Measure: Sendable {
+        case slope
+        case aspect(north: SIMD3<Float>)
+        case draft
+    }
 
-    public func pass(_ surface: ViewportSurfaces, palette: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
+    public static let standard = Self()
+
+    public var measure: Measure = .slope
+    public var axis: SIMD3<Float> = SIMD3(0, 0, 1)
+    public var range: ClosedRange<Float> = 0...(.pi / 2)
+    public var opacity: Float = 1
+    public var bands: Int = 12
+    public var isFaceted: Bool = false
+
+    public func passes(_ surface: ViewportSurfaces, palette: any MTLTexture, through angles: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let up = try viewportDirection(axis)
-        let heading =
+        let (north, offset, sense, period): (SIMD3<Float>, Float, Float, Float) =
             switch measure {
-            case .aspect: try viewportDirection(north - up * simd_dot(north, up))
-            case .slope, .draft: SIMD3<Float>.zero
+            case .slope: (.zero, 0, 1, .infinity)
+            case .aspect(let north): (try viewportDirection(north - up * simd_dot(north, up)), 0, 1, 2 * .pi)
+            case .draft: (.zero, .pi / 2, -1, .infinity)
             }
-        return try with { map in
-            map.axis = up
-            map.north = heading
-        }.pass(into: target, reading: surface.textures, tables: [palette])
+        let measured = SurfaceAngle(axis: up, north: north, offset: offset, sense: sense, faceted: isFaceted ? 1 : 0)
+        let colored = AngleBands(lower: range.lowerBound, upper: max(range.lowerBound + 1e-6, range.upperBound), opacity: held(opacity, in: 0...1), bands: Float(max(2, bands)), period: period)
+        return [try measured.pass(into: angles, reading: surface.textures), try colored.pass(into: target, reading: [angles], tables: [palette])]
     }
 }
 
@@ -76,28 +87,30 @@ extension MaterialCapture: CameraRecord {
     public static let standard = Self(camera: .init(), rotation: 0)
 
     public func pass(_ surface: ViewportSurfaces, sphere: any MTLTexture, tint: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try seen(from: camera).pass(into: target, reading: surface.textures, tables: [sphere], masks: [tint])
+        try seen(from: camera, in: target).pass(into: target, reading: surface.textures, tables: [sphere], masks: [tint])
     }
 }
 
-extension CoolWarmShade: CameraRecord {
+extension CoolWarm: CameraRecord {
     public static let function = "viewport_cool_warm_shade"
 
-    public static let standard = Self(camera: .init(), light: SIMD3(0.4, 0.6, 0.7), cool: SIMD3(0.2, 0.35, 0.75), warm: SIMD3(0.95, 0.65, 0.3), materialInfluence: 0.4, highlight: 0.5, shininess: 32)
+    public static let standard = Self(
+        camera: .init(), light: SIMD3(0.4, 0.6, 0.7), cool: SIMD3(0.2, 0.35, 0.75), warm: SIMD3(0.95, 0.65, 0.3), highlight: 0.5, shininess: 32, material: 0.4)
 
     public func pass(_ surface: ViewportSurfaces, material: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         let direction = try viewportDirection(light)
-        return try seen(from: camera).with { $0.light = direction }.pass(into: target, reading: surface.textures + [material])
+        return try seen(from: camera, in: target).with { $0.light = direction }.pass(into: target, reading: surface.textures + [material])
     }
 }
 
 extension ReflectionLines: CameraRecord {
     public static let function = "viewport_reflection_lines"
 
-    public static let standard = Self(camera: .init(), axis: SIMD3(0, 0, 1), dark: SIMD3(repeating: 0.08), light: SIMD3(repeating: 0.95), softness: 0.12, opacity: 1, cycles: 12)
+    public static let standard = Self(
+        camera: .init(), axis: SIMD3(0, 0, 1), dark: SIMD3(repeating: 0.08), light: SIMD3(repeating: 0.95), cycles: 12, softness: 0.12, opacity: 1)
 
     public func pass(_ surface: ViewportSurfaces, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         let stripes = try viewportDirection(axis)
-        return try seen(from: camera).with { $0.axis = stripes }.pass(into: target, reading: surface.textures)
+        return try seen(from: camera, in: target).with { $0.axis = stripes }.pass(into: target, reading: surface.textures)
     }
 }

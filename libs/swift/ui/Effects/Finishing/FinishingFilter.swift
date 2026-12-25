@@ -32,9 +32,7 @@ extension FinishingEffect {
                 case .r16Float, .r16Unorm, .r32Float: false
                 default: throw .unmet(.pixelFormat(texture.pixelFormat))
                 }
-            let constants: FunctionConstants = [
-                Int(reprojection_constant_depth_buffer): .uint32(isBuffer ? 1 : 0), Int(reprojection_constant_depth_picture): .uint32(isBuffer ? 0 : 1)
-            ]
+            let constants: FunctionConstants = [Int(reprojection_constant_depth_buffer): .uint32(isBuffer ? 1 : 0), Int(reprojection_constant_depth_picture): .uint32(isBuffer ? 0 : 1)]
             return Pass(kernel, bindings: Pass.bindings(textures, buffers: buffers), library: .rendering, constants: constants, grid: grid)
         }
     }
@@ -85,11 +83,7 @@ extension FinishingEffect {
                 view: depth.view(from: camera), discontinuity: depth.gap, shadowBias: shadowBias, roughness: simd_clamp(roughness, 0, 1), priorIllumination: priorIllumination,
                 lights: UInt32(lamps.count), hasNormals: normals == nil ? 0 : 1, hasAlbedo: albedo == nil ? 0 : 1)
             try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
-                [
-                    try depth.pass(
-                        "depth_relight", textures: [output, input, depth.texture, normals, albedo],
-                        buffers: [.value(record), .array(lamps.isEmpty ? [RelightLampParameters()] : lamps)])
-                ]
+                [try depth.pass("depth_relight", textures: [output, input, depth.texture, normals, albedo], buffers: [.value(record), .array(lamps.isEmpty ? [RelightLampParameters()] : lamps)])]
             }
         }
     }
@@ -118,14 +112,11 @@ extension FinishingEffect {
             try RenderingError.require(
                 shutterAngle.radians.isFinite && maximumRadius.isFinite && maximumRadius >= 0 && taps > 0 && 1...Self.mostTile ~= tile
                     && [opening, closing, phase, readout.x, readout.y].allSatisfy(\.isFinite), .parameters)
-            switch shutter > 0 && maximumRadius > 0 && taps > 1 {
-            case false: try EffectDraw.unchanged.encode(source: source, destination: destination, context: context, into: &graph)
-            case true:
-                try destination.requireExtent(of: [source, depth.texture])
-                try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) {
+            try destination.requireExtent(of: [source, depth.texture])
+            try shutter > 0 && maximumRadius > 0 && taps > 1
+                ? EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) {
                     input, output, graph throws(RenderingError) in try passes(source: input, destination: output, session: session, graph: graph)
-                }
-            }
+                } : EffectDraw.unchanged.encode(source: source, destination: destination, context: context, into: &graph)
         }
 
         private func passes(source: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, graph: borrowing PassGraph) throws(RenderingError) -> [Pass] {
@@ -148,8 +139,7 @@ extension FinishingEffect {
             let group = MTLSize(width: Int(reprojection_tile_lanes), height: 1, depth: 1)
             return try [
                 depth.pass("camera_velocity", textures: [motion.velocity, depth.texture], buffers: [.value(velocity)]),
-                depth.pass(
-                    "camera_motion_maximum", textures: [motion.maxima, motion.velocity, depth.texture], buffers: [.value(blur)], grid: .threadgroups(tiles, threadsPerThreadgroup: group)),
+                depth.pass("camera_motion_maximum", textures: [motion.maxima, motion.velocity, depth.texture], buffers: [.value(blur)], grid: .threadgroups(tiles, threadsPerThreadgroup: group)),
                 depth.pass("camera_motion_blur", textures: [destination, source, motion.velocity, motion.maxima, depth.texture], buffers: [.value(blur)])
             ]
         }

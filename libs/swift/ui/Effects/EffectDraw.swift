@@ -63,7 +63,7 @@ public struct EffectDraw: Sendable {
 
     internal static let unchanged = Self(Unchanged.unchanged, UInt32.zero)
     private static let whole = EffectLimit().record(at: 0)
-    private static let blank =
+    internal static let blank =
         unsafe CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))?.makeImage()
         .map { image in Image(decorative: image, scale: 1) } ?? Image(systemName: "square")
     internal static let destinationColorProbes = [Color(.sRGBLinear, white: 0.25), Color(.sRGBLinear, red: 1, green: 0, blue: 0)]

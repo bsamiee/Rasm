@@ -169,7 +169,8 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         let magnitude = projected.isFinite ? projected : 0
         return switch follows {
         case nil where textured: VaryingUniforms(coverage: .init(shape: .zero, kind: .stretched, inverted: 0, radius: 0, feather: 0, seed: 0), value: magnitude, least: Float(held))
-        case .constant(let share)?: VaryingUniforms(coverage: Coverage.whole.record(at: time), value: Float(Double(magnitude) * (held + (1 - held) * Double(min(max(share, 0), 1)))), least: Float(held))
+        case .constant(let share)?:
+            VaryingUniforms(coverage: Coverage.whole.record(at: time), value: Float(Double(magnitude) * (held + (1 - held) * Double(min(max(share, 0), 1)))), least: Float(held))
         case nil, .some: VaryingUniforms(coverage: (follows ?? .whole).record(at: time), value: magnitude, least: Float(held))
         }
     }
@@ -191,11 +192,11 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
             case .fixed: .fixed
             case .uniform(let range): DistributionParameters(law: .uniform, within: range)
             case .normal(let mean, let deviation, let range): DistributionParameters(law: .normal, location: mean, spread: deviation, within: range)
-            case .logNormal(let median, let deviation, let range): DistributionParameters(law: .logNormal, location: median, spread: deviation, within: range)
+            case .logNormal(let median, let deviation, let range): DistributionParameters(law: .log_normal, location: median, spread: deviation, within: range)
             case .power(let exponent, let range): DistributionParameters(law: .power, spread: exponent, within: range)
             case .gamma(let shape, let scale, let range): DistributionParameters(law: .gamma, location: scale, spread: shape, within: range)
             case .poisson(let mean, let range): DistributionParameters(law: .poisson, location: mean, within: range)
-            case .rain(let rate, let units, let range): DistributionParameters(law: .marshallPalmer, location: rate, spread: units, within: range)
+            case .rain(let rate, let units, let range): DistributionParameters(law: .marshall_palmer, location: rate, spread: units, within: range)
             }
         }
     }
@@ -462,16 +463,16 @@ extension Coverage.Raster {
         let fit = override ?? fit
         let raster = try record(fit: .stretch)
         let isWhole = raster.extent == SIMD4(0, 0, Float(texture.width), Float(texture.height)) && channel == .alpha && raster.feather == 0
-        switch isWhole {
-        case true: return (texture, fit)
-        case false:
-            let (width, height) = (Int(pixelExtent.width), Int(pixelExtent.height))
-            let baked = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
-                try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Effects.Coverage.Raster")
-            }
-            try EffectLibrary.encode([EffectLibrary.pass("coverage_raster", textures: [baked, texture], buffers: [.value(raster)])], into: &graph, label: "Effects.Coverage.Raster")
-            return (baked, fit)
+        return try (isWhole ? texture : baked(raster, session: session, into: &graph), fit)
+    }
+
+    private func baked(_ raster: BlurRaster, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+        let (width, height) = (Int(pixelExtent.width), Int(pixelExtent.height))
+        let mask = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+            try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Effects.Coverage.Raster")
         }
+        try EffectLibrary.encode([EffectLibrary.pass("coverage_raster", textures: [mask, texture], buffers: [.value(raster)])], into: &graph, label: "Effects.Coverage.Raster")
+        return mask
     }
 
     internal func record(fit override: Coverage.ImageFit? = nil) throws(RenderingError) -> BlurRaster {

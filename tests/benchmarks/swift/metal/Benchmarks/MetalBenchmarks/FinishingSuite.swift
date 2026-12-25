@@ -27,24 +27,24 @@ private enum ReliefMap: String, CaseIterable, Sendable {
     }
 }
 
-private let engraving = FinishingEffect.LineEngraving(spacing: 6, primaryAngle: .degrees(30), crossAngle: .degrees(-45), bend: 0.4, ink: .black, paper: .white)
+private let engraving = FinishingEffect.LineEngraving(spacing: 6, bend: 0.4, ink: .black, paper: .white)
 
 private let finishingEffects: KeyValuePairs<String, any DrawnEffect> = [
     "lightLeak": FinishingEffect.LightLeak(color: .orange), "deband": FinishingEffect.Deband(), "edgeAntialias": FinishingEffect.EdgeAntialias(threshold: 0.05, searchLength: 24),
     "lineEngraving": engraving
 ]
 
-private let mediaCatalog: KeyValuePairs<String, any DrawnEffect> = [
+private let mediaCatalog: KeyValuePairs<String, any ComputeEffect> = [
     "grain": MediaEffect.Grain(), "damage": MediaEffect.Damage(), "crtRaster": MediaEffect.CRTRaster(), "vhsStatic": MediaEffect.VHSStatic(), "blockGlitch": MediaEffect.BlockGlitch(),
-    "jpegDegrade": MediaEffect.JPEGDegrade(), "halftone": MediaEffect.Halftone(), "mosaic": MediaEffect.Mosaic(), "asciiMosaic": MediaEffect.ASCIIMosaic()
+    "jpegDegrade": MediaEffect.JPEGDegrade(), "mosaic": MediaEffect.Mosaic(), "asciiMosaic": MediaEffect.ASCIIMosaic()
 ]
 
-private let ditherModes: KeyValuePairs<String, MediaEffect.DitherMode> = ["bayer4x4": .bayer4x4, "interleavedGradientNoise": .interleavedGradientNoise, "pcgWhiteNoise": .pcgWhiteNoise]
+private let ditherModes: KeyValuePairs<String, MediaEffect.DitherMode> = ["bayer": .bayer(), "blueNoise": .blueNoise, "whiteNoise": .whiteNoise]
 
 private let gainChannels: KeyValuePairs<String, FinishingEffect.GainMap.Channels> = ["rgb": .rgb, "luminance": .luminance]
 
 private func depth(_ surfaces: SharedSurfaces) throws(RenderingError) -> FinishingEffect.Depth {
-    try FinishingEffect.Depth(texture: depthFloatTexture(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0), direction: .forward, clearValue: 1, discontinuity: 0.02)
+    try FinishingEffect.Depth(texture: depthFloatTexture(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0), discontinuity: 0.02)
 }
 
 private func hatchLayers(_ count: Int) -> [FinishingEffect.HatchLayer] {
@@ -53,15 +53,6 @@ private func hatchLayers(_ count: Int) -> [FinishingEffect.HatchLayer] {
         return FinishingEffect.HatchLayer(
             angle: .degrees(30 * Double(index)), spacing: 6 - 0.5 * order, length: 24 - 2 * order, pressure: 0.85, onset: 0.75 - 0.12 * order, softness: 0.12, jitter: 0.15)
     }
-}
-
-private func inkPlates() -> [FinishingEffect.InkPlate] {
-    [
-        FinishingEffect.InkPlate(color: SIMD3(0.1, 0.75, 0.9), screen: .round, angle: .degrees(15), spacing: 6),
-        FinishingEffect.InkPlate(color: SIMD3(0.92, 0.15, 0.55), screen: .ellipse, angle: .degrees(75), spacing: 6),
-        FinishingEffect.InkPlate(color: SIMD3(0.98, 0.85, 0.12), screen: .diamond, angle: .zero, spacing: 6),
-        FinishingEffect.InkPlate(color: SIMD3(0.12, 0.12, 0.14), screen: .cross, angle: .degrees(45), spacing: 6)
-    ]
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -96,10 +87,10 @@ internal enum FinishingSuite {
 
         registerEffect("FinishingDetail.encode") { _ in FinishingEffect.Detail(gains: [1.3, 1.15, 0.95, 1.05], edgeThreshold: 0.12, shadows: 0.3, highlights: 0.3) }
 
-        [("darkChannel", false), ("depth", true)].forEach { haze, measured in
+        [("measured", false), ("depth", true)].forEach { haze, measured in
             registerEffect("FinishingDehaze.encode", tags: ["haze": haze]) { surfaces throws(RenderingError) in
                 try FinishingEffect.Dehaze(
-                    haze: measured ? .depth(depth(surfaces).texture, density: 0.8) : .darkChannel(radius: 7), air: SIMD3(0.85, 0.88, 0.92), strength: 0.85, minimumTransmission: 0.15,
+                    haze: measured ? .depth(depth(surfaces).texture, density: 0.8) : .measured, air: SIMD3(0.85, 0.88, 0.92), strength: 0.85, minimumTransmission: 0.15,
                     refinement: FinishingEffect.GuidedFilter(radius: 8, edgeTolerance: 0.06))
             }
         }
@@ -112,11 +103,9 @@ internal enum FinishingSuite {
             }
         }
 
-        registerEffect("FinishingSpotInk.encode") { _ in FinishingEffect.SpotInk(plates: inkPlates(), paper: SIMD3(0.96, 0.94, 0.9), grain: 0.15) }
-
         registerEffect("FinishingWatercolor.encode") { surfaces throws(RenderingError) in
             try FinishingEffect.Watercolor(
-                paperHeight: scalarR16Texture(device: surfaces.device, width: 256, height: 256, frame: 0), flattenRadius: 6, edgeDarkening: 0.45, bleed: 3, granulation: 0.35, bloom: 0.25)
+                paperHeight: scalarR16Texture(device: surfaces.device, width: 256, height: 256, frame: 0), flattenRadius: 6, granulation: 0.35)
         }
 
         [1_024, 8_192].forEach { dots in

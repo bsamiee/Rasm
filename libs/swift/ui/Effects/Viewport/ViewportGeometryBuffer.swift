@@ -88,7 +88,8 @@ public struct ViewportMeshVertex: BitwiseCopyable, Sendable {
     private let record: MeshVertex
 
     public init(position: SIMD3<Float>, normal: SIMD3<Float>, color: SIMD4<Float>, objectID: UInt32 = .max) {
-        let steps = SIMD3<Int32>((simd_clamp(simd_normalize(normal), -1, 1) * 511).rounded(.toNearestOrEven))
+        let direction: SIMD3<Float> = simd_clamp(simd_normalize(normal), SIMD3(repeating: -1), SIMD3(repeating: 1))
+        let steps = SIMD3<Int32>((direction * 511).rounded(.toNearestOrEven))
         let lanes = SIMD3<UInt32>(truncatingIfNeeded: steps) & 0x3FF
         record = MeshVertex(position: PackedFloat3(position), object: objectID, color: SIMD4<Float16>(color), normal: lanes.x | lanes.y << 10 | lanes.z << 20)
     }
@@ -110,7 +111,3 @@ public struct ViewportGaussian: BitwiseCopyable, Sendable {
         record = Splat(center: PackedFloat3(center), opacity: min(max(0, opacity), 1), axes: (PackedFloat3(first), PackedFloat3(second), PackedFloat3(third)))
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension PackedFloat3 { fileprivate init(_ value: SIMD3<Float>) { self.init(x: value.x, y: value.y, z: value.z) } }

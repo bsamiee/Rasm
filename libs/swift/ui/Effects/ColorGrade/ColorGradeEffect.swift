@@ -3,7 +3,7 @@ public import Color
 public import CoreGraphics
 public import EffectsLayout
 internal import Foundation
-public import ImagingLayout
+internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -106,9 +106,7 @@ public enum ColorGradeEffect: Sendable {
             let table = ColorDrawing.Table(texels: cube.bytes, width: cube.size * cube.size, height: cube.size)
             return ColorDrawing(
                 "cube", in: space,
-                steps: [
-                    .init(record, tables: [table]) { device throws(RenderingError) in try .cube(ImageCubeLUT(cube, on: device), keepingTone: tone, color: color, extended: extended) }
-                ])
+                steps: [.init(record, tables: [table]) { device throws(RenderingError) in try .cube(ImageCubeLUT(cube, on: device), keepingTone: tone, color: color, extended: extended) }])
         }
     }
 
@@ -307,9 +305,8 @@ public enum ColorGradeEffect: Sendable {
             let lens = Lens(
                 projection: ProjectionParameters(
                     kind: .rectilinear, upright: 1, width: UInt32(max(1, size.width / context.pixelLength)), height: UInt32(max(1, size.height / context.pixelLength)), across: .clamp, down: .clamp,
-                    center: SIMD2((0.5 - Float(center.x)) * window.x, (Float(center.y) - 0.5) * window.y), size: window, hasDistortion: 0, distortion: .init(), sweep: 0, focalRatio: 0,
-                    panini: .zero, alpha: 0), focus: .init(),
-                pupil: LensPupil(iris: Aperture(roundness: 1).record, axialColor: 0, spherical: 0, barrel: held(barrel, 0...1), swirl: 0))
+                    center: SIMD2((0.5 - Float(center.x)) * window.x, (Float(center.y) - 0.5) * window.y), size: window, hasDistortion: 0, distortion: .init(), sweep: 0, focalRatio: 0, panini: .zero,
+                    alpha: 0), focus: .init(), pupil: LensPupil(iris: Aperture(roundness: 1).record, axialColor: 0, spherical: 0, barrel: held(barrel, 0...1), swirl: 0))
             let record = LensVignette(color: .init(), lens: lens, opacity: held(strength, 0...1) * light.w, strength: Float(max(0, reach)), highlights: held(highlights, 0...1))
             let table = ColorDrawing.Table([[SIMD4(light.x, light.y, light.z, 1)]])
             return ColorDrawing(

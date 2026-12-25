@@ -120,7 +120,7 @@ private struct SurfaceHostState: Sendable {
         let failure: RenderingError? =
             switch preparation {
             case .failed(_, let error): error
-            case .pending, .ready, nil: runner.map { active in active.renderer.lastError } ?? pipelineError
+            case .pending, .ready, nil: runner.map(\.renderer.lastError) ?? pipelineError
             }
         return requests.refusal ?? failure
     }

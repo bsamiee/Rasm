@@ -1,4 +1,5 @@
 internal import EffectsLayout
+internal import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -14,7 +15,7 @@ internal import simd
     public var rotation: Float = 0
     public var falloff: Float = 2
 
-    fileprivate var record: LiquifyRecord { LiquifyRecord(center: center, travel: translation, radius: radius, pressure: radialStrength, turn: rotation, falloff: falloff) }
+    fileprivate var record: BrushStroke { BrushStroke(center: center, travel: translation, radius: radius, pressure: radialStrength, turn: rotation, falloff: falloff) }
 
     fileprivate var isValid: Bool {
         center.x.isFinite && center.y.isFinite && translation.x.isFinite && translation.y.isFinite && radius.isFinite && radius > 0 && radialStrength.isFinite && rotation.isFinite && falloff.isFinite
@@ -129,7 +130,7 @@ public enum FieldSimulation: Sendable {
         let passes = [
             EffectLibrary.seed("field_zero", arguments: field.seeds, textures: [held]),
             EffectLibrary.pass(
-                "field_liquify_render", textures: [destination, displaced, held, source], buffers: [.array(strokes.isEmpty ? [LiquifyRecord()] : strokes.map(\.record)), .value(UInt32(strokes.count))])
+                "field_liquify_render", textures: [destination, displaced, held, source], buffers: [.array(strokes.isEmpty ? [BrushStroke()] : strokes.map(\.record)), .value(UInt32(strokes.count))])
         ]
         try EffectLibrary.encode(passes, into: &graph, retiring: field.seeds)
     }

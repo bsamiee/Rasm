@@ -1,11 +1,10 @@
 internal import Darwin
 public import Foundation
-public import ImagingLayout
 public import MaterialsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
-public import SchedulingLayout
-public import ShadingLayout
+internal import SchedulingLayout
+internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -69,7 +68,7 @@ public import ShadingLayout
     public init(binary: URL, shaders: [(library: URL, listing: URL)], device: any MTLDevice, archives: URL? = nil) throws(RenderingError) {
         let runtime = try Runtime(binary)
         let arena = Arena()
-        let sources = try shaders.map { source throws(RenderingError) in
+        let sources = try unsafe shaders.map { source throws(RenderingError) in
             let text = try RenderingError.bridging(as: { .libraryNotFound(source.listing, $0) }) { try Data(contentsOf: source.listing) }
             return unsafe MaterialShaders(
                 path: arena.copy(source.library.path(percentEncoded: false).utf8CString), bytes: nil, size: 0,
@@ -107,7 +106,7 @@ public import ShadingLayout
         switch (listed, held) {
         case (nil, _): throw .functionNotFound([stage])
         case (_, .some(nil)): throw .functionNotFound([[stage, preset].compactMap(\.self).joined(separator: ".")])
-        case (let listed?, .some(let held?)): return Material(nodes: [Material.Node(stage, held.record, varying: varying, before: 0, base: preset, entries: held.entries)])
+        case (.some, .some(let held?)): return Material(nodes: [Material.Node(stage, held.record, varying: varying, before: 0, base: preset, entries: held.entries)])
         case (let listed?, nil): return Material(nodes: [Material.Node(stage, Data(count: listed.size), varying: varying, before: 0)])
         }
     }
@@ -118,18 +117,18 @@ extension MaterialLibrary.Parameter {
         path = unsafe String(cString: record.path)
         meaning = unsafe String(cString: record.meaning)
         unit = unsafe String(cString: record.code)
-        (scalar, offset, lanes) = (record.scalar, Int(record.offset), Int(record.lanes))
-        limits = record.least...max(record.least, record.most)
-        usual = record.usualLeast...max(record.usualLeast, record.usualMost)
+        (scalar, offset, lanes) = unsafe (record.scalar, Int(record.offset), Int(record.lanes))
+        limits = unsafe record.least...max(record.least, record.most)
+        usual = unsafe record.usualLeast...max(record.usualLeast, record.usualMost)
         cases = unsafe Dictionary(uniqueKeysWithValues: UnsafeBufferPointer(start: record.cases, count: record.caseCount).map { held in unsafe (String(cString: held.name), held.value) })
-        isColor = record.color != 0
+        isColor = unsafe record.color != 0
     }
 }
 
 extension MaterialLibrary.Stage {
     fileprivate init(_ record: MaterialStage) {
         name = unsafe String(cString: record.name)
-        (size, role, surfaces, width) = (record.size, record.role, Int(record.surfaces), record.width)
+        (size, role, surfaces, width) = unsafe (record.size, record.role, Int(record.surfaces), record.width)
         presets = unsafe Dictionary(
             uniqueKeysWithValues: UnsafeBufferPointer(start: record.presets, count: record.presetCount).map { preset in
                 let entries = unsafe UnsafeBufferPointer(start: preset.entries, count: preset.entryCount).map { entry in unsafe (String(cString: entry.place), String(cString: entry.name)) }
@@ -152,19 +151,19 @@ extension MaterialLibrary.Channel {
         exchange = unsafe String(cString: record.exchange)
         meaning = unsafe String(cString: record.meaning)
         unit = unsafe String(cString: record.code)
-        (property, lanes, isColor) = (record.property, Int(record.lanes), record.color != 0)
-        limits = record.least...max(record.least, record.most)
-        unformed = record.unformed
+        (property, lanes, isColor) = unsafe (record.property, Int(record.lanes), record.color != 0)
+        limits = unsafe record.least...max(record.least, record.most)
+        unformed = unsafe record.unformed
     }
 }
 
 // --- [NATIVE] --------------------------------------------------------------------------
 
 @safe final class Arena {
-    private var held: [UnsafeMutableRawBufferPointer] = []
+    private var held = unsafe [UnsafeMutableRawBufferPointer]()
 
     @unsafe func copy<Elements: Collection>(_ elements: Elements) -> UnsafePointer<Elements.Element> where Elements.Element: BitwiseCopyable {
-        let stored = unsafe UnsafeMutableBufferPointer<Elements.Element>.allocate(capacity: max(elements.count, 1))
+        let stored = UnsafeMutableBufferPointer<Elements.Element>.allocate(capacity: max(elements.count, 1))
         _ = unsafe stored.initialize(fromContentsOf: elements)
         unsafe held.append(UnsafeMutableRawBufferPointer(stored))
         return unsafe UnsafePointer(stored.baseAddress!)
@@ -225,7 +224,7 @@ extension MaterialLibrary.Channel {
         }
         let opened = try unsafe found(dlopen(library.path(percentEncoded: false), RTLD_NOW | RTLD_LOCAL | RTLD_FIRST), or: .unavailable(.materials))
         func symbol<Function>(_ name: String) throws(RenderingError) -> Function { try unsafe unsafeBitCast(found(dlsym(opened, name), or: .functionNotFound([name])), to: Function.self) }
-        self.handle = unsafe UInt(bitPattern: opened)
+        self.handle = UInt(bitPattern: opened)
         unsafe self.message = try symbol("material_error_message_read")
         unsafe self.place = try symbol("material_error_place_read")
         unsafe self.release = try symbol("material_error_destroy")
@@ -257,7 +256,7 @@ extension MaterialLibrary.Channel {
         unsafe self.show = try symbol("material_scene_show")
         unsafe self.spread = try symbol("material_maps_show")
         unsafe self.lower = try symbol("material_scene_destroy")
-        unsafe self.aim = try symbol("material_camera_aim")
+        self.aim = try symbol("material_camera_aim")
         unsafe self.preview = try symbol("material_sheet_preview")
     }
 
@@ -279,7 +278,7 @@ extension MaterialLibrary.Channel {
     @unsafe func made(_ call: (Handle, Handle) -> MaterialStatus) throws(RenderingError) -> UInt {
         var value: OpaquePointer?
         try unsafe settled { error in unsafe call(&value, error) }
-        return unsafe UInt(bitPattern: value)
+        return UInt(bitPattern: value)
     }
 }
 

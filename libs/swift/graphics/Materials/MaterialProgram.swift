@@ -1,4 +1,3 @@
-public import Foundation
 public import ImagingLayout
 public import MaterialsLayout
 @unsafe @preconcurrency public import Metal
@@ -126,7 +125,8 @@ public import ShadingLayout
 
     let library: MaterialLibrary
     let address: UInt
-    private let held: [any Sendable]
+    private let images: [any MTLTexture]
+    private let design: MaterialDesign?
     private let isWeathered: Bool
 
     // --- [PROGRAMS]
@@ -134,19 +134,19 @@ public import ShadingLayout
     public convenience init(_ material: Material, in library: MaterialLibrary) throws(RenderingError) {
         let arena = Arena()
         let graph = try unsafe material.graph(in: library, arena: arena)
-        try unsafe self.init(graph, in: library, holding: material.images)
+        try unsafe self.init(graph, in: library, holding: material.images, of: nil)
         withExtendedLifetime(arena) {}
     }
 
     public convenience init(_ design: MaterialDesign) throws(RenderingError) {
-        try unsafe self.init(design.library.runtime.graph(OpaquePointer(bitPattern: design.address)), in: design.library, holding: [design])
+        try unsafe self.init(design.library.runtime.graph(OpaquePointer(bitPattern: design.address)), in: design.library, holding: [], of: design)
     }
 
-    @unsafe private init(_ graph: UnsafePointer<MaterialGraph>, in library: MaterialLibrary, holding held: [any Sendable]) throws(RenderingError) {
+    @unsafe private init(_ graph: UnsafePointer<MaterialGraph>, in library: MaterialLibrary, holding images: [any MTLTexture], of design: MaterialDesign?) throws(RenderingError) {
         let stated = unsafe graph.pointee
         address = try unsafe library.runtime.made { program, error in unsafe library.runtime.create(OpaquePointer(bitPattern: library.address), graph, program, error) }
         self.library = library
-        self.held = held
+        (self.images, self.design) = (images, design)
         isWeathered = unsafe stated.formed > 0 && stated.formed < stated.count
     }
 
@@ -192,7 +192,7 @@ public import ShadingLayout
         var values = [SIMD4<Float>](repeating: .zero, count: points.count)
         try values.withUnsafeMutableBufferPointer { values throws(RenderingError) in
             try unsafe library.runtime.settled { error in
-                switch unsafe values.baseAddress {
+                switch values.baseAddress {
                 case let first?: unsafe library.runtime.sample(OpaquePointer(bitPattern: address), places, places.count, footprint, property, first, error)
                 case nil: .done
                 }

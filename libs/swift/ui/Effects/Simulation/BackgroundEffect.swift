@@ -1,12 +1,12 @@
 internal import Color
 public import EffectsLayout
-public import Foundation
+internal import Foundation
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
-public import ShadingLayout
+internal import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -47,10 +47,11 @@ public protocol BackgroundEffect: DrawnEffect {}
 
     private func field(in context: EffectContext) -> (record: EffectsLayout.ColorField, points: [ColorFieldPoint], colors: [SIMD4<Float>]) {
         let drawn = points.prefix(Int(shader_most_color_points))
-        let hue = drawn.lazy.map { point in
-            let linear = context.resolveLinearSRGB(point.color)
-            return PerceptualColor(gamut: .sRGB, linear: SIMD3(Double(linear.x), Double(linear.y), Double(linear.z)), alpha: Double(linear.w)).oklch
-        }.filter { $0.alpha > 0 }.compactMap(\.hue).first ?? 0
+        let hue =
+            drawn.lazy.map { point in
+                let linear = context.resolveLinearSRGB(point.color)
+                return PerceptualColor(gamut: .sRGB, linear: SIMD3(Double(linear.x), Double(linear.y), Double(linear.z)), alpha: Double(linear.w)).oklch
+            }.filter { $0.alpha > 0 }.compactMap(\.hue).first ?? 0
         let placed = drawn.enumerated().map { index, point in
             let phase = context.time * Double(speed) + Double(index)
             return ColorFieldPoint(position: point.position + point.drift * SIMD2(Float(sin(phase)), Float(cos(phase))))
@@ -73,7 +74,7 @@ public protocol BackgroundEffect: DrawnEffect {}
         let field = field(in: context)
         let space = context.destination.stored(in: output.pixelFormat).linear
         try RenderingError.require(context.destination.stored(in: output.pixelFormat) == space, .pixelFormat(output.pixelFormat))
-        let entries = zip(field.points, field.colors).flatMap { point, color in [SIMD4(point.position, 0, 0), EffectContext.convertLinearDisplayP3(color, to: space)] }
+        let entries = zip(field.points, field.colors).flatMap { point, color in [SIMD4(point.position.x, point.position.y, 0, 0), EffectContext.convertLinearDisplayP3(color, to: space)] }
         let passes = try field.record.layer.passes(through: ImageColorTable(entries, on: graph.commandQueue.device), into: output)
         try EffectLibrary.encode(passes, into: &graph, label: "Effects.ColorField")
     }
@@ -109,13 +110,11 @@ public protocol BackgroundEffect: DrawnEffect {}
 
     private var record: EffectsLayout.Girih {
         EffectsLayout.Girih(
-            size: max(size, 1), contact: min(max(Float(contactAngle.radians), 0.08), 0.48 * .pi), width: min(max(width, 0), 0.4), gap: min(max(gap, 0), 0.4), weave: weave.unit,
-            relief: max(relief, 0), sides: tiling.sides)
+            size: max(size, 1), contact: min(max(Float(contactAngle.radians), 0.08), 0.48 * .pi), width: min(max(width, 0), 0.4), gap: min(max(gap, 0), 0.4), weave: weave.unit, relief: max(relief, 0),
+            sides: tiling.sides)
     }
 
-    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        EffectDraw(BackdropFunction.girih, record, colors: [ground, upper, lower].map(context.resolveRGBA))
-    }
+    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw { EffectDraw(BackdropFunction.girih, record, colors: [ground, upper, lower].map(context.resolveRGBA)) }
 
     public func encodeRelief(to output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
         let frame = EffectFrame(pixel: 1, encoding: .linearSRGB, size: Int32(MemoryLayout<EffectsLayout.Girih>.size))
@@ -140,8 +139,8 @@ public protocol BackgroundEffect: DrawnEffect {}
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         let record = EffectsLayout.StudioSweep(
-            pool: pool, horizon: horizon, curve: curve.positive, radius: radius.positive, contact: contact.unit,
-            flattening: contactFlattening.positive, spread: contactSpread.positive, blend: poolBlend.unit, grain: grain.unit)
+            pool: pool, horizon: horizon, curve: curve.positive, radius: radius.positive, contact: contact.unit, flattening: contactFlattening.positive, spread: contactSpread.positive,
+            blend: poolBlend.unit, grain: grain.unit)
         return EffectDraw(BackdropFunction.studio, record, colors: [wall, floor].map(context.resolveRGBA))
     }
 }
@@ -369,8 +368,8 @@ private struct BackdropSurface<Backdrop: BackgroundEffect>: FiniteSurfaceEffect 
 
     func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] {
         [
-            .surface(configuration: configuration, cadence: drivers.contains(.clock) ? .display : .demand, pipelines: effect.pipelines) {
-                graph, drawable, _, _, live, _, _ throws(RenderingError) in try effect.encode(to: drawable.texture, into: &graph, context: live)
+            .surface(configuration: configuration, cadence: drivers.contains(.clock) ? .display : .demand, pipelines: effect.pipelines) { graph, drawable, _, _, live, _, _ throws(RenderingError) in
+                try effect.encode(to: drawable.texture, into: &graph, context: live)
             }
         ]
     }

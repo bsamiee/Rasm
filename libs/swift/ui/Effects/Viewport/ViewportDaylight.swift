@@ -2,6 +2,7 @@ public import EffectsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -20,12 +21,12 @@ public struct ViewportAcceleration: Sendable {
     fileprivate var argument: Pass.Argument { .accelerationStructure(structure, accesses: dependencies.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }) }
 }
 
-extension RayOptions {
-    public static let standard = Self(normalBias: 0.01, maximumDistance: 1_000, mask: UInt32(UInt8.max), sequence: 0)
+extension RayTracing {
+    public static let standard = Self(lift: 0.01, reach: 1_000, mask: UInt32(UInt8.max), sequence: 0)
 
     fileprivate func reaching(_ scene: ViewportAcceleration, from sample: Int = 0) -> Self {
         let curves: UInt32 = scene.includesCurves ? 1 << UInt32(UInt8.bitWidth) : 0
-        return Self(normalBias: normalBias, maximumDistance: maximumDistance, mask: (mask & UInt32(UInt8.max)) | curves, sequence: sequence &+ UInt32(truncatingIfNeeded: sample))
+        return Self(lift: lift, reach: reach, mask: (mask & UInt32(UInt8.max)) | curves, sequence: sequence &+ UInt32(truncatingIfNeeded: sample))
     }
 }
 
@@ -45,17 +46,18 @@ extension DaylightRamp: ViewportRecord { public static let function = "viewport_
         case luminanceGradient(contrast: Float)
     }
 
-    public static let raysPerPass = Sunlight.rayLimit
+    public static let raysPerPass = Int(shader_ray_most_samples)
 
     public let surface: ViewportSurfaces
     public let scene: ViewportAcceleration
     public let up: SIMD3<Float>
-    public var rays: RayOptions = .standard
+    public var rays: RayTracing = .standard
 
     // --- [SUN]
 
     public func sunShadow(from direction: SIMD3<Float>, angularRadius: Float = 0.00465, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        let record = SunShadow(sun: try viewportDirection(direction), up: try viewportDirection(up), rays: rays.reaching(scene), angularRadius: angularRadius)
+        let (sun, vertical) = (try viewportDirection(direction), try viewportDirection(up))
+        let record = SunShadow(sun: PackedFloat3(sun), edge: cos(angularRadius), tracing: rays.reaching(scene), up: PackedFloat3(vertical))
         return try record.pass(into: target, reading: surface.textures, arguments: [scene.argument])
     }
 
@@ -91,23 +93,23 @@ extension DaylightRamp: ViewportRecord { public static let function = "viewport_
     // --- [PRESENTATION]
 
     public static func map(
-        _ accumulation: any MTLTexture, positions: any MTLTexture, statistic: DaylightStatistic, range: ClosedRange<Float>, palette: any MTLTexture, into target: any MTLTexture
+        _ accumulation: any MTLTexture, positions: any MTLTexture, isRelative: Bool, range: ClosedRange<Float>, palette: any MTLTexture, into target: any MTLTexture
     ) throws(RenderingError) -> Pass {
-        try DaylightRamp(range: SIMD2(range.lowerBound, range.upperBound), statistic: statistic).pass(into: target, reading: [accumulation, positions], tables: [palette])
+        try DaylightRamp(range: SIMD2(range.lowerBound, range.upperBound), relative: isRelative ? 1 : 0).pass(into: target, reading: [accumulation, positions], tables: [palette])
     }
 
     // --- [ACCUMULATION]
 
-    static func positions(on path: [(direction: SIMD3<Float>, hours: Float, directIrradiance: Float)], up: SIMD3<Float>, measure: SolarMeasure) throws(RenderingError) -> [SIMD4<Float>] {
+    static func positions(on path: [(direction: SIMD3<Float>, hours: Float, directIrradiance: Float)], up: SIMD3<Float>, measure: SolarMeasure) throws(RenderingError) -> [SunPosition] {
         let vertical = try viewportDirection(up)
-        let weighted = try path.map { sample throws(RenderingError) -> SIMD4<Float>? in
+        let weighted = try path.map { sample throws(RenderingError) -> SunPosition? in
             let direction = try viewportDirection(sample.direction)
             let weight = sample.hours * (measure == .energy ? sample.directIrradiance : 1)
             try RenderingError.require(sample.hours >= 0 && weight.isFinite && weight >= 0, .parameters)
-            return simd_dot(direction, vertical) > 0 && weight > 0 ? SIMD4(direction, weight) : nil
+            return simd_dot(direction, vertical) > 0 && weight > 0 ? SunPosition(direction: PackedFloat3(direction), light: weight) : nil
         }
         let visible = weighted.compactMap(\.self)
-        return visible.isEmpty ? [.zero] : visible
+        return visible.isEmpty ? [SunPosition()] : visible
     }
 
     private func accumulate(
@@ -127,23 +129,24 @@ extension DaylightRamp: ViewportRecord { public static let function = "viewport_
         }
     }
 
-    private func pass(_ positions: ArraySlice<SIMD4<Float>>, measure: SolarMeasure, into target: any MTLTexture, adding previous: (any MTLTexture)?) throws(RenderingError) -> Pass {
+    private func pass(_ positions: ArraySlice<SunPosition>, measure: SolarMeasure, into target: any MTLTexture, adding previous: (any MTLTexture)?) throws(RenderingError) -> Pass {
         try checkAccumulation(positions.count, target, previous: previous, format: .r32Float)
-        return try Sunlight(rays: rays.reaching(scene), count: UInt32(positions.count)).pass(
+        return try Sunlight(tracing: rays.reaching(scene), count: UInt32(positions.count)).pass(
             into: target, reading: surface.textures, masks: [previous].compactMap(\.self), constants: [0: .bool(previous != nil), 1: .bool(measure == .energy)],
-            arguments: [scene.argument, .array(positions.isEmpty ? [.zero] : Array(positions))])
+            arguments: [scene.argument, .array(positions.isEmpty ? [SunPosition()] : Array(positions))])
     }
 
     private func pass(_ samples: Range<Int>, measure: SkyMeasure, into target: any MTLTexture, adding previous: (any MTLTexture)?) throws(RenderingError) -> Pass {
         try checkAccumulation(samples.count, target, previous: previous, format: .rg32Float)
-        let (weighted, contrast): (Bool, Float) =
+        let contrast: Float =
             switch measure {
-            case .visibility: (false, 0)
-            case .luminanceGradient(let contrast): (true, contrast)
+            case .visibility: 0
+            case .luminanceGradient(let contrast): contrast
             }
         let reached = rays.reaching(scene, from: samples.lowerBound)
-        return try SkyExposure(up: try viewportDirection(up), rays: reached, contrast: contrast, count: UInt32(samples.count)).pass(
-            into: target, reading: surface.textures, masks: [previous].compactMap(\.self), constants: [0: .bool(previous != nil), 1: .bool(weighted)], arguments: [scene.argument])
+        let vertical = try viewportDirection(up)
+        return try SkyExposure(up: PackedFloat3(vertical), contrast: contrast, tracing: reached, rays: UInt32(samples.count)).pass(
+            into: target, reading: surface.textures, masks: [previous].compactMap(\.self), constants: [0: .bool(previous != nil)], arguments: [scene.argument])
     }
 
     private func checkAccumulation(_ rays: Int, _ target: any MTLTexture, previous: (any MTLTexture)?, format: MTLPixelFormat) throws(RenderingError) {

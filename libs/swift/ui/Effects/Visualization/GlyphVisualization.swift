@@ -6,63 +6,74 @@ internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct GlyphOutline: Sendable {
-    internal struct Curve: Sendable {
-        let start: SIMD2<Float>
-        let control: SIMD2<Float>
-        let end: SIMD2<Float>
-        let channel: UInt32
-
-        var uniforms: [SIMD4<Float>] { [SIMD4(start.x, start.y, end.x, end.y), SIMD4(control.x, control.y, Float(bitPattern: channel), 0)] }
-    }
-
-    internal struct RenderCurve: Sendable {
+    private struct Segment: Sendable {
         let start: SIMD2<Float>
         let control: SIMD2<Float>
         let cubic: SIMD2<Float>?
         let end: SIMD2<Float>
 
-        var minimum: SIMD2<Float> { simd_min(start, simd_min(control, simd_min(cubic ?? control, end))) }
-        var maximum: SIMD2<Float> { simd_max(start, simd_max(control, simd_max(cubic ?? control, end))) }
-
-        var uniforms: [SIMD4<Float>] {
-            let second = cubic ?? SIMD2<Float>(repeating: .nan)
-            return [SIMD4(start.x, start.y, end.x, end.y), SIMD4(control.x, control.y, second.x, second.y)]
-        }
-
         var isFinite: Bool { [start, control, cubic ?? control, end].allSatisfy { point in point.x.isFinite && point.y.isFinite } }
+
+        func quadratics(tolerance: Float) -> [Edge] {
+            cubic.map { second in VectorGeometry.quadratics(start, control, second, end, tolerance: tolerance, depth: 12) } ?? [(start, control, end)]
+        }
     }
 
-    internal let renderCurves: [RenderCurve]
+    private typealias Edge = (p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)
+
+    internal let renderCurves: [GlyphCurve]
     internal let bounds: SIMD4<Float>
-    private let spans: [Range<Int>]
+    private let contours: [[Segment]]
     private let cubicTolerance: Float
     private let cornerCosine: Float
 
     public init(contours: [[VectorSegment]], cubicTolerance: Float = 0.001, cornerCosine: Float = 0.85) {
         self.cubicTolerance = cubicTolerance.isFinite && cubicTolerance > 0 ? cubicTolerance : 0.001
         self.cornerCosine = cornerCosine.isFinite ? min(max(cornerCosine, -1), 1) : 0.85
-        let exact = contours.map { contour in
-            contour.map { segment -> RenderCurve in
+        self.contours = contours.map { contour in
+            contour.map { segment -> Segment in
                 switch segment {
-                case .line(let start, let end): RenderCurve(start: start, control: start * 0.5 + end * 0.5, cubic: nil, end: end)
-                case .quadratic(let start, let control, let end): RenderCurve(start: start, control: control, cubic: nil, end: end)
-                case .cubic(let start, let first, let second, let end): RenderCurve(start: start, control: first, cubic: second, end: end)
+                case .line(let start, let end): Segment(start: start, control: start * 0.5 + end * 0.5, cubic: nil, end: end)
+                case .quadratic(let start, let control, let end): Segment(start: start, control: control, cubic: nil, end: end)
+                case .cubic(let start, let first, let second, let end): Segment(start: start, control: first, cubic: second, end: end)
                 }
             }.filter(\.isFinite)
         }
-        let offsets: [Int] = exact.map(\.count).reductions(Int.zero, +)
-        spans = offsets.adjacentPairs().map { start, end in start..<end }
-        let renderCurves = exact.flatMap(\.self)
-        self.renderCurves = renderCurves
-        let lower = renderCurves.map(\.minimum).reduce(SIMD2<Float>(repeating: .infinity), simd_min)
-        let upper = renderCurves.map(\.maximum).reduce(SIMD2<Float>(repeating: -.infinity), simd_max)
-        bounds = renderCurves.isEmpty ? .zero : SIMD4(lower.x, lower.y, upper.x - lower.x, upper.y - lower.y)
+        let tolerance = self.cubicTolerance
+        let drawn = self.contours.map { contour in
+            Self.closed(contour, tolerance: tolerance).flatMap { edge in VectorGeometry.splitQuadraticMonotonic(edge.p0, edge.p1, edge.p2) }
+        }
+        let area = drawn.joined().reduce(Float.zero) { sum, edge in sum + 2 * Self.cross(edge.p0, edge.p1) + 2 * Self.cross(edge.p1, edge.p2) + Self.cross(edge.p0, edge.p2) }
+        let oriented = area < 0 ? drawn.map { contour in contour.reversed().map { edge -> Edge in (edge.p2, edge.p1, edge.p0) } } : drawn
+        let curves = oriented.flatMap { contour in
+            zip(contour, contour.dropFirst() + contour.prefix(1)).map { edge, next in
+                let leaving = next.p1 - next.p0
+                return GlyphCurve(start: edge.p0, control: edge.p1, end: edge.p2, following: leaving == .zero ? next.p2 - next.p0 : leaving, channels: 0)
+            }
+        }
+        renderCurves = curves
+        let lower = curves.map { curve in simd_min(curve.start, curve.end) }.reduce(SIMD2<Float>(repeating: .infinity), simd_min)
+        let upper = curves.map { curve in simd_max(curve.start, curve.end) }.reduce(SIMD2<Float>(repeating: -.infinity), simd_max)
+        bounds = curves.isEmpty ? .zero : SIMD4(lower.x, lower.y, upper.x - lower.x, upper.y - lower.y)
+    }
+
+    private static func cross(_ first: SIMD2<Float>, _ second: SIMD2<Float>) -> Float { first.x * second.y - first.y * second.x }
+
+    private static func closed(_ contour: [Segment], tolerance: Float) -> [Edge] {
+        let edges = contour.flatMap { segment in segment.quadratics(tolerance: tolerance) }.filter { edge in
+            (edge.p0 != edge.p2 || edge.p0 != edge.p1) && [edge.p0, edge.p1, edge.p2].allSatisfy { point in point.x.isFinite && point.y.isFinite }
+        }
+        switch (edges.first, edges.last) {
+        case (let first?, let last?) where last.p2 != first.p0: return edges + [(last.p2, last.p2 * 0.5 + first.p0 * 0.5, first.p0)]
+        default: return edges
+        }
     }
 
     public init(font: CTFont, glyph: CGGlyph, cubicTolerance: Float = 0.001, cornerCosine: Float = 0.85) {
@@ -70,19 +81,15 @@ public struct GlyphOutline: Sendable {
     }
 
     fileprivate init(path: CGPath?, cubicTolerance: Float = 0.001, cornerCosine: Float = 0.85) {
-        self.init(contours: path.map { VectorSegment.contours(of: $0) } ?? [], cubicTolerance: cubicTolerance, cornerCosine: cornerCosine)
+        self.init(contours: path.map { VectorSegment.contours(of: $0.normalized(using: .winding)) } ?? [], cubicTolerance: cubicTolerance, cornerCosine: cornerCosine)
     }
 
-    internal var curves: [Curve] {
-        spans.flatMap { span -> [Curve] in
-            let edges = renderCurves[span].flatMap { curve -> [(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)] in
-                curve.cubic.map { second in VectorGeometry.quadratics(curve.start, curve.control, second, curve.end, tolerance: cubicTolerance, depth: 12) } ?? [
-                    (curve.start, curve.control, curve.end)
-                ]
-            }.filter { start, control, end in (start != end || start != control) && [start, control, end].allSatisfy { point in point.x.isFinite && point.y.isFinite } }
+    internal var curves: [GlyphCurve] {
+        contours.flatMap { contour -> [GlyphCurve] in
+            let edges = Self.closed(contour, tolerance: cubicTolerance)
             let corners = zip(edges, edges.dropFirst() + edges.prefix(1)).map { prior, next in
-                let incoming = prior.2 - prior.1
-                let outgoing = next.1 - next.0
+                let incoming = prior.p2 - prior.p1
+                let outgoing = next.p1 - next.p0
                 return simd_dot(incoming, outgoing) < cornerCosine * simd_length(incoming) * simd_length(outgoing)
             }
             let loop = zip(edges, corners)
@@ -91,11 +98,13 @@ public struct GlyphOutline: Sendable {
             let cornerCount = corners.count(where: { $0 })
             let channels: [UInt32] = [3, 6, 5]
             let runs = coloring.lazy.reductions(0) { offset, edge in offset + (edge.1 ? 1 : 0) }
-            return zip(coloring, runs).flatMap { entry, run -> [Curve] in
+            return zip(coloring, runs).flatMap { entry, run -> [GlyphCurve] in
                 let edge = entry.0
                 let lane = run % channels.count
                 let channel = cornerCount < 2 ? 7 : channels[run == cornerCount - 1 && lane == 0 ? 1 : lane]
-                return VectorGeometry.splitQuadraticMonotonic(edge.0, edge.1, edge.2).map { piece in Curve(start: piece.p0, control: piece.p1, end: piece.p2, channel: channel) }
+                return VectorGeometry.splitQuadraticMonotonic(edge.p0, edge.p1, edge.p2).map { piece in
+                    GlyphCurve(start: piece.p0, control: piece.p1, end: piece.p2, following: .zero, channels: channel)
+                }
             }
         }
     }
@@ -127,20 +136,24 @@ public struct GlyphAtlas: Sendable {
         descriptor.storageMode = .private
         descriptor.usage = [.shaderRead, .shaderWrite]
         let texture = try device.texture(descriptor, label: "GlyphAtlas")
-        let payload = try GlyphVisualization.geometry(outlines.map(\.curves), uniforms: \.uniforms)
-        let maps = outlines.map { outline -> SIMD4<Float> in
+        let curves = outlines.map(\.curves)
+        let longest = curves.map(\.count).max() ?? 0
+        let limit = min(Int(shader_most_atlas_curves), (1 << 30) / (outlines.count * bounds.x * bounds.y))
+        try RenderingError.require(longest <= limit, .capacity(longest, limit: limit))
+        let spans = try RasterVisualization.spans(curves)
+        let maps = outlines.map { outline -> GlyphPlacement in
             let extent = simd_max(outline.bounds.highHalf, SIMD2<Float>(repeating: 1e-6))
             let interior = SIMD2(Float(tile.x), Float(tile.y)) - 2 * pad
             let by = interior / extent
             let scale = min(by.x, by.y)
             let origin = (SIMD2(Float(tile.x), Float(tile.y)) - extent * scale) * 0.5 - outline.bounds.lowHalf * scale
-            return SIMD4(origin.x, origin.y, scale, 0)
+            return GlyphPlacement(origin: origin, scale: scale)
         }
         let pass = EffectLibrary.pass(
             "glyph_atlas", textures: [texture],
             buffers: [
-                .buffer(try device.buffer(copying: payload.curves.span, label: "GlyphOutline")), .buffer(try device.buffer(copying: payload.spans.span, label: "GlyphRanges")),
-                .buffer(try device.buffer(copying: maps.span, label: "GlyphMaps")), .value(SIMD4(UInt32(wide), UInt32(tile.x), UInt32(tile.y), 0)), .value(distanceRange)
+                .buffer(try device.buffer(copying: curves.flatMap(\.self).span, label: "GlyphOutline")), .buffer(try device.buffer(copying: spans.span, label: "GlyphRanges")),
+                .buffer(try device.buffer(copying: maps.span, label: "GlyphMaps")), .value(GlyphAtlasUniforms(tile: SIMD2(UInt32(tile.x), UInt32(tile.y)), columns: UInt32(wide), reach: distanceRange))
             ], grid: .threads(RasterVisualization.grid(bounds.x, bounds.y, outlines.count)))
         return (Self(texture: texture, tile: bounds, columns: wide, glyphCount: outlines.count, distanceRange: distanceRange), pass)
     }
@@ -148,11 +161,9 @@ public struct GlyphAtlas: Sendable {
     public func render(glyph index: Int, into target: any MTLTexture, style: GlyphFieldStyle) throws(RenderingError) -> Pass {
         try RenderingError.require((0..<glyphCount).contains(index), .parameters)
         let crop = SIMD4(Float((index % columns) * tile.x), Float((index / columns) * tile.y), Float(tile.x), Float(tile.y))
-        let (kernel, seed, controls) = style.uniforms(crop: crop, reach: distanceRange)
-        let cuts = style.cuts
-        try RenderingError.require(cuts.count <= Int(UInt32.max), .capacity(cuts.count, limit: Int(UInt32.max)))
+        let (look, record, items) = try style.uniforms(crop: crop, reach: distanceRange)
         return EffectLibrary.pass(
-            kernel, textures: [target, texture], buffers: [.value(controls), .value(SIMD2(seed, UInt32(cuts.count))), .buffer(try target.device.buffer(copying: cuts.span, label: "TubeBreaks"))])
+            "glyph_shade", textures: [target, texture], buffers: [record, .buffer(try target.device.buffer(copying: items.span, label: "GlyphStyleItems"))], constants: [1: .uint32(look.rawValue)])
     }
 }
 
@@ -187,8 +198,10 @@ public enum GlyphFieldStyle: Sendable {
 
     case finish(
         fill: SIMD4<Float>, weight: Float = 0, outline: SIMD4<Float> = .zero, outlineWidth: Float = 0, glow: SIMD4<Float> = .zero, glowRadius: Float = 0, shadow: SIMD4<Float> = .zero,
-        shadowOffset: SIMD2<Float> = .zero, shadowFeather: Float = 0, bevel: Float = 0, relief: Float = 0, light: SIMD2<Float> = SIMD2(0, -1))
-    case extrude(face: SIMD4<Float>, wall: SIMD4<Float>, displacement: SIMD2<Float>, bevel: Float, light: SIMD2<Float>, relief: Float = 0.5, steps: UInt16 = 64)
+        shadowOffset: SIMD2<Float> = .zero, shadowFeather: Float = 0, bevel: Float = 0, relief: Float = 0, light: SIMD2<Float> = SIMD2(0, -1),
+        lighting: MaterialLighting? = nil, profile: [Float] = [])
+    case extrude(face: SIMD4<Float>, wall: SIMD4<Float>, displacement: SIMD2<Float>, bevel: Float, light: SIMD2<Float>, relief: Float = 0.5, steps: UInt16 = 64,
+        lighting: MaterialLighting? = nil, profile: [Float] = [])
     case neon(
         core: SIMD4<Float>, gas: SIMD4<Float>, bloom: SIMD4<Float>, wall: SIMD4<Float>, radius: Float, bloomRadius: Float, wallRadius: Float, wallOffset: SIMD2<Float>, power: Float,
         flicker: Float = 0, time: Float = 0, seed: UInt32 = 0, breaks: [TubeBreak] = [], coreShare: Float = 0.65, haloFalloff: Float = 3, flickerRate: Float = 24, wallLight: Float = 0.4675,
@@ -197,59 +210,73 @@ public enum GlyphFieldStyle: Sendable {
         tint: SIMD4<Float>, spread: Float, strokeWidth: Float, fiberScale: Float, fiberStretch: SIMD2<Float> = SIMD2(1, 3), density: Float = 0.85, paperHeight: Float = 0.5, seed: UInt32 = 0,
         response: InkResponse = InkResponse())
 
-    fileprivate var cuts: [SIMD4<Float>] {
-        switch self {
-        case .neon(_, _, _, _, _, _, _, _, _, _, _, _, let breaks, _, _, _, _, _):
-            breaks.map { gap in SIMD4(gap.center.x, gap.center.y, gap.radius, 0) }.filter { gap in gap.indices.allSatisfy { gap[$0].isFinite } }
-        case .finish, .extrude, .ink: []
-        }
+    private static func solid(lighting: MaterialLighting?, light: SIMD2<Float>, profile: [Float]) throws(RenderingError) -> (room: Illumination, items: Data) {
+        try RenderingError.require(profile.count <= Int(shader_most_bevel_heights), .capacity(profile.count, limit: Int(shader_most_bevel_heights)))
+        try RenderingError.require(profile.allSatisfy(\.isFinite), .parameters)
+        let key = MaterialLighting.Light.key
+        let lamp = MaterialLighting.Light(direction: SIMD3(light.x, light.y, 1), intensity: key.intensity, angularRadius: key.angularRadius)
+        let (room, lamps) = (lighting ?? MaterialLighting(lights: [lamp])).illumination(in: EffectContext())
+        return (room, lamps + Data(elements: profile) + Data(elements: [Float.zero]))
     }
 
-    fileprivate func uniforms(crop: SIMD4<Float>, reach: Float) -> (kernel: String, seed: UInt32, controls: GlyphStyleRecord) {
+    fileprivate func uniforms(crop: SIMD4<Float>, reach: Float) throws(RenderingError) -> (look: GlyphLook, record: Pass.Argument, items: Data) {
         let extent = { (value: Float) in min(max(value, 0), reach) }
+        let unit = RasterVisualization.unit
+        var tile = GlyphTile(crop: crop, weight: 0)
         switch self {
-        case .finish(let fill, let weight, let outline, let stroke, let glow, let halo, let shadow, let offset, let feather, let bevel, let relief, let light):
-            return (
-                "glyph_shade_finish", 0,
-                GlyphStyleRecord(
-                    crop: crop, geometry: SIMD4(min(max(weight, -reach), reach), extent(stroke), extent(halo), extent(feather)), optics: SIMD4(offset.x, offset.y, extent(bevel), relief),
-                    light: SIMD4(light.x, light.y, 0, 0), face: fill, outline: outline, glow: glow, shadow: shadow, neon: .init(), ink: .init())
-            )
-        case .extrude(let face, let wall, let distance, let bevel, let light, let relief, let steps):
-            let depth = simd_length(distance)
-            let direction = depth > 0 ? distance / depth : .zero
-            return (
-                "glyph_shade_extrude", 0,
-                GlyphStyleRecord(
-                    crop: crop, geometry: SIMD4(0, depth, Float(max(1, steps)), 0), optics: SIMD4(direction.x, direction.y, extent(bevel), relief), light: SIMD4(light.x, light.y, 0, 0), face: face,
-                    outline: wall, glow: .zero, shadow: .zero, neon: .init(), ink: .init())
-            )
+        case .finish(
+            let fill, let weight, let outline, let stroke, let glow, let halo, let shadow, let offset, let feather, let bevel, let relief, let light, let lighting, let profile):
+            let (room, items) = try Self.solid(lighting: lighting, light: light, profile: profile)
+            tile.weight = min(max(weight, -reach), reach)
+            var record = GlyphSolid()
+            (record.face, record.outline, record.glow, record.shadow) = (fill, outline, glow, shadow)
+            (record.shadowOffset, record.tile, record.room) = (offset, tile, room)
+            record.halo = GlyphHalo(radius: extent(halo), falloff: 3, shoulder: 0.8)
+            (record.outlineWidth, record.shadowFeather) = (extent(stroke), extent(feather))
+            (record.bevel, record.height) = (extent(bevel), relief * extent(bevel))
+            (record.refractiveIndex, record.steps, record.profile) = (1.5, 1, UInt32(profile.count))
+            return (.solid, .value(record), items)
+        case .extrude(let face, let wall, let distance, let bevel, let light, let relief, let steps, let lighting, let profile):
+            try RenderingError.require(UInt32(steps) <= shader_most_extrusion_steps, .capacity(Int(steps), limit: Int(shader_most_extrusion_steps)))
+            let (room, items) = try Self.solid(lighting: lighting, light: light, profile: profile)
+            var record = GlyphSolid()
+            (record.face, record.wall, record.extrusion) = (face, wall, distance)
+            (record.tile, record.room, record.halo) = (tile, room, GlyphHalo(radius: 0, falloff: 3, shoulder: 0.8))
+            (record.bevel, record.height) = (extent(bevel), relief * extent(bevel))
+            (record.refractiveIndex, record.occlusion) = (1.5, 0.38)
+            (record.steps, record.profile) = (UInt32(max(1, steps)), UInt32(profile.count))
+            return (.solid, .value(record), items)
         case .neon(
-            let core, let gas, let bloom, let wall, let radius, let halo, let wallRadius, let offset, let power, let flicker, let time, let seed, _, let share, let falloff, let rate, let bounce,
-            let response):
+            let core, let gas, let bloom, let wall, let radius, let halo, let wallRadius, let offset, let power, let flicker, let time, let seed, let breaks, let share, let falloff, let rate,
+            let bounce, let response):
+            let cuts = breaks.filter { gap in gap.center.x.isFinite && gap.center.y.isFinite && gap.radius.isFinite }.map { gap in
+                TubeBreakUniforms(center: gap.center, radius: gap.radius, reserved: 0)
+            }
+            try RenderingError.require(cuts.count <= Int(shader_most_tube_breaks), .capacity(cuts.count, limit: Int(shader_most_tube_breaks)))
             let turns = Double(time) * Double(max(0, rate))
             let period = Double(Int(UInt16.max) + 1)
-            let phase = turns.isFinite ? Float(turns.truncatingRemainder(dividingBy: period)) : 0
-            return (
-                "glyph_shade_neon", seed,
-                GlyphStyleRecord(
-                    crop: crop, geometry: SIMD4(0, extent(radius), extent(wallRadius), max(0, power)), optics: SIMD4(offset.x, offset.y, extent(halo), RasterVisualization.unit(flicker)),
-                    light: SIMD4(RasterVisualization.unit(share), falloff.isFinite ? max(0, falloff) : 0, RasterVisualization.unit(bounce), phase), face: core, outline: gas, glow: bloom, shadow: wall,
-                    neon: .init(
-                        coreGain: max(0, response.coreGain), gasGain: max(0, response.gasGain), bloomGain: max(0, response.bloomGain), bloomAtBreak: RasterVisualization.unit(response.bloomAtBreak),
-                        gasFalloff: max(0, response.gasFalloff), gasOpacity: RasterVisualization.unit(response.gasOpacity), luminousOpacity: max(0, response.luminousOpacity),
-                        haloShoulder: RasterVisualization.unit(response.haloShoulder)), ink: .init())
-            )
+            let (fall, shoulder) = (falloff.isFinite ? max(0, falloff) : 0, unit(response.haloShoulder))
+            var record = GlyphNeon()
+            (record.core, record.gas, record.bloom, record.wall) = (core, gas, bloom, wall)
+            (record.wallOffset, record.tile) = (offset, tile)
+            record.bloomHalo = GlyphHalo(radius: extent(halo), falloff: fall, shoulder: shoulder)
+            record.wallHalo = GlyphHalo(radius: extent(wallRadius), falloff: fall, shoulder: shoulder)
+            (record.radius, record.power, record.flicker) = (extent(radius), max(0, power), unit(flicker))
+            record.turns = turns.isFinite ? Float(turns.truncatingRemainder(dividingBy: period)) : 0
+            (record.coreShare, record.coreGain) = (unit(share), max(0, response.coreGain))
+            (record.gasGain, record.gasFalloff, record.gasOpacity) = (max(0, response.gasGain), max(0, response.gasFalloff), unit(response.gasOpacity))
+            (record.bloomGain, record.bloomAtBreak) = (max(0, response.bloomGain), unit(response.bloomAtBreak))
+            (record.wallLight, record.luminousOpacity) = (unit(bounce), max(0, response.luminousOpacity))
+            (record.breaks, record.seed) = (UInt32(cuts.count), seed)
+            return (.neon, .value(record), Data(elements: cuts))
         case .ink(let tint, let spread, let stroke, let scale, let stretch, let density, let paper, let seed, let response):
-            return (
-                "glyph_shade_ink", seed,
-                GlyphStyleRecord(
-                    crop: crop, geometry: SIMD4(0, extent(spread), max(0.125, scale), max(0, stroke)), optics: SIMD4(stretch.x, stretch.y, 0, 0),
-                    light: SIMD4(RasterVisualization.unit(density), RasterVisualization.unit(paper), 0, 0), face: tint, outline: .zero, glow: .zero, shadow: .zero, neon: .init(),
-                    ink: .init(
-                        settledDeposit: RasterVisualization.unit(response.settledDeposit), paperGrain: max(0, response.paperGrain), centerDepletion: max(0, response.centerDepletion),
-                        bleedShare: max(0, response.bleedShare)))
-            )
+            var record = GlyphInk()
+            (record.color, record.fiberStretch, record.tile) = (tint, stretch, tile)
+            (record.fiberScale, record.spread, record.strokeWidth) = (max(0.125, scale), extent(spread), max(0, stroke))
+            (record.bleedShare, record.density, record.paperHeight) = (max(0, response.bleedShare), unit(density), unit(paper))
+            (record.settledDeposit, record.paperGrain) = (unit(response.settledDeposit), max(0, response.paperGrain))
+            (record.centerDepletion, record.seed) = (max(0, response.centerDepletion), seed)
+            return (.ink, .value(record), Data(elements: [UInt32.zero]))
         }
     }
 }
@@ -260,8 +287,7 @@ public struct DryMedium: Sendable {
         public let pageBounds: CGRect
         public let heightRange: ClosedRange<Float>
 
-        internal let bounds: Pass.Argument
-        internal let scale: Pass.Argument
+        internal let page: Pass.Argument
 
         public init(height: any MTLTexture, heightRange: ClosedRange<Float>, pageBounds: CGRect? = nil) throws(RenderingError) {
             let bounds = pageBounds ?? CGRect(x: 0, y: 0, width: height.width, height: height.height)
@@ -271,8 +297,8 @@ public struct DryMedium: Sendable {
             self.height = height
             self.heightRange = heightRange
             self.pageBounds = bounds
-            self.bounds = .value(page.packed)
-            scale = .value(try heightRange.axis())
+            let (area, scale) = (page.packed, try heightRange.axis())
+            self.page = .value(DrySubstrate(origin: area.lowHalf, size: area.highHalf, lowest: scale.x, span: scale.y))
         }
     }
 
@@ -301,7 +327,11 @@ public struct DryMedium: Sendable {
         self.seed = seed
     }
 
-    internal var uniforms: DryMedia { .init(grain: SIMD4(grainSize, pressureCurve, tiltResponse, opacity), paper: SIMD4(pageOrigin.x, pageOrigin.y, coarseGrain, softness), color: color) }
+    internal var uniforms: DryMedia {
+        DryMedia(
+            color: color, pageOrigin: pageOrigin, grainSize: grainSize, pressureCurve: pressureCurve, tiltResponse: tiltResponse, opacity: opacity, coarseGrain: coarseGrain, softness: softness,
+            grainRatio: 2.73, toothGrain: 0.125, seed: seed, reserved: 0)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -355,18 +385,6 @@ public enum GlyphVisualization: Sendable {
             case .bitmap(let bitmap): bitmap
             }
         }
-    }
-
-    public enum Antialiasing: UInt32, Sendable {
-        case four = 4
-        case eight = 8
-    }
-
-    private struct DrawInstance: BitwiseCopyable {
-        let extent: SIMD4<Float>
-        let transform: simd_float4x4
-        let bitmapBounds: SIMD4<Float>
-        let bitmap: SIMD4<UInt32>
     }
 
     // --- [SHAPING]
@@ -474,18 +492,19 @@ public enum GlyphVisualization: Sendable {
     // --- [DRAWING]
 
     public static func draw(
-        _ instances: [Instance], into target: any MTLTexture, bands: UInt8 = 16, antialiasing: Antialiasing = .eight, embolden: Float = 0, padding: Float = 1, reveal: GlyphRevealEffect? = nil,
+        _ instances: [Instance], into target: any MTLTexture, bands: UInt8? = nil, embolden: Float = 0, padding: Float = 1, reveal: GlyphRevealEffect? = nil,
         load: MTLLoadAction = .load
     ) throws(RenderingError) -> Pass {
         let active = instances.compactMap { instance -> (Instance, Float)? in
             let phase = instance.sourceIndex.flatMap { reveal?.progress(at: $0) } ?? 1
             return phase > 0 && instance.outline?.renderCurves.isEmpty != true ? (instance, phase) : nil
         }
-        let packed = try geometry(active.map { $0.0.outline?.renderCurves ?? [] }, uniforms: \.uniforms)
+        let outlined = active.map { $0.0.outline?.renderCurves ?? [] }
+        let ranges = try RasterVisualization.spans(outlined, limit: Int(shader_glyph_entry_continued))
         let bitmapOffsets = active.map { UInt64($0.0.bitmap?.pixels.count ?? 0) }.reductions(UInt64(0), +)
         let bitmapLimit = min(Int(UInt32.max), target.device.maxBufferLength / MemoryLayout<SIMD4<Float16>>.stride)
         try RenderingError.require((bitmapOffsets.last ?? 0) <= UInt64(bitmapLimit), .capacity(Int(clamping: bitmapOffsets.last ?? 0), limit: bitmapLimit))
-        let count = max(1, Int(bands))
+        let count = bands.map { max(1, Int($0)) } ?? min(max(1, (outlined.map(\.count).max() ?? 0) / 16), Int(shader_most_glyph_bands))
         let offset = max(1e-6, padding)
         let bold = RasterVisualization.unit(embolden)
         let (rise, blur, grain, softness) = (reveal?.profile ?? .fade).controls
@@ -518,48 +537,52 @@ public enum GlyphVisualization: Sendable {
             default: return bounds
             }
         }
-        let placement = zip(zip(active, extents), bitmapOffsets).map { placed, offset in
-            let (entry, extent) = placed
-            let bitmap = entry.0.bitmap
-            return DrawInstance(extent: extent, transform: entry.0.transform, bitmapBounds: bitmap?.bounds ?? .zero, bitmap: SIMD4(UInt32(offset), bitmap?.size.x ?? 0, bitmap?.size.y ?? 0, 0))
-        }
         try RenderingError.require(extents.allSatisfy { extent in extent.indices.allSatisfy { extent[$0].isFinite } && extent.z > 0 && extent.w > 0 }, .parameters)
-        let indices = zip(zip(active, extents), packed.spans).flatMap { instance, span -> [[UInt32]] in
-            let (entry, extent) = instance
-            let curves = (entry.0.outline?.renderCurves ?? []).enumerated().map { index, curve in (index: UInt32(index), low: curve.minimum, high: curve.maximum) }
-            return [1, 0].flatMap { axis -> [[UInt32]] in
-                let reaching = curves.sorted { first, second in first.high[1 - axis] > second.high[1 - axis] }
-                return (0..<count).map { band in
-                    let step = extent[axis + 2] / Float(count)
-                    let low = extent[axis] + Float(band) * step
-                    let high = low + step
-                    return Array(reaching.lazy.filter { curve in curve.high[axis] >= low && curve.low[axis] <= high }.map { span.x + $0.index })
+        let placement = zip(zip(active, extents), bitmapOffsets).map { placed, offset -> GlyphInstance in
+            let ((instance, phase), extent) = placed
+            let axes = instance.transform.columns
+            var record = GlyphInstance()
+            record.transform = PackedFloat4x4(rows: (axes.0, axes.1, axes.2, axes.3))
+            (record.color, record.extent, record.picture) = (instance.color, extent, instance.bitmap?.bounds ?? .zero)
+            (record.texels, record.firstTexel) = (instance.bitmap?.size ?? .zero, UInt32(offset))
+            (record.phase, record.rise, record.blur) = (phase, (1 - phase) * rise, (1 - phase) * blur)
+            record.grain = grain > 0 ? max(1, grain) : 0
+            return record
+        }
+        let rows = zip(zip(outlined, extents), ranges).map { glyph, span -> [[UInt32]] in
+            let (curves, extent) = glyph
+            let height = extent.w / Float(count)
+            let ordered = curves.enumerated().sorted { first, second in min(first.element.start.x, first.element.end.x) < min(second.element.start.x, second.element.end.x) }
+            return (0..<count).map { band -> [UInt32] in
+                let low = extent.y + Float(band) * height
+                return ordered.compactMap { index, curve -> UInt32? in
+                    let (bottom, top) = (min(curve.start.y, curve.end.y), max(curve.start.y, curve.end.y))
+                    let continued = band > 0 && bottom <= low ? shader_glyph_entry_continued : 0
+                    return top >= low && bottom <= low + height ? (span.x + UInt32(index)) | continued : nil
                 }
             }
         }
-        let spans = try RasterVisualization.spans(indices)
-        let colors = active.flatMap { instance, phase in [instance.color, SIMD4(phase, (1 - phase) * rise, (1 - phase) * blur, grain > 0 ? max(1, grain) : 0)] }
+        let most = rows.map { glyph in glyph.reduce(0) { sum, row in sum + row.count } }.max() ?? 0
+        try RenderingError.require(most <= Int(shader_most_glyph_entries), .capacity(most, limit: Int(shader_most_glyph_entries)))
+        let entries = rows.flatMap(\.self)
+        let spans = try RasterVisualization.spans(entries)
         let device = target.device
         let arguments = Pass.bindings(buffers: [
-            .buffer(try device.buffer(copying: placement.span, label: "GlyphInstances")), .buffer(try device.buffer(copying: packed.curves.span, label: "GlyphCurves")),
-            .buffer(try device.buffer(copying: spans.span, label: "GlyphBands")), .buffer(try device.buffer(copying: indices.flatMap(\.self).span, label: "GlyphBandIndices")),
-            .buffer(try device.buffer(copying: colors.span, label: "GlyphAppearance")), .value(SIMD2(UInt32(count), antialiasing.rawValue)), .value(SIMD2(bold, softness)), .value(clipStep),
+            .buffer(try device.buffer(copying: placement.span, label: "GlyphInstances")), .buffer(try device.buffer(copying: outlined.flatMap(\.self).span, label: "GlyphCurves")),
+            .buffer(try device.buffer(copying: spans.span, label: "GlyphBands")), .buffer(try device.buffer(copying: entries.flatMap(\.self).span, label: "GlyphBandEntries")),
+            .value(GlyphDrawing(step: clipStep, embolden: bold, softness: softness, bands: UInt32(count), reserved: 0)),
             .buffer(try device.buffer(copying: active.flatMap { $0.0.bitmap?.pixels ?? [] }.span, label: "GlyphBitmapPixels"))
         ])
         return Pass.render(into: target, load: load) {
             .draw(
-                .functions(vertex: "glyph_curves_vertex", fragment: "glyph_curves_fragment", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
+                .functions(vertex: "glyph_vertex", fragment: "glyph_fragment", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
                 .primitives(.triangleStrip, vertexCount: 4, instances: active.count), sharedBindings: arguments)
         }
     }
 
-    fileprivate static func geometry<Curve>(_ outlines: [[Curve]], uniforms: (Curve) -> [SIMD4<Float>]) throws(RenderingError) -> (spans: [SIMD2<UInt32>], curves: [SIMD4<Float>]) {
-        (try RasterVisualization.spans(outlines, limit: Int(UInt32.max / 2)), outlines.flatMap { $0.flatMap(uniforms) })
-    }
-
     public static func dryMedia(_ stroke: any MTLTexture, into target: any MTLTexture, medium: DryMedium, substrate: DryMedium.Substrate? = nil) throws(RenderingError) -> Pass {
         let inputs = [stroke, substrate?.height].compactMap(\.self)
-        let buffers: [Pass.Argument] = [.value(medium.uniforms), .value(medium.seed)] + (substrate.map { [$0.bounds, $0.scale] } ?? [])
+        let buffers: [Pass.Argument] = [.value(medium.uniforms)] + (substrate.map { [$0.page] } ?? [])
         return EffectLibrary.pass("dry_media", textures: [target] + inputs, buffers: buffers, constants: [0: .bool(substrate != nil)])
     }
 }

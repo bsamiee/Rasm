@@ -49,7 +49,8 @@ public import SwiftUI
             origin: SIMD4(origin, 0), tile: tileSize.isFinite && tileSize > 0 ? tileSize : 0.000001, sharpness: min(max(sharpness, 1), 32), rotation: Float(rotation.radians),
             variation: min(max(variation, 0), 1), seed: seed, rotationVariation: min(max(rotationVariation ?? variation, 0), 1), blendExponent: min(max(blendExponent, 0.25), 16),
             normalStrength: max(normalStrength, 0))
-        try EffectLibrary.encode([EffectLibrary.pass("world_texture", textures: [output, positions, normals, objectIDs, tile, charts], buffers: [.value(record)], constants: [0: .uint32(code)])], into: &graph)
+        try EffectLibrary.encode(
+            [EffectLibrary.pass("world_texture", textures: [output, positions, normals, objectIDs, tile, charts], buffers: [.value(record)], constants: [0: .uint32(code)])], into: &graph)
     }
 
     private static func colorPyramid(_ source: any MTLTexture, format: MTLPixelFormat, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {

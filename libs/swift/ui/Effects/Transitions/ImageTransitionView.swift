@@ -201,7 +201,7 @@ private nonisolated struct AnimatedTransition: ViewModifier, Animatable {
             case (false, false): 1 - absence
             }
         return content.compositingGroup().opacity(opacity).visualEffect { [transition, destination, context] view, proxy in
-            let pass = enabled ? transition.layer(at: CGFloat(progress), in: proxy.size, to: destination, share: share, context: context, budget: budget).inline : .disabled
+            let pass = enabled ? transition.layer(at: CGFloat(progress), in: proxy.size, to: destination, share: share, context: context, budget: budget) : .disabled
             return view.applying(pass, isEnabled: enabled)
         }
     }

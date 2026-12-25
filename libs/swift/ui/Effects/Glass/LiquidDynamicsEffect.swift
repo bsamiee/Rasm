@@ -3,6 +3,7 @@ internal import EffectsLayout
 internal import Foundation
 internal import Interface
 internal import MemberwiseInit
+internal import Rendering
 public import ShadingLayout
 public import SwiftUI
 internal import simd
@@ -46,8 +47,7 @@ public enum LiquidDynamicsEffect: Sendable {
             let orbit: SIMD2<Float> = turn * (0.5 * side * Float(max(travel, 0)))
             let pointed: SIMD2<Float> = (SIMD2(Float(place.x), Float(place.y)) - 0.5) * extent
             let depth = Float(max(refractionPixels, 0))
-            let body = lighting.glass(
-                in: context, lens: glass.held, reflectance: SIMD2(0.2, 0.8), transmission: .clear, thickness: depth, lift: depth, shadow: Float(max(0, shadowFeather)))
+            let body = lighting.glass(in: context, lens: glass.held, reflectance: SIMD2(0.2, 0.8), transmission: .clear, thickness: depth, lift: depth, shadow: Float(max(0, shadowFeather)))
             let record = EffectsLayout.OrganicGlass(
                 glass: body.record, center: orbit * Float(1 - context.interaction.presence) + pointed, footprint: Float(min(max(footprint, 0), 1)), corner: Float(min(max(corner, 0), 1)),
                 smoothness: Float(max(0, morphSmoothness)), droplet: Float(max(dropletScale, 0)) * 0.5 * side)
@@ -108,10 +108,9 @@ public enum LiquidDynamicsEffect: Sendable {
             let side = max(pixel, Float(min(size.width, size.height)))
             let population = drops.record(at: context.time)
             let scatter = population.elements
-            let radius = max(pixel, scatter.size.value * exp2(max(scatter.growth, 0) * Float(scatter.levels)) * side)
+            let radius = max(pixel, scatter.size.value * scatter.sizeSpread.most * side)
             let deep = max(depth, 0)
-            let body = lighting.glass(
-                in: context, lens: glass.held, transmission: .clear, thickness: deep, lift: deep * scatter.size.value * side, rim: max(rimWidth, 0) * pixel)
+            let body = lighting.glass(in: context, lens: glass.held, transmission: .clear, thickness: deep, lift: deep * scatter.size.value * side, rim: max(rimWidth, 0) * pixel)
             let record = GlassDrops(drops: population, glass: body.record, softness: min(max(softness, 0), 1))
             let spread: Float = (1 - scatter.evenness) * scatter.spacing * exp2(Float(scatter.levels) - 1) * side
             let siteReach = drops.needsLight ? (radius + spread) * Float(2).squareRoot() : 0

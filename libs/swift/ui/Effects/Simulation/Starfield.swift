@@ -25,9 +25,7 @@ internal import simd
         fileprivate func record(in size: CGSize, at time: Double) -> ScatterUniforms {
             let side = max(min(size.width, size.height), 1)
             let half = places.effectiveSpacing / 2
-            let offset = place.map { place in
-                SIMD2(Float(Double((place.x - 0.5) * size.width / side) - half), Float(Double((place.y - 0.5) * size.height / side) - half))
-            }
+            let offset = place.map { place in SIMD2(Float(Double((place.x - 0.5) * size.width / side) - half), Float(Double((place.y - 0.5) * size.height / side) - half)) }
             var record = places.record(at: time, travel: offset ?? .zero, stream: Self.self)
             record.elements.gain.value *= Float(members)
             return record
@@ -74,9 +72,7 @@ internal import simd
     public var extinction: SIMD3<Float> = SIMD3(0.8, 1, 1.3)
     public var dimming: Double = 0
 
-    public var drivers: EffectDriver {
-        stars.drivers.union(clusters?.places.drivers ?? []).union(drift != .zero || flight != 0 || (twinkle != 0 && rate != 0) ? .clock : [])
-    }
+    public var drivers: EffectDriver { stars.drivers.union(clusters?.places.drivers ?? []).union(drift != .zero || flight != 0 || (twinkle != 0 && rate != 0) ? .clock : []) }
 
     public var authoredColors: Set<Color> { Set(palette + [nebulaColor].compactMap(\.self)) }
 
@@ -201,7 +197,7 @@ extension ClusterParameters {
     public static let open = Self(core: 0.4, falloff: 1, flattening: 0.4, segregation: 0, knots: 0.35, knotRadius: 0.22, edge: 0.5, knotCount: 4)
 }
 
-extension ClusterParameters: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { left.isIdentical(to: right) } }
+extension ClusterParameters: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension SurfaceEffect where Self == Starfield {
     public static var starfield: Self { Self() }
@@ -210,7 +206,5 @@ extension SurfaceEffect where Self == Starfield {
     }
     public static var starFlight: Self { Self(flight: 0.7, shutter: 0.08) }
     public static var nakedEye: Self { Self(stars: .magnitudes(-1.5...6.5), expectedCount: 1350, halo: 0.1, haloRadius: 0.0016, view: .degrees(60)) }
-    public static var globularCluster: Self {
-        Self(stars: .magnitudes(0...7, slope: 0.36), expectedCount: 700, clusters: .at(.center, radius: 0.8, members: 60_000), halo: 0.08, view: .degrees(0.3))
-    }
+    public static var globularCluster: Self { Self(stars: .magnitudes(0...7, slope: 0.36), expectedCount: 700, clusters: .at(.center, radius: 0.8, members: 60_000), halo: 0.08, view: .degrees(0.3)) }
 }

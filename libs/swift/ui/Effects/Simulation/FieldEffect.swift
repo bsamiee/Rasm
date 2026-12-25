@@ -79,25 +79,24 @@ internal enum ProceduralFunction: String, EffectFunction {
         let side = max(1, min(pixels.x, pixels.y))
         let (cosine, sine) = (Float(cos(angle.radians)) / side, Float(sin(angle.radians)) / side)
         let middle = SIMD2(Float(center.x), Float(center.y)) * pixels
-        let frame = PackedFloat3x2(
-            rows: (SIMD2(cosine, -sine), SIMD2(sine, cosine) * -1, SIMD2(-(cosine * middle.x) + sine * middle.y, sine * middle.x + cosine * middle.y)))
+        let frame = PackedFloat3x2(rows: (SIMD2(cosine, -sine), SIMD2(sine, cosine) * -1, SIMD2(-(cosine * middle.x) + sine * middle.y, sine * middle.x + cosine * middle.y)))
         let sway = bend?.noise.layout(cell: cell, rise: 0, evolution: 0, time: context.time) ?? .init()
         let light = matter.light == .zero ? .zero : simd_normalize(matter.light) * Float(min(cell.width, cell.height))
         let turns = context.time * (vortex?.turnsPerSecond ?? 0)
         let extinction = matter.extinction ?? SIMD3(repeating: -1)
-        let record = CloudLayer(
+        let record = ImagingLayout.CloudLayer(
             colors: .init(), glow: .init(), cover: VaryingParameters(coverage: .init(), value: 1, least: 1), noise: noise.layout(cell: cell, rise: 0, evolution: 0, time: context.time), bend: sway,
             frame: frame, within: PackedFloat3x2(rows: (SIMD2(side / pixels.x, 0), SIMD2(0, -side / pixels.y), SIMD2(Float(center.x), Float(center.y)))),
-            seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: CloudLayer.self), bendReach: Float(bend?.reach ?? 0), vortexRadius: Float(max(vortex?.radius ?? 0, 0)),
+            seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: ImagingLayout.CloudLayer.self), bendReach: Float(bend?.reach ?? 0), vortexRadius: Float(max(vortex?.radius ?? 0, 0)),
             vortexTwist: Float((vortex?.twist.radians ?? 0) / (2 * .pi)), vortexTunnel: Float(vortex?.tunnel ?? 0), vortexTurns: Float(turns - turns.rounded(.down)),
-            vortexArms: UInt32(min(max(vortex?.arms ?? 1, 1), 64)),
-            envelope: SIMD2(envelope.width > 0 ? Float(1 / envelope.width) : 0, envelope.height > 0 ? Float(1 / envelope.height) : 0), contrast: Float(max(0, contrast)),
-            extinction: .init(x: extinction.x, y: extinction.y, z: extinction.z), absorbed: min(max(matter.absorption, 0), 1), towardLight: light, shadow: matter.shadow, bank: max(0, matter.bank))
+            vortexArms: UInt32(min(max(vortex?.arms ?? 1, 1), 64)), envelope: SIMD2(envelope.width > 0 ? Float(1 / envelope.width) : 0, envelope.height > 0 ? Float(1 / envelope.height) : 0),
+            contrast: Float(max(0, contrast)), extinction: .init(x: extinction.x, y: extinction.y, z: extinction.z), absorbed: min(max(matter.absorption, 0), 1), towardLight: light,
+            shadow: matter.shadow, bank: max(0, matter.bank))
         let (ink, shine) = (ColorDrawing.Table([palette]), ColorDrawing.Table([glow.map(context.resolveLinearSRGB)]))
         let step = ColorDrawing.Step(record, tables: [ink, shine]) { [isLit = !glow.isEmpty] device throws(RenderingError) in
             .cloud(record, colors: try EffectLibrary.table(ink, on: device), glow: isLit ? try EffectLibrary.table(shine, on: device) : nil)
         }
-        return ColorDrawing(CloudLayer.function, in: .linear, share: Float(opacity.unit), steps: [step])
+        return ColorDrawing("cloud", in: .linear, share: Float(opacity.unit), steps: [step])
     }
 }
 
@@ -333,8 +332,8 @@ internal enum ProceduralFunction: String, EffectFunction {
         let record = PopulationField(
             elements: placed.record(at: context.time, stream: ShapeComposer.self), clusters: .init(), cluster: .init(),
             sprite: PopulationSprite(
-                program: DistanceFieldHeader(count: 1, depth: 1), style: style(frame: .identity, band: 1 / Float(max(1, size.extent.min()))), radius: hypot(outline.reach.x, outline.reach.y), softness: 0,
-                additivity: 0, colors: 2))
+                program: DistanceFieldHeader(count: 1, depth: 1), style: style(frame: .identity, band: 1 / Float(max(1, size.extent.min()))), radius: hypot(outline.reach.x, outline.reach.y),
+                softness: 0, additivity: 0, colors: 2))
         return (record, outline)
     }
 
@@ -351,9 +350,8 @@ internal enum ProceduralFunction: String, EffectFunction {
             let shape = merged(in: SIMD2(Float(source.width), Float(source.height)), context: context)
             let (across, down, origin) = shape.style.frame.rows
             let program = try ImageDistanceProgram([
-                DistanceFieldInstruction(operation: .box, frame: shape.style.frame, first: SIMD4(shape.halfSize, shape.corner, 0), second: .zero),
-                DistanceFieldInstruction(
-                    operation: .ellipse, frame: PackedFloat3x2(rows: (across, down, origin - shape.disc)), first: SIMD4(shape.discRadius, shape.discRadius, 2, 0), second: .zero),
+                DistanceFieldInstruction(operation: .box, frame: shape.style.frame, first: SIMD4(shape.halfSize.x, shape.halfSize.y, shape.corner, 0), second: .zero),
+                DistanceFieldInstruction(operation: .ellipse, frame: PackedFloat3x2(rows: (across, down, origin - shape.disc)), first: SIMD4(shape.discRadius, shape.discRadius, 2, 0), second: .zero),
                 DistanceFieldInstruction(operation: .union, frame: .identity, first: SIMD4(shape.melting, 0, 0, 0), second: .zero)
             ])
             let distances = try session.resources(of: MergedShape.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
@@ -549,8 +547,8 @@ extension PackedFloat3x2 { internal static let identity = Self(rows: (SIMD2(1, 0
 
 extension PopulationSprite {
     internal init(
-        program: DistanceFieldHeader = .init(), style: ShapeLayer = .init(), lens: PopulationLens = .init(), wind: PopulationWind = .init(), radius: Float = 1, softness: Float = 0, thinness: Float = 0.04,
-        additivity: Float = 0, crowding: Float = 0, colors: UInt32
+        program: DistanceFieldHeader = .init(), style: ShapeLayer = .init(), lens: PopulationLens = .init(), wind: PopulationWind = .init(), radius: Float = 1, softness: Float = 0,
+        thinness: Float = 0.04, additivity: Float = 0, crowding: Float = 0, colors: UInt32
     ) {
         self.init(
             frame: .identity, within: .identity, extent: .zero, program: program, style: style, lens: lens, wind: wind, radius: radius, softness: softness, thinness: thinness, additivity: additivity,

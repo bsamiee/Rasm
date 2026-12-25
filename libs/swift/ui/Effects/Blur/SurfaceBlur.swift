@@ -199,8 +199,8 @@ extension SurfaceBlurEffect {
             let final = index == stages.count - 1
             let direct = final && aligned
             let frame = SurfaceBlur(
-                radiusField: field, applicationMask: final ? mask : BlurRaster(), tint: recipe.tint, extent: points, origin: crop.origin, aligned: direct ? 1 : 0,
-                size: Int32(stage.record.count), pixelLength: sampleLength, maxLOD: Float(targetLevel), edge: recipe.edge, sourceEncoding: direct ? encoding : working,
+                radiusField: field, applicationMask: final ? mask : BlurRaster(), tint: recipe.tint, extent: points, origin: crop.origin, aligned: direct ? 1 : 0, size: Int32(stage.record.count),
+                pixelLength: sampleLength, maxLOD: Float(targetLevel), edge: recipe.edge, sourceEncoding: direct ? encoding : working,
                 destinationEncoding: final ? context.destination.stored(in: destination.pixelFormat).displayEncoding : working)
             return EffectLibrary.pass(
                 stage.kernel.rawValue, textures: [output, input, radiusField?.texture ?? input, final ? applicationMask?.texture ?? input : input, direct ? texture : final ? path[0] : input],

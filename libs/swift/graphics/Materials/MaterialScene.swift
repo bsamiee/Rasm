@@ -180,7 +180,7 @@ extension MaterialLibrary {
     }
 
     public func camera(from eye: SIMD3<Float>, toward target: SIMD3<Float>, isPerspective: Bool = true, reach: Float, aspect: Float = 1) -> MaterialCamera {
-        unsafe runtime.aim(PackedFloat3(x: eye.x, y: eye.y, z: eye.z), PackedFloat3(x: target.x, y: target.y, z: target.z), isPerspective ? 1 : 0, reach, aspect)
+        runtime.aim(PackedFloat3(x: eye.x, y: eye.y, z: eye.z), PackedFloat3(x: target.x, y: target.y, z: target.z), isPerspective ? 1 : 0, reach, aspect)
     }
 
     @concurrent public func show(
@@ -205,7 +205,7 @@ extension MaterialLibrary {
         let picture = try device.texture(descriptor)
         let records = unsafe layers.map { layer in
             unsafe MaterialSheetLayer(
-                program: OpaquePointer(bitPattern: layer.program.address), center: PackedFloat3(x: layer.center.x, y: layer.center.y, z: layer.center.z), turn: layer.turn)
+                program: OpaquePointer(bitPattern: layer.program.address)!, center: PackedFloat3(x: layer.center.x, y: layer.center.y, z: layer.center.z), turn: layer.turn)
         }
         try RenderingError.require(!layers.isEmpty, .requiredInput)
         try unsafe records.withUnsafeBufferPointer { records throws(RenderingError) in

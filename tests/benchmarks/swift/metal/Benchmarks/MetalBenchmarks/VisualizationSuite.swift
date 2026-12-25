@@ -241,7 +241,7 @@ internal enum VisualizationSuite {
                 let instancesA = makeInstances(0)
                 let instancesB = makeInstances(0.04)
                 return WorkloadDescriptor(label: "Viz.glyphCurves", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
-                    try graph.encode(try GlyphVisualization.draw(frame == 0 ? instancesA : instancesB, into: surfaces.output, bands: 16, antialiasing: .eight, load: .clear))
+                    try graph.encode(try GlyphVisualization.draw(frame == 0 ? instancesA : instancesB, into: surfaces.output, bands: 16, load: .clear))
                 }
             }
         }
