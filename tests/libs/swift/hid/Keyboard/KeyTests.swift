@@ -16,6 +16,16 @@ struct KeyTests {
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(Key.self, from: Data(stored.utf8)) }
     }
 
+    @Test func writesEqualChordsAsEqualBytes() throws {
+        let chord = #"{"key":"k","modifiers":["command","shift","option","control"]}"#
+        let written = try (0..<64).map { _ in
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            return String(decoding: try encoder.encode(KeyChord(.character("k"), Set([Modifier.control, .option, .shift, .command]))), as: UTF8.self)
+        }
+        expectNoDifference(Set(written), [chord])
+    }
+
     @Test(arguments: [
         (String(repeating: "a", count: 20), [String(repeating: "a", count: 20)]), (String(repeating: "a", count: 21), [String(repeating: "a", count: 20), "a"]),
         (String(repeating: "a", count: 19) + "😀", [String(repeating: "a", count: 19), "😀"]), ("", [])

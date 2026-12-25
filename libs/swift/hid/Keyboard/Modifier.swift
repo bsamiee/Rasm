@@ -45,6 +45,10 @@ public enum Modifier: String, CaseIterable, Codable, Hashable, Sendable {
 
 extension Set<Modifier> { public var symbols: String { [.control, .option, .shift, .command, .function].filter(contains).map(\.symbol).joined() } }
 
+extension KeyedEncodingContainer {
+    public mutating func encode(_ modifiers: Set<Modifier>, forKey key: Key) throws(any Error) { try encode(Modifier.allCases.filter(modifiers.contains), forKey: key) }
+}
+
 extension CGEventFlags {
     public init(_ modifiers: Set<Modifier>) { self.init(modifiers.map(\.flag)) }
 

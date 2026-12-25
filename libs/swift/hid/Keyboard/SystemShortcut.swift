@@ -88,7 +88,7 @@ internal import MemberwiseInit
     public func encode(to encoder: any Encoder) throws(any Error) {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(keyCode, forKey: .keyCode)
-        try fields.encode(Modifier.allCases.filter(modifiers.contains), forKey: .modifiers)
+        try fields.encode(modifiers, forKey: .modifiers)
         try fields.encodeIfPresent(capsLock ? true : nil, forKey: .capsLock)
     }
 }
