@@ -41,22 +41,22 @@ class InstalledShell extends Context.Service<InstalledShell>()('@rasm/test-shell
         });
         const startup = (program: string, lines: string) => (program.endsWith('zsh') ? Effect.map(write('.zshenv', `${lines}\nPATH=${bin}\n`), (file) => ({ ZDOTDIR: path.dirname(file) })) : Effect.map(write('startup', lines), (file) => ({ BASH_ENV: file })));
         const environment = { PATH: bin, ...(yield* startup('zsh', '')), ...(yield* startup('bash', '')) };
-        const run = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<CommandLine.Word>, given: Readonly<Record<string, string>> = {}, cwd?: string) {
+        const run = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<CommandLine.Word>, variables: Readonly<Record<string, string>> = {}, cwd?: string) {
             const scratch = yield* fs.makeTempDirectoryScoped();
             const record = path.join(scratch, 'record');
             const head = Array.headNonEmpty(argv);
-            const exit = yield* spawner.exitCode(ChildProcess.make(Redacted.isRedacted(head) ? Redacted.value(head) : head, Array.tailNonEmpty(argv), { cwd: cwd ?? scratch, env: { ...environment, HOME: scratch, RECORD: record, ...given }, extendEnv: false, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }));
+            const exit = yield* spawner.exitCode(ChildProcess.make(Redacted.isRedacted(head) ? Redacted.value(head) : head, Array.tailNonEmpty(argv), { cwd: cwd ?? scratch, env: { ...environment, HOME: scratch, RECORD: record, ...variables }, extendEnv: false, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }));
             const fields = yield* fs.readFileString(record).pipe(
                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('')),
                 Effect.map(String.split('\0')),
             );
             return {
                 exit,
-                records: Array.unfold(0, (at) =>
-                    Array.get(fields, at).pipe(
+                records: Array.unfold(0, (index) =>
+                    Array.get(fields, index).pipe(
                         Option.filter(String.isNonEmpty),
                         Option.flatMap(decodeCount),
-                        Option.map((count) => [{ cwd: fields[at + 1] ?? '', program: fields[at + 2] ?? '', args: fields.slice(at + 3, at + 3 + count), input: fields[at + 3 + count] ?? '' }, at + 4 + count] as const),
+                        Option.map((count) => [{ cwd: fields[index + 1] ?? '', program: fields[index + 2] ?? '', args: fields.slice(index + 3, index + 3 + count), input: fields[index + 3 + count] ?? '' }, index + 4 + count] as const),
                     ),
                 ),
             };
@@ -66,7 +66,7 @@ class InstalledShell extends Context.Service<InstalledShell>()('@rasm/test-shell
             workspace,
             locate,
             run,
-            runShell: (program: string, source: string, given?: Readonly<Record<string, string>>) => Effect.flatMap(locate(program), (binary) => run([binary, '-c', source], given)),
+            runShell: (program: string, source: string, variables?: Readonly<Record<string, string>>) => Effect.flatMap(locate(program), (binary) => run([binary, '-c', source], variables)),
             startup,
             write,
             covers,

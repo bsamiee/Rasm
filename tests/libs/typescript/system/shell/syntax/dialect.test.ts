@@ -75,10 +75,10 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('installed dialect
         'foresees the calls of $program from its environment, without starting it',
         Effect.fnUntraced(function* ({ speaks, program }) {
             const [shell, installedShell] = yield* Effect.all([Shell, InstalledShell]);
-            const given = { APP: '/srv/app', HOME: '/' };
-            const dialect = Dialect.of(speaks, { binary: yield* installedShell.locate(program), environment: { ...installedShell.environment, ...given } });
+            const variables = { APP: '/srv/app', HOME: '/' };
+            const dialect = Dialect.of(speaks, { binary: yield* installedShell.locate(program), environment: { ...installedShell.environment, ...variables } });
             const script = yield* shell.parse('rec "$APP/cache" ~ "<$MISSING>"; cd dir && rec "$PWD"; cd ~; set -- a "b c"; for x; do rec "$x"; done; for x in; do rec none; done; for x in 1 2; do rec same; done; exit 0; rec never', { dialect, cwd: installedShell.workspace });
-            const [calls, ran] = yield* Effect.all([script.invocations, installedShell.run(script.argv(), given, installedShell.workspace)]);
+            const [calls, ran] = yield* Effect.all([script.invocations, installedShell.run(script.argv(), variables, installedShell.workspace)]);
             assert.deepStrictEqual(
                 calls.flatMap(({ program: { _tag }, args }) => (_tag === 'External' ? [args] : [])),
                 Array.dedupe(ran.records.map(({ args }) => Option.some(args))),

@@ -250,27 +250,27 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
     );
 
     it.effect.each([
-        { source: 'x=1; rec "$x"; declare -n r=x; r=9; rec "$x"', known: [['1']] },
-        { source: `x=1; eval "$(printf 'x=2')"; rec "$x"; rec end`, known: [['end']] },
+        { source: 'x=1; rec "$x"; declare -n r=x; r=9; rec "$x"', args: [['1']] },
+        { source: `x=1; eval "$(printf 'x=2')"; rec "$x"; rec end`, args: [['end']] },
     ])(
-        'states only $known of $source, as its other calls depend on what no script says',
-        Effect.fnUntraced(function* ({ source, known }) {
+        'states only $args of $source, as its other calls depend on what no script says',
+        Effect.fnUntraced(function* ({ source, args }) {
             const { calls, records, unmatched } = yield* analyzeBesideRun('bash', source);
-            assert.deepStrictEqual(Array.getSomes(calls.map(Struct.get('args'))), known);
-            assert.deepStrictEqual(Array.difference(known, records.map(Struct.get('args'))), []);
+            assert.deepStrictEqual(Array.getSomes(calls.map(Struct.get('args'))), args);
+            assert.deepStrictEqual(Array.difference(args, records.map(Struct.get('args'))), []);
             assert.deepStrictEqual(unmatched(), []);
         }),
     );
 
     it.effect.each([
-        { body: 'rec told', opaque: false, told: [['told']] },
-        { body: 'rec told\0', opaque: true, told: [] },
+        { body: 'rec told', opaque: false, args: [['told']] },
+        { body: 'rec told\0', opaque: true, args: [] },
     ])(
         'marks a shell opaque=$opaque over a file holding $body, as shells differ on a NUL byte',
-        Effect.fnUntraced(function* ({ body, opaque, told }) {
+        Effect.fnUntraced(function* ({ body, opaque, args }) {
             const file = yield* InstalledShell.use((installed) => installed.write('script', body));
             const { invocations, calls } = yield* analyzeBesideRun('bash', `/bin/sh ${file}`);
-            assert.deepStrictEqual([invocations.filter((invocation) => invocation.runs('sh')).map(Struct.get('opaque')), Array.getSomes(calls.map(Struct.get('args')))], [[opaque], told]);
+            assert.deepStrictEqual([invocations.filter((invocation) => invocation.runs('sh')).map(Struct.get('opaque')), Array.getSomes(calls.map(Struct.get('args')))], [[opaque], args]);
         }),
     );
 
@@ -292,11 +292,11 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
     ])(
         'reads $source within 2,048 folder lookups, and within the bound a caller sets',
         Effect.fnUntraced(function* ({ source }) {
-            const [lookups, { named }] = yield* Effect.all([Ref.make(0), InstalledDialects]);
+            const [lookups, { standard }] = yield* Effect.all([Ref.make(0), InstalledDialects]);
             const counted = FileSystem.makeNoop({ stat: (path) => Effect.andThen(Ref.update(lookups, Number.increment), PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'stat', pathOrDescriptor: path })) });
             const spend = Effect.fnUntraced(function* (options: { readonly maxLoopedCommands?: number }) {
                 const shell = yield* Effect.provideService(Shell.make({ processor, ...options }), FileSystem.FileSystem, counted);
-                yield* Effect.flatMap(shell.parse(source, { dialect: named.bash }), Struct.get('invocations'));
+                yield* Effect.flatMap(shell.parse(source, { dialect: standard.bash }), Struct.get('invocations'));
                 return yield* Ref.getAndSet(lookups, 0);
             });
             assert.isAtMost(yield* spend({}), 2048);
@@ -308,10 +308,10 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
         'names each call a run makes and no candidate states',
         Effect.fnUntraced(function* () {
             const { invocations, records, unmatched } = yield* analyzeBesideRun('bash', 'rec first; rec second');
-            const made = records.map(({ cwd, program, args, input }) => [cwd, program, ...args, input]);
-            assert.lengthOf(made, 2);
-            assert.deepStrictEqual(unmatched([]), made);
-            assert.deepStrictEqual(unmatched(invocations.slice(1)), made.slice(0, 1));
+            const rows = records.map(({ cwd, program, args, input }) => [cwd, program, ...args, input]);
+            assert.lengthOf(rows, 2);
+            assert.deepStrictEqual(unmatched([]), rows);
+            assert.deepStrictEqual(unmatched(invocations.slice(1)), rows.slice(0, 1));
         }),
     );
 
@@ -319,11 +319,11 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
         'foresees every call of any program',
         { shell: Schema.Literals(['bash', 'zsh']), source: scripts },
         Effect.fnUntraced(function* ({ shell, source }) {
-            const [{ parse }, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
-            const written = `i=0; j=0; n=0; h() { rec h "$1" "$x"; x=h$i; return "$i"; }; ${source}`;
-            const script = yield* parse(written, { dialect: named[shell], cwd: installedShell.workspace });
+            const [{ parse }, installedShell, { standard }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
+            const program = `i=0; j=0; n=0; h() { rec h "$1" "$x"; x=h$i; return "$i"; }; ${source}`;
+            const script = yield* parse(program, { dialect: standard[shell], cwd: installedShell.workspace });
             const [invocations, { records }] = yield* Effect.all([script.invocations, installedShell.run(script.argv(), {}, installedShell.workspace)]);
-            assert.deepStrictEqual(installedShell.findUnmatched(records, { candidates: invocations, invocations, files: new Map() }), [], written);
+            assert.deepStrictEqual(installedShell.findUnmatched(records, { candidates: invocations, invocations, files: new Map() }), [], program);
         }),
         { arbitrary: { runs: 60, seed: 2026 } },
     );

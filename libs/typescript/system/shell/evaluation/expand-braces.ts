@@ -1,6 +1,7 @@
 import { Array, Match, Number, Option } from 'effect';
 import type { BraceExp, DblQuoted, Word, WordPart } from 'sh-syntax';
 import type { Dialect } from '#/syntax/dialect';
+import { Tree } from '#/syntax/tree';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -36,7 +37,7 @@ const count = ([start = '', end = '', step]: readonly string[], dialect: Dialect
     return isStepped && (isDigits || isLetters) ? ordered : Option.some([literal]);
 };
 const sequence = ({ elems, start, end, lbrace, rbrace }: BraceExp, dialect: Dialect): Alternatives => {
-    const bounds = Option.all(elems.map(({ parts: [part, ...others] }) => (part?.type === 'Lit' && others.length === 0 ? Option.some(part.value) : Option.none())));
+    const bounds = Option.all(elems.map((word) => Tree.literal(word)));
     const counted = Option.flatMap(bounds, (texts) => (dialect.isZsh && texts[2] === '0' && dialect.supports('sequenceIncrement') ? Option.none() : count(texts, dialect)));
     return Option.map(
         counted,
@@ -51,16 +52,16 @@ const multiply = <A>(lists: readonly (readonly A[])[]): Option.Option<readonly (
 const alternate = <A = readonly WordPart[]>(parts: readonly WordPart[], reader: Reader, isQuoted: boolean, make: (parts: WordPart[]) => A): Option.Option<readonly A[]> =>
     Option.map(
         Option.flatMap(Option.all(parts.map((part) => (isQuoted ? unfold : choose)(part, reader))), multiply),
-        Array.map((chosen) => make(chosen.flat())),
+        Array.map((selection) => make(selection.flat())),
     );
 const choose = (part: WordPart, reader: Reader): Alternatives =>
     Match.value(part).pipe(
         Match.withReturnType<Alternatives>(),
-        Match.when({ type: 'BraceExp' }, (brace) => (brace.sequence ? sequence(brace, reader.dialect) : Option.map(Option.all(brace.elems.map(({ parts }) => alternate(parts, reader, false, (chosen): readonly WordPart[] => chosen))), Array.flatten))),
+        Match.when({ type: 'BraceExp' }, (brace) => (brace.sequence ? sequence(brace, reader.dialect) : Option.map(Option.all(brace.elems.map(({ parts }) => alternate(parts, reader, false, (selection): readonly WordPart[] => selection))), Array.flatten))),
         Match.when({ type: 'Lit', value: (value: string) => reader.dialect.options.braceccl && /\{[^,\{\}]+\}/v.test(value) }, () => Option.none()),
         Match.when({ type: 'DblQuoted' }, (quoted) => {
-            const split = reader.dialect.quotesExpandingBraces([quoted]).filter((found) => Option.isSome(reader.split(found.quoted)));
-            const isOpaque = split.some((found) => found.parent === 'CmdSubst' || found.quoted.parts.some((inner) => inner.type === 'Lit' && inner.value.includes("'")));
+            const split = reader.dialect.quotesExpandingBraces([quoted]).filter((quote) => Option.isSome(reader.split(quote.quoted)));
+            const isOpaque = split.some((quote) => quote.parent === 'CmdSubst' || quote.quoted.parts.some((inner) => inner.type === 'Lit' && inner.value.includes("'")));
             const alternatives = split.length === 0 ? Option.some([[quoted]]) : alternate(quoted.parts, reader, true, (parts): readonly WordPart[] => [{ ...quoted, parts }]);
             return isOpaque ? Option.none() : alternatives;
         }),

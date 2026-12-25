@@ -15,7 +15,7 @@ type Reading = { readonly scope?: Scope; readonly programs?: ReadonlyMap<Node, r
 
 class Script extends Data.Class<{
     readonly source: string;
-    readonly redacted: readonly { readonly start: number; readonly end: number; readonly shown: Redacted.Redacted<unknown> }[];
+    readonly redacted: readonly { readonly start: number; readonly end: number; readonly secret: Redacted.Redacted<unknown> }[];
     readonly scope: Scope;
     readonly tree: Tree;
     readonly split: (node: Word | DblQuoted) => Option.Option<Word>;
@@ -64,7 +64,7 @@ class Script extends Data.Class<{
     // --- [DISPLAY]
 
     override toString() {
-        const [rest, spans] = Array.mapAccum(this.redacted, 0, (offset, { start, end, shown }) => [end, `${this.source.slice(offset, start)}${Formatter.format(shown)}`]);
+        const [rest, spans] = Array.mapAccum(this.redacted, 0, (offset, { start, end, secret }) => [end, `${this.source.slice(offset, start)}${Formatter.format(secret)}`]);
         return `${spans.join('')}${this.source.slice(rest)}`;
     }
 

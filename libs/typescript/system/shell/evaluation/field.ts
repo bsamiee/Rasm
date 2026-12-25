@@ -1,4 +1,4 @@
-import { Array, Data, Effect, Equal, Formatter, Glob, Hash, HashSet, Option, Path, Predicate, Redacted, String, Struct } from 'effect';
+import { Array, Data, Effect, Equal, Formatter, Glob, Hash, HashSet, Match, Option, Path, Predicate, Redacted, String, Struct } from 'effect';
 import { Origin } from '#/evaluation/origin';
 import type { splitFields } from '#/evaluation/split-fields';
 import type { Dialect } from '#/syntax/dialect';
@@ -33,16 +33,19 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         const active = tokens.flatMap((token) => (token._tag === 'Text' && token.glob ? [token.text] : [])).join('');
         const bracket = active.indexOf('[');
         const globbed = Option.isSome(target) && (!paths || options.glob) && (/[*?]/v.test(active) || (isZsh && active.includes('(')) || (bracket !== -1 && active.lastIndexOf(']') > bracket + 1));
-        const pieces = tokens.map((token): Piece => {
-            const text = token._tag === 'Text' ? token.text : '';
-            const written = globbed && token._tag === 'Text' && token.glob ? Piece.Glob({ text }) : Piece.Text({ text });
-            const shown = token._tag === 'Text' && token.secret ? Piece.Secret({ text: Redacted.make(text) }) : written;
-            return token._tag === 'Unknown' ? Piece.Unknown({ origins: token.origins }) : shown;
-        });
+        const pieces = tokens.map((token) =>
+            Match.valueTags(token, {
+                Unknown: ({ origins }): Piece => Piece.Unknown({ origins }),
+                Text: ({ text, glob, secret }): Piece => {
+                    const plainPiece = globbed && glob ? Piece.Glob({ text }) : Piece.Text({ text });
+                    return secret ? Piece.Secret({ text: Redacted.make(text) }) : plainPiece;
+                },
+            }),
+        );
         const compileMatching = () => {
             const unsupported = (paths ? options.nocaseglob : options.nocasematch) || (isZsh && (options.extendedglob ? /[#\(\)^\|~]|\*{3}/v : /[\(\)\|]|\*{3}/v).test(active)) || (paths && !options.globskipdots && /(?:^|\/)\./v.test(active));
-            const glob = Option.map(unsupported ? Option.none() : Option.liftPredicate(pieces, Array.every(isWritten)), (written) => {
-                const text = written.map(pattern).join('');
+            const glob = Option.map(unsupported ? Option.none() : Option.liftPredicate(pieces, Array.every(isWritten)), (textPieces) => {
+                const text = textPieces.map(pattern).join('');
                 const starred = isZsh || !options.globstar ? text.replaceAll(/(?<escaped>\\.)|\*{2,}(?<slash>\/)?/gsv, (_found, escaped: string | undefined, slash = '') => escaped ?? `${isZsh && slash !== '' ? '**' : '*'}${slash}`) : text;
                 return Glob.make(paths ? starred : text.replaceAll('/', SEPARATOR), { dot: !paths || options.dotglob });
             });
@@ -142,8 +145,8 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
     // --- [TRANSFORMING]
 
     fill(pattern: RegExp, origin: Origin): { readonly field: Field; readonly isFed: boolean } {
-        const found = this.pieces.map((piece) => (piece._tag === 'Text' ? Array.fromIterable(piece.text.matchAll(pattern)) : []));
-        const pieces = Array.zipWith(this.pieces, found, (piece, matches): readonly Piece[] => {
+        const matchesByPiece = this.pieces.map((piece) => (piece._tag === 'Text' ? Array.fromIterable(piece.text.matchAll(pattern)) : []));
+        const pieces = Array.zipWith(this.pieces, matchesByPiece, (piece, matches): readonly Piece[] => {
             const text = piece._tag === 'Text' ? piece.text : '';
             const [end, cut] = Array.mapAccum(matches, 0, (offset, { index, 0: whole, groups }) => {
                 const literal = groups?.['literal'];
@@ -151,7 +154,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
             });
             return matches.length === 0 ? [piece] : [...cut.flat(), Piece.Text({ text: text.slice(end) })].filter((part) => part._tag !== 'Text' || part.text !== '');
         });
-        return { field: found.every(Array.isReadonlyArrayEmpty) ? this : new Field({ pieces: pieces.flat(), matching: Option.none() }), isFed: found.flat().some(({ groups }) => groups?.['literal'] === undefined) };
+        return { field: matchesByPiece.every(Array.isReadonlyArrayEmpty) ? this : new Field({ pieces: pieces.flat(), matching: Option.none() }), isFed: matchesByPiece.flat().some(({ groups }) => groups?.['literal'] === undefined) };
     }
 
     drop(count: number): Field {
@@ -163,14 +166,14 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         const [own] = lead(this.pieces);
         const rooted = this.prefix.startsWith('/');
         const [texts, rest] = lead(rooted ? this.pieces : [...directory.pieces, Piece.Text({ text: '/' }), ...this.pieces]);
-        const joined = texts.map(Struct.get('text')).join('');
-        const cut = joined.lastIndexOf('/') + 1;
-        const absolute = () => (Array.isReadonlyArrayEmpty(rest) ? posix.resolve(joined) : `${posix.normalize(joined.slice(0, cut))}${joined.slice(cut)}`);
-        const text = joined.startsWith('/') ? absolute() : joined;
+        const path = texts.map(Struct.get('text')).join('');
+        const cut = path.lastIndexOf('/') + 1;
+        const absolute = () => (Array.isReadonlyArrayEmpty(rest) ? posix.resolve(path) : `${posix.normalize(path.slice(0, cut))}${path.slice(cut)}`);
+        const text = path.startsWith('/') ? absolute() : path;
         const matching = Option.map(
             this.matching,
             Matching.$match({
-                Paths: ({ glob, unmatched }) => Matching.Paths({ glob: rooted || directory.pieces.every(Piece.$is('Text')) ? Option.map(glob, (written) => Glob.make(`${Glob.escape(text)}${written.pattern.slice(own.map(pattern).join('').length)}`, { dot: written.dot })) : Option.none(), unmatched }),
+                Paths: ({ glob, unmatched }) => Matching.Paths({ glob: rooted || directory.pieces.every(Piece.$is('Text')) ? Option.map(glob, (pathGlob) => Glob.make(`${Glob.escape(text)}${pathGlob.pattern.slice(own.map(pattern).join('').length)}`, { dot: pathGlob.dot })) : Option.none(), unmatched }),
                 Strings: (strings) => strings,
             }),
         );

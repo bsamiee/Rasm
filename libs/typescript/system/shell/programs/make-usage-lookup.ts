@@ -1,6 +1,6 @@
-import { Cache, Combiner, Duration, Effect, Equal, Exit, type FileSystem, Option, Record, Schema } from 'effect';
+import { Cache, Combiner, Effect, Equal, type FileSystem, Option, Record, Schema } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
-import type { ShellError } from '#/errors';
+import { ShellError } from '#/errors';
 import { Carapace } from '#/programs/carapace';
 import { manifest } from '#/programs/catalog/manifest';
 import { Usage } from '#/programs/usage';
@@ -9,8 +9,7 @@ import { usageOverrides } from '#/programs/usage-overrides';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decode = Schema.decodeUnknownEffect(Usage);
-const usageReducer = Option.makeReducer(Combiner.make((base: Usage, over: Usage) => base.merge(over)));
-const timeToLiveOf = <A, E>(exit: Exit.Exit<A, E>): Duration.Input => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
+const usageReducer = Option.makeReducer(Combiner.make((base: Usage, override: Usage) => base.merge(override)));
 
 const makeUsageLookup = Effect.fnUntraced(function* (rows: readonly (typeof Usage.Encoded)[]) {
     const services = yield* Effect.context<FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>();
@@ -19,8 +18,8 @@ const makeUsageLookup = Effect.fnUntraced(function* (rows: readonly (typeof Usag
         ({ name }) => name,
     );
     const installed = yield* Carapace.installed.pipe(
-        Effect.map((found) => Option.map(found, (release) => ({ completers: release.completers, isBundled: release.version === manifest.version && Equal.equals(Carapace.groups(release), manifest.groups) }))),
-        Effect.cachedWithTTL(timeToLiveOf),
+        Effect.map((installation) => Option.map(installation, (release) => ({ completers: release.completers, isBundled: release.version === manifest.version && Equal.equals(Carapace.groups(release), manifest.groups) }))),
+        Effect.cachedWithTTL(ShellError.timeToLive),
     );
     const readBundled = (program: string) =>
         Record.get(manifest.programs, program).pipe(
@@ -40,7 +39,7 @@ const makeUsageLookup = Effect.fnUntraced(function* (rows: readonly (typeof Usag
             const userSpecs = yield* Carapace.userSpecs(variants);
             return usageReducer.combineAll([builtin, ...userSpecs.map(Option.some), ...(usagesByName.get(program) ?? []).map(({ usage }) => Option.some(usage))]);
         }, Effect.provide(services)),
-        { capacity: Infinity, timeToLive: timeToLiveOf },
+        { capacity: Infinity, timeToLive: ShellError.timeToLive },
     );
     return (program: string): Effect.Effect<Option.Option<Usage>, ShellError> => Cache.get(usages, program);
 });

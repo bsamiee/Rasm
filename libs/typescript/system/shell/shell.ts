@@ -1,12 +1,12 @@
-import { Cache, Cause, Context, Duration, Effect, Equal, Exit, FileSystem, flow, Function, Layer, Match, Option, Result, Stream, Struct } from 'effect';
+import { Cache, Cause, Context, Effect, Equal, FileSystem, flow, Function, Layer, Match, Option, Result, Stream, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { createSourceIndex, type DblQuoted, ErrorCode, ParseError, type ShParserOptions, type Word } from 'sh-syntax';
 import type { Processor } from 'sh-syntax/sync';
 import { analyze } from '#/analysis/analyze';
 import { ShellError } from '#/errors';
 import { Scope } from '#/evaluation/scope';
+import { makeUsageLookup } from '#/programs/make-usage-lookup';
 import type { Usage } from '#/programs/usage';
-import { makeUsageLookup } from '#/programs/usage-lookup';
 import { Dialect } from '#/syntax/dialect';
 import { Editor } from '#/syntax/editor';
 import { Script } from '#/syntax/script';
@@ -38,8 +38,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
             Dialect.probe((source, dialect) => attempt(dialect, source, () => processor(source, { variant: dialect.variant }))),
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
-        const timeToLiveOf = <A, E>(exit: Exit.Exit<A, E>) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
-        const dialects = yield* Cache.makeWith(detect, { capacity: Infinity, timeToLive: timeToLiveOf });
+        const dialects = yield* Cache.makeWith(detect, { capacity: Infinity, timeToLive: ShellError.timeToLive });
         const services = {
             findUsage,
             maxLoopedCommands,
@@ -68,7 +67,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
             const source = stop === -1 ? text.source : text.source.slice(0, stop);
             const analysis = yield* Effect.cachedWithTTL(
                 Effect.suspend(() => analyze(script, services)),
-                timeToLiveOf,
+                ShellError.timeToLive,
             );
             const script: Script = Equal.byReferenceUnsafe(
                 new Script({
@@ -85,7 +84,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                     }),
                     format: Effect.fn('Script.format')(function* (options = {}) {
                         const printed = yield* attempt(dialect, source, () => processor(source, { ...options, variant: dialect.variant, print: true }));
-                        return yield* assemble({ source: printed, redacted: text.redacted.slice(0, 1).map(({ shown }) => ({ start: 0, end: printed.length, shown })) }, scope);
+                        return yield* assemble({ source: printed, redacted: text.redacted.slice(0, 1).map(({ secret }) => ({ start: 0, end: printed.length, secret })) }, scope);
                     }),
                 }),
             );
@@ -109,7 +108,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                         const parser = processor.createInteractiveParser({ variant: request.dialect.variant });
                         const read = Effect.fnUntraced(function* ({ pending, scope }: { readonly pending: string; readonly scope: Scope }, chunk: Option.Option<string>) {
                             const text = `${pending}${Option.getOrElse(chunk, () => '')}`;
-                            const rest = yield* Option.match(chunk, { onNone: () => Effect.succeed(''), onSome: (written) => attempt(request.dialect, text, () => parser.write(written).remaining) }).pipe(Effect.result);
+                            const rest = yield* Option.match(chunk, { onNone: () => Effect.succeed(''), onSome: (input) => attempt(request.dialect, text, () => parser.write(input).remaining) }).pipe(Effect.result);
                             const script = yield* Effect.fromResult(rest).pipe(
                                 Effect.flatMap(({ length }) => assemble({ source: text.slice(0, text.length - length), redacted: [] }, scope)),
                                 Effect.result,

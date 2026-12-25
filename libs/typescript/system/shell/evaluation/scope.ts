@@ -10,7 +10,7 @@ import type { Script } from '#/syntax/script';
 
 const MAX_ALTERNATIVES = 16;
 const writable = Option.some(false);
-const kept = Option.some(true);
+const unwritable = Option.some(true);
 const lists = new Set(['array', 'association']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,8 +23,8 @@ class Variable extends Data.Class<{ readonly values: readonly Parameter[]; reado
     }
 
     write(value: Parameter, exported: boolean): Variable {
-        const written = Variable.of(value, exported);
-        return Option.match(this.readonly, { onNone: () => this.join(written), onSome: (isKept) => (isKept ? this.#with({ exported }) : written) });
+        const assignment = Variable.of(value, exported);
+        return Option.match(this.readonly, { onNone: () => this.join(assignment), onSome: (isKept) => (isKept ? this.#with({ exported }) : assignment) });
     }
 
     mark(readonly: Variable['readonly']): Variable {
@@ -43,14 +43,14 @@ class Variable extends Data.Class<{ readonly values: readonly Parameter[]; reado
 
     join(that: Variable): Variable {
         const readonly = Equal.equals(this.readonly, that.readonly) ? this.readonly : Option.none();
-        const joined = this.#with({ values: include(this.values, that.values), exported: this.exported || that.exported, readonly });
-        return joined.values.every(({ items }) => Option.isSome(items)) ? joined : this.#with({ ...joined, values: [joined.read()] });
+        const union = this.#with({ values: include(this.values, that.values), exported: this.exported || that.exported, readonly });
+        return union.values.every(({ items }) => Option.isSome(items)) ? union : this.#with({ ...union, values: [union.read()] });
     }
 
     widen(that: Variable, thresholds: ReadonlySet<string>): Variable {
-        const joined = this.join(that);
-        const isBounded = Array.differenceWith(Equal.equals<Parameter, Parameter>)(joined.values, this.values).every(({ items }) => Option.exists(items, (known) => known.length <= MAX_ALTERNATIVES && known.every((item) => thresholds.has(item))));
-        return isBounded ? joined : this.#with({ ...joined, values: [Parameter.unknown(flatten(joined.read().origins))] });
+        const union = this.join(that);
+        const isBounded = Array.differenceWith(Equal.equals<Parameter, Parameter>)(union.values, this.values).every(({ items }) => Option.exists(items, (texts) => texts.length <= MAX_ALTERNATIVES && texts.every((item) => thresholds.has(item))));
+        return isBounded ? union : this.#with({ ...union, values: [Parameter.unknown(flatten(union.read().origins))] });
     }
 
     #with({ values = this.values, exported = this.exported, readonly = this.readonly }: Partial<Pick<Variable, 'values' | 'exported' | 'readonly'>>): Variable {
@@ -68,10 +68,10 @@ class Table<A> extends Data.Class<{ readonly listed: HashMap.HashMap<string, A>;
     }
 
     join(that: Table<A>, merge: (own: A, other: A) => A): Table<A> {
-        const add = (joined: Table<A>['listed'], _: A, name: string) => {
+        const add = (entries: Table<A>['listed'], _: A, name: string) => {
             const own = this.get(name);
             const other = that.get(name);
-            return own === other ? joined : HashMap.set(joined, name, merge(own, other));
+            return own === other ? entries : HashMap.set(entries, name, merge(own, other));
         };
         const listed = this.listed === that.listed ? this.listed : HashMap.reduce(that.listed, HashMap.reduce(this.listed, this.listed, add), add);
         const unlisted = merge(this.unlisted, that.unlisted);
@@ -94,7 +94,7 @@ class Scope extends Data.Class<{
     static readonly failed = Parameter.unknown([Origin.Failure()]);
 
     static start({ dialect, operands = [], pwd = Option.none() }: { readonly dialect: Dialect; readonly operands?: readonly string[]; readonly pwd?: Option.Option<string> }): Scope {
-        const initialVariables = dialect.variables.entries().map(([name, { value, attributes }]) => [name, Variable.of(attributes.isDisjointFrom(lists) ? Parameter.from(value) : Parameter.unknown([], true), attributes.has('export'), attributes.has('readonly') ? kept : writable)] as const);
+        const initialVariables = dialect.variables.entries().map(([name, { value, attributes }]) => [name, Variable.of(attributes.isDisjointFrom(lists) ? Parameter.from(value) : Parameter.unknown([], true), attributes.has('export'), attributes.has('readonly') ? unwritable : writable)] as const);
         return new Scope({
             dialects: [dialect],
             variables: new Table({ listed: HashMap.fromIterable([...initialVariables, ['PWD', Variable.of(Parameter.from(pwd), true)]]), unlisted: dialect.hasAllVariables ? Variable.of(Parameter.unset) : unknown }),
@@ -118,7 +118,7 @@ class Scope extends Data.Class<{
     }
 
     get(name: string): Parameter {
-        const place = () => Option.match(this.positional, { onNone: () => Parameter.unknown(), onSome: (given) => given[Number(name) - 1] ?? Parameter.unset });
+        const place = () => Option.match(this.positional, { onNone: () => Parameter.unknown(), onSome: (parameters) => parameters[Number(name) - 1] ?? Parameter.unset });
         const value = /^[1-9]\d*$/v.test(name) ? place() : (specials.get(name)?.(this) ?? this.variables.get(name).read());
         return value.referTo(name);
     }
@@ -158,9 +158,9 @@ class Scope extends Data.Class<{
     }
 
     set(name: string, value: Parameter, exported = this.variables.get(name).exported): Scope {
-        const settled = Option.isSome(value.items) ? new Parameter({ ...Parameter.unset, items: value.items, list: value.list }) : value;
-        const written = Option.isNone(value.items) && mentions(value.origins, name) ? value.toUnknown({ origins: flatten(value.origins) }) : settled;
-        return this.#with({ variables: this.variables.set(name, this.variables.get(name).write(written, exported)) });
+        const resetValue = Option.isSome(value.items) ? new Parameter({ ...Parameter.unset, items: value.items, list: value.list }) : value;
+        const newValue = Option.isNone(value.items) && mentions(value.origins, name) ? value.toUnknown({ origins: flatten(value.origins) }) : resetValue;
+        return this.#with({ variables: this.variables.set(name, this.variables.get(name).write(newValue, exported)) });
     }
 
     owns(name: string): boolean {
@@ -174,7 +174,7 @@ class Scope extends Data.Class<{
     }
 
     protect(name: string): Scope {
-        return this.#with({ variables: this.variables.set(name, this.variables.get(name).mark(kept)) });
+        return this.#with({ variables: this.variables.set(name, this.variables.get(name).mark(unwritable)) });
     }
 
     configure(changes: Parameters<Dialect['configure']>[0]): Scope {
@@ -246,7 +246,7 @@ class Scope extends Data.Class<{
     join(that: Scope, merge = (own: Variable, other: Variable): Variable => own.join(other)): Scope {
         const locals = Option.zipWith(this.locals, that.locals, (own, other) => own.join(other, merge));
         const ended = [this, that].every(({ succeeded }) => Option.contains(succeeded, false)) ? Scope.failed : undecided;
-        const joined = () => ({
+        const joinScopes = () => ({
             dialects: include(this.dialects, that.dialects),
             variables: this.variables.join(that.variables, merge),
             functions: this.functions.join(that.functions, include),
@@ -254,7 +254,7 @@ class Scope extends Data.Class<{
             positional: Equal.equals(this.positional, that.positional) ? this.positional : Option.none(),
             status: Equal.equals(this.status, that.status) ? this.status : ended,
         });
-        return this === that ? this : this.#with(joined());
+        return this === that ? this : this.#with(joinScopes());
     }
 
     widen(that: Scope, thresholds: ReadonlySet<string>): Scope {

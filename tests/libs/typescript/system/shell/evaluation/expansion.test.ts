@@ -268,9 +268,9 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
         { shell: 'bash', word: '@(a|b).txt', startup: 'shopt -s extglob', shape: [anyUnknown, { prefix: '', suffix: '.txt' }], exact: false },
     ])(
         '$shell expands $word matching the real shell with exact=$exact',
-        Effect.fnUntraced(function* ({ shell, word, shape, exact, lacking, ...given }) {
+        Effect.fnUntraced(function* ({ shell, word, shape, exact, lacking, ...options }) {
             const { workspace } = yield* InstalledShell;
-            const { expansion, dialect, exit, records, fits } = yield* expandBesideRun(shell, ['rec ', word, ''], { ...given, cwd: workspace });
+            const { expansion, dialect, exit, records, fits } = yield* expandBesideRun(shell, ['rec ', word, ''], { ...options, cwd: workspace });
             const expected = lacking === undefined || dialect.supports(lacking.feature) ? { shape, exact } : { exact, ...lacking };
             assert.deepStrictEqual([shapeOf(expansion), expansion.exact, fits], [expected.shape, expected.exact, true], Formatter.format({ expansion, features: dialect.features, exit, records }));
         }),
@@ -296,7 +296,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
         { shell: '/bin/sh', role: 'Redirect', word: '$y', environment: { y: 'a b' }, shape: 1 },
     ])(
         '$shell expands $word in $role position matching the real shell',
-        Effect.fnUntraced(function* ({ shell, role, word, shape, ...given }) {
+        Effect.fnUntraced(function* ({ shell, role, word, shape, ...options }) {
             const { before, after, ending } = {
                 Assignment: { before: 'x=', after: '; rec "$x"', ending: '' },
                 Heredoc: { before: 'rec <<EOF\n', after: '\nEOF\n', ending: '' },
@@ -305,9 +305,9 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
                 Pattern: { before: 'case "$subject" in ', after: ') rec true;; *) rec false;; esac', ending: '' },
                 Redirect: { before: 'rec >', after: ' && rec [!r]*', ending: '' },
             }[role];
-            const { expansion, records } = yield* expandBesideRun(shell, [before, word, after], given);
+            const { expansion, records } = yield* expandBesideRun(shell, [before, word, after], options);
             assert.deepStrictEqual(
-                [shapeOf(expansion), expansion.fields.map((field) => (role === 'Pattern' ? `${Option.getOrThrow(field.matches(given.environment?.['subject'] ?? ''))}` : `${Option.getOrThrow(field.text)}${ending}`))],
+                [shapeOf(expansion), expansion.fields.map((field) => (role === 'Pattern' ? `${Option.getOrThrow(field.matches(options.environment?.['subject'] ?? ''))}` : `${Option.getOrThrow(field.text)}${ending}`))],
                 [shape, Option.match(Array.last(records), { onNone: () => [], onSome: ({ args, input }) => (Array.isReadonlyArrayEmpty(args) ? [input] : args) })],
             );
         }),
@@ -316,8 +316,8 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
     it.effect(
         'hides redacted expressions from field text and formatting while the real shell receives them',
         Effect.fnUntraced(function* () {
-            const [shell, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
-            const script = yield* shell.script(named.bash)`rec ${Redacted.make('hunter2')} "a${Redacted.make('b c')}"`;
+            const [shell, installedShell, { standard }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
+            const script = yield* shell.script(standard.bash)`rec ${Redacted.make('hunter2')} "a${Redacted.make('b c')}"`;
             const expansions = script.tree
                 .nodes('Word')
                 .slice(1)
@@ -361,8 +361,8 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
         Effect.fnUntraced(function* ({ directory, leading, target, trailing }) {
             const base = `/${directory.join('/')}`;
             const path = `${leading}${target.join('/')}${trailing}`;
-            const written = path.replaceAll(/[ \[\]]/gv, String.raw`\$&`);
-            const [cwd, plain, glob] = yield* Effect.all([fieldOf(`'${base}'`), fieldOf(written), fieldOf(`${written}/*.png`)]);
+            const escapedPath = path.replaceAll(/[ \[\]]/gv, String.raw`\$&`);
+            const [cwd, plain, glob] = yield* Effect.all([fieldOf(`'${base}'`), fieldOf(escapedPath), fieldOf(`${escapedPath}/*.png`)]);
             const resolved = posix.resolve(base, path);
             const pages = glob.resolve(cwd);
             assert.deepStrictEqual([plain.resolve(cwd).text, pages.prefix, pages.matches(posix.join(resolved, 'x.png')), pages.matches(posix.join(resolved, 'deeper', 'x.png'))], [Option.some(resolved), posix.join(resolved, '/'), Option.some(true), Option.some(false)]);
@@ -397,8 +397,8 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('expansion', (it) 
     ])(
         'drops $count characters of $word, never past unknown text',
         Effect.fnUntraced(function* ({ word, count, prefix, suffix, text }) {
-            const dropped = (yield* fieldOf(word)).drop(count);
-            assert.deepStrictEqual([dropped.prefix, dropped.suffix, dropped.text], [prefix, suffix, text]);
+            const rest = (yield* fieldOf(word)).drop(count);
+            assert.deepStrictEqual([rest.prefix, rest.suffix, rest.text], [prefix, suffix, text]);
         }),
     );
 

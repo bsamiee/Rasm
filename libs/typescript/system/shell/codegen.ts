@@ -20,19 +20,19 @@ const catalog = Effect.fnUntraced(function* ({ exports }: { readonly exports: st
     );
     const limit = ByteSize.kibibytes(512);
     const overhead = ByteSize.bytes(2);
-    const [, placed] = Array.mapAccum(rows, { chunk: 1, bytes: overhead }, (last, { name, entry, bytes }) => {
+    const [, catalogRows] = Array.mapAccum(rows, { chunk: 1, bytes: overhead }, (last, { name, entry, bytes }) => {
         const sum = ByteSize.sum(last.bytes, bytes);
         const next = ByteSize.isGreaterThan(sum, limit) ? { chunk: last.chunk + 1, bytes: ByteSize.sum(overhead, bytes) } : { chunk: last.chunk, bytes: sum };
         return [next, { file: `chunk${next.chunk}`, name, entry }];
     });
-    const chunks = Record.map(Array.groupBy(placed, Struct.get('file')), (entries) => `{${entries.map(Struct.get('entry')).join(',')}}`);
+    const chunks = Record.map(Array.groupBy(catalogRows, Struct.get('file')), (entries) => `{${entries.map(Struct.get('entry')).join(',')}}`);
     const files = Record.keys(chunks);
     const manifest = [
         ...files.map((file) => `import ${file} from ${Codegen.literal(`#/programs/catalog/${file}.json`)} with { type: 'json' };`),
         '',
         `const chunks: { readonly [chunk in ${files.map(Codegen.literal).join(' | ')}]: { readonly [program: string]: unknown } } = { ${files.join(', ')} };`,
         'const programs: { readonly [program: string]: keyof typeof chunks } = {',
-        ...placed.map(({ file, name }) => `    ${Codegen.propertyKey(name)}: ${Codegen.literal(file)},`),
+        ...catalogRows.map(({ file, name }) => `    ${Codegen.propertyKey(name)}: ${Codegen.literal(file)},`),
         '};',
         `const manifest = { version: ${Codegen.literal(release.version)}, groups: [${Carapace.groups(release).map(Codegen.literal).join(', ')}], chunks, programs } as const;`,
         '',
