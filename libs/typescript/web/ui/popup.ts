@@ -3,6 +3,7 @@ import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
 import { Schema } from 'effect';
 import { Command, type Component, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
+import { DrawerDismissReason } from 'effect/ui/kit';
 import { LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -16,28 +17,25 @@ const texts = translate(
     },
 );
 
-const confirmationTexts: ReadonlyMap<string, 'escape' | 'again'> = new Map([
-    ['escape-key', 'escape'],
-    ['outside-press', 'again'],
-    ['swipe', 'again'],
-    ['close-watcher', 'again'],
-]);
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const fields = { open: Schema.optional(Schema.Boolean), blocked: Schema.optional(Schema.String), confirmsEscape: Schema.optional(Schema.Boolean) };
 
-const Model = Schema.Struct({ open: Schema.Boolean, confirmingReason: Schema.NullOr(Schema.String), refusalCount: Schema.Int });
+const AccidentalReason = DrawerDismissReason.pick(['escape-key', 'outside-press', 'swipe', 'close-watcher']);
 
-const Continued = UiSchema.TaggedEnum({ Continued: {} });
+const Model = Schema.Struct({ open: Schema.Boolean, pendingReason: Schema.NullOr(AccidentalReason), refusals: Schema.Int });
+
+const Dismissed = UiSchema.TaggedEnum({ DismissedConfirmation: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Cue = Html.ref('PopupCue', 'output');
+const StatusRef = Html.ref('PopupStatus', 'output');
 
-const isContinued = Schema.is(Continued);
+const isDismissed = Schema.is(Dismissed);
 
-const createPopup = <Props extends Schema.Struct.Type<typeof fields>, Event extends { readonly _tag: string; readonly reason?: string }, Parts extends { readonly popup: View.Part<'div', []> }, R, Rcv, Sh>(
+const isAccidental = Schema.is(AccidentalReason);
+
+const component = <Props extends Schema.Struct.Type<typeof fields>, Event extends { readonly _tag: string; readonly reason?: string }, Parts extends { readonly popup: View.Part<'div', []> }, R, Rcv, Sh>(
     kit: Component.Headless<Omit<NoInfer<Props>, keyof typeof fields> & { readonly open: boolean }, Event, Parts, R, Rcv, Sh>,
     props: Schema.Codec<Props, unknown>,
 ) =>
@@ -45,33 +43,33 @@ const createPopup = <Props extends Schema.Struct.Type<typeof fields>, Event exte
         name: kit.definition.name,
         props,
         model: Model,
-        message: Schema.Union([Continued, kit.events]),
+        message: Schema.Union([Dismissed, kit.events]),
         events: kit.events,
         reads: { locale: { provider: LocaleProvider, optional: true } },
         restore: false,
     }).make({
-        init: () => ({ open: false, confirmingReason: null, refusalCount: 0 }),
+        init: () => ({ open: false, pendingReason: null, refusals: 0 }),
         update: ($, message) => {
-            const { open, confirmingReason, refusalCount } = $.model;
+            const { open, pendingReason, refusals } = $.model;
             const { open: isOpen = open, blocked, confirmsEscape = false } = $.props;
-            const refuse = (reason: string | null) => $.set({ open, confirmingReason: reason, refusalCount: refusalCount + 1 });
-            const forwardEvent = (event: Event) => {
-                const isClosing = event._tag === 'RequestedClose';
-                return $.set({ open: event._tag === 'RequestedOpen' || (open && !isClosing), confirmingReason: isOpen && !isClosing ? confirmingReason : null, refusalCount }).emit(event);
+            const refuse = (reason: (typeof AccidentalReason)['Type'] | null) => $.set({ open, pendingReason: reason, refusals: refusals + 1 });
+            const forward = (event: Event) => {
+                const isClose = event._tag === 'RequestedClose';
+                return $.set({ open: event._tag === 'RequestedOpen' || (open && !isClose), pendingReason: isOpen && !isClose ? pendingReason : null, refusals }).emit(event);
             };
-            const handleClose = (event: Event) => {
+            const confirmClose = (event: Event) => {
                 const { reason } = event;
-                const needsConfirmation = confirmsEscape && reason !== undefined && reason !== confirmingReason && confirmationTexts.has(reason);
-                return needsConfirmation ? refuse(reason) : forwardEvent(event);
+                return confirmsEscape && isAccidental(reason) && reason !== pendingReason ? refuse(reason) : forward(event);
             };
-            const handleEvent = (event: Event) => (event._tag === 'RequestedClose' ? handleClose(event) : forwardEvent(event));
-            const handleRequest = (event: Event) => (event._tag === 'RequestedClose' && blocked !== undefined ? refuse(null).run(Command.asNoop(HtmlCommand.Focus.make({ ref: Cue }))) : handleEvent(event));
-            return isContinued(message) ? $.set({ open, confirmingReason: null, refusalCount }) : handleRequest(message);
+            const handleUnblocked = (event: Event) => (event._tag === 'RequestedClose' ? confirmClose(event) : forward(event));
+            const handle = (event: Event) => (event._tag === 'RequestedClose' && blocked !== undefined ? refuse(null).run(Command.asNoop(HtmlCommand.Focus.make({ ref: StatusRef }))) : handleUnblocked(event));
+            return isDismissed(message) ? $.set({ open, pendingReason: null, refusals }) : handle(message);
         },
-        parts: (p, { open, confirmingReason, refusalCount }) => {
+        parts: (p, { open, pendingReason, refusals }) => {
             const { open: isOpen = open, blocked } = p.props;
-            const textKey = confirmationTexts.get(confirmingReason ?? '');
-            const text = blocked ?? (textKey === undefined ? undefined : texts(p.reads.locale)[textKey]);
+            const { escape, again } = texts(p.reads.locale);
+            const confirmation = pendingReason === 'escape-key' ? escape : again;
+            const text = blocked ?? (pendingReason === null ? undefined : confirmation);
             return p.child(kit, {
                 props: { ...p.props, open: isOpen },
                 onEmit: (event) => event,
@@ -79,18 +77,18 @@ const createPopup = <Props extends Schema.Struct.Type<typeof fields>, Event exte
                     ...parts,
                     popup: p.part(parts.popup, (b) =>
                         b
-                            .on('keydown', ({ key }) => (confirmingReason === null || key === 'Escape' ? undefined : Continued.Continued()))
-                            .on('click', () => (confirmingReason === null ? undefined : Continued.Continued()))
-                            .on('focusout', ({ within }) => (confirmingReason === null || within ? undefined : Continued.Continued()))
+                            .on('keydown', ({ key }) => (pendingReason === null || key === 'Escape' ? undefined : Dismissed.DismissedConfirmation()))
+                            .on('click', () => (pendingReason === null ? undefined : Dismissed.DismissedConfirmation()))
+                            .on('focusout', ({ within }) => (pendingReason === null || within ? undefined : Dismissed.DismissedConfirmation()))
                             .forward((node) => (node.elementAttrs['aria-modal'] === 'true' || 'data-menu-popup' in node.elementAttrs ? node.onMount(KeyScope({ scope: p.id('keys'), active: isOpen, exclusive: true })) : node)),
                     ),
-                    cue: p.part('output', (b) => b.ref(Cue).attr('tabindex', '-1').children(text === undefined ? undefined : new Html.Element<never>('span').key(`${refusalCount}`).attr('data-presence', 'added').children(text))),
+                    cue: p.part('output', (b) => b.ref(StatusRef).attr('tabindex', '-1').children(text === undefined ? undefined : new Html.Element<never>('span').key(`${refusals}`).attr('data-presence', 'added').children(text))),
                 }),
             });
         },
     });
 
-const popup = Object.assign(createPopup, { fields });
+const popup = Object.assign(component, { fields });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
