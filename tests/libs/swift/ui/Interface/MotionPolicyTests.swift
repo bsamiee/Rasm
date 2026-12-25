@@ -81,16 +81,34 @@ struct MotionPolicyTests {
 
     @Test(arguments: [0, 0.2]) func aSecondTriggerGoesOnFromTheValueOnScreen(delay: TimeInterval) {
         let pulse = KeyframeTimeline(initialValue: CGFloat(1.04)) { pulseTrack(1.06, from: 1.04, duration: 0.28, delay: delay) }
-        let shake = KeyframeTimeline(initialValue: CGFloat(4)) { shakeTrack(6, from: 4, cycles: 3, duration: 0.32, delay: delay) }
+        let swing = KeyframeTimeline(initialValue: CGFloat(0.7)) { swingTrack(from: 0.7, cycles: 3, duration: 0.32, delay: delay) }
         #expect(abs(pulse.value(time: 0.0001) - 1.04) < 0.001)
-        #expect(abs(shake.value(time: 0.0001) - 4) < 0.05)
+        #expect(abs(swing.value(time: 0.0001) - 0.7) < 0.01)
     }
 
-    @Test(arguments: [-2, 0, 3]) func aShakeRestsAtTheEndOfItsTime(cycles: Int) {
-        let shake = KeyframeTimeline(initialValue: CGFloat.zero) { shakeTrack(6, from: 0, cycles: cycles, duration: 0.32, delay: 0.1) }
-        #expect(abs(shake.duration - 0.42) < 1e-9)
-        #expect(abs(shake.value(time: 0.42)) < 1e-9)
+    @Test(arguments: [-2, 0, 3]) func aSwingRestsAtTheEndOfItsTime(cycles: Int) {
+        let swing = KeyframeTimeline(initialValue: CGFloat.zero) { swingTrack(from: 0, cycles: cycles, duration: 0.32, delay: 0.1) }
+        #expect(abs(swing.duration - 0.42) < 1e-9)
+        #expect(abs(swing.value(time: 0.42)) < 1e-9)
     }
+
+    @Test(arguments: [0, 0.2, 1.0 / 3, 1, 1.5]) func aJumpPeaksAtItsStatedHeight(dampingRatio: Double) {
+        let spring = Spring(mass: 1, stiffness: 100, damping: 20 * dampingRatio, allowOverDamping: true)
+        let launch = spring.launchVelocity(reaching: 40)
+        let altitudes = (0...1_000).map { step in spring.value(target: 0.0, initialVelocity: launch, time: Double(step) / 1_000) }
+        #expect(abs((altitudes.max() ?? 0) - 40) < 0.01)
+    }
+
+    @Test(arguments: [0.0, 30, 40, 55]) func aSecondJumpInTheAirAddsOnlyTheHeightThatIsLeft(altitude: Double) {
+        let spring = Spring(mass: 1, stiffness: 100, damping: 6.7)
+        let launch = spring.launchVelocity(from: altitude, reaching: 40)
+        let altitudes = (0...1_000).map { step in altitude + spring.value(target: -altitude, initialVelocity: launch, time: Double(step) / 1_000) }
+        #expect((max(40, altitude) - 0.01...max(46, altitude)).contains(altitudes.max() ?? 0))
+    }
+
+    @Test(arguments: [(-10, 0.2, 1), (0, 0.2, 1), (1e6, 0.2, 0.8), (1e6, 0, 1)] as [(CGFloat, CGFloat, CGFloat)]) func aLandingPressesAViewNoFurtherThanItsLimit(
+        depth: CGFloat, limit: CGFloat, length: CGFloat
+    ) { #expect(abs(pressedLength(under: depth, of: 60, limit: limit) - length) < 1e-3) }
 
     @Test func aPushFadesOverTheSameTimeAsTheRestOfAnInteraction() {
         var released = SurfaceInteraction(phase: .dragging, velocity: CGVector(dx: 40, dy: -20))

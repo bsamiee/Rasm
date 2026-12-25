@@ -100,7 +100,8 @@ private struct PolicyAnimation: CustomAnimation {
     }
 
     func shouldMerge<Value: VectorArithmetic>(previous: Animation, value: Value, time: TimeInterval, context: inout AnimationContext<Value>) -> Bool {
-        permitted(in: context.environment)?.shouldMerge(previous: previous, value: value, time: time, context: &context) ?? false
+        let running = (previous.base as? Self)?.permitted(in: context.environment) ?? previous
+        return permitted(in: context.environment)?.shouldMerge(previous: running, value: value, time: time, context: &context) ?? false
     }
 }
 
