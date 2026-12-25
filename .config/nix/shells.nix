@@ -560,7 +560,7 @@
               name = "workspace";
               key_files = [
                 "flake.lock"
-                "infra/Pulumi.yaml"
+                "infra/Pulumi.json"
                 "pnpm-lock.yaml"
                 "uv.lock"
               ];
