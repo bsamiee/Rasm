@@ -45,7 +45,7 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
             window: Schema.optionalKey(ChartInspection.Interval),
             paused: Schema.optionalKey(Schema.Boolean),
             pending: Schema.optionalKey(Schema.Boolean),
-            twin: Schema.optionalKey(Schema.Boolean),
+            isPaired: Schema.optionalKey(Schema.Boolean),
             inspected: Schema.optionalKey(ChartInspection.Target),
             switches: Schema.optionalKey(Schema.Boolean),
             step: Schema.optionalKey(Schema.Finite),
@@ -63,7 +63,7 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
                 Told: ({ reported }) => $.set({ ...$.model, reported }),
             }),
         view: (h, { supplied, inspected, selection, hidden, reported }) => {
-            const { data: rows, label, description, locale = british, zone = 'utc', theme, markBudget, transition, brush, zoom, window, paused, pending, twin = false, inspected: shared, switches = false, step } = h.props;
+            const { data: rows, label, description, locale = british, zone = 'utc', theme, markBudget, transition, brush, zoom, window, paused, pending, isPaired = false, inspected: shared, switches = false, step } = h.props;
             const draw = (key: string) =>
                 Drawn(h, {
                     key,
@@ -71,12 +71,12 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
                         data: supplied ?? rows,
                         ...(zoom !== undefined && { zoom: { axes: zoom, ...(step !== undefined && { step }) } }),
                         ...(window !== undefined && { window }),
-                        label: twin ? `${label} ${key}` : label,
+                        label: isPaired ? `${label} ${key}` : label,
                         ...(description !== undefined && { description }),
                         ...(brush !== undefined && { brush, selection }),
                         ...(paused !== undefined && { paused }),
                         ...(pending !== undefined && { pending }),
-                        ...(twin && { inspected }),
+                        ...(isPaired && { inspected }),
                         ...(shared !== undefined && { inspected: shared }),
                         ...(switches && { hidden }),
                     },
@@ -96,7 +96,7 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
             return h.main(
                 LocaleProvider(h, {
                     props: { locale },
-                    view: () => ChartProvider(h, { props: { format: formatOf(locale)[zone], ...(theme !== undefined && { theme }), ...(markBudget !== undefined && { markBudget }), ...(transition !== undefined && { transition }) }, view: () => h.div(draw('one'), twin && draw('two')) }),
+                    view: () => ChartProvider(h, { props: { format: formatOf(locale)[zone], ...(theme !== undefined && { theme }), ...(markBudget !== undefined && { markBudget }), ...(transition !== undefined && { transition }) }, view: () => h.div(draw('one'), isPaired && draw('two')) }),
                 }),
                 h.output(reported),
             );

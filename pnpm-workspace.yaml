@@ -156,11 +156,15 @@ catalog:
     # --- [GEOMETRY]
 
     '@types/d3-array': 3.2.2
+    '@types/d3-hierarchy': 3.1.7
     '@types/d3-path': 3.1.1
+    '@types/d3-sankey': 0.12.5
     '@types/d3-shape': 3.2.0
     clipper2-ts: 3.0.1 # Integer-grid Minkowski sums and fill-rule resolution into nested polygons with holes
     d3-array: 3.2.5 # Bisection of sorted runs by a key
+    d3-hierarchy: 3.1.2 # Trees from rows, and their nested boxes
     d3-path: 3.1.1 # Canvas path context the curves of `d3-shape` draw into
+    d3-sankey: 0.12.3 # Columns, places and link widths of a flow between nodes
     d3-shape: 3.2.1 # Curves through points and between edges, and sectors with corner radii and padding
     earcut: 3.3.0 # Polygon triangulation with holes and Lawson Delaunay refinement
     flatbush: 4.10.0 # Static Hilbert R-tree spatial index for 2D bounding boxes

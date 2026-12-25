@@ -99,6 +99,10 @@
 
     :is([part~='Chart-listen'], [part~='Chart-pause']) { justify-self: start; }
 
+    [part~='Chart-marks'] :is(path, rect, text)[data-series]:not([data-moving]) { transition: opacity var(--motion-effects-fast); }
+
+    [part~='Chart-marks'] text[stroke] { paint-order: stroke; }
+
     [part~='Chart-control'] { position: absolute; inset: 0; cursor: crosshair; border-radius: var(--chart-corner-inner); }
 
     [part~='Spectrogram-canvas'] { display: block; inline-size: 100%; block-size: 10em; cursor: crosshair; border-radius: var(--chart-corner-inner); transition: --chart-ramp 1ms; }
@@ -140,6 +144,8 @@
     [part~='Chart-key'] { display: inline-block; inline-size: 1.5em; block-size: 0.75em; overflow: visible; }
 
     [part~='Chart-legendItem'] {
+        --part-background-pressed: none;
+
         min-block-size: 1.5rem;
         padding-block: 0;
         padding-inline: var(--chart-gap-narrow);

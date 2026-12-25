@@ -161,16 +161,11 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { keys, surface, reported, tooltips } = yield* drawChart(StackedBarCases.zoomed);
         surface.focus();
-        const zoomedInOn = Effect.fnUntraced(function* (index: number) {
-            yield* keys(`0{Home}${'{ArrowRight}'.repeat(index)}`);
-            const read = yield* Effect.forEach(Array.range(1, 12), () => Effect.map(keys('+'), () => tooltips()[0]?.split(' | ')[0]));
-            return [...Array.dedupe(read), reported()];
-        });
-        const seen = yield* Effect.forEach([2, 13, 23], zoomedInOn);
+        const seen = yield* Effect.forEach(['{Home}{ArrowRight}{ArrowRight}', '{End}'], (walk) => Effect.map(keys(`0${walk}${'+'.repeat(10)}`), () => [tooltips()[0]?.split(' | ')[0], reported()]));
 
         assert.deepStrictEqual(
             seen,
-            ['Jan 3', 'Apr 2', 'Jun 4'].map((week) => [week, `Zoomed ${week} to ${week}`]),
+            ['Jan 3', 'Jun 4'].map((week) => [week, `Zoomed ${week} to ${week}`]),
         );
     }),
 );

@@ -81,7 +81,7 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
         };
         const index = spatialIndex?.(this.#points, { scene });
         const nearest: ChartFocusStrategy<D, X, Y> = { resolve: (_points, { x, y, maxDistance }) => Array.fromNullishOr(index === undefined ? findNearestPoint(scene, x, y, maxDistance, this.#points) : index.findNearest(x, y, maxDistance)), group: (_points, { point }) => [point], navigation: (own) => own };
-        this.#ordered = typeof focus === 'object';
+        this.#ordered = typeof focus === 'object' || this.#points.some(Predicate.hasProperty('steps'));
         this.#strategy = Option.getOrElse(preset, () => nearest);
     }
 
@@ -128,8 +128,10 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
                     );
                 },
             });
+        const beside = Option.flatMap(current, ({ points: [from] }) => Array.findFirst(this.#points, (point) => Predicate.hasProperty(from, 'steps') && Predicate.hasProperty(from.steps, key) && point.key === from.steps[key]));
         return Record.get(ENDS, key).pipe(
             Option.flatMap((end) => end(stops)),
+            Option.orElse(() => Option.map(beside, (point) => this.#read(point))),
             Option.orElse(() => Option.flatMap(Record.get(MOVES, key), move)),
         );
     }

@@ -1,0 +1,76 @@
+import { assert, it } from '@effect/vitest';
+import { nestedTreemap } from '@rasm/web-charts/nested-treemap';
+import { findNearestPoint } from '@tanstack/charts/scene';
+import { Array, Schema } from 'effect';
+import { compileScene, theme } from '#/fixtures/compile-scene';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const Leaf = Schema.Struct({ folder: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3 })), letters: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 18 })), size: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 })) });
+
+const tree = (rows: readonly { readonly path: string; readonly size: number }[], options: Partial<Parameters<typeof nestedTreemap<(typeof rows)[number]>>[1]> = {}) => nestedTreemap(rows, { ...options, theme, path: ({ path }) => path, value: ({ size }) => size });
+
+const boxesOf = ({ leaves }: ReturnType<typeof compileScene>) => new Map(leaves.flatMap(({ node }) => (node.kind === 'rect' ? [[node.key, node] as const] : [])));
+
+const files = [
+    { path: 'app/home', size: 60 },
+    { path: 'app/editor', size: 90 },
+    { path: 'vendor/dom', size: 130 },
+    { path: 'vendor/charts/marks', size: 50 },
+    { path: 'vendor/charts/scales', size: 40 },
+    { path: 'icons', size: 20 },
+];
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+it.prop('keeps each box in its branch and each name whole in its own box', { rows: Schema.Array(Leaf).check(Schema.isBetweenLength(1, 24)) }, ({ rows }) => {
+    const compiled = compileScene(tree(rows.map(({ folder, letters, size }, index) => ({ path: `folder ${folder}/${index}${'n'.repeat(letters)}`, size }))), { width: 520, height: 340 });
+    const boxes = boxesOf(compiled);
+    const labels = compiled.leaves.flatMap(({ node }) => (node.kind === 'label' && node.pointOwner !== undefined ? [{ key: node.pointOwner.key, x: node.x, y: node.y, right: node.x + node.text.length * 7.2, bottom: node.y + 12 }] : []));
+
+    compiled.scene.points.forEach(({ key, datum }) => {
+        const own = boxes.get(key);
+        const [parent] = datum.ancestorIds.flatMap((id) => Array.fromNullishOr(boxes.get(`treemap-0:${id}`)));
+        assert.isTrue(own !== undefined && (parent === undefined || (own.x >= parent.x && own.y >= parent.y && own.x + own.width <= parent.x + parent.width && own.y + own.height <= parent.y + parent.height)));
+    });
+    labels.forEach(({ key, x, y, right, bottom }) => {
+        const box = boxes.get(key);
+        assert.isTrue(box !== undefined && x >= box.x && y >= box.y && right <= box.x + box.width + 1e-6 && bottom <= box.y + box.height + 1e-6);
+    });
+});
+
+it('reads a branch on its strip and a file on its tile', () => {
+    const { scene } = compileScene(tree(files), { width: 640, height: 400 });
+
+    assert.deepStrictEqual(
+        scene.points.map(({ x, y }) => findNearestPoint(scene, x, y, 0)?.xValue),
+        scene.points.map(({ xValue }) => xValue),
+    );
+    assert.deepStrictEqual(
+        Array.map(scene.points.slice(0, 2), ({ xValue, yValue }) => [xValue, yValue]),
+        [
+            ['vendor', 220],
+            ['app', 150],
+        ],
+    );
+});
+
+it('opens a branch over the whole plot in the color it had among the others', () => {
+    const size = { width: 640, height: 400 };
+    const closed = compileScene(tree(files, { levels: 1 }), size);
+    const opened = compileScene(tree(files, { root: '/vendor', levels: 1 }), size);
+    const colorOf = (id: string) => closed.scene.points.find(({ datum }) => datum.id === id)?.color;
+
+    assert.deepStrictEqual(
+        Array.map(closed.scene.points, ({ xValue }) => xValue),
+        ['vendor', 'app', 'icons'],
+    );
+    assert.deepStrictEqual(
+        Array.map(opened.scene.points, ({ xValue, color }) => [xValue, color]),
+        [
+            ['dom', colorOf('/vendor')],
+            ['charts', colorOf('/vendor')],
+        ],
+    );
+    assert.notStrictEqual(colorOf('/vendor'), colorOf('/app'));
+});

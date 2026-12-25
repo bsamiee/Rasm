@@ -3,6 +3,8 @@ import { assert, it, vi } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
 import { pixelsOf } from '@rasm/testing/web/pixels-of';
 import { Array, DateTime, Effect, Number } from 'effect';
+import { userEvent } from 'vitest/browser';
+import { DonutCases } from '#/donut.cases';
 import { drawChart } from '#/fixtures/draw-chart.browser';
 import { levels } from '#/fixtures/levels.browser';
 import { samples } from '#/fixtures/samples.browser';
@@ -231,5 +233,24 @@ it.effect(
         const widths = marks().map(({ width }) => width);
 
         assert.isAbove(Number.ReducerMax.combineAll(widths), 20);
+    }),
+);
+
+it.effect.each([
+    { chart: 'slices', drawn: drawChart(DonutCases.visits), table: ['Value', 'Chrome 6,400', 'Safari 1,900', 'Firefox 700'] },
+    { chart: 'stacked bars', drawn: drawChart(StackedBarCases.sales), table: ['Desktop Mobile Partner', 'Jan €3,200 €1,800 €900'] },
+])(
+    'lists $chart with one column for each value a row holds',
+    Effect.fnUntraced(function* ({ drawn, table }) {
+        const { act, container } = yield* drawn;
+        yield* act(() => userEvent.click(container.querySelector('summary') ?? container));
+        const rows = [...container.querySelectorAll('tr')].map((row) =>
+            [...row.children]
+                .map(({ textContent }) => textContent)
+                .join(' ')
+                .trim(),
+        );
+
+        assert.deepStrictEqual(rows.slice(0, table.length), table);
     }),
 );

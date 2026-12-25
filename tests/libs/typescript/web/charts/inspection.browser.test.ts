@@ -8,12 +8,15 @@ import { BarsCases } from '#/bars.cases';
 import { CandlesCases } from '#/candles.cases';
 import { DonutCases } from '#/donut.cases';
 import { drawChart } from '#/fixtures/draw-chart.browser';
+import { FlowCases } from '#/flow.cases';
 import { HeatmapCases } from '#/heatmap.cases';
 import { HistogramCases } from '#/histogram.cases';
 import { LineCases } from '#/line.cases';
 import { LiveLineCases } from '#/live-line.cases';
 import { ScatterCases } from '#/scatter.cases';
 import { StackedBarCases } from '#/stacked-bar.cases';
+import { SunburstCases } from '#/sunburst.cases';
+import { TreemapCases } from '#/treemap.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -213,7 +216,12 @@ it.effect.each([
 it.effect.each([
     { chart: 'bars', drawn: drawChart(StackedBarCases.sales), names: '{Home}{ArrowRight}{ArrowRight}', reading: 'Mar: Desktop €5,800, Mobile €4,900 and Partner €4,000' },
     { chart: 'bars', drawn: drawChart(StackedBarCases.sales), names: '{End}', reading: 'Jun: Desktop €7,000, Mobile €6,100 and Partner €3,900' },
-    { chart: 'slices', drawn: drawChart(DonutCases.visits), names: '{End}', reading: 'Chrome: 6,400' },
+    { chart: 'slices', drawn: drawChart(DonutCases.visits), names: '{Home}{ArrowRight}', reading: 'Safari: 1,900' },
+    { chart: 'slices, past the last one', drawn: drawChart(DonutCases.visits), names: '{End}{ArrowRight}', reading: 'Chrome: 6,400' },
+    { chart: 'half a circle, at its end', drawn: drawChart(DonutCases.half), names: '{End}{ArrowRight}', reading: 'Firefox: 700' },
+    { chart: 'rings, inward to the team above', drawn: drawChart(SunburstCases.teams), names: '{End}{ArrowDown}{ArrowDown}', reading: 'Engineering: 47' },
+    { chart: 'branches, down to the largest file', drawn: drawChart(TreemapCases.bundle), names: '{Home}{ArrowRight}{ArrowDown}', reading: 'vendor / react-dom.js: vendor 130' },
+    { chart: 'a flow, along its largest links', drawn: drawChart(FlowCases.orders), names: '{Home}{ArrowRight}{ArrowRight}{ArrowRight}', reading: 'Left: 490' },
     { chart: 'cells', drawn: drawChart(HeatmapCases.activity), names: '{Home}{ArrowRight}{ArrowDown}', reading: `${new Intl.DateTimeFormat('en-GB', { dateStyle: 'full', timeZone: 'UTC' }).format(Date.UTC(2026, 0, 9))}: 4 commits` },
     { chart: 'a line at its gap', drawn: drawChart(LineCases.gap), names: '{Home}{ArrowRight}{ArrowRight}', reading: '3 Mar 2026: No data' },
     { chart: 'a line past its gap', drawn: drawChart(LineCases.gap), names: '{Home}{ArrowRight}{ArrowRight}{ArrowRight}', reading: '4 Mar 2026: 2' },
@@ -377,6 +385,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { act, container, marks, reported } = yield* drawChart(ScatterCases.few);
         const west = yield* Effect.fromNullishOr([...container.querySelectorAll('button')].find(({ textContent }) => textContent === 'West'));
+        assert.strictEqual(getComputedStyle(west).backgroundColor, 'rgba(0, 0, 0, 0)');
         yield* act(() => userEvent.hover(west));
         assert.deepStrictEqual([...new Set(marks().map(({ series, opacity }) => `${series} ${opacity}`))], ['East 0.25', 'West null']);
         yield* act(() => userEvent.click(west));

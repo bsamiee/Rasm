@@ -36,10 +36,10 @@ const Marks = Renderer.ref<HTMLDivElement>('ChartMarks');
 
 const localize = translate(
     'en',
-    { missing: 'No data', loading: 'Loading', listen: 'Listen', pause: 'Pause updates', resume: 'Resume updates', table: 'Data table', series: 'Series', rising: 'rising', falling: 'falling', zoom: 'Zoom', closer: 'Zoom in', farther: 'Zoom out' },
+    { missing: 'No data', loading: 'Loading', listen: 'Listen', pause: 'Pause updates', resume: 'Resume updates', table: 'Data table', series: 'Series', rising: 'rising', falling: 'falling', zoom: 'Zoom', closer: 'Zoom in', farther: 'Zoom out', value: 'Value' },
     {
-        ar: { missing: 'لا توجد بيانات', listen: 'استماع', loading: 'جارٍ التحميل', pause: 'إيقاف التحديث', resume: 'متابعة التحديث', table: 'جدول البيانات', series: 'السلاسل', rising: 'في ارتفاع', falling: 'في انخفاض', zoom: 'التكبير', closer: 'تكبير', farther: 'تصغير' },
-        fa: { missing: 'بدون داده', listen: 'شنیدن', loading: 'در حال بارگذاری', pause: 'توقف به‌روزرسانی', resume: 'ادامه به‌روزرسانی', table: 'جدول داده‌ها', series: 'سری‌ها', rising: 'رو به افزایش', falling: 'رو به کاهش', zoom: 'بزرگ‌نمایی', closer: 'نزدیک‌تر', farther: 'دورتر' },
+        ar: { missing: 'لا توجد بيانات', listen: 'استماع', loading: 'جارٍ التحميل', pause: 'إيقاف التحديث', resume: 'متابعة التحديث', table: 'جدول البيانات', series: 'السلاسل', rising: 'في ارتفاع', falling: 'في انخفاض', zoom: 'التكبير', closer: 'تكبير', farther: 'تصغير', value: 'القيمة' },
+        fa: { missing: 'بدون داده', listen: 'شنیدن', loading: 'در حال بارگذاری', pause: 'توقف به‌روزرسانی', resume: 'ادامه به‌روزرسانی', table: 'جدول داده‌ها', series: 'سری‌ها', rising: 'رو به افزایش', falling: 'رو به کاهش', zoom: 'بزرگ‌نمایی', closer: 'نزدیک‌تر', farther: 'دورتر', value: 'مقدار' },
     },
 );
 
@@ -389,7 +389,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                 Option.getOrNull,
             );
             const names = Array.dedupe(scene.points.map((point) => series.nameOf(point)));
-            const position = Option.match(reading, { onNone: () => stops.length - 1, onSome: (current) => stops.findIndex((stop) => Equal.equals(stop.value, current.value)) });
+            const position = Option.match(reading, { onNone: () => stops.length - 1, onSome: (current) => stops.findIndex((stop) => Equal.equals(stop.value, current.value) && (stop.points.length === 0 || stop.points.some(({ key }) => key === current.points[0]?.key))) });
 
             const reads = model.drag !== null || (model.inspected !== null && Option.isSome(reading));
             const shortcuts = [
@@ -519,22 +519,27 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                     control(h.div),
                 );
             };
-            const table = <M>(h: Html.H<M>) =>
-                disclosure(h.details).children(
+            const table = <M>(h: Html.H<M>) => {
+                const listed = model.isTableOpen ? stops.map((stop) => ({ key: stop.points[0]?.key ?? String(stop.value), ...read(stop) })) : [];
+                const single = names.length > 1 && listed.every(({ rows }) => rows.length < 2);
+                const told = listed.some(({ rows }) => rows.some((row) => row.series !== ''));
+                const columns = single ? [...(told ? [words.series] : []), words.value] : names;
+                const cellsOf = (rows: ReturnType<typeof read>['rows']) => {
+                    const values = new Map(rows.map((row) => [series.nameOf(row.point), row.value]));
+                    return single ? [...(told ? [rows[0]?.series ?? ''] : []), rows[0]?.value ?? words.missing] : names.map((column) => values.get(column) ?? words.missing);
+                };
+                return disclosure(h.details).children(
                     h.summary(words.table),
                     model.isTableOpen &&
-                        h.table.attrs(asPart('table')).children(
-                            h.caption(label),
-                            h.thead.children(h.tr.children(h.td, ...names.map((heading) => h.th.attr('scope', 'col').children(captionOf(heading))))),
-                            h.tbody.children(
-                                ...stops.map((stop) => {
-                                    const { title: heading, rows } = read(stop);
-                                    const values = new Map(rows.map((row) => [series.nameOf(row.point), row.value]));
-                                    return h.tr.key(stop.points[0]?.key ?? String(stop.value)).children(h.th.attr('scope', 'row').children(heading), ...names.map((column) => h.td(values.get(column) ?? words.missing)));
-                                }),
+                        h.table
+                            .attrs(asPart('table'))
+                            .children(
+                                h.caption(label),
+                                h.thead.children(h.tr.children(h.td, ...columns.map((heading) => h.th.attr('scope', 'col').children(captionOf(heading))))),
+                                h.tbody.children(...listed.map(({ key, title: heading, rows }) => h.tr.key(key).children(h.th.attr('scope', 'row').children(heading), ...cellsOf(rows).map((cell) => h.td(cell))))),
                             ),
-                        ),
                 );
+            };
             const figure = <M>(h: Html.H<M>) =>
                 root(h.figure).children(
                     h.figcaption.children(label, description !== undefined && h.p.id(p.id('description')).children(description)),

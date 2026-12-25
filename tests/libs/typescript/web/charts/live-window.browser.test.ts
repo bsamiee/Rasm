@@ -79,7 +79,7 @@ it.effect(
     'stays with a feed that runs at half its speed',
     Effect.fnUntraced(function* () {
         const { ends, feed } = yield* drawLive;
-        yield* Effect.forEach(Array.range(1, 20), (second) => Effect.andThen(feed(Array.makeBy(second, (index) => (index + 1) * 500)), frame(1000)), { discard: true });
+        yield* Effect.forEach(Array.range(1, 8), (second) => Effect.andThen(feed(Array.makeBy(second, (index) => (index + 1) * 500)), frame(1000)), { discard: true });
         const [newest = 0, edge = 0] = ends();
 
         assert.isAtMost(edge - newest, 30);

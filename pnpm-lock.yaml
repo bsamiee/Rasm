@@ -600,9 +600,15 @@ catalogs:
     '@types/d3-array':
       specifier: 3.2.2
       version: 3.2.2
+    '@types/d3-hierarchy':
+      specifier: 3.1.7
+      version: 3.1.7
     '@types/d3-path':
       specifier: 3.1.1
       version: 3.1.1
+    '@types/d3-sankey':
+      specifier: 0.12.5
+      version: 0.12.5
     '@types/d3-scale':
       specifier: 4.0.9
       version: 4.0.9
@@ -732,9 +738,15 @@ catalogs:
     d3-array:
       specifier: 3.2.5
       version: 3.2.5
+    d3-hierarchy:
+      specifier: 3.1.2
+      version: 3.1.2
     d3-path:
       specifier: 3.1.1
       version: 3.1.1
+    d3-sankey:
+      specifier: 0.12.3
+      version: 0.12.3
     d3-scale:
       specifier: 4.0.3
       version: 4.0.3
@@ -2945,12 +2957,30 @@ importers:
       '@types/d3-array':
         specifier: 'catalog:'
         version: 3.2.2
+      '@types/d3-hierarchy':
+        specifier: 'catalog:'
+        version: 3.1.7
+      '@types/d3-path':
+        specifier: 'catalog:'
+        version: 3.1.1
+      '@types/d3-sankey':
+        specifier: 'catalog:'
+        version: 0.12.5
       '@types/d3-shape':
         specifier: 'catalog:'
         version: 3.2.0
       d3-array:
         specifier: 'catalog:'
         version: 3.2.5
+      d3-hierarchy:
+        specifier: 'catalog:'
+        version: 3.1.2
+      d3-path:
+        specifier: 'catalog:'
+        version: 3.1.1
+      d3-sankey:
+        specifier: 'catalog:'
+        version: 0.12.3
       d3-shape:
         specifier: 'catalog:'
         version: 3.2.1
