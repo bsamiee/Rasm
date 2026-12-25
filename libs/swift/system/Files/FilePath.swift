@@ -166,9 +166,15 @@ extension FilePath {
     // --- [COPYING]
 
     @concurrent public func copy(
-        to destination: FilePath, options: CopyOptions, ignoringExtendedAttributes ignores: @escaping @Sendable (String) -> Bool = { _ in false }, subprogress: consuming Subprogress? = nil,
+        to destination: FilePath, options: CopyOptions, ignoringExtendedAttributes filter: (@Sendable (String) -> Bool)? = nil, subprogress: consuming Subprogress? = nil,
         clock: some Clock<Duration> = ContinuousClock()
     ) async throws(FileError) {
+        let ignores: @Sendable (String) -> Bool =
+            switch filter {
+            case nil: { _ in false }
+            case let filter? where options.isDisjoint(with: [.clone, .cloneForce]): filter
+            case .some: throw .system(.invalidArgument, at: self)
+            }
         let manager = subprogress.take()?.start(totalCount: nil)
         let start = clock.now
         try await withTaskExecutorPreference(Self.copyQueue) { () async throws(FileError) in
