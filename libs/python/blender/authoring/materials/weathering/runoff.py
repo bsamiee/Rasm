@@ -224,7 +224,7 @@ def runoff(
     opening = positive(head.at("Value")) * (foot.at("Distance") < support_distance)
 
     def ports(**fields: Expr) -> tuple[tuple[SocketItem, Expr], ...]:
-        return tuple((SocketItem.of(name, field.socket_type), field) for name, field in fields.items())
+        return tuple((SocketItem(name, field.socket_type), field) for name, field in fields.items())
 
     def share(spot: Expr, owner: Expr, start: Expr, group: Expr, aperture: Expr) -> Expr:
         distance = vector("DISTANCE", start, spot)
@@ -234,14 +234,14 @@ def runoff(
         weight = share(entry["Impact"], entry["Owner"], foot, entrance, opening)
         return {"Capacity": total(routes, weight, domain="CURVE")}, {}
 
-    split = foreach_zone(bodies, ports(Impact=POSITION, Owner=sheet), (SocketItem.of("Capacity", bpy.types.NodeSocketFloat),), (), divide)
+    split = foreach_zone(bodies, ports(Impact=POSITION, Owner=sheet), (SocketItem("Capacity", bpy.types.NodeSocketFloat),), (), divide)
     capacity = split.main["Capacity"]
 
     def supplied_guide(_: Expr, _element: Expr | None, entry: Mapping[str, Expr]) -> tuple[Mapping[str, Term], Mapping[str, Term]]:
         weight = share(POSITION, sheet, entry["Intake"], entry["Chart"], entry["Opening"])
         return {"Share": total(split.geometry, load * weight / capacity)}, {}
 
-    flow_paths = foreach_zone(routes, ports(Intake=foot, Chart=entrance, Opening=opening), (SocketItem.of("Share", bpy.types.NodeSocketFloat),), (), supplied_guide, domain="CURVE")
+    flow_paths = foreach_zone(routes, ports(Intake=foot, Chart=entrance, Opening=opening), (SocketItem("Share", bpy.types.NodeSocketFloat),), (), supplied_guide, domain="CURVE")
     arrivals = face_delivery(surface, split.geometry, destination, load * compare("EQUAL", capacity, 0.0))
     guide_curves = selected(flow_paths.geometry, flow_paths.main["Share"] > 0.0, domain="CURVE")
     arc = Expr.of(bpy.types.GeometryNodeSplineParameter, socket="Length")

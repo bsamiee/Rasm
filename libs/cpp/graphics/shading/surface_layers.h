@@ -639,7 +639,7 @@ Response(Lobes, metal::float3x3, float) -> Response<Lobes>;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto layered(const metal_surface_properties surface, const metal::float3x3 frame, const metal::float3x3 coat_frame) {
-    const float3 fuzz_normal = unit(metal::mix(frame[2], coat_frame[2], surface.coat.a));
+    const float3 fuzz_normal = safe_normalize(metal::mix(frame[2], coat_frame[2], surface.coat.a));
     return Over{Fuzz::of(surface, basis(fuzz_normal, frame[0])), Over{Coat::of(surface, coat_frame), Base{surface, frame}}};
 }
 

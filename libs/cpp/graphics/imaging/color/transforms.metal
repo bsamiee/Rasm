@@ -27,7 +27,7 @@ static inline auto tabled(
         const device uchar* record;
     };
 
-    return fold(0U, count, 1U, Stage{color, steps}, [&](const uint index, const Stage prior) {
+    return fold(Steps<color_program_most_steps>(count), Stage{color, steps}, [&](const uint index, const Stage prior) {
         return Stage{table[indices[index]](prior.color, position, extent, prior.record), next_record(prior.record)};
     }).color;
 }

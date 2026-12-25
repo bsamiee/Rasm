@@ -89,10 +89,10 @@ typedef enum material_property : uint32_t {
 
     material_property_height STORED(height) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the substance") = 68U,
     material_property_slope STORED(slope) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Rise of the substance per meter to the right and down") = 69U,
-    material_property_slope_variance STORED(slope_variance) PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Squared slope of the relief a texel hides") = 71U,
+    material_property_slope_variance STORED(slope_variance) PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Mean squared length of the slope a texel hides, both axes together") = 71U,
     material_property_coat_height STORED(coat_height) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the outermost surface, equal to height where nothing lies on top") = 72U,
     material_property_coat_slope STORED(coat_slope) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Rise of the outermost surface per meter to the right and down") = 73U,
-    material_property_coat_slope_variance STORED(coat_slope_variance) PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Squared slope the outermost surface hides") = 75U,
+    material_property_coat_slope_variance STORED(coat_slope_variance) PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Mean squared length of the slope the outermost surface hides, both axes together") = 75U,
 
     // --- [STATE]
 

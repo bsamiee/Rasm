@@ -8,18 +8,18 @@ from types import MappingProxyType
 from typing import Final
 
 import bpy
-from expression import option
+from expression import Error, Ok, option
 from expression.extra.result import catch
 import msgspec
 
 from rasm.datablocks.errors import HostReason
-from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.paths import RnaPath, subclass
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.interfaces.sockets import DATA_TYPES, interface_sockets, socket_at
 from rasm.nodes.trees.editing import created, new_group
-from rasm.records.faults import accumulated, Fault, Faults, joined, Outcome, Reason
+from rasm.nodes.trees.writes import writable_members
+from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -59,29 +59,29 @@ class StockSpec(msgspec.Struct, frozen=True, kw_only=True):
 
 def resolve_stocks(requests: Iterable[StockInput], /) -> Outcome[Mapping[StockInput, StockSpec]]:
     """Resolves every distinct declaration, each read from Blender once per process."""
-    return accumulated(stock_spec(stock).map(lambda spec: (stock, spec)) for stock in dict.fromkeys(requests)).map(dict)
+    read = catch(stock_spec, exception=LookupError)
+    return accumulated(read(stock).map(lambda spec: (stock, spec)).map_error(partial(Fault.of, HostReason.REFUSED, stock.node, member=stock.input)) for stock in dict.fromkeys(requests)).map(
+        dict[StockInput, StockSpec]
+    )
 
 
 @cache
-def stock_spec(stock: StockInput, /) -> Outcome[StockSpec]:
-    """Reads a declaration from the interface socket Blender makes for a link into the input, in a scratch group removed at once."""
-    absent = partial(Fault.of, Reason.ABSENT, stock.node)
+def stock_spec(stock: StockInput, /) -> StockSpec:
+    """Reads the interface socket Blender makes for a link into the input, in a scratch group removed at once, raising `LookupError` when refused so a later call reads again."""
+    kind = next((tree for base, tree in TREES.items() if issubclass(stock.node, base)), bpy.types.GeometryNodeTree)
 
-    def declared(tree: bpy.types.NodeTree, link: bpy.types.NodeLink | None, /) -> Outcome[StockSpec]:
-        source = None if link is None else link.from_socket
-        held = next((item for item in interface_sockets(tree) if source is not None and item.identifier == source.identifier), None)
-        return (
-            option
-            .of_optional(held)
-            .to_result_with(lambda: absent(member=stock.input))
-            .bind(lambda socket: subclass(bpy.types.NodeSocket, socket.bl_socket_idname).map(lambda kind: read_spec(socket, kind)))
-        )
-
-    def linked(tree: bpy.types.NodeTree, inlet: bpy.types.NodeGroupInput, target: bpy.types.NodeSocket, /) -> Outcome[StockSpec]:
+    def linked(tree: bpy.types.NodeTree, inlet: bpy.types.NodeGroupInput, target: bpy.types.NodeSocket, /) -> Outcome[bpy.types.NodeTreeInterfaceSocket]:
         return (
             catch(tree.links.new, exception=RuntimeError)(inlet.outputs[-1], target, handle_dynamic_sockets=True)
-            .map_error(partial(Fault.of, HostReason.REFUSED, stock.node, member=stock.input))
-            .bind(partial(declared, tree))
+            .map_error(partial(Fault.of, HostReason.REFUSED, stock.node))
+            .bind(lambda _: option.of_optional(next(interface_sockets(tree), None)).to_result_with(partial(Fault.of, Reason.ABSENT, stock.node, member=stock.input)))
+        )
+
+    def described(socket: bpy.types.NodeTreeInterfaceSocket, /) -> Outcome[StockSpec]:
+        held = writable_members(socket)
+        low, high = (bound if isinstance(bound := held.get((name,)), int | float) else None for name in ("min_value", "max_value"))
+        return subclass(bpy.types.NodeSocket, socket.bl_socket_idname).map(
+            lambda kind: StockSpec(kind=kind, description=socket.description, min_value=low, max_value=high, default_value=held.get(("default_value",)))
         )
 
     with ExitStack() as scratch:
@@ -89,45 +89,27 @@ def stock_spec(stock: StockInput, /) -> Outcome[StockSpec]:
         def read(tree: bpy.types.NodeTree, /) -> Outcome[StockSpec]:
             scratch.callback(bpy.data.node_groups.remove, tree, do_unlink=False)
             target = created(tree, stock.node).bind(lambda node: assigned(node, dict(stock.members)).bind(lambda _: socket_at(node.inputs, stock.input)))
-            return joined(partial(linked, tree), created(tree, bpy.types.NodeGroupInput), target)
+            return joined(partial(linked, tree), created(tree, bpy.types.NodeGroupInput), target).bind(described)
 
-        return (
-            option
-            .of_optional(next((tree for base, tree in TREES.items() if issubclass(stock.node, base)), None))
-            .to_result_with(lambda: absent(member="node tree kind"))
-            .bind(lambda kind: new_group(kind, ".stock"))
-            .bind(read)
-        )
-
-
-def read_spec(item: bpy.types.NodeTreeInterfaceSocket, kind: type[bpy.types.NodeSocket], /) -> StockSpec:
-    """Reads transferable host properties from a native interface socket."""
-
-    def read(name: str) -> Value:
-        return Descriptor.resolve(item, (name,), bpy.types.Property).map(lambda descriptor: descriptor.read(item)).default_value(None)
-
-    low, high = (bound if isinstance(bound, int | float) else None for bound in map(read, ("min_value", "max_value")))
-    return StockSpec(kind=kind, description=item.description, min_value=low, max_value=high, default_value=read("default_value"))
+        match new_group(kind, ".stock").bind(read):
+            case Ok(spec):
+                return spec
+            case Error(faults):
+                raise LookupError("\n".join(fault.message for fault in faults))
 
 
 def template_kind(stock: StockInput, /) -> type[bpy.types.NodeSocket]:
     """Reads a static declaration when available, otherwise resolves the configured native socket."""
-
-    def refused(faults: Faults) -> type[bpy.types.NodeSocket]:
-        raise LookupError(stock, faults)
-
-    return (None if stock.members else static_kind(stock.node, stock.input, output=False)) or stock_spec(stock).map(lambda spec: spec.kind).default_with(refused)
+    return (None if stock.members else static_kind(stock.node, stock.input, output=False)) or stock_spec(stock).kind
 
 
 @cache
 def static_kind(node: type[bpy.types.Node], address: str | int, /, *, output: bool) -> type[bpy.types.NodeSocket] | None:
     """Reads a static socket template by position, identifier or name when the native node exposes one."""
     template: Callable[[int], bpy.types.NodeInternalSocketTemplate | None] = getattr(node, "output_template" if output else "input_template", lambda _: None)
-    if isinstance(address, int):
-        found = template(address)
-    else:
-        templates = tuple(item for item in takewhile(lambda item: item is not None, map(template, count())) if item is not None and item.type in SOCKET_BY_TEMPLATE)
-        found = next((item for item in templates if item.identifier == address), None) or next((item for item in templates if item.name == address), None)
+    held = tuple(item for item in takewhile(lambda item: item is not None, map(template, count())) if item is not None)
+    named = {item.name: item for item in reversed(held)} | {item.identifier: item for item in reversed(held)}
+    found = next(iter(held[address : address + 1]), None) if isinstance(address, int) else named.get(address)
     return None if found is None else SOCKET_BY_TEMPLATE.get(found.type)
 
 

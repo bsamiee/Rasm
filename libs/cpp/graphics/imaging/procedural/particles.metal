@@ -109,7 +109,7 @@ inline auto band_mote(constant Particle_layer& particles, const float2 extent, c
         const uint count = uint(window.z) * uint(window.w);
         return held.y >= count ? uint3(level + 1U, held.y - count, 1U) : uint3(level, held.y, 0U);
     };
-    const uint2 index = fold(0U, lattices.get_width() / 3U - 1U, 1U, uint3(0U, position.x, 1U), placed, [](const uint3 held) { return held.z != 0U; }).xy;
+    const uint2 index = fold(Steps<metal_scatter_most_levels>(metal::subsat(lattices.get_width() / 3U, 1U)), uint3(0U, position.x, 1U), placed, [](const uint3 held) { return held.z != 0U; }).xy;
     const uint first = 3U * index.x;
     const float4 window = window_at(index.x);
     const float4 slice = lattices.read(uint2(first + 2U, 0U));
@@ -287,9 +287,9 @@ inline auto mote_integral(const Sample sample, const metal_table_texture rule, c
             const float alpha = incandescent ? metal::max(sum.a, light.a * (1.0F - 0.32F * fade)) : metal::fma(light.a, weight, sum.a);
             return float4(metal::fma(light.rgb, float3(weight), sum.rgb), alpha);
         };
-        return fold(0U, !open || duration > 0.0F ? nodes : 0U, 1U, held, accumulate);
+        return fold(Steps<particle_most_nodes>(!open || duration > 0.0F ? nodes : 0U), held, accumulate);
     };
-    return fold(0U, open ? 4U : 1U, 1U, float4(0.0F), integrated);
+    return fold(Steps<4U>(open ? 4U : 1U), float4(0.0F), integrated);
 }
 
 // --- [COMPOSITING]
@@ -304,7 +304,7 @@ inline auto mote_masked(const Texel texel, const Compose compose, const metal::s
     };
 
     const auto consume = [&](const uint, const Sweep state) { return Sweep{compose(state.color, texel(ushort(metal::ctz(state.remaining)))), state.remaining & (state.remaining - 1U)}; };
-    return fold(0U, metal::numeric_limits<metal::simd_vote::vote_t>::digits, 1U, Sweep{held, mask}, consume, [](const Sweep state) { return state.remaining != 0U; }).color;
+    return fold(Steps<uint(metal::numeric_limits<metal::simd_vote::vote_t>::digits)>(), Sweep{held, mask}, consume, [](const Sweep state) { return state.remaining != 0U; }).color;
 }
 
 }
@@ -379,7 +379,9 @@ inline auto mote_masked(const Texel texel, const Compose compose, const metal::s
     const float left = float(metal::simd_min(position.x));
     const float right = float(metal::simd_max(position.x) + 1U);
     const bool aligned = metal::simd_min(row) == metal::simd_max(row);
-    const auto sweep = [&](const uint base, const Mote_row held) {
+    const uint stride = aligned ? lanes : 1U;
+    const auto sweep = [&](const uint block, const Mote_row held) {
+        const uint base = block * stride;
         const float4 entry = site(aligned ? base + lane : base);
         const bool present = metal::isfinite(entry.x);
         const auto mask =
@@ -387,6 +389,6 @@ inline auto mote_masked(const Texel texel, const Compose compose, const metal::s
         const auto texel = [&](const ushort source) { return aligned ? metal::simd_broadcast(entry, source) : entry; };
         return Mote_row{mote_masked(texel, compose, mask, held.color), aligned ? metal::simd_all(present) : present};
     };
-    const auto drawn = fold(0U, count, aligned ? lanes : 1U, Mote_row{behind, true}, sweep, [](const Mote_row held) { return held.remaining; });
+    const auto drawn = fold(Steps<particle_most_candidates>((count + stride - 1U) / stride), Mote_row{behind, true}, sweep, [](const Mote_row held) { return held.remaining; });
     output.write(drawn.color, position);
 }

@@ -357,12 +357,12 @@ static inline auto blurred(const shader_bokeh_blur record, const Picture picture
     const float radius = metal::abs(picture.measured(record.radius));
     return picture.resolved(radius >= least_blur, [&] {
         const float2 stretch = float2(1.0F / record.pupil.iris.squeeze, 1.0F) * record.pupil.iris.circumradius;
-        const float count = footprint_taps(disc_texels(radius * metal::max(stretch.x, stretch.y), picture.pixel()), record.taps);
+        const Steps<shader_blur_most_taps> taps(footprint_taps(disc_texels(radius * metal::max(stretch.x, stretch.y), picture.pixel()), record.taps));
         const float2 centered = picture.position() - picture.bounds().xy - 0.5F * picture.bounds().zw;
         const auto opening = lens_opening(record.pupil, field_offset(centered, picture.bounds().zw));
         const auto tap = picture.taps(shader_blur_edge_clamp);
-        const metal::float2x4 sum = radial_sum(metal::float2x4(0.0F), float2(1.0F, 0.0F), math_golden_angle, count, [&](const float2 heading, const float index) {
-            const float2 offset = stretch * heading * (radius * metal::sqrt((index + 0.5F) / count));
+        const metal::float2x4 sum = radial_sum(taps, metal::float2x4(0.0F), float2(1.0F, 0.0F), math_golden_angle, [&](const float2 heading, const float index) {
+            const float2 offset = stretch * heading * (radius * metal::sqrt((index + 0.5F) / float(taps.count)));
             const float4 color = tap(picture.position() + offset, 1.0F)[0];
             const float4 weight = opening(-offset / picture.pixel(), float4(radius / picture.pixel())) * highlight_weight(color, record.highlights);
             return metal::float2x4(color * weight, weight);

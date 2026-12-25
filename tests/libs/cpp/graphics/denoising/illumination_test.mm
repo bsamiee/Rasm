@@ -56,9 +56,9 @@ TEST_CASE("Filtered light converges to its mean while the albedo keeps every edg
             const id<MTLCommandBuffer> commands = [queue commandBuffer];
             const metal_illumination_request request{.commands = (__bridge void*)commands,
                 .layers = {{.light = (__bridge void*)noisy, .albedo = (__bridge void*)albedo}, {}},
-                .depth = (__bridge void*)depth,
+                .linear_depth = (__bridge void*)depth,
                 .normal = (__bridge void*)normal,
-                .motion = nullptr,
+                .pixels_moved = nullptr,
                 .output = (__bridge void*)output,
                 .renewal = 0.0F,
                 .rounds = 4U};

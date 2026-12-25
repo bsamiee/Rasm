@@ -38,7 +38,7 @@ inline auto material_soil::operator()(const Surface_state held) const -> Surface
 
 #define EARTH(red, green, blue) {.color = {red, green, blue, 1.0F}, .roughness = 0.94F, .ior = 1.5F}
 #define SWELL(rise, extent) {.amplitude = rise, .reach = extent, .hurst = 0.75F, .ductility = 1.0F}
-#define CRUMB(red, green, blue) {.body = EARTH(red, green, blue), .variety = 0.16F}
+#define CRUMB(red, green, blue) {.body = EARTH(red, green, blue), .variety = 0.16F, .stretch = 1.0F}
 #define FISSURE(red, green, blue, deep) {.color = {red, green, blue, 1.0F}, .roughness = 0.96F, .ior = 1.5F, .relief = -deep}
 #define HAIRLINES(width, apart, block) {.filling = {.body = FISSURE(0.2F, 0.12F, 0.065F, 0.0014F), .opacity = 0.7F, .batter = 0.6F}, .walls = {.amplitude = 0.006F, .reach = 0.05F, .hurst = 0.75F, .ductility = 0.25F}, .spacing = {apart, apart, 0.0F}, .turn = 0.9F, .spread = 0.9F, .bend = 0.4F, .share = 0.8F, .aperture = width, .aperture_spread = 0.6F, .scaling = 0.7F, .sheets = 2U, .ratio = 0.6F, .taper = 0.6F, .segment = 0.05F, .branches = 1U, .branch_angle = 0.8F, .branch_length = 0.4F, .seed = block}
 

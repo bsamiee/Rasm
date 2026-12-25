@@ -158,7 +158,7 @@ static inline auto surface_print(const metal::texture2d<float, metal::access::re
     const auto covered = [&] {
         const float3 dx = surface_delta(positions, position, world.xyz, int2(1, 0));
         const float3 dy = surface_delta(positions, position, world.xyz, int2(0, 1));
-        const float3 geometric = safe_normalize(metal::cross(unit(dy), unit(dx)));
+        const float3 geometric = safe_normalize(metal::cross(safe_normalize(dy), safe_normalize(dx)));
         const float3 supplied = sampled_normal(normals, position, has_normals);
         const bool has_geometric = metal::length_squared(geometric) > 0.0F;
         const bool use_supplied = metal::length_squared(supplied) > 0.0F && (!has_geometric || metal::abs(metal::dot(supplied, geometric)) > 0.15F);

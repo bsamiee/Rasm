@@ -21,7 +21,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <stop_token>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -67,7 +66,7 @@ struct Overloaded : Arms... {
     using Arms::operator()...;
 };
 
-enum class Compute_failure : std::uint8_t { device, queue, library, function, pipeline, buffer, texture, grid, binding, command, timestamp, readback, feature, cancelled };
+enum class Compute_failure : std::uint8_t { device, queue, library, function, pipeline, buffer, texture, grid, binding, command, timestamp, readback, feature };
 
 struct Compute_error {
     Compute_failure kind;
@@ -97,10 +96,8 @@ struct Threadgroup_memory {
 };
 
 struct Texture_layout {
-    NSUInteger bytes_per_row{};
     std::optional<NSUInteger> slices{};
     bool volume{};
-    NSUInteger bytes_per_image{};
 };
 
 struct Function_constant {
@@ -240,22 +237,14 @@ struct Fill {
     std::uint8_t value{};
 };
 
-struct Copy {
-    id<MTLBuffer> _Nonnull source;
-    id<MTLBuffer> _Nonnull destination;
-};
-
-template <typename Command>
-concept Blit = std::same_as<Command, Fill> || std::same_as<Command, Copy>;
-
-struct Compiled_command : std::variant<Kernel, Fill, Copy, Compiled_render> {
+struct Compiled_command : std::variant<Kernel, Fill, Compiled_render> {
     using variant::variant;
 
     auto stages() const -> MTLStages;
     auto label() const [[clang::lifetimebound]] -> std::string_view;
 };
 
-struct Step : std::variant<Dispatch, Fill, Copy, Render_pass> {
+struct Step : std::variant<Dispatch, Fill, Render_pass> {
     using variant::variant;
 };
 
@@ -324,7 +313,7 @@ private:
 
 class Gpu_commit {
 public:
-    auto wait(std::stop_token stop = {}) const -> std::expected<Commit_timing, Compute_error>;
+    auto wait() const -> std::expected<Commit_timing, Compute_error>;
 
 private:
     friend class Compute_harness;
@@ -377,10 +366,6 @@ auto present(Handle value, Compute_failure kind, std::string_view detail, NSErro
 auto default_device() -> std::expected<id<MTLDevice>, Compute_error>;
 
 auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool holds) -> std::expected<void, Compute_error>;
-
-auto pipeline_descriptor(id<MTLLibrary> _Nonnull library, const Dispatch& dispatch) -> std::expected<MTL4ComputePipelineDescriptor*, Compute_error>;
-
-auto pipeline_descriptor(id<MTLLibrary> _Nonnull library, const Render_draw& draw, std::span<const MTLPixelFormat> color_formats) -> std::expected<MTL4RenderPipelineDescriptor*, Compute_error>;
 
 auto compile_pipeline(id<MTL4Compiler> _Nonnull compiler, MTL4ComputePipelineDescriptor* _Nonnull descriptor, MTL4CompilerTaskOptions* _Nullable options = nil)
     -> std::expected<id<MTLComputePipelineState>, Compute_error>;

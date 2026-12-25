@@ -86,28 +86,33 @@ INSTANTIATE_KERNEL("frame_inputs_depth", frame_reprojection, metal::depth2d<floa
 [[kernel]] void bounce_light_resolve(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::write> resolved [[texture(1)]],
     metal::texture2d<float, metal::access::write> resolved_state [[texture(2)]],
-    metal::texture2d<float, metal::access::read> incoming [[texture(3)]],
-    metal::texture2d<float, metal::access::read> motion [[texture(4)]],
-    metal::texture2d<float, metal::access::read> position [[texture(5)]],
-    metal::texture2d<float, metal::access::sample> history [[texture(6)]],
-    metal::texture2d<float, metal::access::sample> state [[texture(7)]],
-    metal::texture2d<float, metal::access::read> previous_position [[texture(8)]],
-    metal::texture2d<uint, metal::access::read> object_ids [[texture(9)]],
+    metal::texture2d<float, metal::access::write> resolved_distance [[texture(3)]],
+    metal::texture2d<float, metal::access::read> incoming [[texture(4)]],
+    metal::texture2d<float, metal::access::read> motion [[texture(5)]],
+    metal::texture2d<float, metal::access::read> position [[texture(6)]],
+    metal::texture2d<float, metal::access::sample> history [[texture(7)]],
+    metal::texture2d<float, metal::access::sample> state [[texture(8)]],
+    metal::texture2d<float, metal::access::read> distances [[texture(9)]],
+    metal::texture2d<uint, metal::access::read> object_ids [[texture(10)]],
     constant metal_accumulation& settings [[buffer(0)]],
     const device metal::float4x4* const previous_from_current [[buffer(1)]],
     constant uint& objects [[buffer(2)]],
     constant float& tolerance [[buffer(3)]],
+    constant float3& eye [[buffer(4)]],
+    constant float3& previous_eye [[buffer(5)]],
     const uint2 gid [[thread_position_in_grid]]) {
     const float4 world = position.read(gid);
     const float4 expected = previous_world(float4(world.xyz, 1.0F), objects > 0U ? object_ids.read(gid).r : objects, previous_from_current, objects);
+    const float reach = metal::distance(expected.xyz / expected.w, previous_eye);
     const auto agreement = [&](const uint2 at) {
-        const float4 stored = previous_position.read(at);
-        const float away = metal::fast::distance(expected.xyz / expected.w, stored.xyz);
-        return world.w > 0.0F && stored.w > 0.0F && metal::isfinite(away) ? 1.0F - metal::smoothstep(0.5F * tolerance, tolerance, away) : 0.0F;
+        const float stored = distances.read(at).r;
+        const float away = metal::abs(reach - stored);
+        return world.w > 0.0F && stored > 0.0F && metal::isfinite(away) ? 1.0F - metal::smoothstep(0.5F * tolerance, tolerance, away) : 0.0F;
     };
     const shading::History held = shading::accumulated(settings, incoming, history, state, gid, shading::sample_position(gid) + motion.read(gid).xy, agreement);
     const float4 result(held.mean.rgb, incoming.read(gid).a);
     resolved.write(result, gid);
     resolved_state.write(held.state(), gid);
+    resolved_distance.write(float4(world.w > 0.0F ? metal::distance(world.xyz, eye) : 0.0F), gid);
     output.write(result, gid);
 }

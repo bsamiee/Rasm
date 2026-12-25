@@ -5,6 +5,20 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+internal final class AlternatingFrames<Frame: Sendable>: Sendable {
+    private let turn: Mutex<(held: Frame, next: Frame)>
+
+    init(held: Frame, next: Frame) { turn = Mutex((held, next)) }
+
+    func advance(_ change: (inout Frame) -> Void = { _ in }) -> (held: Frame, next: Frame) {
+        turn.withLock { frames in
+            change(&frames.next)
+            defer { frames = (frames.next, frames.held) }
+            return frames
+        }
+    }
+}
+
 public final class ComputeEffectSession: Sendable {
     public enum ResidencyPolicy: Equatable, Hashable, Sendable {
         case resident

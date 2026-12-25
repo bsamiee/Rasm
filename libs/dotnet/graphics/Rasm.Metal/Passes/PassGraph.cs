@@ -180,7 +180,7 @@ internal sealed class PassGraph {
             => (inner.Work, outer) switch {
                 (Work.FusedChain before, Work.FusedChain after) when Reads(after.Source) && !after.Steps.Exists(Binds)
                     => new Work.FusedChain(before.Source, Joined(before.Steps, after.Steps)),
-                (Work.Layers below, Work.Layers above) when Reads(above.Backdrop) && !above.Drawn.Exists(drawn => Reads(drawn.Layer) || Binds(drawn.Blend))
+                (Work.Layers below, Work.Layers above) when below.Drawn.Count + above.Drawn.Count <= (int)Composited_limit.layers && Reads(above.Backdrop) && !above.Drawn.Exists(drawn => Reads(drawn.Layer) || Binds(drawn.Blend))
                     => new Work.Layers(below.Backdrop, below.Drawn + above.Drawn),
                 _ => None,
             };

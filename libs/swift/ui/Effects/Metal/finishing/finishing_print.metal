@@ -88,7 +88,7 @@ static inline auto region_sample(const metal::texture2d<float> image, const meta
         };
         return shade > layers[index].onset ? held * passed(layers[index]) : held;
     };
-    output.write(ink_tone(record.ink, record.paper, 1.0F - fold(0U, record.layers, 1U, 1.0F, uncovered), input.a), id);
+    output.write(ink_tone(record.ink, record.paper, 1.0F - fold(Steps<shader_hatch_most_layers>(record.layers), 1.0F, uncovered), input.a), id);
 }
 
 [[kernel]] void spot_ink(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -108,7 +108,7 @@ static inline auto region_sample(const metal::texture2d<float> image, const meta
         const float drag = record.regularization * held.total();
         return Plate_films{metal::saturate(held.first + stride * (missing * first - drag)), metal::saturate(held.second + stride * (missing * second - drag))};
     };
-    const Plate_films coverage = fold(0U, record.iterations, 1U, Plate_films{float4(0.0F), float4(0.0F)}, improve);
+    const Plate_films coverage = fold(Steps<shader_ink_plate_most_rounds>(record.iterations), Plate_films{float4(0.0F), float4(0.0F)}, improve);
     const float2 position = texel_center(id);
     const float grain = record.grain > 0.0F ? record.grain * gradient_noise(position * record.grain_frequency, record.seed) : 0.0F;
     const Plate_films loaded{metal::select(float4(0.0F), metal::saturate(coverage.first + grain), uint4(0U, 1U, 2U, 3U) < record.count),
@@ -122,7 +122,7 @@ static inline auto region_sample(const metal::texture2d<float> image, const meta
         const Band_spectrum film = Band_spectrum::reflecting(metal::saturate(plate.color / record.paper));
         return product(under, film.mapped([&](const float4 passed) { return metal::mix(float4(1.0F), passed, share); }));
     };
-    const float3 light = fold(0U, record.count, 1U, Band_spectrum::reflecting(record.paper), printed).color();
+    const float3 light = fold(Steps<shader_ink_plate_capacity>(record.count), Band_spectrum::reflecting(record.paper), printed).color();
     output.write(float4(light * original.a, original.a), id);
 }
 

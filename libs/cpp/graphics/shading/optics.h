@@ -215,13 +215,6 @@ static inline auto optical_frost(const Sampler sample, const float2 position, co
 
 // --- [HIGHLIGHTS]
 
-template <typename T>
-static inline auto foil_interference(const T phase, const T shift) -> metal::vec<T, 3> {
-    constexpr int channels = 3;
-    const metal::vec<T, channels> wave = metal::cospi(phase + shift + metal::vec<T, channels>(T(0), T(1), T(2)) / T(channels));
-    return wave * wave;
-}
-
 static inline auto highlight_band(const float distance, const float width) -> float { return 1.0F - metal::smoothstep(0.0F, metal::max(width, FLT_MIN), metal::abs(distance)); }
 
 static inline auto specular_sweep_band(const float2 uv, const float2 direction, const float progress, const float width) -> float {

@@ -26,7 +26,11 @@ Tags:
           - { Name: input_scale, SwiftName: inputScale }
           - { Name: memory_budget_mib, SwiftName: memoryBudgetMiB }
     - { Name: metal_light_layer, SwiftName: LightLayer }
-    - { Name: metal_illumination_request, SwiftName: IlluminationRequest }
+    - Name: metal_illumination_request
+      SwiftName: IlluminationRequest
+      Fields:
+          - { Name: linear_depth, SwiftName: linearDepth }
+          - { Name: pixels_moved, SwiftName: pixelsMoved }
 
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 

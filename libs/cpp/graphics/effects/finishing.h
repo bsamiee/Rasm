@@ -15,7 +15,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_ink_plate_capacity = 8 };
+enum { shader_ink_plate_capacity = 8, shader_ink_plate_most_rounds = 64, shader_hatch_most_layers = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

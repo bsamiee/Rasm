@@ -62,9 +62,9 @@ typedef struct metal_light_layer {
 typedef struct metal_illumination_request {
     void* _Nullable commands;
     metal_light_layer layers[2];
-    void* _Nullable depth;
+    void* _Nullable linear_depth;
     void* _Nullable normal;
-    void* _Nullable motion;
+    void* _Nullable pixels_moved;
     void* _Nullable output;
     float renewal;
     uint32_t rounds;

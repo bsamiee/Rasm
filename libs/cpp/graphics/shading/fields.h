@@ -579,8 +579,4 @@ static inline auto field_capsule(const float2 point, const float2 start, const f
     return field_sample(capsule(start, end, from, to), point);
 }
 
-static inline auto sdf_aa_fill(const float distance, const float pixel_width) -> float { return field_coverage(distance, pixel_width); }
-
-static inline auto sdf_aa_stroke(const float distance, const float stroke_width, const float pixel_width) -> float { return field_stroke(distance, stroke_width, pixel_width); }
-
 #endif

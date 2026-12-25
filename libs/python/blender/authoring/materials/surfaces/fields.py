@@ -56,13 +56,20 @@ class Coat(msgspec.Struct, frozen=True, kw_only=True):
     thickness_m: Scalar | None = None
 
 
+class Haze(msgspec.Struct, frozen=True, kw_only=True):
+    """A second reflection lobe, wider than the first and turned on its own, taking `weight` of the highlight."""
+
+    weight: Scalar
+    roughness: Scalar
+    orientation: Orientation | None = None
+
+
 class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
     """Editable unlit fields in a UV chart.
 
     `parameters` hold OpenPBR roles without a field of their own, or replace a field's, in native units.
     `lengths` hold roles in meters.
     Element is one uniform number in `[0, 1)` per brick, tile or board, for recoloring or removing single ones.
-    Haze is the share of a second reflection lobe and its way from the roughness to 1.
     """
 
     uv_map: str = ""
@@ -89,7 +96,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
     geometry_m: Scalar | None = None
     conductor: tuple[Term, Term, Scalar] | None = None
     thickness_m: Scalar | None = None
-    haze: tuple[Scalar, Scalar] | None = None
+    haze: Haze | None = None
     element: Scalar | None = None
 
     @classmethod
@@ -115,23 +122,15 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         lobes = {lobe: {field: roles[role] for field, role in sockets.items() if role in roles} for lobe, sockets in _SOCKETS.items()}
         lengths = {role: roles[role] for role in ("Transmission Depth", "Subsurface Radius") if role in roles}
         stated = lengths.keys() | set(chain.from_iterable(sockets.values() for sockets in _SOCKETS.values()))
-        axis, coat_axis = ((terms[f"{key}_cosine"], terms[f"{key}_sine"]) for key in ("anisotropy", "coat_anisotropy"))
-        haze = terms["haze"], terms["haze_spread"]
+        core, wide, top = (Orientation(*axis) if any(axis := (terms[f"{lobe}_cosine"], terms[f"{lobe}_sine"])) else None for lobe in ("specular", "haze", "coat"))
         surface = cls(
             uv_map=uv_map,
             height_m=terms["height"],
             slope_variance=terms["slope_variance"],
-            orientation=Orientation(*axis) if any(axis) else None,
+            orientation=core,
             coverage=terms[COVERAGE],
             coat=msgspec.structs.replace(
-                Coat(
-                    orientation=Orientation(*coat_axis) if any(coat_axis) else None,
-                    slope_variance=terms["coat_slope_variance"],
-                    height_m=terms["coat_height"],
-                    height_weight=1.0,
-                    thickness_m=terms["coat_thickness"],
-                ),
-                **lobes[Coat],
+                Coat(orientation=top, slope_variance=terms["coat_slope_variance"], height_m=terms["coat_height"], height_weight=1.0, thickness_m=terms["coat_thickness"]), **lobes[Coat]
             )
             if lobes[Coat]
             else None,
@@ -139,7 +138,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
             parameters={role: term for role, term in roles.items() if role not in stated},
             lengths=lengths,
             thickness_m=terms["thickness"] or None,
-            haze=haze if all(haze) else None,
+            haze=Haze(weight=terms["haze"], roughness=terms["haze_roughness"], orientation=wide) if terms["haze"] != 0.0 else None,
             element=terms["element"] or None,
             controls={f"{key}_m" if channels[key].code == "m" else key: terms[key] for key in maps.varying if key in fields},
             geometry_m=geometry_m,
@@ -290,11 +289,13 @@ def _realized(surface: SurfaceFields, roles: Mapping[str, str], kind: Bsdf, mete
 
 
 def _closure(surface: SurfaceFields, kind: Bsdf, native: Mapping[str, Term], film: ThinFilm | None, /) -> Expr:
-    if surface.haze is None:
-        return _reflection(surface, kind, native, film)
-    share, spread = surface.haze
-    wide = mix_terms(spread, input_value(kind, _PORTS["roughness"], native), 1.0)
-    return mix_shader(share, _reflection(surface, kind, native, film), _reflection(surface, kind, {**native, socket_name(kind, _PORTS["roughness"]): wide}, film))
+    core = _reflection(surface, kind, native, film)
+    if (haze := surface.haze) is None:
+        return core
+    normal, roughness, *shape = (socket_name(kind, _PORTS[name]) for name in ("normal", "roughness", "anisotropy", "tangent"))
+    shared = {name: term for name, term in native.items() if name not in shape} | {roughness: haze.roughness}
+    wide = shared | lobe_inputs(_PORTS, kind, shared, surface.uv_map, haze.orientation, surface.slope_variance, native.get(normal), "")
+    return mix_shader(unit_factor(haze.weight), core, _reflection(surface, kind, wide, film))
 
 
 def _reflection(surface: SurfaceFields, kind: Bsdf, native: Mapping[str, Term], film: ThinFilm | None, /) -> Expr:
@@ -366,15 +367,19 @@ def _openpbr(maps: MaterialMaps, white_luminance: float, /) -> tuple[_Planes, _P
     def joined(body: NDArray[numpy.floating], metal: NDArray[numpy.floating], /) -> NDArray[numpy.floating]:
         return body + metalness * (metal - body)
 
-    def lobe(roughness: str, moment: str, /) -> tuple[NDArray[numpy.floating], dict[str, NDArray[numpy.floating]]]:
-        steep = held[moment] / numpy.maximum(1.0, numpy.linalg.norm(held[moment], axis=-1, keepdims=True) / (1.0 - 2.0**-12))
+    def lobe(name: str, roughness: NDArray[numpy.floating], moment: NDArray[numpy.floating], /) -> _Planes:
+        steep = moment / numpy.maximum(1.0, numpy.linalg.norm(moment, axis=-1, keepdims=True) / (1.0 - 2.0**-12))
         strength = numpy.linalg.norm(steep, axis=-1, keepdims=True)
         narrowed = numpy.sqrt(1.0 - strength**2)
         axes = steep * (2.0, -2.0) / (1.0 + strength + narrowed)
-        return scalars[roughness] * narrowed**0.25, {f"{moment}_cosine": axes[..., :1], f"{moment}_sine": axes[..., 1:]}
+        return {f"{name}_roughness": roughness * narrowed**0.25, f"{name}_cosine": axes[..., :1], f"{name}_sine": axes[..., 1:]}
 
-    width, axes = lobe("specular_roughness", "anisotropy")
-    coat_width, coat_axes = lobe("coat_roughness", "coat_anisotropy")
+    rough, moment = scalars["specular_roughness"], held["anisotropy"]
+    lobes = (
+        lobe("specular", rough, moment)
+        | lobe("coat", scalars["coat_roughness"], held["coat_anisotropy"])
+        | lobe("haze", rough + fields["haze_spread"] * (1.0 - rough), (1.0 - 2.0 * fields["haze_crossing"]) * moment)
+    )
     optical = -numpy.log(numpy.clip(colors["transmission_color"], tiny, 1.0))
     scattered, depth, radius = tints["scattering"] * optical, scalars["transmission_depth"], scalars["subsurface_radius_scale"]
     span = numpy.where(depth > 0.0, 1.0 / max(1.0, scattered.max(), optical.max() / -log(1e-5)), 1.0)
@@ -392,17 +397,17 @@ def _openpbr(maps: MaterialMaps, white_luminance: float, /) -> tuple[_Planes, _P
         "base_weight": numpy.ones((1, 1, 1)),
         "base_metalness": metalness,
         "specular_weight": joined(scalars["specular_weight"], fields["conductor_weight"]),
-        "specular_roughness": width,
+        "specular_roughness": lobes.pop("specular_roughness"),
         "transmission_depth": span * depth,
         "transmission_scatter_anisotropy": held["scattering"][..., 3:],
         "transmission_dispersion_scale": fields["dispersion"],
         "transmission_dispersion_abbe_number": numpy.ones((1, 1, 1)),
         "subsurface_radius": reach,
         "subsurface_radius_scale": radius / numpy.maximum(reach, tiny),
-        "coat_roughness": coat_width,
+        "coat_roughness": lobes.pop("coat_roughness"),
         "emission_luminance": scalars["emission_luminance"] / white_luminance,
     }
-    fields |= {"coat_height": top, "coat_thickness": laid, "element": held["element"] @ ((2.0**-32,), (2.0**-16,)), **axes, **coat_axes}
+    fields |= {"coat_height": top, "coat_thickness": laid, "element": held["element"] @ ((2.0**-32,), (2.0**-16,)), **lobes}
     idle = tuple(term.removesuffix(measure) for term, plane in scalars.items() for measure in ("weight", "luminance") if term.endswith(measure) and term != "specular_weight" and not plane.any())
     present, kept = ({term: plane for term, plane in planes.items() if not term.startswith(idle)} for planes in (colors, scalars))
     return present, kept, fields
@@ -439,4 +444,4 @@ def _sampled(colors: _Planes, data: _Planes, whole: frozenset[str], name: str, c
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["REFERENCE_WHITE", "Coat", "SurfaceFields", "relief"]
+__all__ = ["REFERENCE_WHITE", "Coat", "Haze", "SurfaceFields", "relief"]

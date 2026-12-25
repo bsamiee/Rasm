@@ -7,7 +7,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Clock, Effect, FileSystem, Number, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Clock, Effect, FileSystem, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { type ChildProcess, CommandLine } from 'effect/process';
 import { Air } from '#/executors/analyze/air';
 
@@ -15,10 +15,10 @@ import { Air } from '#/executors/analyze/air';
 
 const SEARCH_FLAGS = ['-I', '-isystem', '-F'] as const;
 const REFRESH_INSTRUCTIONS = 21_300_000;
-const DIAGNOSTIC_SPLIT = /(?<!^In file included from [^\n\r\u{2028}\u{2029}]*(?:\r\n|[\n\r\u{2028}\u{2029}]))(?=^(?:In file included from |[^\n\r\u{2028}\u{2029}]+:\d+:\d+: (?:fatal )?(?:error|warning): |\d+ (?:error|warning)s? generated\.$))/mv;
-const DIAGNOSTIC = /^(?<includes>(?:In file included from [^\n]*\n)*)(?<key>[^\n]+:\d+:\d+: [^\n]*)/v;
-const LOCATED = /^(?<opening>In file included from )?(?<path>[^\n:]+)(?=:\d+[:,])/gmv;
-const DEPENDENCY = /(?:\\.|[^\s\\])+(?=\s|$)/gv;
+const DIAGNOSTIC_SPLIT = /(?<!^In file included from [^\n\r\u{2028}\u{2029}]*(?:\r\n|[\n\r\u{2028}\u{2029}]))(?=^(?:In file included from |[^\n\r\u{2028}\u{2029}]+:\d+:\d+: (?:fatal )?(?:error|warning): |\d+ (?:error|warning)s? (?:and \d+ errors? )?generated\.$))/mv;
+const INCLUDED = /^(?:In file included from [^\n]*\n)+/v;
+const SUMMARY = /^\d+ (?:error|warning)s? (?:and \d+ errors? )?generated\.\n?$/v;
+const LOCATED = /^(?<opening>In file included from )?(?<path>[^\n:]+)(?=:\d+[,:])/gmv;
 const TEXTURES = join(dirname(findPackageJSON(import.meta.url) ?? ''), 'executors', 'analyze', 'textures', 'module.modulemap');
 const CODE = readdirSync(import.meta.dirname, { recursive: true, encoding: 'utf-8' }).map((file) => hashFile(join(import.meta.dirname, file)));
 
@@ -29,20 +29,16 @@ const Group = Schema.Struct({
     includes: executor.defaulted(Schema.Array(Schema.String), [], 'Workspace-relative include search directories passed as -I'),
     pkgConfig: executor.defaulted(Schema.Array(Schema.NonEmptyString), [], 'pkg-config modules supplying system header and framework search paths'),
 });
-const Finding = Schema.Struct({ key: Schema.String, text: Schema.String, weight: Schema.Number });
+const Finding = Schema.Struct({ key: Schema.String, text: Schema.String, share: Schema.Finite });
 const Verdict = Schema.Struct({ passed: Schema.Boolean, findings: Schema.Array(Finding) });
-const Held = Schema.fromJsonString(Schema.toCodecJson(Schema.Struct({ key: Schema.String, files: Schema.Record(Schema.String, Schema.NullOr(Schema.String)), verdict: Verdict })));
+const Held = Schema.fromJsonString(Schema.Struct({ key: Schema.String, files: Schema.Record(Schema.String, Schema.NullOr(Schema.String)), verdict: Verdict }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const heaviest = Array.max(Order.mapInput(Order.Number, Struct.get<typeof Finding.Type, 'weight'>('weight')));
-
 const diagnosed = (root: string, unit: string, printed: string): readonly (typeof Finding.Type)[] => {
     const text = printed.replaceAll(LOCATED, (_, opening: string | undefined, path: string) => `${opening ?? ''}${relative(root, resolve(root, path))}`);
-    const blocks = text.split(DIAGNOSTIC_SPLIT).flatMap((block) => Array.fromNullishOr(DIAGNOSTIC.exec(block)?.groups?.['key']).map((key) => ({ key, text: block, weight: 0 })));
-    return blocks.length === 0 && String.isNonEmpty(text.trim()) ? [{ key: unit, text: `${unit}: ${text}`, weight: 0 }] : blocks;
-};
-
+    const [diagnostic = '', ...rest] = text.split(DIAGNOSTIC_SPLIT);
+    const blocks = LOCATED.test(diagnostic) ? [diagnostic, ...rest] : rest;
 const reports = (verdicts: readonly { readonly id: string; readonly unit: string; readonly verdict: typeof Verdict.Type }[]) =>
     Map.groupBy(
         verdicts.flatMap(({ id, unit, verdict }) => verdict.findings.map((finding) => ({ id, unit, finding }))),

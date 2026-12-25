@@ -55,9 +55,9 @@ struct Gauge {
         const half4 tint = ramped(at.colors + 2, int(decorations.w), metal::saturate(progress));
         const float active = metal::min(outer, inner);
         const half glow = half(first > 0.0F && decorations.z > 0.0F && style.w > 0.0F ? metal::fast::exp2(-style.w * metal::max(0.0F, active) / decorations.z) * ring.w : 0.0F);
-        const half4 base = at.colors[0] * half(sdf_aa_fill(metal::abs(distance - radius) - half_width, band) * style.z);
-        const half4 marked = at.colors[1] * half(decorations.x > 0.0F ? sdf_aa_fill(tick_distance, band) : 0.0F);
-        const half4 lit = tint * metal::max(half(sdf_aa_fill(active, band)), glow);
+        const half4 base = at.colors[0] * half(field_coverage(metal::abs(distance - radius) - half_width, band) * style.z);
+        const half4 marked = at.colors[1] * half(decorations.x > 0.0F ? field_coverage(tick_distance, band) : 0.0F);
+        const half4 lit = tint * metal::max(half(field_coverage(active, band)), glow);
         const half4 shadowed = blend_normal_premul(blend_normal_premul(at.color, marked), base);
         return half_width > 0.0F ? blend_normal_premul(shadowed, lit) : at.color;
     }

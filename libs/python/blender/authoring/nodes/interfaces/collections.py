@@ -1,6 +1,5 @@
 """Match, add, rename and order the items of a native collection."""
 
-from collections import defaultdict, deque
 from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
 from contextlib import ExitStack
 from types import MappingProxyType
@@ -19,6 +18,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing
 from rasm.nodes.trees.writes import recalled, remembered, writable_members
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.trees import gathered
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -107,10 +107,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
         return len(self.items) >= len(wanted) and self.stored == self.bound(wanted) and not any(differing(native, item.members(self.definition)) for native, item in zip(self.items, wanted))
 
     def write(self, wanted: tuple[Item, ...], rollback: ExitStack, /) -> Outcome[bool]:
-        """Puts the declared items first on the sockets they had, then those `prune` removes, then a user's own.
-
-        A new address takes an item of its name before it adds one.
-        """
+        """Puts the declared items first on the sockets they had, a new address taking an item of its name before it adds one, then those `prune` removes, then a user's own."""
         stored = self.stored
         bindings = {binding.identifier: binding for binding in stored or ()}
 
@@ -165,9 +162,8 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
 
 def matched_items[K: Hashable, T](live: Iterable[tuple[K, T]], requests: Iterable[K], /) -> tuple[T | None, ...]:
     """Matches each request to the next live item with that key in native order."""
-    available: defaultdict[K, deque[T]] = defaultdict(deque)
-    seq.iter(lambda pair: available[pair[0]].append(pair[1]))(live)
-    return tuple(candidates.popleft() if (candidates := available.get(request)) is not None and candidates else None for request in requests)
+    available = {key: iter(items) for key, items in gathered(live).items()}
+    return tuple(next(available.get(request, iter(())), None) for request in requests)
 
 
 def ordered_items[K](live: Iterable[K], desired: Iterable[K], moved: Callable[[int, int], None]) -> None:

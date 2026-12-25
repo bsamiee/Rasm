@@ -64,7 +64,7 @@ def stored(geometry: Term, name: Term, value: Expr, /, *, domain: "rna_enums.Att
 
 def capture(geometry: Term, domain: "rna_enums.AttributeDomainItems", fields: Mapping[str, Expr], /, *, selection: Term = True) -> tuple[Expr, Mapping[str, Expr]]:
     """Evaluates fields on a geometry domain and returns the geometry and anonymous attributes."""
-    ports = tuple(SocketItem.of(name, field.socket_type) for name, field in fields.items())
+    ports = tuple(SocketItem(name, field.socket_type) for name, field in fields.items())
     node = Expr(
         kind=bpy.types.GeometryNodeCaptureAttribute,
         inputs=(("Geometry", geometry), ("Selection", selection), *bind_sockets(ZoneSection.CAPTURE, ports, fields)),

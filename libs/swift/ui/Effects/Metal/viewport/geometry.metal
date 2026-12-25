@@ -231,7 +231,7 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const float4 style = settings.style;
     const float4 selection = settings.selection;
     const float3 incoming = -viewport::view_ray(settings.camera, uint2(selection.zw), in.position.xy).direction;
-    const float cosine = metal::saturate(metal::abs(metal::dot(shading::unit(in.normal), incoming)));
+    const float cosine = metal::saturate(metal::abs(metal::dot(safe_normalize(in.normal), incoming)));
     const float rim = metal::mix(style.z, 1.0F, metal::fast::powr(1.0F - cosine, style.y));
     const bool focus = in.object == as_type<uint>(selection.x);
     const float density = rim * metal::max(0.0F, in.color.a) * style.x * (focus ? 1.0F : style.w);

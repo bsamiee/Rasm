@@ -69,7 +69,7 @@ class MenuItems(VariableItems, frozen=True, kw_only=True):
 
     @property
     @override
-    def sections(self) -> tuple[tuple[ZoneSection, tuple[MenuItem, ...]], ...]:
+    def declared(self) -> tuple[tuple[ZoneSection, tuple[MenuItem, ...]], ...]:
         return ((ZoneSection.MENU, self.items),)
 
     def _choice(self, live: bpy.types.Node, namespace: str, /) -> Outcome[tuple[bpy.types.NodeSocketMenu, Value]]:

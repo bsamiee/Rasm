@@ -90,7 +90,7 @@ static inline auto facing_normal(const metal::texture2d<float, metal::access::re
     const auto derived = [&] {
         const float3 across = surface_delta(positions, position, center, int2(1, 0));
         const float3 down = surface_delta(positions, position, center, int2(0, 1));
-        return unit(metal::cross(unit(down), unit(across)));
+        return safe_normalize(metal::cross(safe_normalize(down), safe_normalize(across)));
     };
     const float3 normal = metal::any(stored != 0.0F) ? stored : derived();
     return metal::all(normal == 0.0F) ? facing : metal::faceforward(-normal, facing, normal);
@@ -150,7 +150,7 @@ static inline auto ambient_occlusion(const metal::texture2d<float, metal::access
         const auto slice = [&](const uint index, const float2 held) {
             const float angle = sequence(index).square.x;
             const float2 axis(metal::cospi(angle), metal::sinpi(angle));
-            const float3 across = unit(metal::cross(metal::cross(facing, screen * axis), facing));
+            const float3 across = safe_normalize(metal::cross(metal::cross(facing, screen * axis), facing));
             const auto [dither, offset] = sequence(index, 1U).square;
             const auto march = [&, dither = dither, offset = offset](const float side, const uint initial) {
                 const float projected = metal::length(project(center.xyz + side * parameters.radius * across) - pixel);
@@ -181,7 +181,7 @@ static inline auto filtered_occlusion(const metal::texture2d<float, metal::acces
     const Occlusion_texel original = read(position);
     const auto filtered = [&] {
         constexpr uint side = 5U;
-        const float3 normal = unit(original.normal);
+        const float3 normal = safe_normalize(original.normal);
         const auto weighed = [&](const uint index, const float2 held) {
             const uint cell = 2U * index;
             const int2 offset = int2(cell % side, cell / side) - int(side / 2U);
@@ -189,7 +189,7 @@ static inline auto filtered_occlusion(const metal::texture2d<float, metal::acces
             const float4 neighbor = placed(positions, at);
             const auto added = [&] {
                 const Occlusion_texel texel = read(uint2(at));
-                const float3 other = unit(texel.normal);
+                const float3 other = safe_normalize(texel.normal);
                 const float spread = filter.smoothing > 0.0F ? gaussian_weight(metal::length_squared(neighbor.xyz - center.xyz), filter.smoothing) : 1.0F;
                 const bool comparable = filter.normal_power > 0.0F && metal::any(normal != 0.0F) && metal::any(other != 0.0F);
                 const float similar = comparable ? metal::powr(metal::saturate(metal::dot(other, normal)), filter.normal_power) : 1.0F;

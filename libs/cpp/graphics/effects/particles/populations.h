@@ -167,7 +167,7 @@ static inline auto clip_frame(const metal::float3x2 frame, const float2 extent) 
 }
 
 template <typename Drawn>
-[[object, max_total_threads_per_threadgroup(population_batch), max_total_threadgroups_per_mesh_grid(1)]] void element_cull(object_data Element_batch& batch [[payload]],
+[[object, required_threads_per_threadgroup(population_batch, 1, 1), max_total_threadgroups_per_mesh_grid(1)]] void element_cull(object_data Element_batch& batch [[payload]],
     metal::mesh_grid_properties grid,
     const device population_element* const elements [[buffer(0)]],
     constant Drawn& drawn [[buffer(1)]],
@@ -196,7 +196,7 @@ template <typename Drawn>
 }
 
 template <typename Drawn>
-[[mesh, max_total_threads_per_threadgroup(population_batch)]] void element_quads(metal::mesh<Drawn_element, void, 4 * population_batch, 2 * population_batch, metal::topology::triangle> shape,
+[[mesh, required_threads_per_threadgroup(population_batch, 1, 1)]] void element_quads(metal::mesh<Drawn_element, void, 4 * population_batch, 2 * population_batch, metal::topology::triangle> shape,
     const object_data Element_batch& batch [[payload]],
     const device population_element* const elements [[buffer(0)]],
     constant Drawn& drawn [[buffer(1)]],

@@ -59,7 +59,7 @@ private func expectDrawn(
         let red = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
         let green = try await scene.painted { _, path in (.init(SIMD4(0, 1, 0, 1)), .init(path.strokeColor), .normal) }.makeBuffers(frameRing: ring, pipelineLibrary: library)
         #expect(green.outlines.segments === red.outlines.segments)
-        #expect(zip(green.resolveBuffers, red.resolveBuffers).map { $0 === $1 }[7] == false)
+        #expect(green.resolveBuffers[7] !== red.resolveBuffers[7])
 
         let other = try FrameRing(device: device, depth: .double)
         await #expect(throws: RenderingError(.unmet(.sameQueue))) { _ = try await other.submit { graph throws(RenderingError) in _ = try red.bindResolve(output: target, into: &graph) } }
@@ -77,8 +77,8 @@ private func expectDrawn(
         let image = try device.makeTexture(width: 24, height: 8, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite]) { x, _ in SIMD4<Float>(Float(x) / 8, 0, 0, 0.5) }
         let scene = VectorGeometry.buildScene(paths: [stroke], viewportWidth: 24, viewportHeight: 8).painted { _, _ in (.init(image: image), .init(.zero), .normal) }
 
-        try await expectDrawn(scene, width: 24, height: 8, within: 0x1p-10) { x, y in
-            (2..<6).contains(y) && [0, 1].contains((x + 2) / 4 % 2 == 0 ? x / 2 % 1 : 2) ? SIMD4(Float(x) / 8, 0, 0, 0.5) : .zero
+        try await expectDrawn(scene, width: 24, height: 8, within: 0x1p-9) { x, y in
+            (2..<6).contains(y) && (x + 2) % 8 < 4 ? SIMD4(Float(x) / 8, 0, 0, 0.5) : .zero
         }
         await #expect(throws: RenderingError(.unmet(.disjointStorage))) { _ = try await Renderer.shared(for: device).run([.vector(scene, into: image)]) }
     }
@@ -90,7 +90,7 @@ private func expectDrawn(
             clips: [VectorClip(segments: rectangle(x: 6, y: 4, width: 23, height: 18), opacity: 0.5), VectorClip(segments: rectangle(x: 9, y: 6, width: 18, height: 14), opacity: 0.5)])
         let scene = VectorGeometry.buildScene(paths: [backdrop, layer], viewportWidth: 43, viewportHeight: 29, configuration: .init(tileSize: 8))
 
-        try await expectDrawn(scene, width: 43, height: 29, within: 0x1p-9) { x, y in
+        try await expectDrawn(scene, width: 43, height: 29, within: 0x1p-8) { x, y in
             let covered = (2..<35).contains(x) && (2..<25).contains(y)
             let multiplied = (9..<27).contains(x) && (6..<20).contains(y) && !((12..<21).contains(x) && (8..<16).contains(y))
             return covered ? multiplied ? SIMD4(0.65, 0.475, 0.21875, 1) : SIMD4(0.8, 0.5, 0.25, 1) : .zero

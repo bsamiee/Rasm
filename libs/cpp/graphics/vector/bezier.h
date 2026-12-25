@@ -15,12 +15,18 @@ static inline auto determinant(const float2 a, const float2 b) -> float {
     return metal::fma(a.x, b.y, -product) + metal::fma(-a.y, b.x, product);
 }
 
-static inline auto quadratic_roots(const float quadratic, const float half_linear, const float constant_term, const float discriminant) -> float2 {
+struct Quadratic_equation {
+    float quadratic;
+    float half_linear;
+    float constant_term;
+};
+
+static inline auto quadratic_roots(const Quadratic_equation equation, const float discriminant) -> float2 {
 #pragma METAL fp math_mode(safe)
-    const float q = -half_linear - metal::copysign(metal::precise::sqrt(metal::max(discriminant, 0.0F)), half_linear);
-    const float root = q / quadratic;
-    const float conjugate = discriminant > 0.0F && q != 0.0F ? constant_term / q : root;
-    return metal::copysign(1.0F, half_linear) > 0.0F ? float2(root, conjugate) : float2(conjugate, root);
+    const float q = -equation.half_linear - metal::copysign(metal::precise::sqrt(metal::max(discriminant, 0.0F)), equation.half_linear);
+    const float root = q / equation.quadratic;
+    const float conjugate = discriminant > 0.0F && q != 0.0F ? equation.constant_term / q : root;
+    return metal::copysign(1.0F, equation.half_linear) > 0.0F ? float2(root, conjugate) : float2(conjugate, root);
 }
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -87,7 +93,7 @@ struct Quadratic_arc {
         const auto curved = [&] {
             const float bend = last.y - first.y;
             const float discriminant = determinant(float2(first.y, bend), float2(from.y, first.y));
-            const float2 t = bend == 0.0F ? float2(-0.5F * (from.y / first.y)) : quadratic_roots(bend, first.y, from.y, discriminant);
+            const float2 t = bend == 0.0F ? float2(-0.5F * (from.y / first.y)) : quadratic_roots({bend, first.y, from.y}, discriminant);
             const bool2 right = sampled(metal::saturate(t), float2(start.x), float2(control.x), float2(end.x), float2(point.x)).position > 0.0F && crossed;
             return discriminant >= 0.0F ? int(right.x) - int(right.y) : 0;
         };
@@ -119,7 +125,7 @@ struct Quadratic_arc {
             const float3 coefficients = float3(squared, mixed, constant_term) / metal::max3(squared, metal::abs(mixed), metal::abs(constant_term));
             const float discriminant = determinant(coefficients.yx, coefficients.zy);
             const auto inflections = [&] {
-                const float2 roots = metal::saturate(quadratic_roots(coefficients.x, coefficients.y, coefficients.z, discriminant));
+                const float2 roots = metal::saturate(quadratic_roots({coefficients.x, coefficients.y, coefficients.z}, discriminant));
                 return float2(metal::min(roots.x, roots.y), metal::max(roots.x, roots.y));
             };
             const float2 turns = discriminant > 0.0F && coefficients.x > 0.0F ? inflections() : float2(0.0F);

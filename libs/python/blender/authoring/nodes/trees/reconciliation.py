@@ -174,9 +174,9 @@ class _Reconciliation:
                     yield parent.bind(lambda frame: written_member(self.rollback, partial(Ok, node), ("parent",), frame))
             for key, content in contents.items():
                 node = selected[key]
-                edit = self.place(content, node) if isinstance(content, NodeGroup) else content.reconcile(node, self.namespace, scope=Some(self.resources), rollback=self.rollback)
-                yield edit
-                if isinstance(content, VariableItems) and edit.default_value(value=False):
+                filled = self.place(content, node) if isinstance(content, NodeGroup) else content.reconcile(node, self.namespace, scope=Some(self.resources), rollback=self.rollback)
+                yield filled
+                if isinstance(content, VariableItems) and filled.default_value(value=False):
                     self.retired.extend(native.prune for native, _ in content.collections(node, self.namespace).default_value(()))
 
             wires = self._links(graph.links, keyed(), original)
@@ -224,11 +224,7 @@ class _Reconciliation:
 
         def apply(rows: tuple[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None], ...]) -> Outcome[tuple[frozenset[bpy.types.Node], bool]]:
             candidates = tuple(link for link in top_first(tree) if link.from_node in inventory and link.to_node in inventory)
-            claimed = (
-                candidates
-                if prior is None
-                else tuple(link for link in matched_items(((address(link), link) for link in candidates), prior) if link is not None)
-            )
+            claimed = candidates if prior is None else tuple(link for link in matched_items(((address(link), link) for link in candidates), prior) if link is not None)
             claim = frozenset(claimed)
             artist = tuple(link for link in tree.links if link not in claim)
             artist_inputs = {link.to_socket for link in artist}

@@ -168,14 +168,14 @@ auto presented(const thread Sheet& sheet, const metal::texture2d<float> source, 
 template <typename Target, typename Source, typename Map>
 void transfer_pixel(const Target output, const Source source, const Map map) {
     const uint3 at = grid_index();
-    const auto moved = [&](const auto... slice) {
-        const bool covered = metal::all(at.xy < metal::min(texture_extent(output), texture_extent(source))) && (... && (slice < metal::min(source.get_array_size(), output.get_array_size())));
-        each(Steps<1U>(uint(covered)), [&](const uint) { output.write(map(source.read(at.xy, slice...), at.xy), at.xy, slice...); });
+    const auto moved = [&](const auto into, const auto from, const auto... slice) {
+        const bool covered = metal::all(at.xy < metal::min(texture_extent(into), texture_extent(from))) && (... && (slice < metal::min(into.get_array_size(), from.get_array_size())));
+        each(Steps<1U>(uint(covered)), [&](const uint) { into.write(map(from.read(at.xy, slice...), at.xy), at.xy, slice...); });
     };
     if constexpr (metal::is_same_v<Target, metal::texture2d_array<float, metal::access::write>>) {
-        moved(at.z);
+        moved(output, source, at.z);
     } else {
-        moved();
+        moved(output, source);
     }
 }
 

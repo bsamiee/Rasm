@@ -10,9 +10,11 @@ one() {
         clang++ -x c++-cpp-output "${flags[@]}" -c "$out/$name.ii" -o "$out/$name.o" 2>>"$out/$name.err" && echo "ok $name ${SECONDS}s" || { echo "FAILED $name"; grep -E "error|note: in inst" "$out/$name.err" | head -12; }
 }
 export -f one
+folders=("$@"); (($#)) || folders=("$root"/libs/cpp/graphics/materials/*/stages.metal)
+(($#)) && folders=("${@/#/$root/libs/cpp/graphics/materials/}") && folders=("${folders[@]/%//stages.metal}")
 rm -f "$out"/*.o
-printf '%s\n' "$here/plate.cpp" "$root"/libs/cpp/graphics/materials/*/stages.metal | xargs -P "$(nproc)" -I{} bash -c 'one {}'
-for folder in "$root"/libs/cpp/graphics/materials/*/stages.metal; do
+printf '%s\n' "$here/plate.cpp" "${folders[@]}" | xargs -P "$(nproc)" -I{} bash -c 'one {}'
+for folder in "${folders[@]}"; do
     bash "$root/libs/cpp/graphics/materials/listing.sh" "$out/$(basename "$(dirname "$folder")").json" "$root/libs/cpp" "$folder" 2>"$out/listing.err" || echo "UNLISTED $(basename "$(dirname "$folder")")"
 done
 clang++ -shared -Wl,-z,muldefs "$out"/*.o -o "$out/libplates.so" -pthread && ls -la "$out/libplates.so"

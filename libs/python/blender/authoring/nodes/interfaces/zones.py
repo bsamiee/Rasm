@@ -128,12 +128,12 @@ class VariableItems(ItemContent, frozen=True, kw_only=True):
 
     @property
     @abstractmethod
-    def sections(self) -> tuple[tuple[ZoneSection, tuple[Item, ...]], ...]:
+    def declared(self) -> tuple[tuple[ZoneSection, tuple[Item, ...]], ...]:
         """Items of each collection in order."""
 
     def collections(self, live: bpy.types.Node, namespace: str, /) -> Outcome[tuple[tuple[NodeItems, tuple[Item, ...]], ...]]:
         """Finds the live collection beside the items of each section."""
-        return accumulated(NodeItems.of(live, section.value, namespace, partial(section.owned, live)).map(lambda native: (native, items)) for section, items in self.sections)
+        return accumulated(NodeItems.of(live, section.value, namespace, partial(section.owned, live)).map(lambda native: (native, items)) for section, items in self.declared)
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
@@ -146,12 +146,7 @@ class VariableItems(ItemContent, frozen=True, kw_only=True):
     @override
     def sockets(self, live: bpy.types.Node, namespace: str, /) -> SocketMap:
         def side(*, output: bool) -> Mapping[str, str]:
-            return {
-                address: native
-                for section, items in self.sections
-                for native, item in zip(section.identifiers(live, output=output), items)
-                for address in (item.address, section.address(item))
-            }
+            return {address: native for section, items in self.declared for native, item in zip(section.identifiers(live, output=output), items) for address in (item.address, section.address(item))}
 
         return SocketMap(inputs=side(output=False), outputs=side(output=True))
 
@@ -165,6 +160,11 @@ class ZoneItems(VariableItems, frozen=True, kw_only=True):
     def of(cls, section: ZoneSection, items: Iterable[SocketItem], /) -> Self:
         """Declares one native item section."""
         return cls(sections=((section, tuple(items)),))
+
+    @property
+    @override
+    def declared(self) -> tuple[tuple[ZoneSection, tuple[SocketItem, ...]], ...]:
+        return self.sections
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

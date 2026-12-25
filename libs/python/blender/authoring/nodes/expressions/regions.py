@@ -29,14 +29,14 @@ class ClosureSignature(msgspec.Struct, frozen=True, kw_only=True):
         """Projects a group interface's names, classes, shapes, and keys into a closure contract."""
 
         def port(socket: Socket) -> SocketItem:
-            return SocketItem.of(socket.title, socket.refined, structure_type=socket.structure_type or "AUTO", key=socket.key)
+            return SocketItem(socket.title, socket.refined, structure_type=socket.structure_type or "AUTO", key=socket.key)
 
         return cls(inputs=tuple(map(port, interface.socket_items("INPUT"))), outputs=tuple(map(port, interface.socket_items("OUTPUT"))))
 
     @classmethod
     def indexed(cls, *outputs: SocketItem) -> "ClosureSignature":
         """Declares the Index input supplied by Blender's Closure to List node."""
-        return cls(inputs=(SocketItem.of("Index", bpy.types.NodeSocketInt, structure_type="SINGLE"),), outputs=outputs)
+        return cls(inputs=(SocketItem("Index", bpy.types.NodeSocketInt, structure_type="SINGLE"),), outputs=outputs)
 
     @property
     def content(self) -> ZoneItems:
@@ -62,7 +62,7 @@ def repeat_zone(
     return carry_region(
         (bpy.types.GeometryNodeRepeatInput, bpy.types.GeometryNodeRepeatOutput),
         ZoneSection.REPEAT,
-        ((SocketItem.of(name, kind), value) for name, kind, value in items),
+        ((SocketItem(name, kind), value) for name, kind, value in items),
         ("Iteration", bpy.types.NodeSocketInt),
         body,
         key,

@@ -288,7 +288,7 @@ static inline auto partition_point(const uint first, const uint last, const Pred
         const uint middle = metal::hadd(span.x, span.y);
         return before(middle) ? uint2(middle + 1U, span.y) : uint2(span.x, middle);
     };
-    return fold(0U, uint(sizeof(uint) * 8U) - metal::clz(last - first), 1U, uint2(first, last), bisect, [](const uint2 span) { return span.x < span.y; }).x;
+    return fold(Steps<uint(sizeof(uint) * 8U)>(), uint2(first, last), bisect, [](const uint2 span) { return span.x < span.y; }).x;
 }
 
 // --- [RESOURCES]

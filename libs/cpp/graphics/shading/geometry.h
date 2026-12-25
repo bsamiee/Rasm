@@ -50,8 +50,6 @@ struct Ray_segment {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto unit(const float3 vector) -> float3 { return safe_normalize(vector); }
-
 static inline auto with_coverage(const float4 color, const float coverage) -> float4 { return premultiply(color, metal::saturate(coverage)); }
 
 // --- [PROJECTIONS]
@@ -76,7 +74,7 @@ static inline auto screen_ray(const metal::float4x4 inverse, const uint2 size, c
     const float4 near = inverse[0] * ndc.x + inverse[1] * ndc.y + inverse[3];
     const float4 depth = inverse[2];
     const float3 direction = metal::fma(-near.xyz, float3(depth.w), depth.xyz * near.w);
-    return {near.xyz / near.w, unit(direction)};
+    return {near.xyz / near.w, safe_normalize(direction)};
 }
 
 static inline auto view_depth_along(const float3 origin, const float3 forward, const float3 point) -> float { return metal::dot(point - origin, forward); }
@@ -99,16 +97,16 @@ static inline auto plane_uv(const float3 origin, const float3 across_axis, const
 }
 
 static inline auto plane_hit(const float3 origin, const float3 across_axis, const float3 up_axis, const Ray_segment ray) -> float {
-    const float3 normal = unit(metal::cross(unit(across_axis), unit(up_axis)));
+    const float3 normal = safe_normalize(metal::cross(safe_normalize(across_axis), safe_normalize(up_axis)));
     const float denominator = metal::dot(normal, ray.direction);
     return metal::abs(denominator) > FLT_EPSILON * metal::length(ray.direction) ? metal::dot(normal, origin - ray.origin) / denominator : INFINITY;
 }
 
-static inline auto across(const float3 normal) -> float3 { return unit(metal::cross(metal::abs(normal.z) < 0.875F ? float3(0.0F, 0.0F, 1.0F) : float3(0.0F, 1.0F, 0.0F), normal)); }
+static inline auto across(const float3 normal) -> float3 { return safe_normalize(metal::cross(metal::abs(normal.z) < 0.875F ? float3(0.0F, 0.0F, 1.0F) : float3(0.0F, 1.0F, 0.0F), normal)); }
 
 static inline auto basis(const float3 direction, const float3 preferred = float3(0.0F)) -> metal::float3x3 {
-    const float3 axis = unit(direction);
-    const float3 guide = unit(preferred);
+    const float3 axis = safe_normalize(direction);
+    const float3 guide = safe_normalize(preferred);
     const float3 projected = safe_normalize(metal::cross(metal::cross(axis, guide), axis), FLT_EPSILON * FLT_EPSILON);
     const float3 tangent = metal::any(projected != 0.0F) ? projected : across(axis);
     return metal::float3x3(tangent, metal::cross(axis, tangent), axis);

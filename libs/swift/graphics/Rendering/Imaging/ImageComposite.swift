@@ -86,7 +86,7 @@ public struct ImageComposite: Sendable {
 
     public static func pass(_ layers: [(texture: any MTLTexture, composite: ImageComposite)], over backdrop: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
         let held = backdrop === target
-        try RenderingError.require(!layers.isEmpty, .parameters)
+        try RenderingError.require((1...Int(CompositedLimit.layers.rawValue)).contains(layers.count), .parameters)
         let records = try layers.enumerated().map { index, layer throws(RenderingError) in try layer.composite.record(ground: held || index > 0 ? nil : backdrop) }
         try ImageGPU.match(held ? [] : [backdrop], target, sampling: layers.map(\.texture) + records.flatMap(\.reads))
         let extent = SIMD2(UInt32(target.width), UInt32(target.height))

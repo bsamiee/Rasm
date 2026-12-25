@@ -251,7 +251,7 @@ internal enum SimulationSuite {
                 return WorkloadDescriptor(label: "Sim.bounceLight", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [positions, normals, motion], evolves: true) {
                     frame, graph throws(RenderingError) in
                     try PlatformImagePass.bounceLight(
-                        lighting: frame == 0 ? surfaces.naturalA : surfaces.naturalB, position: positions, normals: normals, motion: motion, destination: surfaces.output, frame: UInt32(frame + 1),
+                        lighting: frame == 0 ? surfaces.naturalA : surfaces.naturalB, position: positions, normals: normals, motion: motion, destination: surfaces.output, eye: .zero, frame: UInt32(frame + 1),
                         radiusPixels: 24, radiusWorld: 1.2, positionTolerance: 0.15, session: session, into: &graph)
                 }
             }

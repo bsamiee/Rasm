@@ -127,7 +127,7 @@ struct Trail_vertex {
 [[fragment]] auto flow_trails_fragment(const Trail_vertex input [[stage_in]], const constant float& deposits [[buffer(0)]]) -> float4 {
     const float2 offset(metal::max(metal::abs(input.local.x) - input.shape.x, 0.0F), input.local.y);
     const float distance = metal::fast::length(offset) - input.shape.y;
-    const float deposit = input.color.a * (input.shape.z > 0.0F ? sdf_aa_fill(distance, input.shape.z) : float(distance < 0.0F));
+    const float deposit = input.color.a * (input.shape.z > 0.0F ? field_coverage(distance, input.shape.z) : float(distance < 0.0F));
     const float opacity = deposits == 1.0F ? deposit : 1.0F - metal::precise::powr(1.0F - deposit, deposits);
     return premultiply(float4(input.color.rgb, opacity));
 }

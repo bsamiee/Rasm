@@ -300,11 +300,6 @@ constexpr constant uint film_curve_rows = 4U;
 constexpr constant uint film_curve_width = 960U;
 constexpr constant float film_lattice_margin = 0.15F;
 
-static inline auto film_lattice(const uint2 at) -> float3 {
-    const float3 place = float3(float(at.x % FILM_LATTICE), float(at.y), float(at.x / FILM_LATTICE)) / float(FILM_LATTICE - 1);
-    return place * (1.0F + 2.0F * film_lattice_margin) - film_lattice_margin;
-}
-
 struct Film_texels {
     const device packed_float4* values;
 

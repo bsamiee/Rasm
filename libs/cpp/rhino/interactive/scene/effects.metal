@@ -74,7 +74,7 @@ static inline auto stroke_coverage(const Stroke_fragment sample, constant Stroke
             const auto area = [&](const float at) { return metal::floor(at) * width + metal::clamp(metal::fract(at) - from, 0.0F, width); };
             return prior + (area(phase + 0.5F * window) - area(phase - 0.5F * window));
         };
-        return metal::min(coverage, metal::saturate(1.0F - fold(0U, uniforms.dash_count, 1U, float2(0.0F), blocked) / window));
+        return metal::min(coverage, metal::saturate(1.0F - fold(Steps<stroke_most_gaps>(uniforms.dash_count), float2(0.0F), blocked) / window));
     };
     const bool owns = metal::dot(sample.local, sample.cuts.xy) >= 0.0F && ((sample.ends & uint(stroke_ends_finish)) != 0U || metal::dot(end_local, sample.cuts.zw) < 0.0F);
     return float(owns) * (uniforms.dash_cycle > 0.0F ? dashed() : coverage);
@@ -197,7 +197,7 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     const float distance = uniforms.clip_count != 0U ? inset_distance() : metal::length(sample.plane) - uniforms.radius;
     const float edge = distance + 0.5F * rim_width;
     const float aa = metal::max(metal::fwidth(edge), 1.0F);
-    const float fill = sdf_aa_fill(edge, aa);
+    const float fill = field_coverage(edge, aa);
     const auto interior = [&] {
         constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_zero);
         constexpr metal::sampler nearest(metal::filter::nearest, metal::address::clamp_to_zero);
@@ -224,11 +224,11 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
             const float2 delta = metal::abs(sample.plane - float2(0.0F, uniforms.baseline));
             const float end = delta.x - uniforms.ruler;
             const float rule = metal::min(metal::max(end, delta.y - uniforms.weight), metal::max(metal::abs(end) - uniforms.weight, delta.y - 3.0F * uniforms.weight));
-            const float4 scale = blend_normal_premul(uniforms.halo * sdf_aa_fill(rule - uniforms.spread, 1.0F), uniforms.ink * sdf_aa_fill(rule, 1.0F));
+            const float4 scale = blend_normal_premul(uniforms.halo * field_coverage(rule - uniforms.spread, 1.0F), uniforms.ink * field_coverage(rule, 1.0F));
             return blend_normal_premul(tinted, scale);
         };
         return (uniforms.annotations != inset_annotations_none ? lettered() : uniforms.ruler > 0.0F ? ruled() : tinted) * fill;
     };
-    const float4 frame = blend_normal_premul(uniforms.halo * sdf_aa_stroke(edge, rim_width, aa), uniforms.rim * sdf_aa_stroke(edge, uniforms.width, aa));
+    const float4 frame = blend_normal_premul(uniforms.halo * field_stroke(edge, rim_width, aa), uniforms.rim * field_stroke(edge, uniforms.width, aa));
     return uniforms.opacity * blend_normal_premul(fill > 0.0F ? interior() : float4(0.0F), frame);
 }

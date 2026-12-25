@@ -5,7 +5,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Composited_limit : uint32_t { composited_limit_masks = 32U } Composited_limit;
+typedef enum Composited_limit : uint32_t { composited_limit_masks = 32U, composited_limit_layers = 64U } Composited_limit;
 
 typedef enum Mask_operation_code : uint32_t { mask_operation_code_add, mask_operation_code_subtract, mask_operation_code_multiply } Mask_operation_code;
 

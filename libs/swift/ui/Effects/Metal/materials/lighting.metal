@@ -65,15 +65,14 @@ struct Bloom {
     shader_bloom record;
 
     auto operator()(const Layer_site at) const -> half4 {
-        const float taps = metal::min(record.taps, disc_texels(record.radius, at.site.pixel));
-        const float inv_taps = 1.0F / taps;
+        const Steps<shader_blur_most_taps> taps(footprint_taps(disc_texels(record.radius, at.site.pixel), record.taps));
         const auto gather = [&](const float2 heading, const float index) {
-            const float unit_r = metal::fast::sqrt((index + 0.5F) * inv_taps);
+            const float unit_r = metal::fast::sqrt((index + 0.5F) / float(taps.count));
             const float3 tap = spread_source(at, record.source, at.site.position + heading * (record.radius * unit_r));
             return float4(tap, 1.0F) * metal::fast::exp(-record.falloff * unit_r);
         };
         const auto glow = [&] {
-            const float4 bloom = radial_sum(float4(0.0F), pixel_bearing(at.site.position, at.site.pixel), math_golden_angle, taps, gather);
+            const float4 bloom = radial_sum(taps, float4(0.0F), pixel_bearing(at.site.position, at.site.pixel), math_golden_angle, gather);
             const float3 local = spread_source(at, record.source, at.site.position);
             const float3 color = at.site.linear(at.site.colors[0U]).rgb;
             const float4 base = at.site.linear(at.center());
@@ -249,8 +248,9 @@ struct Radiance {
                 },
                 [](const float3 light) { return metal::all(light == 0.0F); });
         };
-        const float count = float(metal::min(record.rays, uint(shader_most_radiance_rays)));
-        const float3 gathered = radial_sum(float3(0.0F), pixel_bearing(at.site.position, at.site.pixel), math_tau / count, count, traced) / count;
+        const Steps<shader_most_radiance_rays> rays(record.rays);
+        const float count = float(rays.count);
+        const float3 gathered = radial_sum(rays, float3(0.0F), pixel_bearing(at.site.position, at.site.pixel), math_tau / count, traced) / count;
         return lit_space(at.site.encoding, at.center(), display_decoded(gathered * record.intensity, at.site.encoding));
     }
 };

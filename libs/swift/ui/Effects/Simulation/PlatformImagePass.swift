@@ -8,12 +8,15 @@ public import simd
 
 public enum PlatformImagePass: Sendable {
     private struct BounceHistory: Sendable {
-        let previous: any MTLTexture
-        let state: any MTLTexture
-        let resolvedState: any MTLTexture
-        let position: any MTLTexture
+        struct Frame: Sendable {
+            let mean: any MTLTexture
+            let state: any MTLTexture
+            let distance: any MTLTexture
+            var eye: SIMD3<Float>
+        }
+
+        let frames: AlternatingFrames<Frame>
         let sample: any MTLTexture
-        let resolved: any MTLTexture
         let seeds: any MTLBuffer
     }
 
@@ -37,7 +40,7 @@ public enum PlatformImagePass: Sendable {
         try RenderingError.require(objectIDs.pixelFormat == .r32Uint, .pixelFormat(objectIDs.pixelFormat))
         try RenderingError.require(
             previousFromCurrent.count == reactivity.count && UInt32(exactly: reactivity.count) != nil && currentJitterPixels.x.isFinite && currentJitterPixels.y.isFinite, .parameters)
-        let function = depth.pixelFormat.proceduralDepth ? "frame_inputs_depth" : "frame_inputs"
+        let function = depth.pixelFormat.isDepth ? "frame_inputs_depth" : "frame_inputs"
         let inputs = EffectLibrary.pass(
             function, textures: [motion, reactive, depth, objectIDs],
             buffers: [
@@ -65,7 +68,7 @@ public enum PlatformImagePass: Sendable {
     }
 
     public static func bounceLight(
-        lighting: any MTLTexture, position: any MTLTexture, normals: any MTLTexture, motion: any MTLTexture, destination: any MTLTexture, frame: UInt32, radiusPixels: Float, radiusWorld: Float,
+        lighting: any MTLTexture, position: any MTLTexture, normals: any MTLTexture, motion: any MTLTexture, destination: any MTLTexture, eye: SIMD3<Float>, frame: UInt32, radiusPixels: Float, radiusWorld: Float,
         positionTolerance: Float, session: ComputeEffectSession, into graph: inout PassGraph, historyWeight: Float = 0.86,
         reprojection: (objectIDs: any MTLTexture, previousFromCurrent: [simd_float4x4])? = nil
     ) throws(RenderingError) {
@@ -77,28 +80,30 @@ public enum PlatformImagePass: Sendable {
         let width = destination.width
         let height = destination.height
         let cache = try session.resources(of: BounceHistory.self, for: (width, height, radiusPixels, radiusWorld), in: graph) { allocator throws(RenderingError) in
-            BounceHistory(
-                previous: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.History"),
-                state: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.State"),
-                resolvedState: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.ResolvedState"),
-                position: try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Bounce.WorldPosition"),
+            let frame: () throws(RenderingError) -> BounceHistory.Frame = { () throws(RenderingError) in
+                BounceHistory.Frame(
+                    mean: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Mean"),
+                    state: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.State"),
+                    distance: try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Bounce.Distance"), eye: eye)
+            }
+            return BounceHistory(
+                frames: AlternatingFrames(held: try frame(), next: try frame()),
                 sample: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Sample"),
-                resolved: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Resolve"),
                 seeds: try allocator.seedArguments(MTLSize(width: width, height: height, depth: 1), label: "Bounce.Seeds"))
         }
+        let (held, next) = cache.frames.advance { $0.eye = eye }
         let passes = [
-            EffectLibrary.seed("field_zero", arguments: cache.seeds, textures: [cache.position]),
+            EffectLibrary.seed("field_zero", arguments: cache.seeds, textures: [held.distance]),
             EffectLibrary.pass("bounce_light", textures: [cache.sample, lighting, position, normals], buffers: [.value(SIMD2(radiusPixels, radiusWorld)), .value(frame)]),
             EffectLibrary.pass(
                 "bounce_light_resolve",
-                textures: [destination, cache.resolved, cache.resolvedState, cache.sample, motion, position, cache.previous, cache.state, cache.position, reprojection?.objectIDs],
+                textures: [destination, next.mean, next.state, next.distance, cache.sample, motion, position, held.mean, held.state, held.distance, reprojection?.objectIDs],
                 buffers: [
                     .value(AccumulationParameters(historyWeight: historyWeight, response: 3)), .array(transforms.isEmpty ? [matrix_identity_float4x4] : transforms),
-                    .value(UInt32(transforms.count)), .value(positionTolerance)
-                ]),
-            EffectLibrary.pass("field_copy", textures: [cache.position, position])
+                    .value(UInt32(transforms.count)), .value(positionTolerance), .value(eye), .value(held.eye)
+                ])
         ]
-        try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds, preserving: [(cache.resolved, cache.previous), (cache.resolvedState, cache.state)])
+        try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds)
     }
 
     public static var learnedToneWeightCount: Int { MemoryLayout<LearnedToneModelRecord>.size / MemoryLayout<Float>.stride }
@@ -137,14 +142,5 @@ public enum PlatformImagePass: Sendable {
 extension AccumulationParameters {
     internal init(historyWeight: Float, response: Float = 0, clip: Float = 1.25) {
         self.init(interval: 1, halfLife: historyWeight < 1 ? -1 / log2(max(0, historyWeight)) : .infinity, response: response, clip: clip, certainty: 3, separation: 0, turn: .infinity)
-    }
-}
-
-extension MTLPixelFormat {
-    fileprivate var proceduralDepth: Bool {
-        switch self {
-        case .depth16Unorm, .depth24Unorm_stencil8, .depth32Float, .depth32Float_stencil8: true
-        default: false
-        }
     }
 }

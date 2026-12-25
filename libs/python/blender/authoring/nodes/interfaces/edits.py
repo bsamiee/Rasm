@@ -22,6 +22,7 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.sockets import interface_of
 from rasm.nodes.trees.writes import applied_changes, remembered, writable_members
 from rasm.records.faults import completed, Fault, Outcome, typed
+from rasm.records.trees import gathered
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -103,8 +104,7 @@ def edited_interface(keys: InterfaceKeys, desired: Interface, rollback: ExitStac
                 live, control = items[row.address], row.control
                 if control is not None and row.address in held and keys.drawn.get(live.identifier) != control.stamp:
                     yield control.drawn(live.type_recast(), rollback).map(lambda _: True)
-            for name in dict.fromkeys(row.parent for row in rows):
-                ours = tuple(items[row.address] for row in rows if row.parent == name)
+            for name, ours in gathered((row.parent, items[row.address]) for row in rows).items():
                 order = sorted((*ours, *(item for item in panels[name].interface_items if item not in ours)), key=_rank)
                 yield from (Ok(_moved(interface, item, panels[name], position, rollback)) for position, item in enumerate(order) if item in ours)
             stored = tuple((row.address, items[row.address].identifier, None if row.control is None else row.control.stamp) for row in rows)
@@ -121,10 +121,7 @@ def edited_interface(keys: InterfaceKeys, desired: Interface, rollback: ExitStac
 
 
 def _entered(tree: bpy.types.NodeTree, row: InterfaceRow, parent: bpy.types.NodeTreeInterfacePanel, rollback: ExitStack, /) -> Outcome[InterfaceItem]:
-    """Adds a socket whose first native form already holds its default, as every group node and modifier copies that form once.
-
-    A tree in use gets a copy of a finished draft.
-    """
+    """Adds a socket, a tree in use getting a copy of a finished draft, as every group node and modifier copies the first native form once."""
     interface = interface_of(tree)
     with ExitStack() as scope:
         draft = interface.new_socket(str(row.members["name",]), in_out="OUTPUT" if row.address[0] == "OUTPUT" else "INPUT", parent=parent)

@@ -38,22 +38,9 @@ static inline auto blended(const Surface_state first, const Surface_state second
     const auto mean = [t = share.value](const float a, const float b) { return metal::mix(a, b, t); };
     const auto level = [&](const Dual<2> a, const Dual<2> b) { return a * (1.0F - share) + b * share; };
     const Surface_state seen = share.value > 0.5F ? second : first;
-    Surface_state next = first;
-    next.surface = phase_mixed(first.surface, second.surface, share.value);
-    next.stock = seen.stock;
-    next.height = level(first.height, second.height);
-    next.coat = level(first.coat, second.coat);
-    next.edge = seen.edge;
-    next.bed = seen.bed;
-    next.gap = seen.gap;
-    next.pores = mean(first.pores, second.pores);
-    next.moisture = mean(first.moisture, second.moisture);
-    next.oxide = mean(first.oxide, second.oxide);
-    next.deposit = mean(first.deposit, second.deposit);
-    next.wear = mean(first.wear, second.wear);
-    next.element = seen.element;
-    next.constituent = seen.constituent;
-    return next;
+    return first.with<&Surface_state::surface, &Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::bed, &Surface_state::gap, &Surface_state::pores, &Surface_state::moisture, &Surface_state::oxide,
+        &Surface_state::deposit, &Surface_state::wear, &Surface_state::element, &Surface_state::constituent>(phase_mixed(first.surface, second.surface, share.value), seen.stock, level(first.height, second.height), level(first.coat, second.coat), seen.edge,
+        seen.bed, seen.gap, mean(first.pores, second.pores), mean(first.moisture, second.moisture), mean(first.oxide, second.oxide), mean(first.deposit, second.deposit), mean(first.wear, second.wear), seen.element, seen.constituent);
 }
 
 inline auto material_mixture::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {

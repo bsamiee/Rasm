@@ -87,7 +87,7 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
         .radius = style.x, .thickness = style.y, .power = style.z, .slices = uint(style.w), .steps = uint(settings.sampling.y), .frame = as_type<uint>(settings.sampling.x)
     };
     const float3 facing = -viewport::view_ray(view, size, shading::sample_position(p)).direction;
-    output.write(float4(shading::ambient_occlusion(positions, p, shading::unit(normals.read(p).xyz), facing, occlusion, place, project)), p);
+    output.write(float4(shading::ambient_occlusion(positions, p, safe_normalize(normals.read(p).xyz), facing, occlusion, place, project)), p);
 }
 
 [[kernel]] void viewport_occlusion_filter(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -114,13 +114,13 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
     const auto shade = [&] {
         const int2 across(int(style.z), 0);
         const float depth = viewport::view_depth(view, center.xyz);
-        const float3 normal = shading::unit(normals.read(p).xyz);
+        const float3 normal = safe_normalize(normals.read(p).xyz);
         const auto sample = [&](const int2 offset) {
             const int2 at = int2(p) + offset;
             const float4 point = clamped(positions, at);
             const float difference = depth - viewport::positive_depth(view, point);
             const auto response = [&] {
-                const float bend = metal::dot(shading::unit(clamped(normals, at).xyz) - normal, shading::unit(point.xyz - center.xyz));
+                const float bend = metal::dot(safe_normalize(clamped(normals, at).xyz) - normal, safe_normalize(point.xyz - center.xyz));
                 return float2(bend, metal::max(difference, 0.0F) / style.w);
             };
             return metal::abs(difference) < style.w ? response() : float2(0.0F);
@@ -159,7 +159,7 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
     const uint2 p [[thread_position_in_grid]]) {
     const float4 center = positions.read(p);
     const float3 light = settings.light.xyz;
-    const float3 normal = shading::unit(normals.read(p).xyz);
+    const float3 normal = safe_normalize(normals.read(p).xyz);
     const auto shadow = [&] {
         const shader_view_camera view = settings.camera;
         const uint2 size = texture_extent(positions);
@@ -243,7 +243,7 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
     const float4 appearance = settings.appearance;
     const uint2 size = texture_extent(positions);
     const float3 orientation = metal::cross(ground.across, ground.up);
-    const float3 normal = shading::unit(normals.read(p).xyz);
+    const float3 normal = safe_normalize(normals.read(p).xyz);
     const bool floor = surface.w > 0.0F && metal::abs(metal::dot(surface.xyz - ground.origin, orientation)) < appearance.x && metal::length_squared(normal) > 0.5F
                        && metal::abs(metal::dot(normal, orientation)) >= settings.normal_alignment;
     const float4 environment = premultiply(settings.environment);

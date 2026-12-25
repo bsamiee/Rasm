@@ -55,6 +55,8 @@ typedef struct Primary_parameters {
     float clamp_white;
 } Primary_parameters;
 
+enum { grading_most_zones = 16 };
+
 typedef struct Tone_parameters {
     metal_table_texture zones;
     Grading_style_parameters style;
@@ -234,9 +236,7 @@ inline auto knot_rank(const metal::vec<uint, N> count, const Before before) -> m
     } initial{metal::vec<uint, N>(0U), count};
 
     return fold(
-        0U,
-        uint(sizeof(uint) * 8U),
-        1U,
+        Steps<uint(sizeof(uint) * 8U)>(),
         initial,
         [&](const uint, const auto current) {
             const auto [base, span] = current;
@@ -280,7 +280,7 @@ template <typename Lanes>
 [[gnu::always_inline]] inline auto tone_applied(const float3 color, const Tone_parameters parameters) -> float3 {
     const auto graded = [&] {
         const float3 encoded = styled<false>(parameters.style, color);
-        const float3 result = fold(0U, metal::min(parameters.zone_count, parameters.zones.get_height() / 4U), 1U, encoded, [&](const uint zone, const float3 held) {
+        const float3 result = fold(Steps<grading_most_zones>(metal::min(parameters.zone_count, parameters.zones.get_height() / 4U)), encoded, [&](const uint zone, const float3 held) {
             const uint row = 4U * zone;
             return zone_curve(zone_curve(held, table_lanes(parameters.zones, row + uint3(0U, 1U, 2U))), table_lanes(parameters.zones, uint3(row + 3U)));
         });

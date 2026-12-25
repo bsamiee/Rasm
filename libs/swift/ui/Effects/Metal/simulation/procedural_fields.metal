@@ -12,7 +12,6 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
-#include "graphics/shading/optics.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/stars.h"
 #include "surface.h"
@@ -160,7 +159,9 @@ struct Plasma_field {
     auto interference(const float2 uv) const -> half4 {
         const float2 t = uv * record.frequency;
         const float3 angle = record.phase.xyz + float3(0.0F, M_PI_2_F, 0.0F) + float3(t, 0.8F * (t.x + t.y));
-        return half4(foil_interference(half(metal::dot(metal::fast::sin(angle), float3(0.18F))), half(record.intensity * 0.1F)), 1.0H);
+        const float turn = metal::dot(metal::fast::sin(angle), float3(0.18F)) + record.intensity * 0.1F;
+        const float3 wave = metal::cospi(turn + float3(0.0F, 1.0F, 2.0F) / 3.0F);
+        return half4(half3(wave * wave), 1.0H);
     }
 
     auto operator()(const Site at) const -> half4 {

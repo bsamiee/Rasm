@@ -83,13 +83,13 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
         const float t = squared > 0.0F ? metal::saturate(metal::dot(input.local - input.ends.xy, offset) / squared) : 0.0F;
         const float distance =
             squared > 0.0F ? field_capsule(input.local, input.ends.xy, input.ends.zw, input.span.x, input.span.z).distance : metal::fast::length(input.local - input.ends.xy) - input.span.x;
-        const float coverage = sdf_aa_fill(distance, 1.0F);
+        const float coverage = field_coverage(distance, 1.0F);
         const auto flowing = [&]() {
             const float along = metal::mix(input.span.y, input.span.w, t);
             const float pulse = metal::abs(metal::fract((along - style.w) / metal::max(style.y, FLT_MIN) + 0.5F) - 0.5F) * style.y;
             const float pulse_distance = pulse - style.z * 0.5F;
             const float feather = path[5].x;
-            return metal::min(coverage, feather > 0.0F ? sdf_aa_fill(pulse_distance, feather) : float(pulse_distance < 0.0F));
+            return metal::min(coverage, feather > 0.0F ? field_coverage(pulse_distance, feather) : float(pulse_distance < 0.0F));
         };
         const auto deposit = [&]() {
             const float2 page = input.local + path[6].xy;
@@ -102,7 +102,7 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
     };
     const auto resolve = [&]() {
         const uint2 limits = as_type<uint2>(path[1].xy);
-        const auto arrow = [&]() { return sdf_aa_fill(path_tip(input.local, vertices[limits.y - 1U].xy, vertices[limits.y - 2U].xy, path[1].wz, path[5].y), 1.0F); };
+        const auto arrow = [&]() { return field_coverage(path_tip(input.local, vertices[limits.y - 1U].xy, vertices[limits.y - 2U].xy, path[1].wz, path[5].y), 1.0F); };
         const float tip = link && limits.y > limits.x + 1U && path[1].z > 0.0F && path[1].w > 0.0F ? arrow() : 0.0F;
         const float4 base = premultiply(path[3], metal::max(float(held.marks.x), tip));
         return Stroke_coverage{blend_normal_premul(held.color, blend_normal_premul(base, premultiply(highlight, link ? float(held.marks.y) : 0.0F))), half4(0.0H)};

@@ -12,28 +12,15 @@ auto keyed(const Mask_parameters mask, const float4 stored) -> float {
     const float3 weights(mask.luminance);
     const float3 straight = unpremultiply_translucent(stored).rgb;
     const float value = metal::dot(weights, straight);
-    const float covered = float(stored.a > 0.0F);
-    switch (mask.key) {
-    case mask_key_code_alpha:
-        return metal::saturate(stored.a);
-    case mask_key_code_lightness:
-        return covered * metal::saturate(metal::dot(weights, stored.rgb));
-    case mask_key_code_luminance:
-        return covered * float(value >= mask.levels.x && value <= mask.levels.y);
-    case mask_key_code_clipping:
-        return covered * float(metal::any(straight < mask.levels.x || straight >= mask.levels.y));
-    }
+    const bool banded = value >= mask.levels.x && value <= mask.levels.y;
+    const bool clipped = metal::any(straight < mask.levels.x || straight >= mask.levels.y);
+    const float3 covered = stored.a > 0.0F ? float3(metal::saturate(metal::dot(weights, stored.rgb)), float(banded), float(clipped)) : float3(0.0F);
+    const float level = float4(metal::saturate(stored.a), covered)[metal::min(mask.key, mask_key_code_clipping)];
+    return mask.inverted != 0U ? 1.0F - level : level;
 }
 
 auto combined(const Mask_operation_code operation, const float base, const float key) -> float {
-    switch (operation) {
-    case mask_operation_code_add:
-        return metal::max(base, key);
-    case mask_operation_code_subtract:
-        return metal::max(base - key, 0.0F);
-    case mask_operation_code_multiply:
-        return base * key;
-    }
+    return float3(metal::max(base, key), metal::max(base - key, 0.0F), base * key)[metal::min(operation, mask_operation_code_multiply)];
 }
 
 struct Mask_stack {
@@ -47,14 +34,17 @@ auto mask_coverage(const device uchar* const first, const uint count, const floa
     return fold(Steps<composited_limit_masks>(count), Mask_stack{seed, first}, [&](const uint, const Mask_stack held) {
         const Mask_parameters mask = parameters_of<Mask_parameters>(held.record);
         const float level = keyed(mask, metal::is_null_texture(mask.matte) ? backdrop : mask.matte.sample(linear, uv));
-        return Mask_stack{combined(mask.operation, held.coverage, mask.inverted != 0U ? 1.0F - level : level), next_record(held.record)};
+        return Mask_stack{combined(mask.operation, held.coverage, level), next_record(held.record)};
     }).coverage;
 }
 
-auto layer_at(const Composited_parameters parameters, const metal::texture2d<float, metal::access::read> layer, const uint2 position) -> Light_layer {
+auto layer_at(const Composited_parameters parameters, const metal_table_texture layer, const uint2 position) -> Light_layer {
     const auto read = [&](const metal_table_texture image, const float4 beyond) { return metal::all(position < texture_extent(image)) ? image.read(position) : beyond; };
     const float4 stored = read(layer, float4(0.0F));
-    const auto tinted = [&] { return transmitting_layer(stored.rgb, read(parameters.transmission, float4(1.0F)).rgb, stored.a, float3(parameters.blending.luminance)); };
+    const auto tinted = [&] {
+        const float3 through = read(parameters.transmission, float4(1.0F)).rgb;
+        return Light_layer{stored.rgb, float4(through, metal::dot(through, float3(parameters.blending.luminance))), stored.a};
+    };
     return metal::is_null_texture(parameters.transmission) ? packed_layer(stored) : tinted();
 }
 

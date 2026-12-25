@@ -163,7 +163,7 @@ struct Image_level {
 
 // --- [RAMPS]
 
-static inline auto ramp_mean(const Paint_blend blend, const vector_paint paint, const device vector_stop* const stops, const float2 range) -> float4 {
+static inline auto ramp_mean(const Paint_blend blend, const vector_paint paint, const vector_stop* const stops, const float2 range) -> float4 {
     const uint count = metal::min(paint.count, uint(vector_stop_limit));
     const float span = range.y - range.x;
     const auto position = [&](const uint index) { return stops[paint.first + index].position; };
@@ -194,7 +194,7 @@ template <typename Piece>
     });
 }
 
-static inline auto ramp_average(const Paint_blend blend, const vector_paint paint, const device vector_stop* const stops, const float2 range, const float seam) -> float4 {
+static inline auto ramp_average(const Paint_blend blend, const vector_paint paint, const vector_stop* const stops, const float2 range, const float seam) -> float4 {
     const float period = metal::min(wrap_period(paint.across, 1.0F), 1.0F);
     return cycled(range, seam, [&](const float2 part, const float) {
         return cycled(period > 0.0F && part.y - part.x >= period ? float2(0.0F, period) : part, period, [&](const float2 held, const float turn) {
@@ -214,27 +214,18 @@ static inline auto radial_position(const float2 point, const float2 focus, const
     const float half_linear = metal::dot(offset, focus) - focus_radius * growth;
     const float constant_term = metal::length_squared(offset) - focus_radius * focus_radius;
     const float discriminant = determinant(float2(half_linear, square), float2(constant_term, half_linear));
-    const float2 roots = quadratic_roots(square, half_linear, constant_term, discriminant);
+    const float2 roots = quadratic_roots({square, half_linear, constant_term}, discriminant);
     const float2 kept = metal::select(float2(-INFINITY), roots, metal::isfinite(roots) && focus_radius + roots * growth >= 0.0F);
     return present(metal::max(kept.x, kept.y), discriminant >= 0.0F && metal::any(kept > -INFINITY));
 }
 
 static inline auto gradient_position(const vector_paint paint, const float2 point) -> float {
-    switch (paint.kind) {
-    case vector_paint_kind_radial:
-        return radial_position(point, float2(paint.focus), paint.focus_radius);
-    case vector_paint_kind_conic:
-        return metal::fract(metal::precise::atan2(point.y, point.x) / math_tau) / paint.sweep;
-    case vector_paint_kind_solid:
-    case vector_paint_kind_linear:
-    case vector_paint_kind_mesh:
-    case vector_paint_kind_image:
-        return point.x;
-    }
+    const auto conic = [&] { return metal::fract(metal::precise::atan2(point.y, point.x) / math_tau) / paint.sweep; };
+    return paint.kind == vector_paint_kind_radial ? radial_position(point, float2(paint.focus), paint.focus_radius) : paint.kind == vector_paint_kind_conic ? conic() : point.x;
 }
 
 template <typename Place>
-static inline auto gradient_color(const Paint_blend blend, const vector_paint paint, const device vector_stop* const stops, const float2 pixel, const Place place) -> float4 {
+static inline auto gradient_color(const Paint_blend blend, const vector_paint paint, const vector_stop* const stops, const float2 pixel, const Place place) -> float4 {
     const float seam = paint.kind == vector_paint_kind_conic ? 1.0F / paint.sweep : 0.0F;
     const float at = gradient_position(paint, place(pixel));
     const float2 change = float2(gradient_position(paint, place(pixel + float2(1.0F, 0.0F))), gradient_position(paint, place(pixel + float2(0.0F, 1.0F)))) - at;
@@ -247,8 +238,8 @@ static inline auto gradient_color(const Paint_blend blend, const vector_paint pa
 
 static inline auto mesh_patches(const vector_paint paint) -> uint2 { return metal::subsat(uint2(paint.columns, paint.count / metal::max(paint.columns, 1U)), uint2(1U)); }
 
-static inline auto mesh_patch(const vector_paint paint, const device vector_mesh_point* const points, const uint2 cell) -> Bicubic_patch {
-    const auto point = [&](const uint column, const uint row) -> const device vector_mesh_point& { return points[paint.first + (cell.y + row) * paint.columns + cell.x + column]; };
+static inline auto mesh_patch(const vector_paint paint, const vector_mesh_point* const points, const uint2 cell) -> Bicubic_patch {
+    const auto point = [&](const uint column, const uint row) -> const vector_mesh_point& { return points[paint.first + (cell.y + row) * paint.columns + cell.x + column]; };
     const auto position = [&](const uint column, const uint row) { return float2(point(column, row).position); };
     const metal::array<float2, 4> corners{{position(0U, 0U), position(1U, 0U), position(0U, 1U), position(1U, 1U)}};
     const metal::array<float2, 4> across{{float2(point(0U, 0U).trailing), float2(point(1U, 0U).leading), float2(point(0U, 1U).trailing), float2(point(1U, 1U).leading)}};
@@ -288,7 +279,7 @@ static inline auto patch_hit(const Bicubic_patch patch, const uint2 cell, const 
 }
 
 template <typename Place>
-static inline auto mesh_color(const vector_paint paint, const device vector_mesh_point* const points, const device packed_float4* const hulls, const float2 pixel, const Place place) -> float4 {
+static inline auto mesh_color(const vector_paint paint, const vector_mesh_point* const points, const packed_float4* const hulls, const float2 pixel, const Place place) -> float4 {
     const float2 target = place(pixel);
     const float reach = metal::max(metal::length_squared(place(pixel + float2(1.0F, 0.0F)) - target), metal::length_squared(place(pixel + float2(0.0F, 1.0F)) - target));
     const float closeness = 0x1p-12F * reach;
@@ -350,9 +341,9 @@ static inline auto image_color(const vector_paint paint, const float2 pixel, con
 
 template <typename Place>
 static inline auto paint_color(const vector_paint paint,
-    const device vector_stop* const stops,
-    const device vector_mesh_point* const points,
-    const device packed_float4* const hulls,
+    const vector_stop* const stops,
+    const vector_mesh_point* const points,
+    const packed_float4* const hulls,
     const metal_display_encoding encoding,
     const float dither,
     const float2 pixel,
@@ -369,18 +360,12 @@ static inline auto paint_color(const vector_paint paint,
         };
         return dither > 0.0F ? dithered() : color;
     };
-    switch (paint.kind) {
-    case vector_paint_kind_solid:
-        return tint;
-    case vector_paint_kind_linear:
-    case vector_paint_kind_radial:
-    case vector_paint_kind_conic:
-        return graded(gradient_color(blend, paint, stops, pixel, place));
-    case vector_paint_kind_mesh:
-        return graded(mesh_color(paint, points, hulls, pixel, place));
-    case vector_paint_kind_image:
-        return image_color(paint, pixel, place) * tint;
-    }
+    const auto varied = [&] {
+        return paint.kind == vector_paint_kind_image  ? image_color(paint, pixel, place) * tint
+               : paint.kind == vector_paint_kind_mesh ? graded(mesh_color(paint, points, hulls, pixel, place))
+                                                      : graded(gradient_color(blend, paint, stops, pixel, place));
+    };
+    return paint.kind == vector_paint_kind_solid ? tint : varied();
 }
 
 #endif

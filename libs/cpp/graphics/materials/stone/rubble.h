@@ -33,7 +33,7 @@ inline auto material_rubble::operator()(const Surface_state held) const -> Surfa
 
 #define ROCK(red, green, blue) {.color = {red, green, blue, 1.0F}, .roughness = 0.88F, .ior = 1.54F}
 #define SPLIT(rise, extent, bent) {.amplitude = rise, .reach = extent, .hurst = 0.8F, .ductility = bent}
-#define GRAIN(red, green, blue) {.body = ROCK(red, green, blue), .variety = 0.18F}
+#define GRAIN(red, green, blue) {.body = ROCK(red, green, blue), .variety = 0.18F, .stretch = 1.0F}
 #define MORTAR(red, green, blue) {.color = {red, green, blue, 0.3F}, .sand = {.color = {1.45F * red, 1.45F * green, 1.4F * blue, 0.0F}, .dark = {0.45F * red, 0.45F * green, 0.45F * blue, 0.75F}, .size = 0.0022F, .share = 0.5F, .relief = 0.3F, .raggedness = 0.25F, .roughness = 0.88F, .halvings = 2U}, .relief = 0.0011F, .pitch = 0.03F, .persistence = 0.6F, .mottle = 0.12F, .patch = 0.08F, .marbling = 0.7F, .roughness = 0.9F, .seed = 14U}
 
 PRESET material_rubble material_rubble_sandstone = {

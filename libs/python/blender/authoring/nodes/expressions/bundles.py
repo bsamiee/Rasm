@@ -16,7 +16,7 @@ from rasm.nodes.interfaces.zones import SocketItem, ZoneItems, ZoneSection
 
 def combine_bundle(items: Mapping[str, tuple[type[bpy.types.NodeSocket], Term]], /, *, define_signature: bool = False) -> Expr:
     """Pack named values into a typed bundle."""
-    ports = tuple((SocketItem.of(name, kind), term) for name, (kind, term) in items.items())
+    ports = tuple((SocketItem(name, kind), term) for name, (kind, term) in items.items())
     return Expr(
         kind=bpy.types.NodeCombineBundle,
         inputs=wire_sockets(ZoneSection.BUNDLE, ports),
@@ -29,7 +29,7 @@ def combine_bundle(items: Mapping[str, tuple[type[bpy.types.NodeSocket], Term]],
 
 def separate_bundle(bundle: Expr, items: Mapping[str, type[bpy.types.NodeSocket]], /, *, define_signature: bool = False) -> Mapping[str, Expr]:
     """Return the output expression for each named bundle item."""
-    ports = tuple(starmap(SocketItem.of, items.items()))
+    ports = tuple(starmap(SocketItem, items.items()))
     root = Expr(kind=bpy.types.NodeSeparateBundle, inputs=(("Bundle", bundle),), members={"define_signature": define_signature}, content=Some(ZoneItems.of(ZoneSection.BUNDLE, ports)))
     return project_sockets(root, ZoneSection.BUNDLE, ports)
 

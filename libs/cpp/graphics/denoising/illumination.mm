@@ -77,7 +77,7 @@ struct metal_illumination_filter {
     auto encode(const metal_illumination_request& request) -> Outcome<> {
         const auto commands = (__bridge id<MTLCommandBuffer>)request.commands;
         const id<MTLTexture> first = texture(request.layers[0].light);
-        const id<MTLTexture> depth = channels(texture(request.depth), MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed, MTLTextureSwizzleZero, MTLTextureSwizzleZero, MTLTextureSwizzleZero));
+        const id<MTLTexture> depth = channels(texture(request.linear_depth), MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed, MTLTextureSwizzleZero, MTLTextureSwizzleZero, MTLTextureSwizzleZero));
         const id<MTLTexture> normal = channels(texture(request.normal), MTLTextureSwizzleChannelsMake(MTLTextureSwizzleZero, MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue));
         const id<MTLTexture> seen = surface(device, first);
         const auto layer = [&](const metal_light_layer& held) {
@@ -111,7 +111,7 @@ struct metal_illumination_filter {
                          destinationTexture:&diffuse
                              sourceTexture2:layers[1].irradiance
                         destinationTexture2:paired ? &specular : nullptr
-                        motionVectorTexture:texture(request.motion)
+                        motionVectorTexture:texture(request.pixels_moved)
                          depthNormalTexture:seen
                  previousDepthNormalTexture:anew ? nil : previous];
             const std::array smooth{diffuse, specular};
@@ -141,7 +141,7 @@ extern "C" void metal_illumination_filter_destroy(metal_illumination_filter* _Nu
 extern "C" metal_status metal_illumination_filter_encode(
     metal_illumination_filter* _Nullable filter, const metal_illumination_request* _Nullable request, const metal_error* _Nullable* _Nullable error) noexcept {
     return graphics::denoising::answered(error, [&] -> Outcome<> {
-        const bool whole = filter != nullptr && request != nullptr && request->commands != nullptr && request->layers[0].light != nullptr && request->depth != nullptr && request->normal != nullptr
+        const bool whole = filter != nullptr && request != nullptr && request->commands != nullptr && request->layers[0].light != nullptr && request->linear_depth != nullptr && request->normal != nullptr
                            && request->output != nullptr;
         return !whole ? failure(Cause::invalid, "missing filter, commands, light, depth, normal or output")
                : !(request->renewal >= 0.0F && request->renewal <= 1.0F) ? failure(Cause::invalid, "the share of the new frame lies outside 0 to 1")

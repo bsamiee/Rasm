@@ -40,10 +40,10 @@ typedef struct material_fracture_filling {
     float clarity PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Depth below the surface at which a filling still shows through its host");
     float batter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the opening its sloping walls take");
     float feathering PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Share of the opening over which the filling splits into laminae that leave slivers of the host");
-    float asymmetry PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Difference between the walls, at 1 one of them crisp with all the residue and the other bare and fading");
-    float fade PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance over which the filling fades into the rock beyond its bare wall");
-    float bead PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Usual length of a bead along the fracture, or of a grain across a wide one");
-    float beading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of opening, residue and core lost between beads, hairlines breaking up at 1");
+    float asymmetry PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Difference between the walls, at 1 one of them crisp with all the residue and the other bare and fading, the crisp one facing the way the set is turned") USUAL(0.5F, 1.0F);
+    float fade PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance over which the filling fades into the rock beyond its bare wall, 0 for none") USUAL(0.003F, 0.025F);
+    float bead PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Usual length of a bead along the fracture, or of a grain across a wide one, 0 for an even filling") USUAL(0.003F, 0.03F);
+    float beading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of opening, residue and core lost between beads, hairlines breaking up at 1") USUAL(0.3F, 1.0F);
 } material_fracture_filling;
 
 typedef struct ROLE(finish, 1.0F) material_fractures {
@@ -359,7 +359,7 @@ static inline auto sheets(const thread material_fractures& set, const Fracture_f
                 const float jog = metal::saturate((section - whole - 1.0F) / crossing + 1.0F);
                 return float2(metal::mix(ends.x, ends.y, jog), (ends.y - ends.x) * float(jog > 0.0F && jog < 1.0F) / (crossing * segment));
             };
-            const float2 path = float2((float(layer) + 0.5F + set.spread * (draw.y - 0.5F)) * size.x + metal::dot(slope, place) + 0.5F * bow * place.x * place.x, slope.x + bow * place.x) + (shifting > 0.0F ? stepped() : float2(0.0F));
+            const float2 path = float2((float(layer) + 0.5F + set.spread * (draw.y - 0.5F)) * size.x + metal::dot(slope, place) + 0.5F * bow * place.x * place.x, slope.x + bow * place.x) + (shifting * set.segment > 0.0F ? stepped() : float2(0.0F));
             const auto traced = [&](const float2 center, const float closing, const State before) {
                 const float offside = frame.at.x - center.x;
                 return closing > 0.0F ? step(Fracture{metal::abs(offside), metal::copysign(1.0F, offside) * float3(1.0F, -center.y, -slope.y), 2.0F * half_length, mean * metal::powr(2.0F * reach, set.scaling) * metal::powr(closing, set.taper), widest * size.x * closing, 0.0F, metal::copysign(1.0F, offside), name}, before) : before;
@@ -536,7 +536,7 @@ static inline auto filled(const thread material_fractures& set, const thread Fra
     const Dual<2> margin = near && residue > 0.0F ? seam() : 0.0F;
     const auto lifted = [&] { return exp(max(found.edge, 0.0F) * (-1.0F / set.curl_reach)) * set.curl; };
     const material_constituent body = share.value > 0.0F ? mingled(mingled(filling.body, filling.margin, metal::saturate(filling.banding * layered.w)), filling.core, core) : filling.body;
-    const Dual<2> rise = share * body.relief + margin * filling.margin.relief + (set.curl > 0.0F && found.edge.value < INFINITY ? lifted() : 0.0F);
+    const Dual<2> rise = share * body.relief + margin * filling.margin.relief + (set.curl * set.curl_reach > 0.0F && found.edge.value < INFINITY ? lifted() : 0.0F);
     return {body, share, margin, rise, metal::mix(float3(1.0F), filling.alteration.rgb, metal::saturate(filling.alteration.a * found.altered * lognormal(filling.alteration_spread, found.gathering)))};
 }
 

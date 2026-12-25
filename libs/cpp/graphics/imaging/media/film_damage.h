@@ -298,14 +298,6 @@ struct Film_strip {
     }
 };
 
-static inline auto layers_kept(const float3 bottoms, const float depth) -> float3 {
-    const float3 tops = layered([&](const int layer) {
-        const float3 above = metal::select(float3(0.0F), bottoms, bottoms < bottoms[layer]);
-        return metal::max3(above.x, above.y, above.z);
-    });
-    return 1.0F - metal::saturate((depth - tops) / (bottoms - tops));
-}
-
 template <typename Marks>
 static inline auto damaged(const float4 dyes, const uint2 at, const Film_damage film, const Marks marks, const float3 depths) -> float4 {
     constexpr uint most = 12U;
@@ -314,7 +306,12 @@ static inline auto damaged(const float4 dyes, const uint2 at, const Film_damage 
     const Film_wear worn = fold(Steps<most>(film.populations), Film_wear{0.0F, 0.0F}, [&](const uint index, const Film_wear held) { return held + strip(marks[index]); });
     const auto uneven = [&] { return 2.0F * film.unevenness * gradient_noise((point + float2(0.0F, float(film.index) * film.pitch)) / film.unevenness_size, seeded(film.seed)); };
     const float developed = film.unevenness > 0.0F ? 1.0F + uneven() : 1.0F;
-    return float4(dyes.rgb * layers_kept(depths, worn.depth) * (1.0F - float3(film.fading)) * developed, dyes.a + worn.density);
+    const float3 tops = layered([&](const int layer) {
+        const float3 above = metal::select(float3(0.0F), depths, depths < depths[layer]);
+        return metal::max3(above.x, above.y, above.z);
+    });
+    const float3 kept = 1.0F - metal::saturate((worn.depth - tops) / (depths - tops));
+    return float4(dyes.rgb * kept * (1.0F - float3(film.fading)) * developed, dyes.a + worn.density);
 }
 
 template <typename Marks>

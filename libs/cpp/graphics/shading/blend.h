@@ -208,10 +208,6 @@ struct Light_layer {
 
 static inline auto packed_layer(const float4 premultiplied) -> Light_layer { return {premultiplied.rgb, float4(1.0F - premultiplied.a), premultiplied.a}; }
 
-static inline auto transmitting_layer(const float3 emission, const float3 transmission, const float coverage, const float3 luminance) -> Light_layer {
-    return {emission, float4(transmission, metal::dot(transmission, luminance)), coverage};
-}
-
 // --- [MODES]
 
 template <typename Laws>
@@ -320,34 +316,31 @@ static inline auto blended_emission(const Blending_parameters blending, const fl
     return replaces(blending.mode) || backdrop.a <= 0.0F || layer.coverage <= 0.0F ? layer.emission : mixed();
 }
 
-static inline auto composition_factors(const Pixel_alpha_composition_mode_code mode, const Light_layer layer, const float backdrop) -> metal::float2x4 {
-    constexpr ulong codes = (0b11'01UL << (4U * pixel_alpha_composition_mode_code_src_over))
-                            | (0b00'01UL << (4U * pixel_alpha_composition_mode_code_src))
-                            | (0b11'10UL << (4U * pixel_alpha_composition_mode_code_src_atop))
-                            | (0b00'10UL << (4U * pixel_alpha_composition_mode_code_src_in))
-                            | (0b00'11UL << (4U * pixel_alpha_composition_mode_code_src_out))
-                            | (0b01'00UL << (4U * pixel_alpha_composition_mode_code_dest))
-                            | (0b10'11UL << (4U * pixel_alpha_composition_mode_code_dest_atop))
-                            | (0b01'11UL << (4U * pixel_alpha_composition_mode_code_dest_over))
-                            | (0b10'00UL << (4U * pixel_alpha_composition_mode_code_dest_in))
-                            | (0b11'00UL << (4U * pixel_alpha_composition_mode_code_dest_out))
-                            | (0b00'00UL << (4U * pixel_alpha_composition_mode_code_clear))
-                            | (0b11'11UL << (4U * pixel_alpha_composition_mode_code_xor))
-                            | (0b01'01UL << (4U * pixel_alpha_composition_mode_code_plus));
-    const uint2 code = (uint2(uint(codes >> (4U * uint(mode)))) >> uint2(0U, 2U)) & 3U;
-    const auto factor = [](const uint chosen, const float4 share, const float4 rest) {
-        return metal::select(float4(float(chosen & 1U)), metal::select(share, rest, bool4(chosen & 1U)), bool4(chosen > 1U));
-    };
-    return {factor(code.x, float4(backdrop), float4(1.0F - backdrop)), factor(code.y, float4(layer.coverage), layer.transmission)};
-}
-
 static inline auto composite(const Blending_parameters blending, const Pixel_alpha_composition_mode_code mode, const float4 backdrop, const Light_layer layer, const float share) -> float4 {
     const auto lit = [&] {
         return replaces(blending.mode) ? backdrop.rgb + transmitted(layer.emission, float3(share)) : crossfaded(backdrop.rgb, blend(blending, backdrop.rgb, layer.emission), share);
     };
     const auto matted = [&] {
-        const metal::float2x4 factors = composition_factors(mode, layer.weighted(share), backdrop.a);
-        const float4 total = transmitted(float4(blended_emission(blending, backdrop, layer), 1.0F - layer.transmission.a), share * factors[0]) + transmitted(backdrop, factors[1]);
+        constexpr ulong codes = (0b11'01UL << (4U * pixel_alpha_composition_mode_code_src_over))
+                                | (0b00'01UL << (4U * pixel_alpha_composition_mode_code_src))
+                                | (0b11'10UL << (4U * pixel_alpha_composition_mode_code_src_atop))
+                                | (0b00'10UL << (4U * pixel_alpha_composition_mode_code_src_in))
+                                | (0b00'11UL << (4U * pixel_alpha_composition_mode_code_src_out))
+                                | (0b01'00UL << (4U * pixel_alpha_composition_mode_code_dest))
+                                | (0b10'11UL << (4U * pixel_alpha_composition_mode_code_dest_atop))
+                                | (0b01'11UL << (4U * pixel_alpha_composition_mode_code_dest_over))
+                                | (0b10'00UL << (4U * pixel_alpha_composition_mode_code_dest_in))
+                                | (0b11'00UL << (4U * pixel_alpha_composition_mode_code_dest_out))
+                                | (0b00'00UL << (4U * pixel_alpha_composition_mode_code_clear))
+                                | (0b11'11UL << (4U * pixel_alpha_composition_mode_code_xor))
+                                | (0b01'01UL << (4U * pixel_alpha_composition_mode_code_plus));
+        const Light_layer over = layer.weighted(share);
+        const auto factor = [&](const uint slot, const float covered, const float4 bare) {
+            const uint code = uint(codes >> (4U * uint(mode) + slot)) & 3U;
+            return metal::select(float4(float(code & 1U)), metal::select(float4(covered), bare, bool4(code & 1U)), bool4(code > 1U));
+        };
+        const float4 source(blended_emission(blending, backdrop, layer), 1.0F - layer.transmission.a);
+        const float4 total = transmitted(source, share * factor(0U, backdrop.a, float4(1.0F - backdrop.a))) + transmitted(backdrop, factor(2U, over.coverage, over.transmission));
         return float4(total.rgb, metal::min(total.a, 1.0F));
     };
     return mode == pixel_alpha_composition_mode_code_light ? float4(lit(), backdrop.a) : matted();

@@ -33,7 +33,6 @@ static inline auto oklab_to_rgb(const float3 lab, const metal_working_gamut gamu
 static inline auto within_gamut(const float3 rgb, const metal_working_gamut source = rec709_gamut, const metal_working_gamut target = rec709_gamut) -> float3 {
     const float3 held = gamut_conversion(source, target) * rgb;
     const auto desaturated = [&] {
-        constexpr uint halvings = 12U;
         const metal::float3x3 shown = gamut_conversion(rec709_gamut, target) * lms_to_rgb;
         const float3 lab = rgb_to_oklab(rgb, source);
         const float3 chroma = lab_to_lms * float3(0.0F, lab.yz);
@@ -41,7 +40,7 @@ static inline auto within_gamut(const float3 rgb, const metal_working_gamut sour
             const float3 lms = metal::max(lab.x, 0.0F) + share * chroma;
             return shown * (lms * lms * lms);
         };
-        const float kept = fold(0U, halvings, 1U, 0.0F, [&](const uint step, const float share) {
+        const float kept = fold(Steps<12U>(), 0.0F, [&](const uint step, const float share) {
             const float further = share + metal::ldexp(1.0F, -int(step) - 1);
             return metal::all(color(further) >= 0.0F) ? further : share;
         });

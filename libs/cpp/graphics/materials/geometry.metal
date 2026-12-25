@@ -97,7 +97,7 @@ auto charted(const material_relief relief, const metal::texture2d<float, metal::
     const bool wall = metal::any(inner + 1U != node);
     const bool held = relief.height_slice < rows.get_array_size();
     const float height = held ? rows.sample(tiled, chart.place / float2(relief.extent), relief.height_slice, metal::level(0.0F)).x : relief.height;
-    const float3 outward = unit(metal::cross(chart.down, chart.across));
+    const float3 outward = safe_normalize(metal::cross(chart.down, chart.across));
     const float raised = wall && !chart.full ? -relief.thickness : height * chart.relief;
     const uint at = node.y * whole.x + node.x;
     vertices[at] = {chart.position + raised * outward, wall ? float3(0.0F) : chart.across, wall ? float3(0.0F) : chart.down, chart.place};

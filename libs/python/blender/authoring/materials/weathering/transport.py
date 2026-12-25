@@ -88,7 +88,7 @@ def simulate(geometry: Expr, advance: Callable[[Expr, Expr, Expr], Expr], /, *, 
     Returns:
         Geometry at the current simulation time with the updated transport state.
     """
-    state = ((SocketItem.of("Geometry", bpy.types.NodeSocketGeometry), geometry), (SocketItem.of("Time", bpy.types.NodeSocketFloat), start_time))
+    state = ((SocketItem("Geometry", bpy.types.NodeSocketGeometry), geometry), (SocketItem("Time", bpy.types.NodeSocketFloat), start_time))
     return simulation_zone(state, lambda elapsed, held: {"Geometry": advance(held["Geometry"], held["Time"], elapsed), "Time": held["Time"] + elapsed})["Geometry"]
 
 

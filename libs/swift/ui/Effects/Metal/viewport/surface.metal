@@ -106,9 +106,9 @@ constant bool print_dots [[function_constant(1)]];
     const float4 world = positions.read(p);
     const auto shade = [&]() {
         const float3 gaze = -viewport::view_ray(view, size, shading::sample_position(p)).direction;
-        const float3 right = shading::unit(viewport::unproject(view, size, float3(float(size.x), 0.0F, 0.0F)) - viewport::unproject(view, size, float3(0.0F)));
-        const float3 tangent = shading::unit(right - gaze * metal::dot(right, gaze));
-        const float3 normal = shading::unit(normals.read(p).xyz);
+        const float3 right = safe_normalize(viewport::unproject(view, size, float3(float(size.x), 0.0F, 0.0F)) - viewport::unproject(view, size, float3(0.0F)));
+        const float3 tangent = safe_normalize(right - gaze * metal::dot(right, gaze));
+        const float3 normal = safe_normalize(normals.read(p).xyz);
         const float2 normal_xy = rotation(settings.style.x) * float2(metal::dot(normal, tangent), -metal::dot(normal, metal::cross(gaze, tangent)));
         return material.sample(smooth_sample, 0.5F * normal_xy + 0.5F) * object_tint.read(p) * metal::saturate(world.w);
     };
@@ -129,9 +129,9 @@ constant bool print_dots [[function_constant(1)]];
     const float3 east = metal::cross(axis, north);
     const float mode = settings.north.w;
     const auto measure = [&](const uint2 at, const float3 center) {
-        const float3 original = shading::unit(normals.read(at).xyz);
+        const float3 original = safe_normalize(normals.read(at).xyz);
         const auto face = [&]() {
-            const float3 derived = shading::unit(metal::cross(shading::surface_delta(positions, at, center, int2(1, 0)), shading::surface_delta(positions, at, center, int2(0, 1))));
+            const float3 derived = safe_normalize(metal::cross(shading::surface_delta(positions, at, center, int2(1, 0)), shading::surface_delta(positions, at, center, int2(0, 1))));
             return metal::length_squared(derived) < 0.5F ? original : metal::dot(original, derived) < 0.0F ? -derived : derived;
         };
         const float3 normal = settings.axis.w > 0.0F ? face() : original;
@@ -177,11 +177,11 @@ constant bool print_dots [[function_constant(1)]];
     const float4 world = positions.read(p);
     const auto shade = [&]() {
         const float3 incoming = -viewport::view_ray(settings.camera, texture_extent(positions), shading::sample_position(p)).direction;
-        const float3 normal = shading::unit(normals.read(p).xyz);
+        const float3 normal = safe_normalize(normals.read(p).xyz);
         const float3 light = settings.light.xyz;
         const float4 material = unpremultiply(object.read(p));
         const float3 tint = metal::max(oklab_to_rgb(metal::mix(rgb_to_oklab(settings.cool.rgb), rgb_to_oklab(settings.warm.rgb), 0.5F + 0.5F * metal::dot(normal, light))), 0.0F);
-        const float highlight = settings.light.w * metal::fast::powr(metal::saturate(metal::dot(normal, shading::unit(light + incoming))), settings.cool.w);
+        const float highlight = settings.light.w * metal::fast::powr(metal::saturate(metal::dot(normal, safe_normalize(light + incoming))), settings.cool.w);
         return shading::with_coverage(float4(metal::mix(tint, tint * material.rgb, settings.warm.w) + highlight, material.a), world.w);
     };
     output.write(world.w > 0.0F ? shade() : float4(0.0F), p);
@@ -198,7 +198,7 @@ constant bool print_dots [[function_constant(1)]];
     const auto stripe = [&]() {
         const auto phase = [&](const uint2 pixel) {
             const float3 ray = viewport::view_ray(view, size, float2(pixel) + 0.5F).direction;
-            const float3 direction = metal::reflect(ray, shading::unit(normals.read(pixel).xyz));
+            const float3 direction = metal::reflect(ray, safe_normalize(normals.read(pixel).xyz));
             return metal::dot(direction, settings.axis.xyz) * settings.axis.w;
         };
         const float center = phase(p);

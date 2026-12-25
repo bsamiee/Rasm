@@ -92,7 +92,7 @@ struct Kuwahara {
             const metal::float2x2 sector = metal::max(radius * 0.5F, 0.75F) * metal::float2x2(bearing(-0.11F), 2.0F * bearing(0.11F));
             const metal::float2x2 ellipse(float2(1.0F / stretch, 0.0F), float2(0.0F, stretch));
             const metal::float2x2 first = rotation(float2(turn.x, metal::copysign(turn.y, tensor.y))) * ellipse * sector;
-            const metal::float2x4 sum = radial_sum(metal::float2x4(0.0F), first, M_PI_4_F, 8.0F, [&](const metal::float2x2 spokes, const float) {
+            const metal::float2x4 sum = radial_sum(Steps<8U>(), metal::float2x4(0.0F), first, M_PI_4_F, [&](const metal::float2x2 spokes, const float) {
                 const float4 inner = sample(spokes[0]);
                 const float4 outer = sample(spokes[1]);
                 const float contrast = metal::fast::powr(5.0F * metal::fast::distance(inner.rgb, outer.rgb), record.sharpness);

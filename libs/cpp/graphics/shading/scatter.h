@@ -264,16 +264,12 @@ static inline auto scatter_margin(const metal_scatter_parameters scatter) -> flo
     return limits * float2(largest(drawn.size, scatter.ranks.x), largest(drawn.gain, scatter.ranks.y)) * float2(lattice.scale, 1.0F);
 }
 
-static inline auto scatter_scaled(metal_scatter_parameters scatter, const float scale) -> metal_scatter_parameters {
-    scatter.size.value *= scale;
-    scatter.spacing *= scale;
-    scatter.separation *= scale;
-    scatter.attraction *= scale;
-    scatter.launch *= scale;
-    scatter.wander *= scale;
-    scatter.travel = packed_float2(scale * float2(scatter.travel));
-    scatter.fall = packed_float2(scale * float2(scatter.fall));
-    return scatter;
+static inline auto scatter_scaled(const metal_scatter_parameters scatter, const float scale) -> metal_scatter_parameters {
+    const metal_varying_parameters size{scatter.size.coverage, scatter.size.value * scale, scatter.size.least};
+    const auto lengths = with<&metal_scatter_parameters::size, &metal_scatter_parameters::spacing, &metal_scatter_parameters::separation, &metal_scatter_parameters::attraction, &metal_scatter_parameters::launch>(
+        scatter, size, scatter.spacing * scale, scatter.separation * scale, scatter.attraction * scale, scatter.launch * scale);
+    return with<&metal_scatter_parameters::wander, &metal_scatter_parameters::travel, &metal_scatter_parameters::fall>(
+        lengths, scatter.wander * scale, packed_float2(scale * float2(scatter.travel)), packed_float2(scale * float2(scatter.fall)));
 }
 
 // --- [ATTITUDE]

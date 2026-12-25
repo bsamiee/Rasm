@@ -12,6 +12,10 @@
 extern "C" {
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum : uint32_t { stroke_most_gaps = 1U << 8U };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum Gradient_mode : uint32_t { gradient_mode_linear, gradient_mode_radial };

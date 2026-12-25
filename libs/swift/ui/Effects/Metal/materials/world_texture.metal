@@ -20,7 +20,7 @@ static inline auto leading_shares(const float3 weight) -> float3 {
 static inline auto projection_for(const float3 normal, const uint axis) -> metal::float3x3 {
     const auto unit = [](const uint at) { return float3(uint3(0U, 1U, 2U) == at % 3U); };
     const float side = normal[axis] < 0.0F ? -1.0F : 1.0F;
-    return metal::float3x3(unit(axis + 1U) * side, unit(axis + 2U), unit(axis) * side);
+    return metal::float3x3(safe_normalize(axis + 1U) * side, safe_normalize(axis + 2U), safe_normalize(axis) * side);
 }
 
 template <Tile_map Map, typename Tap>

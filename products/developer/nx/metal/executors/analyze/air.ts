@@ -22,7 +22,7 @@ const LIMIT = new RegExp(String.raw`^Loop %(?<header>${NAME}): max backedge-take
 const EXTREMUM_DECLARATION = /^declare [^\n]*@(?:llvm\.[su](?:max|min)|air\.(?:max|min)\.[su])\.(?:v\d+)?i\d+\([^\n]*\n/gmv;
 const EXTREMUM = /@air\.(?<side>max|min)\.(?<sign>[su])\.(?=(?:v\d+)?i\d+\()/gv;
 const CLAMP = /^ *%(?<result>\S+) = (?:tail )?call (?<type>i\d+) @air\.clamp\.(?<sign>[su])\.i\d+\((?<value>[^,]+), (?<least>[^,]+), \S+ (?<most>[^\)]+)\)/gmv;
-const CHOICE = /^ *%(?<result>[\w$\-.]+) = select i1 (?<test>[^,]+), (?<type>i(?:16|32|64|8)) (?<one>[^,]+), i\d+ (?<other>[^\n,]+)/gmv;
+const CHOICE = /^ *%(?<result>[\w$\-.]+) = select i1 (?<test>[^,]+), (?<type>i(?:8|16|32|64)) (?<one>[^,]+), i\d+ (?<other>[^\n,]+)/gmv;
 const NATIVE = /@llvm\.[su](?:max|min)\.(?:v(?<lanes>\d+))?(?<element>i\d+)(?=\()/gv;
 const EXTENT = /^ *%\S+ = (?:tail )?call i32 @air\.get_(?:array_size|depth|height|width)_(?!texture_buffer)[^\n]*$/gmv;
 const TEXTURE_EXTENT = 32_768;

@@ -254,9 +254,7 @@ template <typename Margin>
 inline auto aces_root(const Margin margin, const float2 span, const float accuracy) -> float {
     const auto bracketed = [&] {
         const float2 root_interval = fold(
-            0U,
-            uint(FLT_MANT_DIG) + 1U,
-            1U,
+            Steps<uint(FLT_MANT_DIG) + 1U>(),
             span,
             [&](const uint, const float2 bounds) {
                 const float middle = 0.5F * (bounds.x + bounds.y);
@@ -293,7 +291,7 @@ inline auto aces_hull_gamma_inverse(const Aces_rendering parameters, const float
             const float3 rgb = aces_rgb_from_aab(parameters, parameters.limit_from_cone, aces_aab(parameters, float2(metal::fma(projection.y, m, projection.x), m), direction));
             return metal::min(held, metal::max3(rgb.r, rgb.g, rgb.b));
         };
-        const float lowest = fold(0U, uint(projections.size()), 1U, INFINITY, peak, [&](const float held) { return held >= parameters.ceiling; });
+        const float lowest = fold(Steps<5U>(), float(INFINITY), peak, [&](const float held) { return held >= parameters.ceiling; });
         return 1.0F - lowest / parameters.ceiling;
     };
     const float2 range = float2(aces_hull_gamma_accuracy, aces_hull_gamma_step * metal::ceil(5.0F / aces_hull_gamma_step));

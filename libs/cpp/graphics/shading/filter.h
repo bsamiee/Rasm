@@ -59,8 +59,8 @@ template <bool Upsample, typename Tap>
     return blur_average(Upsample ? ring : ring + tap(position, 4.0F));
 }
 
-template <typename Sum, typename Spoke, typename Term>
-[[gnu::always_inline]] static inline auto radial_sum(const Sum start, const Spoke spoke, const float angle, const float count, const Term term) -> Sum {
+template <uint Most, typename Sum, typename Spoke, typename Term>
+[[gnu::always_inline]] static inline auto radial_sum(const Steps<Most> steps, const Sum start, const Spoke spoke, const float angle, const Term term) -> Sum {
     const metal::float2x2 turn = rotation(angle);
 
     struct State {
@@ -68,7 +68,7 @@ template <typename Sum, typename Spoke, typename Term>
         Spoke direction;
     };
 
-    return fold(0U, uint(metal::ceil(metal::max(count, 0.0F))), 1U, State{start, spoke}, [&](const uint index, const State state) {
+    return fold(steps, State{start, spoke}, [&](const uint index, const State state) {
         return State{state.sum + term(state.direction, float(index)), turn * state.direction};
     }).sum;
 }

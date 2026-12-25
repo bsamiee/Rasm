@@ -98,14 +98,9 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
         for region, expr in {expr.region: expr for expr in order if expr.region is not None and expr.key.is_none()}.items()
     }
 
-    def term_form(term: Term) -> tuple[object, ...]:
-        match term:
-            case Expr():
-                return ("key", keyed(term.occurrence), term.socket)
-            case End(node=node, socket=socket):
-                return ("end", node, socket)
-            case _:
-                return ("value", term)
+    @cache
+    def wired(expr: Expr) -> tuple[tuple[str | int, End | Value], ...]:
+        return tuple((address, End(node=keyed(term.occurrence), socket=term.socket) if isinstance(term, Expr) else term) for address, term in operands(expr))
 
     @cache
     def declaration(expr: Expr) -> tuple[object, ...]:
@@ -113,7 +108,7 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
         return (
             expr.kind.__name__,
             ordered_members(expr.paths),
-            tuple((address, term_form(term)) for address, term in operands(expr)),
+            wired(expr),
             (group.key, group.graph.kind.__name__, group.single) if group is not None else expr.content.map(lambda content: content.digest_form).to_optional(),
             expr.paired.map(lambda partner: keyed(partner.occurrence)).to_optional(),
         )
@@ -136,15 +131,10 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
         return Error(Fault.of(Reason.OUTSIDE, tree, clashing, member="distinct expression declarations"))
 
     def claimed(key: Key, expr: Expr) -> Outcome[tuple[Key, Node]]:
-        literals = {address: term for address, term in operands(expr) if not isinstance(term, Expr | End)}
+        literals = {address: term for address, term in wired(expr) if not isinstance(term, End)}
         return native(tree, expr.kind).map(lambda kind: (key, Node(kind=kind, members=expr.paths, inputs=literals, content=expr.content)))
 
-    links = (
-        Link(source=End(node=keyed(term.occurrence), socket=term.socket) if isinstance(term, Expr) else term, target=End(node=key, socket=address))
-        for key, expr in placed.items()
-        for address, term in operands(expr)
-        if isinstance(term, Expr | End)
-    )
+    links = (Link(source=term, target=End(node=key, socket=address)) for key, expr in placed.items() for address, term in wired(expr) if isinstance(term, End))
     zones = (ZonePair(input_key=keyed(partner.occurrence), output_key=key) for key, expr in placed.items() for partner in expr.paired.to_list())
     return accumulated(starmap(claimed, placed.items())).bind(lambda nodes: Graph.merged(tree, nodes=nodes, links=links, zones=zones))
 
@@ -159,30 +149,42 @@ def simplified(expr: Expr, operands: Inputs, /, *, shader: bool) -> Term:
 
     def channels(source: Term) -> dict[int, Term]:
         match source:
-            case Expr(kind=bpy.types.ShaderNodeCombineXYZ | bpy.types.ShaderNodeCombineColor) if plain(source):
+            case Expr(kind=bpy.types.ShaderNodeCombineXYZ | bpy.types.ShaderNodeCombineColor) if operation(source) == "RGB":
                 return {CHANNELS[address]: term for address, term in operands(source.occurrence)}
             case tuple() as constant:
                 return {index: lane for index, lane in enumerate(constant) if isinstance(lane, int | float)}
             case _:
                 return {}
 
-    def shorter(operation: str, *held: Term) -> Expr:
-        return msgspec.structs.replace(expr, inputs=tuple(enumerate(held)), members={**members, ("operation",): operation})
+    def shorter(name: str, *held: Term) -> Expr:
+        return msgspec.structs.replace(expr, inputs=tuple(enumerate(held)), members={**members, ("operation",): name})
 
-    match expr.kind, terms:
-        case bpy.types.ShaderNodeMath | bpy.types.ShaderNodeVectorMath, (a, b, c) if members.get(("operation",)) == "MULTIPLY_ADD":
+    match expr.kind, operation(expr), terms:
+        case bpy.types.ShaderNodeMath | bpy.types.ShaderNodeVectorMath, "MULTIPLY_ADD", (a, b, c):
             product = computed("MULTIPLY", shape, a, b, shader=shader)
             return shorter("ADD", product, c) if product is not None else shorter("MULTIPLY", a, b) if uniform(c) == 0.0 else None
-        case bpy.types.ShaderNodeMath | bpy.types.ShaderNodeVectorMath, _:
-            found = computed(members.get(("operation",)), shape, *terms, shader=shader)
-            return limited(found) if bool(members.get(("use_clamp",))) else found
-        case bpy.types.ShaderNodeMix, (factor, a, b) if not bool(members.get(("clamp_result",))):
-            return blended(members.get(("blend_type",), "MIX") if shape is bpy.types.NodeSocketColor else "MIX", shape, factor, a, b, shader=shader)
-        case bpy.types.ShaderNodeSeparateXYZ | bpy.types.ShaderNodeSeparateColor, (source,) if plain(expr):
+        case bpy.types.ShaderNodeMath | bpy.types.ShaderNodeVectorMath, name, _:
+            match computed(name, shape, *terms, shader=shader):
+                case found if not bool(members.get(("use_clamp",))):
+                    return found
+                case int() | float() as number:
+                    return min(max(number, 0.0), 1.0)
+                case Expr(kind=bpy.types.ShaderNodeMath) as source if source.key.is_none():
+                    return msgspec.structs.replace(source, members={**source.paths, ("use_clamp",): True})
+                case _:
+                    return None
+        case bpy.types.ShaderNodeMix, "MIX" | "ADD" | "SUBTRACT" | "MULTIPLY" | "DIVIDE", (factor, a, b) if uniform(factor) == 0.0 and spare(b, shader=shader):
+            return a
+        case bpy.types.ShaderNodeMix, "MIX", (factor, a, b) if uniform(factor) == 1.0 and spare(a, shader=shader):
+            return b
+        case bpy.types.ShaderNodeMix, "ADD" | "SUBTRACT" | "MULTIPLY" | "DIVIDE" as blend, (factor, a, b) if uniform(factor) == 1.0:
+            found = computed(blend, shape, a, b, shader=shader)
+            return found if shader or found is a else None
+        case bpy.types.ShaderNodeSeparateXYZ | bpy.types.ShaderNodeSeparateColor, "RGB", (source,):
             lanes = channels(source)
             found = lanes.pop(CHANNELS[expr.socket], None)
             return found if all(spare(lane, shader=shader) for lane in lanes.values() if lane is not found) else None
-        case bpy.types.ShaderNodeCombineXYZ | bpy.types.ShaderNodeCombineColor, _ if plain(expr):
+        case bpy.types.ShaderNodeCombineXYZ | bpy.types.ShaderNodeCombineColor, "RGB", _:
             lanes = channels(expr)
             numbers = tuple(term for term in (*(lanes.get(index, 0.0) for index in range(3)), lanes.get(3, 1.0)) if isinstance(term, int | float))
             return broadcast_term(numbers, shape) if len(numbers) == 4 else None
@@ -190,61 +192,40 @@ def simplified(expr: Expr, operands: Inputs, /, *, shader: bool) -> Term:
             return None
 
 
-def computed(operation: Value, shape: type[bpy.types.NodeSocket], /, *terms: Term, shader: bool) -> Term:
+def operation(expr: Expr, /) -> Value:
+    """Member naming what an arithmetic, mix or channel node does, none for a mix that clamps its result."""
+    match expr.kind:
+        case bpy.types.ShaderNodeMath | bpy.types.ShaderNodeVectorMath:
+            return expr.paths.get(("operation",), "ADD")
+        case bpy.types.ShaderNodeMix if expr.socket_type is not bpy.types.NodeSocketColor:
+            return "MIX"
+        case bpy.types.ShaderNodeMix:
+            return None if bool(expr.paths.get(("clamp_result",))) else expr.paths.get(("blend_type",), "MIX")
+        case _:
+            return expr.paths.get(("mode",), "RGB")
+
+
+@numpy.errstate(all="ignore")
+def computed(name: Value, shape: type[bpy.types.NodeSocket], /, *terms: Term, shader: bool) -> Term:
     """An operation over constants in Blender's precision, or the operand that decides it alone, none where the node has to run."""
-    calculate = CALCULATIONS.get(operation)
-    if calculate is None or calculate.nin != len(terms):
-        return None
-
-    if all(isinstance(term, int | float | tuple) for term in terms):
-        with numpy.errstate(all="ignore"):
-            lanes = calculate(*(numpy.asarray(term[:3] if isinstance(term, tuple) else term, numpy.float32) for term in terms)).astype(float)
-        if numpy.isfinite(lanes).all():
-            return broadcast_term(tuple(lanes.tolist()) if lanes.ndim else lanes.item(), shape)
-
-    absorbing = operation in {"MULTIPLY", "SCALE"} or (operation == "DIVIDE" and shape is not bpy.types.NodeSocketColor)
+    calculate = CALCULATIONS.get(name)
+    numbers = tuple(numpy.asarray(term[:3] if isinstance(term, tuple) else term, numpy.float32) for term in terms if isinstance(term, int | float | tuple))
     match terms:
+        case _ if calculate is None or calculate.nin != len(terms):
+            return None
+        case _ if len(numbers) == len(terms) and numpy.isfinite(lanes := calculate(*numbers).astype(float)).all():
+            return broadcast_term(tuple(lanes.tolist()) if lanes.ndim else lanes.item(), shape)
         case a, b if uniform(b) == NEUTRAL.get(calculate, numpy.nan):
             return a
         case a, b if uniform(a) == (numpy.nan if calculate.identity is None else calculate.identity):
             return b
-        case a, b if absorbing and 0.0 in {uniform(a), uniform(b)} and spare(a, shader=shader) and spare(b, shader=shader):
+        case a, b if name in {"DIVIDE", "MULTIPLY", "SCALE"} and 0.0 in {uniform(a), uniform(b)} and (name, shape) != ("DIVIDE", bpy.types.NodeSocketColor) and spare(a, shader=shader) and spare(b, shader=shader):
             return broadcast_term(0.0, shape)
         case _:
             return None
 
 
-def limited(found: Term, /) -> Term:
-    """Clamps a constant, or the Math node that computes a term, in place of adding a node for it."""
-    match found:
-        case int() | float():
-            return min(max(found, 0.0), 1.0)
-        case Expr(kind=bpy.types.ShaderNodeMath) if found.key.is_none():
-            return msgspec.structs.replace(found, members={**found.paths, ("use_clamp",): True})
-        case _:
-            return None
-
-
-def blended(blend: Value, shape: type[bpy.types.NodeSocket], factor: Term, a: Term, b: Term, /, *, shader: bool) -> Term:
-    """Side a constant factor selects, or the arithmetic a full factor leaves, which outside shader trees keeps the opacity of `a`."""
-    match blend, uniform(factor):
-        case "MIX" | "ADD" | "SUBTRACT" | "MULTIPLY" | "DIVIDE", 0.0 if spare(b, shader=shader):
-            return a
-        case "MIX", 1.0 if spare(a, shader=shader):
-            return b
-        case "ADD" | "SUBTRACT" | "MULTIPLY" | "DIVIDE", 1.0:
-            found = computed(blend, shape, a, b, shader=shader)
-            return found if shader or found is a else None
-        case _:
-            return None
-
-
 # --- [OPERANDS]
-
-
-def plain(expr: Expr, /) -> bool:
-    """Whether a node splits or combines channels as they are, in place of hue, saturation, value or lightness."""
-    return expr.paths.get(("mode",), "RGB") == "RGB"
 
 
 def spare(term: Term, /, *, shader: bool) -> bool:
