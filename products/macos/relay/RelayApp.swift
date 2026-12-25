@@ -1,3 +1,4 @@
+internal import AppIntents
 internal import AppKit
 internal import AsyncAlgorithms
 internal import CasePathsCore
@@ -16,19 +17,21 @@ internal import ServiceLifecycle
 internal import ServiceManagement
 internal import Subprocess
 internal import SwiftUI
+internal import UserNotifications
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor @Observable final class MenuBar: Service {
-    static let defaultsKeys = (opensAtLogin: "login.open", limitAlert: "usage.alert")
+    static let defaultsKeys = (opensAtLogin: "login.open", limitAlert: "usage.alert", provider: "provider")
 
     let store: AccountStore
     private(set) var opensAtLogin: Bool
     private(set) var loginStatus: SMAppService.Status
     private let limitAlert: Double
+    private let notifications: NotificationDelivery?
 
-    init(store: AccountStore, opensAtLogin: Bool = true, loginStatus: SMAppService.Status = .notRegistered, limitAlert: Double = 0.95) {
-        (self.store, self.opensAtLogin, self.loginStatus, self.limitAlert) = (store, opensAtLogin, loginStatus, limitAlert)
+    init(store: AccountStore, opensAtLogin: Bool = true, loginStatus: SMAppService.Status = .notRegistered, limitAlert: Double = 0.95, notifications: NotificationDelivery? = nil) {
+        (self.store, self.opensAtLogin, self.loginStatus, self.limitAlert, self.notifications) = (store, opensAtLogin, loginStatus, limitAlert, notifications)
     }
 
     private var highestUse: (account: AccountModel, fraction: Double)? {
@@ -59,9 +62,25 @@ internal import SwiftUI
         NSApplication.shared.unhideWithoutActivation()
         session.install()
         defer { session.tearDownSession() }
+        unsafe AppDependencyManager.shared.add { [store] in store }
+        switch notifications {
+        case .some:
+            let action = UNNotificationAction(identifier: "switch", title: "Switch to This Account")
+            UNUserNotificationCenter.current().setNotificationCategories([UNNotificationCategory(identifier: action.identifier, actions: [action], intentIdentifiers: [])])
+        case nil: ()
+        }
+        let signIns = Observations { [self] in isPresented ? [] : [store.signIn.flatMap(AccountNotice.init(signIn:))].compactMap(\.self) }.removeDuplicates()
+        let resets = Observations { [store] in store.resetNotices }.removeDuplicates()
+        let names = Observations { [store] in store.accounts.map(\.account.identifyingName) }.removeDuplicates()
         await withDiscardingTaskGroup { group in
             let clockChanges = NotificationCenter.default.signals(of: Date.self, for: .systemClockDidChange)
             group.addTask(name: "Clock changes") { await clockChanges.cancelOnGracefulShutdown().forEach { _ in await self.store.reschedule() } }
+            group.addTask(name: "Sign-in notices") { await signIns.cancelOnGracefulShutdown().forEach { notices in await self.deliver(notices, in: "sign-in") } }
+            group.addTask(name: "Reset notices") { await resets.cancelOnGracefulShutdown().forEach { notices in await self.deliver(notices, in: "reset") } }
+            group.addTask(name: "Shortcut parameters") { await names.cancelOnGracefulShutdown().forEach { _ in RelayShortcuts.updateAppShortcutParameters() } }
+            group.addTask(name: "Notification responses") { [notifications] in
+                await notifications?.responses.cancelOnGracefulShutdown().forEach { response in await self.answer(response, in: session) }
+            }
             let accounts = Task(name: "Accounts") { await store.run(clients: Self.clients, conditions: RefreshSchedule.Conditions.changes()) }
             await Observations { panel.isPresented }.removeDuplicates().cancelOnGracefulShutdown().forEach { isPresented in
                 loginStatus = LaunchdService.mainApp.status
@@ -79,6 +98,25 @@ internal import SwiftUI
             ClaudeClient(locations: locations, environment: environment), CodexClient(locations: locations, environment: environment),
             AntigravityClient(locations: locations, environment: environment), ColabClient(locations: locations, environment: environment)
         ]
+    }
+
+    // --- [NOTIFICATIONS]
+
+    private func deliver(_ notices: [AccountNotice], in scope: String) async {
+        do throws(HostingError) { try await notifications?.schedule(notices.map { notice in (name: notice.name, content: notice.content, trigger: notice.trigger) }, in: scope) } catch {
+            Logger(label: String(reflecting: Self.self)).error("notices not delivered", error: error, metadata: ["scope": "\(scope, privacy: .public)"])
+        }
+    }
+
+    private func answer(_ response: NotificationDelivery.Response, in session: StatusItemSession) {
+        let account = response.information["account"].flatMap(UUID.init(uuidString:)).flatMap { id in store.accounts[id: id] }
+        switch (response.action, account) {
+        case (.chosen, let account?): store.activate(account)
+        case (.opened, _):
+            UserDefaults.standard.set(response.information["provider"], forKey: Self.defaultsKeys.provider)
+            session.isPresented = true
+        case (.chosen, nil), (.answered, _), (.dismissed, _): ()
+        }
     }
 
     // --- [LOGIN_ITEM]
@@ -101,15 +139,32 @@ internal import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension AccountNotice {
+    fileprivate var content: UNNotificationContent {
+        let content = UNMutableNotificationContent()
+        (content.title, content.body, content.sound, content.categoryIdentifier) = (title, body, .default, offersSwitch ? "switch" : "")
+        content.userInfo = ["account": account.uuidString, "provider": provider.rawValue]
+        return content
+    }
+
+    fileprivate var trigger: UNNotificationTrigger? {
+        deliversAt.map { date in UNCalendarNotificationTrigger(dateMatching: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date), repeats: false) }
+    }
+}
+
 nonisolated extension RefreshSchedule.Conditions {
     static func changes() -> some AsyncSequence<Self, Never> & Sendable {
         let workspace = NSWorkspace.shared
         let displays = merge(
             workspace.notificationCenter.messages(of: workspace, for: .screensDidSleep).map { _ in false }, workspace.notificationCenter.messages(of: workspace, for: .screensDidWake).map { _ in true }
         )
-        let power = NotificationCenter.default.messages(of: ProcessInfo.self, for: .powerStateDidChange).map { _ in () }
+        let power = merge(
+            NotificationCenter.default.messages(of: ProcessInfo.self, for: .powerStateDidChange).map { _ in () },
+            NotificationCenter.default.messages(of: ProcessInfo.self, for: .thermalStateDidChange).map { _ in () })
         return combineLatest(chain([()].async.map { _ in CGDisplayIsAsleep(CGMainDisplayID()) == 0 }, displays), NWPathMonitor(), chain([()].async, power)).map { isAwake, path, _ in
-            Self(displayIsAwake: isAwake, networkIsReachable: path.status != .unsatisfied, savesEnergy: path.isConstrained || path.isExpensive || ProcessInfo.processInfo.isLowPowerModeEnabled)
+            let host = ProcessInfo.processInfo
+            let savesEnergy = path.isConstrained || path.isExpensive || host.isLowPowerModeEnabled || [.serious, .critical].contains(host.thermalState)
+            return Self(displayIsAwake: isAwake, networkIsReachable: path.status != .unsatisfied, savesEnergy: savesEnergy)
         }.removeDuplicates()
     }
 }
@@ -119,8 +174,9 @@ nonisolated extension RefreshSchedule.Conditions {
 public func runRelay() -> Never {
     let keys = MenuBar.defaultsKeys
     let (opensAtLogin, limitAlert) = (UserDefaults.standard.object(forKey: keys.opensAtLogin) as? Bool ?? true, UserDefaults.standard.object(forKey: keys.limitAlert) as? Double ?? 0.95)
+    let notifications = NotificationDelivery()
     var app = AppLifecycle(scopes: [MenuBar.self]) {
-        [MenuBar(store: AccountStore(state: AppIdentity.current.state), opensAtLogin: opensAtLogin, loginStatus: LaunchdService.mainApp.status, limitAlert: limitAlert)]
+        [MenuBar(store: AccountStore(state: AppIdentity.current.state), opensAtLogin: opensAtLogin, loginStatus: LaunchdService.mainApp.status, limitAlert: limitAlert, notifications: notifications)]
     }
     app.loginItems = { _ in opensAtLogin ? [.mainApp] : [] }
     app.observability = .process(logging: .init(file: .init(age: .seconds(45 * 86_400))))

@@ -81,6 +81,23 @@ struct UsageTests {
         #expect(model.usage == nil)
     }
 
+    // --- [NOTICES]
+
+    @MainActor @Test func resetNoticeStaysOnceDeliveredAndLeavesWithALiftedBlock() throws {
+        let identity = try AccountIdentity(accountID: "ada", organizationID: nil, email: nil, plan: nil)
+        let account = Account(id: UUID(), provider: .claude, identity: identity)
+        func notices(_ percent: Double, at offset: TimeInterval) throws -> [AccountNotice] {
+            AccountNotice.resets(of: [AccountModel(account, usage: AccountUsage(windows: [try window(percent, resetsIn: 60)], observedAt: .testEpoch))], at: .testEpoch + offset)
+        }
+        let waiting = try notices(100, at: 0)
+        expectNoDifference(waiting.map(\.deliversAt), [.testEpoch + 60])
+        expectNoDifference(try notices(40, at: 10).keepingDelivered(waiting, at: .testEpoch + 10), [])
+        var delivered = try notices(2, at: 61).keepingDelivered(waiting, at: .testEpoch + 61)
+        expectNoDifference(delivered, waiting)
+        delivered.removeDelivered(at: .testEpoch + 61)
+        expectNoDifference(delivered, [])
+    }
+
     // --- [LIMITS]
 
     @Test(arguments: [(-0.1, false), (0, true), (100, true), (100.1, false)]) func percentageStaysWithinItsScale(percent: Double, isAccepted: Bool) throws {

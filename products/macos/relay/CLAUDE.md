@@ -40,7 +40,7 @@ One store owns every trigger and account state change, views call it and provide
 - Saves write `accounts.json` once after a group of usage reads, and only when its content changed
 - Refresh checks run on menu open and every 3 minutes while visible, then every 5 minutes within 15 minutes of opening
 - Hidden menu checks run every 15 minutes until an hour after opening, then every 30 minutes, with earlier checks at scheduled resets
-- Low Power Mode, Low Data Mode and expensive networks keep hidden menu checks at 30 minutes
+- Low Power Mode, Low Data Mode, expensive networks and a hot Mac (`thermalState` serious or critical) keep hidden menu checks at 30 minutes
 - One loop waits for the next read or the next sign-in to end, and each turn listens on a wake of its own, so no request is lost between turns
 - `flatMapLatest` of `AsyncAlgorithms` 1.1.7 stays out, as it traps, hangs and ignores a sooner wait asked for behind a busy reader
 - Quitting waits five seconds at most for account work, then saves the accounts
@@ -180,6 +180,12 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Sign-in progress, refusal, or confirmation shows beside Add Account and is announced to VoiceOver
 - Failed switches stay on their card until the menu closes or a later switch succeeds
 - Confirmations name the account added and disappear when dismissed or when the menu closes
+- Sign-ins that end while the menu is closed post a notification, which leaves once the menu opens
+- Exhausted windows schedule a notification for their reset, delivered by macOS whether Relay runs or not
+- Readings that lift a block take its scheduled notification away, and a delivered one stays until the menu opens
+- Notifications name the provider and the window, never an address, and one for an inactive account offers Switch to This Account
+- Clicks on a notification open the menu at its provider
+- App intents Switch Account and Check Usage act on the same store, and Spotlight and Siri offer both by account name
 - Account removal uses a confirmation from `OverlayCanvas` and checks that removal is still available after confirmation
 - Card context menus open with Switch to This Account or Sign In and Check Usage Now, then Move Up and Move Down, then Remove Account, then the items of the status item
 - Move Up, Move Down, and drags reorder a card among its provider's accounts

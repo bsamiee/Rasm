@@ -38,6 +38,7 @@ internal import Tracing
     private(set) var accounts: IdentifiedArrayOf<AccountModel> = []
     private(set) var signIn: SignInAttempt?
     private(set) var phase = Phase.restored
+    private(set) var resetNotices: [AccountNotice] = []
     private(set) var signInsCheckedAt: Date
     @ObservationIgnored private var clients: [Provider: any ProviderClient] = [:]
     @ObservationIgnored private var unreadProviders = Set(Provider.allCases)
@@ -82,6 +83,43 @@ internal import Tracing
     private func active(_ provider: Provider) -> AccountModel? { accounts.first { model in model.provider == provider && model.isActive } }
     private func matching(_ identity: AccountIdentity, provider: Provider) -> AccountModel? {
         accounts.first { model in model.provider == provider && model.account.identity.isSameAccount(as: identity) }
+    }
+
+    // --- [REQUESTS]
+
+    private func settled(_ id: UUID) async throws(AccountError) -> AccountModel {
+        _ = await Observations { [self] in !phase.is(\.restored) && !phase.is(\.connecting) }.first { @Sendable isSettled in isSettled }
+        switch (phase, accounts[id: id]) {
+        case (.unavailable(let error), _): throw error
+        case (_, let model?): return model
+        case (_, nil): throw .accountEntryMissing
+        }
+    }
+
+    func switchAccount(to id: UUID) async throws(AccountError) {
+        let model = try await settled(id)
+        switch (model.isActive, model.signInPresentation(at: now()).cause) {
+        case (true, _): ()
+        case (false, let cause?): throw .signInRequired(model.provider, cause)
+        case (false, nil):
+            activate(model)
+            await model.running?.task.value
+            switch model.isActive {
+            case true: ()
+            case false: throw model.signIn.map { cause in .signInRequired(model.provider, cause) } ?? model.failure?.cause ?? .cancelled
+            }
+        }
+    }
+
+    func readUse(of id: UUID) async throws(AccountError) -> Double {
+        let model = try await settled(id)
+        checkUsage(model)
+        await model.running?.task.value
+        switch (model.signIn, model.failure) {
+        case (let cause?, _): throw .signInRequired(model.provider, cause)
+        case (nil, let failure?) where failure.operation == .refresh: throw failure.cause
+        case (nil, _): return model.usedFraction(at: now())
+        }
     }
 
     // --- [LIFECYCLE]
@@ -577,6 +615,7 @@ internal import Tracing
 
     func menuOpened() {
         schedule.openMenu(at: now())
+        resetNotices.removeDelivered(at: now())
         reschedule()
     }
 
@@ -606,6 +645,7 @@ internal import Tracing
         self.wake = wake
         let now = now()
         signInsCheckedAt = now
+        resetNotices = AccountNotice.resets(of: accounts, at: now).keepingDelivered(resetNotices, at: now)
         let hasReader = !accounts.isEmpty || schedule.isOverdue
         let next = hasReader ? schedule.next(resets: accounts.compactMap(\.usage?.nextReset), signInEnds: accounts.compactMap(\.knownSignInExpiry), now: now) : nil
         let wakesEarly: Bool? =

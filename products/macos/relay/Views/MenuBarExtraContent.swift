@@ -61,7 +61,7 @@ struct MenuBarExtraContent: View {
     @Environment(\.panelAvailableSize) private var available
     @Environment(\.panelPresentation) private var presentation
     @ScaledMetric(relativeTo: .body) private var width: CGFloat = 384
-    @AppStorage("provider") private var provider = Provider.claude
+    @AppStorage(MenuBar.defaultsKeys.provider) private var provider = Provider.claude
     @State private var scrollPosition = ScrollPosition(edge: .top)
 
     let menuBar: MenuBar

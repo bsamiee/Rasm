@@ -151,6 +151,19 @@ private actor InMemoryClient: ProviderClient {
         }
     }
 
+    @Test func requestedSwitchEndsWithTheAccountOrWithItsReason() async throws {
+        try await Running.store(["ada", "bo"], active: "ada", folder: TemporaryFolder.current.url) { running in
+            try await running.store.switchAccount(to: running.account("bo").id)
+            expectNoDifference(running.active, "bo")
+            await #expect(throws: AccountError.self) { try await running.store.switchAccount(to: UUID()) }
+        }
+        try await Running.store(["ada", "bo"], active: "ada", refusesWrites: true, folder: TemporaryFolder.current.url) { running in
+            let id = try running.account("bo").id
+            let refusal = await Result { () async throws(AccountError) in try await running.store.switchAccount(to: id) }
+            #expect(refusal[case: \.failure]?.cause.is(\.keyringStorage) == true)
+        }
+    }
+
     // --- [USAGE]
 
     @Test func readingThatArrivesAfterItsOperationWasReplacedIsDropped() async throws {
