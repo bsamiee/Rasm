@@ -138,6 +138,11 @@ public enum Key: Codable, Hashable, Sendable {
     case code(CGKeyCode)
 
     public static let unmappedCode: CGKeyCode = 0xFFFF
+    public static let keypad: Set<CGKeyCode> = Set(
+        [
+            kVK_ANSI_Keypad0, kVK_ANSI_Keypad1, kVK_ANSI_Keypad2, kVK_ANSI_Keypad3, kVK_ANSI_Keypad4, kVK_ANSI_Keypad5, kVK_ANSI_Keypad6, kVK_ANSI_Keypad7, kVK_ANSI_Keypad8, kVK_ANSI_Keypad9,
+            kVK_ANSI_KeypadDecimal, kVK_ANSI_KeypadDivide, kVK_ANSI_KeypadEquals, kVK_ANSI_KeypadMinus, kVK_ANSI_KeypadMultiply, kVK_ANSI_KeypadPlus
+        ].map { code in CGKeyCode(code) })
 
     public init(_ character: Character) { self = Special.characters[character].map(Self.special) ?? .character(character) }
 

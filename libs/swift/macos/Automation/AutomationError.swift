@@ -193,7 +193,7 @@ extension AutomationError {
         self =
             switch error {
             case .unmapped, .keyboards, .keyboard: .absent
-            case .symbolicHotKeys, .eventHandler, .hotKeyRegistration, .sharingConflict, .mappingConflict, .malformedMapping, .mappingRefused: .foundation(error as NSError)
+            case .inputSource, .symbolicHotKeys, .eventHandler, .hotKeyRegistration, .sharingConflict, .mappingConflict, .malformedMapping, .mappingRefused: .foundation(error as NSError)
             }
     }
 

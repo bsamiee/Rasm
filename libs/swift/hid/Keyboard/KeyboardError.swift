@@ -11,6 +11,7 @@ public import Encoding
     case eventHandler(Int32)
     case hotKeyRegistration(SystemShortcut, Int32)
     case sharingConflict(SystemShortcut)
+    case inputSource(id: String, Int32)
     case keyboards
     case keyboard(UInt64)
     case mappingConflict(HIDUsage?)

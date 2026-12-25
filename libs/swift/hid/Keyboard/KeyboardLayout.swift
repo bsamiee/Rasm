@@ -34,6 +34,19 @@ public struct KeyboardLayout: Equatable, Sendable {
         public let modeID: String?
         public let localizedName: String?
         public let languages: [String]
+
+        @MainActor public static var selectable: [Self] {
+            let filter: [String: Any] = [kTISPropertyInputSourceCategory as String: kTISCategoryKeyboardInputSource as String, kTISPropertyInputSourceIsSelectCapable as String: true]
+            let inputs = unsafe TISCreateInputSourceList(filter as CFDictionary, false)?.takeRetainedValue() as? [TISInputSource]
+            return inputs?.compactMap(\.identity) ?? []
+        }
+
+        @MainActor public func select() throws(KeyboardError) {
+            switch Source.installed(id: id).inputs.first.map({ input in TISSelectInputSource(input) }) ?? OSStatus(paramErr) {
+            case noErr: ()
+            case let status: throw .inputSource(id: id, status)
+            }
+        }
     }
 
     public struct DeadKey: Equatable, Sendable {
@@ -72,8 +85,7 @@ public struct KeyboardLayout: Equatable, Sendable {
         }
     }
 
-    @MainActor private static var cache = BoundedCache<Map, Self>(capacity: cacheCapacity)
-    @MainActor public static var cacheCapacity = 16 { didSet { cache = BoundedCache(capacity: cacheCapacity) } }
+    @MainActor private static var cache = BoundedCache<Map, Self>(capacity: 16)
     private static let keys: Range<CGKeyCode> = 0..<128
 
     private let map: Map
