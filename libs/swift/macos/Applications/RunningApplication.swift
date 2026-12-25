@@ -82,7 +82,7 @@ extension RunningApplication {
             switch isTermination {
             case true: await first()
             case false:
-                await Task.race(first, until: { [process] in await process.exits().results().first { result in result[case: \.success] != nil }.map { _ in Result<Bool, Never>.success(false) } })
+                await Task.race(first, against: { [process] in await process.exits().results().first { result in result[case: \.success] != nil }.map { _ in Result<Bool, Never>.success(false) } })
             }
         return matched && application[keyPath: property] == target && (isTermination || isAlive)
     }
@@ -118,11 +118,11 @@ extension RunningApplication {
         case true: ()
         case false: throw .init(.refused)
         }
-        let terminated = try await Task.withTimeout(limit, expired: ApplicationError(.refused)) { () async throws(ApplicationError) in await wait(for: \.isTerminated, equals: true) }
+        let terminated = await Task.withDeadline(SuspendingClock.now.advanced(by: limit)) { await wait(for: \.isTerminated, equals: true) }
         try ApplicationError.catching { try Task.checkCancellation() }
         switch terminated {
-        case true: ()
-        case false: throw .init(.refused)
+        case true?: ()
+        case false?, nil: throw .init(.refused)
         }
     }
 
@@ -156,7 +156,8 @@ extension RunningApplication {
         switch front {
         case let previous? where !previous.isTerminated && !activated:
             await withTaskCancellationShield {
-                _ = await reopened.concurrentMap { application in await Task.withTimeout(limit) { await application.wait(for: \.isFinishedLaunching, equals: true) } }
+                _ = await reopened.concurrentMap { application in await Task.withDeadline(SuspendingClock.now.advanced(by: limit)) { await application.wait(for: \.isFinishedLaunching, equals: true) }
+                }
                 let current = NSWorkspace.shared.frontmostApplication
                 _ = !previous.isTerminated && current.map { foreground in reopened.contains { $0.application == foreground } } == true ? previous.activate() : nil
             }

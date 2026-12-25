@@ -170,8 +170,8 @@ public actor ApplicationSession {
     public nonisolated let instance: RunningApplication
     let connection: ServerConnection
     let axWorkers: ProcessAXWorkerPool
-    let actionTurns = TurnQueue<Int>()
-    let reconcileTurns = TurnQueue<Int>()
+    let acting = AsyncLock()
+    let reconciling = AsyncLock()
     let referenceScope = UUID()
     nonisolated let policy: SessionPolicy
     nonisolated let foregroundGrant: ForegroundGrant

@@ -73,7 +73,7 @@ actor ClaudeClient: ProviderClient {
     private nonisolated let locations: FileLocations
     private let environment: [Environment.Key: String]
     private nonisolated let username: String
-    private let children = TurnQueue<Provider>()
+    private let children = AsyncLock()
     private let logger = Logger(label: String(reflecting: ClaudeClient.self))
 
     init(locations: FileLocations, environment: [Environment.Key: String]) {
@@ -266,9 +266,7 @@ actor ClaudeClient: ProviderClient {
     // --- [USAGE]
 
     func usage(of account: Account, in store: LoginStore) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
-        { () async throws(AccountError) in
-            try await self.children.perform(for: .claude, cancelled: AccountError(.cancelled)) { () async throws(AccountError) in try await self.readUsage(of: account, in: store) }
-        }
+        { () async throws(AccountError) in try await self.children.withLock(cancelled: AccountError(.cancelled)) { () async throws(AccountError) in try await self.readUsage(of: account, in: store) } }
     }
 
     private func readUsage(of account: Account, in store: LoginStore) async throws(AccountError) -> (AccountIdentity, AccountUsage) {
@@ -288,7 +286,7 @@ actor ClaudeClient: ProviderClient {
     }
 
     private func identify(_ stores: [LoginStore]) async throws(AccountError) {
-        try await children.perform(for: .claude, cancelled: AccountError(.cancelled)) { () async throws(AccountError) in
+        try await children.withLock(cancelled: AccountError(.cancelled)) { () async throws(AccountError) in
             try await stores.async.forEach { store async throws(AccountError) in _ = try await identified(store) }
         }
     }
@@ -331,8 +329,6 @@ actor ClaudeClient: ProviderClient {
             executable: .name("claude"), arguments: arguments,
             environment: .custom(environment.filter { key, _ in !["ANTHROPIC_", "CLAUDE_", "CCR_"].contains(where: key.rawValue.hasPrefix) }).updating(credentials.variables),
             platformOptions: .session(shutDownWithin: .seconds(2)))
-        do throws(ProcessError) {
-            return try await invocation.run(input: input, output: output, error: .string(limit: Configuration.outputByteLimit), within: timeout, clock: SuspendingClock()) { _ in }.standardOutput
-        } catch { throw AccountError(.claude, child: error) }
+        do throws(ProcessError) { return try await invocation.output(output, input: input, within: timeout, clock: SuspendingClock()) } catch { throw AccountError(.claude, child: error) }
     }
 }

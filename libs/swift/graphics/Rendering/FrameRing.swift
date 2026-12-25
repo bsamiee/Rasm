@@ -39,12 +39,9 @@ public struct GPUCommitMetrics: Identifiable, Sendable {
 public struct GPUSubmission: Sendable {
     public let id: GPUCommitMetrics.ID
     fileprivate let owner: FrameRing
-    fileprivate let result: Deferred<Result<GPUCommitMetrics, RenderingError>>
+    fileprivate let result: Deferred<GPUCommitMetrics, RenderingError>
 
-    public func completion() async throws(RenderingError) -> GPUCommitMetrics {
-        let outcome = try await RenderingError.catching(as: { (_: CancellationError) in .cancelled }, result.wait)
-        return try outcome.get()
-    }
+    public func completion() async throws(RenderingError) -> GPUCommitMetrics { try await result.value(cancelled: .init(.cancelled)) }
 
     static func awaitSuccess(of producers: [Self]) async throws(RenderingError) {
         switch producers.count {
@@ -151,7 +148,7 @@ public final class FrameRing: Sendable {
         let retentions: SubmissionRetentions
         let signals: [QueueEventSignal]
         let measurements: PassMeasurements?
-        let result: Deferred<Result<GPUCommitMetrics, RenderingError>>
+        let result: Deferred<GPUCommitMetrics, RenderingError>
         var progress = SubmissionProgress.committed
 
         mutating func receive(_ event: SubmissionEvent) -> NSError? {
@@ -210,7 +207,7 @@ public final class FrameRing: Sendable {
     private struct RingFault {
         var firstSubmission: GPUCommitMetrics.ID
         var terminalFailure: RenderingError?
-        let recoveryReady = Deferred<Void>()
+        let recoveryReady = Deferred<Void, Never>()
     }
 
     private struct RingState: ~Copyable {
@@ -278,7 +275,7 @@ public final class FrameRing: Sendable {
     }
 
     private struct CompletionResolution {
-        let result: Deferred<Result<GPUCommitMetrics, RenderingError>>
+        let result: Deferred<GPUCommitMetrics, RenderingError>
         let releasedSlot: SlotOffer
         let outcome: Result<GPUCommitMetrics, RenderingError>
     }
@@ -439,15 +436,15 @@ public final class FrameRing: Sendable {
         default:
             let start = ContinuousClock.now
             _ = try await pending.concurrentMap(maxConcurrent: pending.count) { [listener] wait throws(RenderingError) in
-                let expired = RenderingError(.dependencyTimedOut(wait.value))
-                switch start.advanced(by: wait.timeout) - ContinuousClock.now {
-                case _ where wait.isSatisfied: ()
-                case ...Duration.zero: throw expired
-                case let remaining:
-                    let _: Void = try await Task.withTimeout(remaining, expired: expired, cancelled: .init(.cancelled), clock: ContinuousClock()) { finish in
-                        wait.event.notify(listener, atValue: wait.value) { _, _ in finish(.success(())) }
-                        return nil
-                    }
+                let signaled = Deferred<Void, Never>()
+                wait.event.notify(listener, atValue: wait.value) { _, _ in signaled.resolve() }
+                let reached: Void? = try await Task.withDeadline(start.advanced(by: wait.timeout), clock: ContinuousClock()) { () async throws(RenderingError) in
+                    try await signaled.value(cancelled: RenderingError(.cancelled))
+                }
+                switch reached {
+                case .some: ()
+                case nil where wait.isSatisfied: ()
+                case nil: throw RenderingError(.dependencyTimedOut(wait.value))
                 }
             }
         }
@@ -526,7 +523,7 @@ public final class FrameRing: Sendable {
         try recording.get()
         try retentions.validateDevice(device)
         try validate()
-        let result = Deferred<Result<GPUCommitMetrics, RenderingError>>()
+        let result = Deferred<GPUCommitMetrics, RenderingError>()
         let ticket: GPUCommitMetrics.ID = try state.withLock { held throws(RenderingError) in
             switch held.fault {
             case let fault?: throw .init(.ringFaulted(fault.firstSubmission))
@@ -582,7 +579,7 @@ public final class FrameRing: Sendable {
     }
 
     private func record(_ event: SubmissionEvent, for ticket: GPUCommitMetrics.ID) {
-        let batch = state.withLock { held -> (rejected: (Deque<CapacityWaiter>, RenderingError)?, completed: [CompletionResolution], recoveryReady: Deferred<Void>?) in
+        let batch = state.withLock { held -> (rejected: (Deque<CapacityWaiter>, RenderingError)?, completed: [CompletionResolution], recoveryReady: Deferred<Void, Never>?) in
             switch held.inFlight.firstIndex(where: { $0.id == ticket }) {
             case nil: return (nil, [], nil)
             case let index?:
@@ -621,15 +618,15 @@ public final class FrameRing: Sendable {
         }
         batch.completed.forEach { completion in
             completion.releasedSlot.resumeWaiter()
-            completion.result.resolve(completion.outcome)
+            completion.result.resolve(with: completion.outcome)
         }
-        batch.recoveryReady?.resolve(())
+        batch.recoveryReady?.resolve()
     }
 
     public func recoverFromFault() async throws(RenderingError) {
         switch state.withLock({ $0.fault }) {
         case let fault?:
-            try await RenderingError.catching(as: { (_: CancellationError) in .cancelled }, fault.recoveryReady.wait)
+            try await fault.recoveryReady.value(cancelled: RenderingError(.cancelled))
             try submissions.withLock { tracker throws(RenderingError) in
                 try state.withLock { held throws(RenderingError) in
                     switch (held.fault, held.fault?.terminalFailure) {

@@ -100,8 +100,7 @@ extension AutomationRequest {
     }
 
     fileprivate func perform(
-        claim: ServerClaim?, sessions: SessionRegistry, watchTurns: TurnQueue<ProcessInstance>, configuration: AutomationServer.Configuration,
-        clock: some Clock<Duration> & Sendable = ContinuousClock()
+        claim: ServerClaim?, sessions: SessionRegistry, watching: AsyncLock<ProcessInstance>, configuration: AutomationServer.Configuration, clock: some Clock<Duration> & Sendable = ContinuousClock()
     ) async throws(AutomationError) -> JSONRPC::Server.Response {
         try AutomationError.checkCancellation()
         _ = try requiresConsole ? LoginSession.require() : nil
@@ -136,9 +135,11 @@ extension AutomationRequest {
                 await session.watch(mode)
                 return try process.read(exited: absent) { () throws(AutomationError) in snapshot }
             }
-            return try await .value(watchTurns.perform(for: process, cancelled: AutomationError(.cancelled), cancellation: .shield, snapshot))
+            return try await .value(
+                watching.withLock(for: process, cancelled: AutomationError(.cancelled)) { () async throws(AutomationError) in try await withTaskCancellationShield(operation: snapshot) })
         case .release(let process):
-            try await watchTurns.perform(for: process, cancelled: AutomationError(.cancelled), cancellation: .shield) { () async throws(AutomationError) in await sessions.release(process) }
+            try await watching.withLock(for: process, cancelled: AutomationError(.cancelled)) { () async throws(AutomationError) in await withTaskCancellationShield { await sessions.release(process) }
+            }
             return .value(nil)
         case .interface(let process, let scope, let known): return try await .value(sessions.resolve(process, matching: matching).interface(scope, known: known))
         case .query(let process, let query): return try await .value(sessions.resolve(process, matching: matching).query(query))
@@ -299,7 +300,7 @@ public enum AutomationServer: Sendable {
         let serving = Result { () throws(Errno) in try FileDescriptor.standardInput.stat() }.map { stat in [FileType.fifo, .socket].contains(stat.type) } == .success(true)
         let service = ClosureService {
             let claim = try ServerClaim.declared(by: Installation(at: Bundle.main.bundleURL))
-            let watchTurns = TurnQueue<ProcessInstance>()
+            let watching = AsyncLock(keyedBy: ProcessInstance.self)
             let logger = Logger(label: String(reflecting: AutomationRequest.self))
             let onDrop: @Sendable (JSONRPCError) -> Void = { failure in logger.debug("dropped", error: failure) }
             do throws(JSONRPCError) {

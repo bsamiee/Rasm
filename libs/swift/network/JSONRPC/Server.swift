@@ -140,11 +140,11 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
             case interruptedStream
         }
 
-        let stop = Deferred<Void>()
+        let stop = Deferred<Void, Never>()
         var phase = Phase.handling
-        var acknowledgement: Deferred<Void>?
+        var acknowledgement: Deferred<Void, Never>?
 
-        mutating func interrupt() -> Deferred<Void>? {
+        mutating func interrupt() -> Deferred<Void, Never>? {
             switch phase {
             case .handling: phase = .interruptedCall
             case .streaming: phase = .interruptedStream
@@ -155,14 +155,14 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
     }
 
     private enum Admission {
-        case accepted(Deferred<Void>)
+        case accepted(Deferred<Void, Never>)
         case duplicate
         case full
     }
 
     enum Frame: Sendable {
         case reply(Data)
-        case chunk(Data, id: JSONValue, owner: Deferred<Void>, acknowledgement: Deferred<Void>)
+        case chunk(Data, id: JSONValue, owner: Deferred<Void, Never>, acknowledgement: Deferred<Void, Never>)
     }
 
     let output = AsyncChannel<Frame>()
@@ -190,10 +190,10 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
         switch incoming {
         case .interrupt(let target):
             let interrupted = state.withLock { held in held.running[target]?.interrupt() }
-            interrupted?.resolve(())
+            interrupted?.resolve()
         case .ack(let target):
             let acknowledgement = state.withLock { held in held.running[target]?.acknowledgement.take() }
-            acknowledgement?.resolve(())
+            acknowledgement?.resolve()
         case .call(let id, let method, let trace, let request):
             let admission = state.withLock { held -> Admission in
                 switch (held.running[id], maxConcurrentCalls) {
@@ -224,28 +224,21 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
                 }
             }
         }
-        calls.forEach { stop in stop.resolve(()) }
+        calls.forEach { stop in stop.resolve() }
     }
 
     // --- [ANSWERS]
 
-    private func answer(_ id: JSONValue, _ method: String, _ trace: Incoming<Request>.Trace, _ request: Result<Request, AggregateError<Reason>>, stoppingOn stop: Deferred<Void>) async {
+    private func answer(_ id: JSONValue, _ method: String, _ trace: Incoming<Request>.Trace, _ request: Result<Request, AggregateError<Reason>>, stoppingOn stop: Deferred<Void, Never>) async {
         defer { state.withLock { held in held.running[id] = nil } }
-        await Task.race(
-            { await self.respond(id, method, trace, request, ownedBy: stop) },
-            until: {
-                switch await Result(catching: stop.wait) {
-                case .success: .success(())
-                case .failure: nil
-                }
-            })
+        await Task.race({ await self.respond(id, method, trace, request, ownedBy: stop) }, against: stop.outcome)
         switch state.withLock({ held in held.running[id]?.phase }) {
         case .interruptedCall where !Task.isCancelled: await send(id) { () throws(JSONRPCError) in try encodeExit(id, CancellationError()) }
         case .interruptedCall, .interruptedStream, .handling, .streaming, .replying, nil: ()
         }
     }
 
-    private func respond(_ id: JSONValue, _ method: String, _ trace: Incoming<Request>.Trace, _ request: Result<Request, AggregateError<Reason>>, ownedBy stop: Deferred<Void>) async {
+    private func respond(_ id: JSONValue, _ method: String, _ trace: Incoming<Request>.Trace, _ request: Result<Request, AggregateError<Reason>>, ownedBy stop: Deferred<Void, Never>) async {
         let context = traceContext(for: trace)
         let outcome = await Result { () async throws(any Error) -> Server.Response in
             try await withSpan(method, context: context, ofKind: .server) { span in
@@ -308,7 +301,7 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
         }
     }
 
-    private func stream(_ id: JSONValue, chunks: some AsyncSequence<ChunkValues, any Error> & Sendable, ownedBy owner: Deferred<Void>) async {
+    private func stream(_ id: JSONValue, chunks: some AsyncSequence<ChunkValues, any Error> & Sendable, ownedBy owner: Deferred<Void, Never>) async {
         let phase = state.withLock { held -> Call.Phase? in
             switch held.running[id]?.phase {
             case .handling where !held.inputEnded:
@@ -323,9 +316,9 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
                 try await chunks.filter { chunk in !chunk.values.isEmpty }.forEach { chunk in
                     try Task.checkCancellation()
                     let data = try Result { () throws(JSONRPCError) in try self.encodeResult(id, chunk, delivery: .chunk) }.mapError(self.encodingDefect).get()
-                    let acknowledgement = Deferred<Void>()
+                    let acknowledgement = Deferred<Void, Never>()
                     await self.output.send(.chunk(data, id: id, owner: owner, acknowledgement: acknowledgement))
-                    try await acknowledgement.wait()
+                    try await acknowledgement.value(cancelled: CancellationError())
                 }
             }
             await complete(id) { () throws(JSONRPCError) in

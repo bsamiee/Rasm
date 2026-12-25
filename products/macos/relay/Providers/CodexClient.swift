@@ -176,11 +176,9 @@ actor CodexClient: ProviderClient {
     }
 
     private func daemon(_ command: String, executable: FilePath, within limit: Duration, overrides: [String] = []) async throws(AccountError) {
-        do throws(ProcessError) {
-            _ = try await invocation(Arguments(overrides + ["app-server", "daemon", command]), executable: executable, home: activeHome).run(
-                input: .none, output: .discarded, error: .string(limit: Configuration.outputByteLimit), within: limit
-            ) { _ in }
-        } catch { throw AccountError(.openAI, child: error) }
+        do throws(ProcessError) { try await invocation(Arguments(overrides + ["app-server", "daemon", command]), executable: executable, home: activeHome).output(.discarded, within: limit) } catch {
+            throw AccountError(.openAI, child: error)
+        }
     }
 
     // --- [SIGN_IN]
@@ -189,7 +187,7 @@ actor CodexClient: ProviderClient {
         let home = locations.codexHome(id)
         let connection = try await connection(for: home)
         defer { await withTaskCancellationShield { await stopServer(home) } }
-        try await Task.withTimeout(Self.signInLimit, expired: AccountError(.timedOut(.openAI, Self.signInLimit))) { () async throws(AccountError) in
+        let signedIn: Void? = try await Task.withDeadline(.now.advanced(by: Self.signInLimit)) { () async throws(AccountError) in
             let completions = connection.subscribe(.accountLoginCompleted, to: CodexProtocol.LoginCompleted.self)
             let started = try await connection.request(.accountLoginStart, params: CodexProtocol.LoginStartParams(), returning: CodexProtocol.LoginStarted.self)
             do throws(AccountError) {
@@ -213,6 +211,10 @@ actor CodexClient: ProviderClient {
                 }
                 throw error.releasing(cancellation)
             }
+        }
+        switch signedIn {
+        case .some: break
+        case nil: throw AccountError(.timedOut(.openAI, Self.signInLimit))
         }
     }
 
@@ -285,7 +287,7 @@ actor CodexClient: ProviderClient {
         }
         try home.createDirectory()
         let invocation = invocation(["-c", "model_provider=\"openai\"", "app-server"], executable: executable, home: home)
-        let ready = Deferred<Result<Connection<CodexProtocol.Method, AccountError>, AccountError>>()
+        let ready = Deferred<Connection<CodexProtocol.Method, AccountError>, AccountError>()
         let task = Task(name: "codex app-server \(home.lastPathComponent)") { [logger] in
             let fields: Logger.Metadata = ["home": "\(home.path(percentEncoded: false), privacy: .private)", "executable": "\(executable.string, privacy: .private)"]
             do throws(ProcessError) {
@@ -305,7 +307,7 @@ actor CodexClient: ProviderClient {
                         failure: { failure in AccountError(AccountError.reason(classifying: failure)) },
                         { connection in
                             ready.resolve(
-                                await Result { () async throws(AccountError) in
+                                with: await Result { () async throws(AccountError) in
                                     try await connection.request(.initialize, params: CodexProtocol.InitializeParams())
                                     try await connection.notify(.initialized)
                                     return connection
@@ -315,16 +317,13 @@ actor CodexClient: ProviderClient {
                     try await ProcessError.catching { try await execution.standardInputWriter.finish() }
                     await standardError
                 }.terminationStatus
-                ready.resolve(.failure(AccountError(.openAI, child: ProcessError(.exit(invocation.executable, status, standardError: "")))))
+                ready.resolve(with: .failure(AccountError(.openAI, child: ProcessError(.exit(invocation.executable, status, standardError: "")))))
                 logger.log(
                     level: Task.isCancelled ? .info : .notice, "codex app-server ended",
                     metadata: fields.merging(["status": "\(status, privacy: .public)", "stoppedByRelay": .stringConvertible(Task.isCancelled)]) { _, stated in stated })
-            } catch { ready.resolve(.failure(AccountError(.openAI, child: error))) }
+            } catch { ready.resolve(with: .failure(AccountError(.openAI, child: error))) }
         }
-        let outcome = await Result { () async throws(AccountError) in
-            try await AccountError.catching(as: { (_: CancellationError) in .cancelled }, { () async throws(CancellationError) in try await ready.wait() }).get()
-        }
-        switch outcome {
+        switch await ready.outcome() ?? .failure(AccountError(.cancelled)) {
         case .success(let connection):
             servers[home] = (connection, task, login, inode)
             return connection

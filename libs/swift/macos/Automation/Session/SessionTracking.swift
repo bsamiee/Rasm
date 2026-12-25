@@ -54,7 +54,7 @@ extension ApplicationSession {
     nonisolated func delivered(_ proving: (userData: ClosedRange<Int64>, stateID: Int64)?, in reports: AsyncStream<EventReceipt>?, clock: some Clock<Duration>) async throws(AutomationError) -> Bool {
         switch (proving, reports) {
         case (let proving?, let reports?):
-            let receipt = await Task.withTimeout(policy.messagingTimeout, clock: clock) { () async -> EventReceipt? in
+            let receipt = await Task.withDeadline(clock.now.advanced(by: policy.messagingTimeout), clock: clock) { () async -> EventReceipt? in
                 await reports.first { report in proving.userData.contains(report.userData) && report.stateID == proving.stateID }
             }
             return switch receipt {
@@ -70,7 +70,7 @@ extension ApplicationSession {
         _ match: @escaping @Sendable (InstanceEvent.Change) async -> Matched?, in stream: some AsyncSequence<Message, Never> & Sendable, clock: some Clock<Duration>, within timeout: Duration? = nil
     ) async throws(AutomationError) -> Matched? {
         let exited = AutomationError(.system(.noSuchProcess))
-        return try await Task.withTimeout(timeout ?? policy.messagingTimeout, clock: clock) { () async throws(AutomationError) -> Matched? in
+        return try await Task.withDeadline(clock.now.advanced(by: timeout ?? policy.messagingTimeout), clock: clock) { () async throws(AutomationError) -> Matched? in
             let fresh = stream.reductions((newest: Int.min, message: Message?.none)) { (held: (newest: Int, message: Message?), message: Message) -> (newest: Int, message: Message?) in
                 switch message.event?.sequence {
                 case let replayed? where replayed <= held.newest: (held.newest, nil)
@@ -511,7 +511,7 @@ extension ApplicationSession {
                         try await self.requireOpen()
                         _ = try await withTaskCancellationShield { () async throws(AutomationError) in try await self.merged(read) }
                         return read.prioritized
-                    }, until: { () async -> Result<Bool, AutomationError>? in await creations.first { _ in true }.map { _ in .success(true) } })
+                    }, against: { () async -> Result<Bool, AutomationError>? in await creations.first { _ in true }.map { _ in .success(true) } })
             }
         reconciliation.windowsChanged = (!newWindows.isEmpty && !surfacedScopes.isEmpty) || preempted
         let waiting: Set<AXUIElement> = deferring || preempted ? Set(rest.map(\.element)) : []
@@ -546,7 +546,7 @@ extension ApplicationSession {
             case let refusal?: throw refusal
             case nil: ()
             }
-            _ = hidden ? await Task.withTimeout(policy.messagingTimeout, clock: clock) { [instance] in await instance.wait(for: \.isHidden, equals: false) } : nil
+            _ = hidden ? await Task.withDeadline(clock.now.advanced(by: policy.messagingTimeout), clock: clock) { [instance] in await instance.wait(for: \.isHidden, equals: false) } : nil
             refresh()
             let frontWindow = InstanceState.Window.front(among: windows(blocking: false), in: connection)
             let fronted: Result<Void, WindowServerError>? = (serial ?? ProcessSerial.of(pid)).map { target in Result { () throws(WindowServerError) in try target.bringForward(showing: frontWindow) } }
@@ -564,7 +564,7 @@ extension ApplicationSession {
                         { () async throws(AutomationError) -> ActivationState? in
                             try await self.next({ change in change[case: \.frontmost] == true ? ActivationState.foreground : nil }, in: activations, clock: clock)
                         },
-                        until: { () async -> Result<ActivationState?, AutomationError>? in
+                        against: { () async -> Result<ActivationState?, AutomationError>? in
                             var arrivals = frontChanges.filter { event in event == .frontmostApplicationChanged(pid: pid) }.makeAsyncIterator()
                             return switch await Result(catching: { () async throws(WindowServerError) -> WindowServerEvent? in try await arrivals.next(isolation: #isolation) }) {
                             case .success(.some): .success(.foreground)

@@ -102,7 +102,7 @@ actor ForegroundGrant {
 
     private let path: FilePath
     private let queue = DispatchSerialQueue(label: String(reflecting: ForegroundGrant.self))
-    private let turns = TurnQueue<FilePath>()
+    private let acquiring = AsyncLock()
     private var held: Held?
 
     init(stateDirectory: FilePath) { path = stateDirectory.appending(String(reflecting: Self.self)) }
@@ -140,7 +140,7 @@ actor ForegroundGrant {
     func permit(_ process: pid_t, _: ForegroundConsent) throws(AutomationError) { try held?.permit(process) }
 
     private func acquire(excluding target: @escaping @Sendable (NSRunningApplication) -> Bool) async throws(AutomationError) -> UUID {
-        try await turns.perform(for: path, cancelled: AutomationError(.cancelled)) { () async throws(AutomationError) -> UUID in
+        try await acquiring.withLock(cancelled: AutomationError(.cancelled)) { () async throws(AutomationError) -> UUID in
             let hold = UUID()
             held =
                 switch held.take() {

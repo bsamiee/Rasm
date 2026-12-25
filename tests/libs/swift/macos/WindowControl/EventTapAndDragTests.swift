@@ -24,14 +24,14 @@ private final class TestEventTapState: Sendable {
     let reenables = AsyncStream<Int>.makeStream()
     let environment = Mutex(DragEnvironmentSnapshot())
     let reads = Mutex(0)
-    let wakes: Deferred<Void>
+    let wakes: Deferred<Void, Never>
     private let clock: HeldClock
     private let origin: ContinuousClock.Instant
     private let tap = Mutex<(@Sendable (CGEventType, CGEvent) -> Bool)?>(nil)
 
     init() {
-        let wakes = Deferred<Void>()
-        let clock = HeldClock { _ in try await wakes.wait() }
+        let wakes = Deferred<Void, Never>()
+        let clock = HeldClock { _ in try await wakes.value(cancelled: CancellationError()) }
         (self.wakes, self.clock, origin) = (wakes, clock, clock.now)
     }
 
@@ -207,7 +207,7 @@ struct EventTapAndDragTests {
         double.deliver(notice, as: .tapDisabledByTimeout)
         #expect(!router.admitsHeldInput)
         expectNoDifference(double.reenabledCount.withLock { count in count }, 2)
-        double.wakes.resolve(())
+        double.wakes.resolve()
         _ = await double.reenables.stream.first { count in count == 3 }
         #expect(router.admitsHeldInput)
 

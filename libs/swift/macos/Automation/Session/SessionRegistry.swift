@@ -171,8 +171,8 @@ public actor SessionRegistry {
 
     private var held: [ProcessInstance: HeldSession]? = [:]
     private let pending = AsyncStream<HeldSession>.makeStream()
-    private let admissions = TurnQueue<ProcessInstance>()
-    private let launches = TurnQueue<String>()
+    private let admissions = AsyncLock(keyedBy: ProcessInstance.self)
+    private let launches = AsyncLock(keyedBy: String.self)
     private let followers = Broadcast<ApplicationSession>()
     private let connection: Result<ServerConnection, AutomationError>
     private let axWorkers: ProcessAXWorkerPool?
@@ -373,7 +373,7 @@ public actor SessionRegistry {
             }
         let id = UUID()
         let cancelled = AutomationError(.cancelled)
-        let session = try await admissions.perform(for: app.process, cancelled: cancelled) { () async throws(AutomationError) in try await self.attached(to: app, cancelled: cancelled, owner: id) }
+        let session = try await admissions.withLock(for: app.process, cancelled: cancelled) { () async throws(AutomationError) in try await self.attached(to: app, cancelled: cancelled, owner: id) }
         return Attachment(session: session) { [weak self] in await self?.detach(app.process, owner: id, matching: session) }
     }
 
@@ -389,7 +389,7 @@ public actor SessionRegistry {
 
     public nonisolated func session(bundleIdentifier identifier: String) async throws(AutomationError) -> ApplicationSession {
         let cancelled = AutomationError(.cancelled)
-        return try await launches.perform(for: identifier, cancelled: cancelled) { () async throws(AutomationError) in try await self.attach(bundleIdentifier: identifier, cancelled: cancelled) }
+        return try await launches.withLock(for: identifier, cancelled: cancelled) { () async throws(AutomationError) in try await self.attach(bundleIdentifier: identifier, cancelled: cancelled) }
     }
 
     private func attach(bundleIdentifier identifier: String, cancelled: AutomationError) async throws(AutomationError) -> ApplicationSession {
@@ -427,7 +427,7 @@ public actor SessionRegistry {
 
     nonisolated func session(for instance: RunningApplication) async throws(AutomationError) -> ApplicationSession {
         let cancelled = AutomationError(.cancelled)
-        return try await admissions.perform(for: instance.process, cancelled: cancelled) { () async throws(AutomationError) in try await self.attached(to: instance, cancelled: cancelled) }
+        return try await admissions.withLock(for: instance.process, cancelled: cancelled) { () async throws(AutomationError) in try await self.attached(to: instance, cancelled: cancelled) }
     }
 
     private func attached(to instance: RunningApplication, cancelled: AutomationError, owner: UUID? = nil) async throws(AutomationError) -> ApplicationSession {
@@ -469,7 +469,9 @@ public actor SessionRegistry {
     nonisolated func release(_ process: ProcessInstance, matching session: ApplicationSession? = nil) async { await detach(process, owner: nil, matching: session) }
 
     private nonisolated func detach(_ process: ProcessInstance, owner: UUID?, matching session: ApplicationSession?) async {
-        await withTaskCancellationShield { _ = try? await admissions.perform(for: process, cancellation: .shield) { await self.drop(process, owner: owner, matching: session) } }
+        await withTaskCancellationShield {
+            _ = try? await admissions.withLock(for: process, cancelled: CancellationError()) { () async throws(CancellationError) in await self.drop(process, owner: owner, matching: session) }
+        }
     }
 
     private func drop(_ process: ProcessInstance, owner: UUID?, matching session: ApplicationSession?) async {

@@ -12,15 +12,15 @@ enum StreamReply: Sendable {
 
 final class StreamInbox: Sendable {
     private enum Phase {
-        case waiting(Deferred<StreamReply>)
-        case delivered(Deferred<StreamReply>, following: StreamReply?)
-        case finished(Deferred<StreamReply>)
+        case waiting(Deferred<StreamReply, Never>)
+        case delivered(Deferred<StreamReply, Never>, following: StreamReply?)
+        case finished(Deferred<StreamReply, Never>)
     }
 
     private let state = Mutex<Phase>(.waiting(Deferred()))
 
     func deliver(_ frame: StreamReply) {
-        let reply = state.withLock { held -> Deferred<StreamReply>? in
+        let reply = state.withLock { held -> Deferred<StreamReply, Never>? in
             switch (held, frame) {
             case (.waiting(let reply), .chunk):
                 held = .delivered(reply, following: nil)
@@ -40,17 +40,17 @@ final class StreamInbox: Sendable {
         reply?.resolve(frame)
     }
 
-    func next(acknowledging previous: Bool) -> (reply: Deferred<StreamReply>, acknowledging: Bool) {
-        let (reply, terminal, acknowledge) = state.withLock { held -> (Deferred<StreamReply>, StreamReply?, Bool) in
+    func next(acknowledging previous: Bool) -> (reply: Deferred<StreamReply, Never>, acknowledging: Bool) {
+        let (reply, terminal, acknowledge) = state.withLock { held -> (Deferred<StreamReply, Never>, StreamReply?, Bool) in
             switch held {
             case .delivered(_, let following) where previous:
-                let reply = Deferred<StreamReply>()
+                let reply = Deferred<StreamReply, Never>()
                 held = following == nil ? .waiting(reply) : .finished(reply)
                 return (reply, following, following == nil)
             case .waiting(let reply), .delivered(let reply, _), .finished(let reply): return (reply, nil, false)
             }
         }
-        _ = terminal.map(reply.resolve)
+        _ = terminal.map { frame in reply.resolve(frame) }
         return (reply, acknowledge)
     }
 }

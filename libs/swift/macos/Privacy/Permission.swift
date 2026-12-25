@@ -73,7 +73,7 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
 
     private static let hid: [IOHIDAccessType: Status] = [kIOHIDAccessTypeGranted: .granted, kIOHIDAccessTypeDenied: .denied]
 
-    private static let requests = TurnQueue<ObjectIdentifier>()
+    private static let prompting = AsyncLock()
 
     public var settingsURL: URL { URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(traits.anchor)") ?? URL(filePath: "/System/Applications/System Settings.app") }
 
@@ -183,7 +183,7 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         let requested = Set(permissions)
         let ordered = allCases.filter(requested.contains)
         _ = await Result { () async throws(CancellationError) in
-            try await requests.perform(for: ObjectIdentifier(Self.self), cancelled: CancellationError()) { () async throws(CancellationError) in
+            try await prompting.withLock(cancelled: CancellationError()) { () async throws(CancellationError) in
                 await (responsible == .success(getpid()) ? ordered : []).async.forEach { permission in
                     _ = await (!Task.isCancelled && permission.status() == .notDetermined ? permission.traits.request : nil)?()
                 }

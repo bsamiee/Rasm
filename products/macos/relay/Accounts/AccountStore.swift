@@ -87,8 +87,8 @@ internal import os
     @ObservationIgnored private var savedRecords: Data?
     @ObservationIgnored private var unreadProviders = Set(Provider.allCases)
 
-    private let turns = TurnQueue<Provider>()
-    private let writes = TurnQueue<URL>()
+    private let turns = AsyncLock(keyedBy: Provider.self)
+    private let writes = AsyncLock(keyedBy: URL.self)
     private let saves = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let locations: FileLocations
     private let claude: ClaudeClient
@@ -232,8 +232,8 @@ internal import os
         logger.notice("stopping account work")
         let tasks = [root, menuRead, authenticationTask].compactMap(\.self) + accounts.compactMap(\.running?.task)
         tasks.forEach { $0.cancel() }
-        switch await Task.withTimeout(
-            .seconds(5),
+        switch await Task.withDeadline(
+            .now.advanced(by: .seconds(5)),
             { () async -> Void in
                 await withDiscardingTaskGroup { group in tasks.forEach { task in group.addTask { await task.value } } }
                 _ = await Provider.allCases.concurrentMap { provider in await self.client(for: provider).shutdown() }
@@ -254,7 +254,7 @@ internal import os
         case .starting, .ready: break
         }
         do throws(CancellationError) {
-            return try await turns.perform(for: provider) {
+            return try await turns.withLock(for: provider, cancelled: CancellationError()) { () async throws(CancellationError) in
                 switch lifecycle {
                 case .starting, .ready: Optional(await work(ProviderTurn(provider: provider, client: client(for: provider))))
                 case .stopping: nil
@@ -729,7 +729,7 @@ internal import os
         defer { refreshWake = nil }
         let woke: Bool? =
             switch refreshDelay {
-            case let delay?: await Task.withTimeout(delay) { await wakes.contains { _ in true } }
+            case let delay?: await Task.withDeadline(.now.advanced(by: delay)) { await wakes.contains { _ in true } }
             case nil: await wakes.contains { @Sendable _ in true }
             }
         return Task.isCancelled ? nil : woke == nil ? .due : .rescheduled
@@ -807,7 +807,7 @@ internal import os
         case .available:
             return await withTaskCancellationShield {
                 do throws(AccountError) {
-                    try await writes.perform(for: file, cancelled: AccountError(.cancelled)) { () async throws(AccountError) in
+                    try await writes.withLock(for: file, cancelled: AccountError(.cancelled)) { () async throws(AccountError) in
                         let snapshot = account.map(inserting) ?? accounts
                         let records = try AccountError.catching { try encoder.encode(Records(records: snapshot, directory: recordedDirectory)) }
                         switch savedRecords {

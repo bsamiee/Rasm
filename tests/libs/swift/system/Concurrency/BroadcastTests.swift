@@ -1,6 +1,11 @@
 internal import Concurrency
-internal import CustomDump
+internal import Dispatch
+internal import Synchronization
 internal import Testing
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream.reduce(into: []) { elements, element in elements.append(element) } }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -13,25 +18,88 @@ internal import Testing
         broadcast.yield(2)
         broadcast.finish()
         broadcast.yield(3)
-        let late = broadcast.stream(initial: [20])
-
-        let firstValues = await first.reduce(into: [Int]()) { values, value in values.append(value) }
-        let secondValues = await second.reduce(into: [Int]()) { values, value in values.append(value) }
-        let lateValues = await late.reduce(into: [Int]()) { values, value in values.append(value) }
-        expectNoDifference(firstValues, [1, 2])
-        expectNoDifference(secondValues, [10, 2])
-        expectNoDifference(lateValues, [20])
+        #expect(await elements(of: first) == [1, 2])
+        #expect(await elements(of: second) == [10, 2])
+        #expect(await elements(of: broadcast.stream(initial: [20])) == [20])
     }
 
-    @Test func appliesEachSubscribersBufferingPolicyIndependently() async {
+    // --- [SOURCES]
+
+    @Test func runsItsSourceFromTheFirstSubscriberToTheLast() async {
         let broadcast = Broadcast<Int>()
-        let newest = broadcast.stream(initial: [0], bufferingPolicy: .bufferingNewest(1))
-        let oldest = broadcast.stream(initial: [0], bufferingPolicy: .bufferingOldest(1))
-        broadcast.yield(1)
-        broadcast.finish()
-        let newestValues = await newest.reduce(into: [Int]()) { values, value in values.append(value) }
-        let oldestValues = await oldest.reduce(into: [Int]()) { values, value in values.append(value) }
-        expectNoDifference(newestValues, [1])
-        expectNoDifference(oldestValues, [0])
+        let events = Mutex<[String]>([])
+        let (stops, stop) = AsyncStream<Void>.makeStream()
+        var stopped = stops.makeAsyncIterator()
+        let subscribe = {
+            broadcast.stream {
+                events.withLock { log in log.append("start") }
+                return {
+                    events.withLock { log in log.append("stop") }
+                    stop.yield()
+                }
+            }
+        }
+        var streams = [subscribe(), subscribe()]
+        streams.removeFirst()
+        streams.append(subscribe())
+        #expect(events.withLock(\.self) == ["start"])
+        streams.removeAll()
+        await stopped.next()
+        streams = [subscribe()]
+        streams.removeAll()
+        await stopped.next()
+        #expect(events.withLock(\.self) == ["start", "stop", "start", "stop"])
+    }
+
+    @Test func subscribersArrivingTogetherShareOneSource() {
+        let broadcast = Broadcast<Int>()
+        let starts = Atomic(0)
+        let streams = Mutex<[AsyncStream<Int>]>([])
+        DispatchQueue.concurrentPerform(iterations: 8) { _ in
+            let stream = broadcast.stream {
+                starts.add(1, ordering: .relaxed)
+                return {}
+            }
+            streams.withLock { held in held.append(stream) }
+        }
+        #expect(starts.load(ordering: .relaxed) == 1)
+        withExtendedLifetime(streams) {}
+    }
+
+    @Test func aSourceSubscribesToItsOwnBroadcastAsItStartsAndStops() async {
+        let broadcast = Broadcast<Int>()
+        let nested = Mutex(0)
+        let stopped = Deferred<Void, Never>()
+        let join = { @Sendable in
+            _ = broadcast.stream {
+                nested.withLock { starts in starts += 1 }
+                return {}
+            }
+        }
+        var stream: AsyncStream<Int>? = broadcast.stream {
+            join()
+            return {
+                join()
+                stopped.resolve()
+            }
+        }
+        #expect(nested.withLock(\.self) == 0)
+        withExtendedLifetime(stream) {}
+        stream = nil
+        _ = await stopped.outcome()
+        #expect(nested.withLock(\.self) == 1)
+    }
+
+    @Test func aFailedStartIsThrownAndTheNextSubscriberStartsAgain() throws {
+        let broadcast = Broadcast<Int>()
+        let listener = broadcast.stream()
+        #expect(throws: Refusal(field: "start")) { try broadcast.stream { () throws(Refusal) in throw Refusal(field: "start") } }
+        let starts = Atomic(0)
+        let stream = broadcast.stream {
+            starts.add(1, ordering: .relaxed)
+            return {}
+        }
+        #expect(starts.load(ordering: .relaxed) == 1)
+        withExtendedLifetime((listener, stream)) {}
     }
 }

@@ -411,7 +411,7 @@ extension ApplicationSession {
                                     let pending = selection.pending.take()
                                     try selection.retain(pending)
                                     return selection
-                                }, until: { await output.waitForFailure().map(Result.failure) })
+                                }, against: { await output.waitForFailure().map(Result.failure) })
                         }
                     }
                 }
@@ -460,16 +460,17 @@ extension SCStream {
         let ran = await Result { () async throws(AutomationError) -> Value? in
             try started.get()
             try AutomationError.checkCancellation()
-            let opening = try await Task.withTimeout(bound, expired: expired) { () async throws(AutomationError) -> RecordedFrame? in
+            let opening = try await Task.withDeadline(SuspendingClock.now.advanced(by: bound)) { () async throws(AutomationError) -> RecordedFrame? in
                 switch await output.arrivals.compactMap(\.sample).first(where: { _ in true }) {
                 case let sample?: try RecordedFrame(sample)
                 case nil: nil
                 }
             }
             return switch opening {
-            case let opening?: try await body(opening)
-            case nil where output.failure != nil: nil
-            case nil: throw cancelled
+            case let opening??: try await body(opening)
+            case .some(nil) where output.failure != nil: nil
+            case .some(nil): throw cancelled
+            case nil: throw expired
             }
         }
         let teardown: [AutomationError] = await withTaskCancellationShield { () async -> [AutomationError] in
@@ -508,9 +509,8 @@ extension SCStream {
                 recorded != nil && began
                 ? await { () async -> AutomationError? in
                     switch await Result(catching: { () async throws(AutomationError) in
-                        try await Task.withTimeout(bound, expired: expired) { () async throws(AutomationError) in
-                            try (await output.recordingDone.stream.first { _ in true } ?? .failure(cancelled)).get()
-                        }
+                        let done = await Task.withDeadline(SuspendingClock.now.advanced(by: bound)) { await output.recordingDone.stream.first { _ in true } ?? .failure(cancelled) }
+                        try (done ?? .failure(expired)).get()
                     }) {
                     case .success: nil
                     case .failure(let error): error

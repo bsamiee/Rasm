@@ -68,8 +68,8 @@ public enum OverlayControllerEvent: Equatable, Sendable {
     @ObservationIgnored private var phase = OverlayLifecyclePhase.queued
     @ObservationIgnored private var completed: Output?
     @ObservationIgnored private weak var controller: OverlayController?
-    @ObservationIgnored private let presentation = Deferred<OverlayPresentation<Output>>()
-    @ObservationIgnored private let finish = Deferred<OverlayOutcome<Output>>()
+    @ObservationIgnored private let presentation = Deferred<OverlayPresentation<Output>, Never>()
+    @ObservationIgnored private let finish = Deferred<OverlayOutcome<Output>, Never>()
 
     fileprivate init(lane: OverlayLane, controller: OverlayController) {
         self.id = UUID()
@@ -123,9 +123,9 @@ public enum OverlayControllerEvent: Equatable, Sendable {
         controller?.cancel(id: id)
     }
 
-    public func waitUntilPresented() async throws(CancellationError) -> OverlayPresentation<Output> { try await presentation.wait() }
+    public func waitUntilPresented() async throws(CancellationError) -> OverlayPresentation<Output> { try await presentation.value(cancelled: CancellationError()) }
 
-    public func waitUntilFinished() async throws(CancellationError) -> OverlayOutcome<Output> { try await finish.wait() }
+    public func waitUntilFinished() async throws(CancellationError) -> OverlayOutcome<Output> { try await finish.value(cancelled: CancellationError()) }
 }
 
 public struct SurfaceLease: ~Copyable, Sendable {

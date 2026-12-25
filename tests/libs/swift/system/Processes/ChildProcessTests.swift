@@ -1,69 +1,93 @@
 internal import CasePathsCore
-internal import CustomDump
 internal import Darwin
-internal import Encoding
+internal import Foundation
+internal import Processes
 internal import Subprocess
+internal import Synchronization
+internal import System
 internal import TestSupport
 internal import Testing
 
-@testable internal import Processes
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = []) -> Configuration {
+    Configuration(executable: .path("/bin/sh"), arguments: ["-c", script], platformOptions: .session(shutDownWithin: .zero).spawning(inheriting: descriptors))
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct ChildProcessTests {
-    @Test(arguments: [TerminationStatus.exited(3), .signaled(SIGTERM)]) func failsWithTheExitStatusAndWholeStandardErrorOfAnUnsuccessfulChild(status: TerminationStatus) async throws {
-        let failure = await #expect(throws: ProcessError.self) { try await Configuration.execute(executable: .name("child")) { (status, "first\nlast\n \n", ()) } }
-        let exit = try #require(failure?.reason[case: \.exit])
-        expectNoDifference(exit.0, .name("child"))
-        expectNoDifference(exit.1, status)
-        expectNoDifference(exit.standardError, "first\nlast\n \n")
+    @Test(arguments: [(#"printf 'first\nlast\n' >&2; exit 3"#, TerminationStatus.exited(3), "first\nlast\n"), ("kill -TERM $$", .signaled(SIGTERM), "")])
+    func failsWithTheStatusAndWholeStandardErrorOfItsChild(script: String, status: TerminationStatus, standardError: String) async throws {
+        let failure = try await #require(throws: ProcessError.self) { try await shell(script).output() }
+        let exit = try #require(failure.reason[case: \.exit])
+        #expect(exit.0 == .path("/bin/sh"))
+        #expect(exit.1 == status)
+        #expect(exit.standardError == standardError)
     }
 
-    @Test(arguments: [nil, Duration.seconds(1)]) func reportsCancellationInPlaceOfTheSignalItsTeardownSent(timeout: Duration?) async throws {
-        let (started, markStarted) = AsyncStream<Void>.makeStream()
-        let clock = ScheduledClock { _ in try await Task.waitForCancellation() }
-        let start = clock.now
-        let outcome = await withTaskGroup(of: Result<Void, ProcessError>.self) { group in
-            group.addTask {
-                await Result { () async throws(ProcessError) in
-                    try await Configuration.execute(executable: .name("sleep"), within: timeout, clock: clock) { () async throws(ProcessError) in
-                        markStarted.yield()
-                        markStarted.finish()
-                        _ = await Result(catching: Task.waitForCancellation)
-                        return (.signaled(SIGTERM), "", ())
-                    }
-                }
-            }
-            _ = await started.first { _ in true }
-            group.cancelAll()
-            return await group.next(isolation: #isolation)
+    @Test func returnsTheOutputOfAnAcceptedStatus() async throws {
+        let output = try await shell("cat; exit 3").output(.data(limit: 16), input: .string("text")) { status in status == .exited(3) }
+        #expect(output == Data("text".utf8))
+    }
+
+    @Test func splitsLinesAtTheirSeparatorAloneAndDeliversStandardError() async throws {
+        let errors = Mutex<[String]>([])
+        let record = { @Sendable (line: String) in errors.withLock { received in received.append(line) } }
+        let lines = try await shell(#"printf '{"text":"a\342\200\250b"}\n2\n'; echo notice >&2"#).lines(errors: record) { lines async throws(ProcessError) in
+            try await ProcessError.catching { try await lines.reduce(into: [String]()) { lines, line in lines.append(line) } }
         }
-        let failure: ProcessError? =
-            switch outcome {
-            case .failure(let failure)?: failure
-            case .success?, nil: nil
-            }
-        #expect(try #require(failure).reason.is(\.cancelled))
-        #expect(clock.now == start)
+        #expect(lines == ["{\"text\":\"a\u{2028}b\"}", "2"])
+        #expect(errors.withLock(\.self) == ["notice"])
     }
 
-    @Test func expiresAtTheConfiguredTimeoutAndCancelsTheExecution() async {
-        let (started, ready) = AsyncStream<Void>.makeStream()
-        let clock = ScheduledClock { _ in _ = await started.first { _ in true } }
-        let (interruptions, interrupted) = AsyncStream<Void>.makeStream()
-        let failure = await #expect(throws: ProcessError.self) {
-            try await Configuration.execute(executable: .name("slow-command"), within: .seconds(1), clock: clock) { () async throws(ProcessError) -> (TerminationStatus, String, Void) in
-                ready.yield()
-                ready.finish()
-                do throws(CancellationError) { try await Task.waitForCancellation() } catch {
-                    interrupted.yield()
-                    throw ProcessError(.cancelled)
+    @Test func refusesALineOverItsLimit() async throws {
+        let read: @Sendable (Int) async throws(ProcessError) -> Int = { limit async throws(ProcessError) in
+            try await shell("printf 12345").lines(maxLineBytes: limit) { lines async throws(ProcessError) in
+                try await ProcessError.catching { try await lines.reduce(0) { count, line in count + line.utf8.count } }
+            }
+        }
+        #expect(try await read(5) == 5)
+        let failure = try await #require(throws: ProcessError.self) { try await read(4) }
+        #expect(failure.reason[case: \.subprocess]?.code == .outputLimitExceeded)
+    }
+
+    // --- [ENDINGS]
+
+    @Test func reportsCancellationInPlaceOfTheSignalThatEndedItsChild() async throws {
+        let (started, start) = AsyncStream<Void>.makeStream()
+        let child = Task {
+            await Result { () async throws(ProcessError) in
+                try await shell("echo ready; exec sleep 600").lines { lines async throws(ProcessError) in try await ProcessError.catching { try await lines.reduce(into: ()) { _, _ in start.yield() } }
                 }
             }
         }
-        interrupted.finish()
-        let cancelledCount = await interruptions.reduce(0) { count, _ in count + 1 }
-        expectNoDifference(failure?.reason[case: \.timedOut], .seconds(1))
-        expectNoDifference(cancelledCount, 1)
+        _ = await started.first { _ in true }
+        child.cancel()
+        let failure = try await #require(throws: ProcessError.self) { try await child.value.get() }
+        #expect(failure.reason.is(\.cancelled))
+    }
+
+    @Test func endsItsChildAtTheTimeLimit() async throws {
+        let (readEnd, writeEnd) = try FileDescriptor.pipe()
+        defer { _ = Result { try [readEnd, writeEnd].forEach { end in try end.close() } } }
+        let pid = Mutex<pid_t?>(nil)
+        let clock = ScheduledClock { _ in
+            var line = [UInt8](repeating: 0, count: 16)
+            let count = try line.withUnsafeMutableBytes { buffer in try readEnd.read(into: buffer) }
+            let stated = pid_t(String(decoding: line.prefix(max(0, count - 1)), as: UTF8.self))
+            pid.withLock { held in held = stated }
+        }
+        let failure = try await #require(throws: ProcessError.self) {
+            try await shell("echo $$ >&\(writeEnd.rawValue); exec sleep 600", inheriting: [writeEnd]).output(within: .seconds(1), clock: clock)
+        }
+        #expect(failure.reason[case: \.timedOut] == .seconds(1))
+        let ended = try #require(pid.withLock(\.self))
+        #expect(kill(ended, 0) == -1)
+    }
+
+    @Test func startsNoChildWithoutTime() async throws {
+        let failure = try await #require(throws: ProcessError.self) { try await shell("exit 0").output(within: .zero) }
+        #expect(failure.reason[case: \.timedOut] == .zero)
     }
 }

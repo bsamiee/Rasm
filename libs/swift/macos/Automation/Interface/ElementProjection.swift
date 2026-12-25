@@ -121,9 +121,9 @@ extension ApplicationSession {
                     _ = try (first ?? .failure(.init(Task.isCancelled ? .cancelled : .system(.noSuchProcess)))).get()
                 case (false, let refused): throw .init(refused, process: process)
                 }
-            } against: { () async throws(AutomationError) in
+            } against: {
                 _ = await stopped.first { _ in true }
-                throw .init(Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+                return .failure(.init(Task.isCancelled ? .cancelled : .system(.noSuchProcess)))
             }
         }
         switch reached {

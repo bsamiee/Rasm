@@ -184,13 +184,14 @@ public struct FileEvent: Equatable, Sendable {
                     let mount = try FileError.catching(as: FileError.system(mountURL.filePath)) { () throws(Errno) in try mountURL.canonical().filePath }
                     paths = [try Self.relativePath(path)]
                     exclusions = try excluded.map(Self.relativePath)
+                    let root = try FileError.catching { try mount.url.resourceValues(forKeys: [.isVolumeKey, .volumeUUIDStringKey]) }
                     let metadata = try FileError.catching(as: FileError.system(mount)) { () throws(Errno) in
-                        switch try StatFS(mount).mountPoint {
-                        case mount: try mount.stat(followTargetSymlink: false)
-                        default: throw .invalidArgument
+                        switch root.isVolume {
+                        case true?: try mount.stat(followTargetSymlink: false)
+                        case false?, nil: throw .invalidArgument
                         }
                     }
-                    let identifier = Result(catching: { try mount.url.resourceValues(forKeys: [.volumeUUIDStringKey]) })[case: \.success]?.volumeUUIDString.flatMap(UUID.init(uuidString:))
+                    let identifier = root.volumeUUIDString.flatMap(UUID.init(uuidString:))
                     let device = metadata.deviceID.rawValue
                     switch device {
                     case 0: throw .init(.watchFailed([mount]))

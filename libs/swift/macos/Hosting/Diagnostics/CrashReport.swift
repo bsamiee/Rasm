@@ -317,7 +317,7 @@ extension CrashReport {
         writtenBy process: ProcessInstance, since launch: Date, within limit: Duration = Configuration.defaultWaitTimeout, in directory: URL = directories[0], configuration: Configuration = .init(),
         clock: some Clock<Duration> = ContinuousClock()
     ) async throws(HostingError) -> Self {
-        try await Task.withTimeout(limit, expired: HostingError(.timedOut(limit)), clock: clock) { () async throws(HostingError) in
+        let report = try await Task.withDeadline(clock.now.advanced(by: limit), clock: clock) { () async throws(HostingError) in
             let exhaustion: [Result<Self, HostingError>?] = [nil]
             let reports = chain(written(since: launch, in: directory, configuration: configuration).map(Optional.some), exhaustion.async)
             let stopped = HostingError(.cancelled)
@@ -331,6 +331,10 @@ extension CrashReport {
                 }
             }.first { $0.result != nil }
             return try (last?.result ?? .failure(stopped)).get()
+        }
+        return switch report {
+        case let report?: report
+        case nil: throw HostingError(.timedOut(limit))
         }
     }
 }

@@ -40,7 +40,7 @@ public struct LaunchdService: Sendable {
     public static let mainApp = Self(kind: .mainApp, label: AppIdentity.current.identifier, declaration: nil)
 
     private static let logger = Logger(label: String(reflecting: Self.self))
-    private static let turns = TurnQueue<Kind>()
+    private static let locks = AsyncLock(keyedBy: Kind.self)
     private static let fingerprintKeyPrefix = "launchd.registered."
 
     public let kind: Kind
@@ -93,11 +93,15 @@ public struct LaunchdService: Sendable {
     @MainActor public static func openSettings() { SMAppService.openSystemSettingsLoginItems() }
 
     @discardableResult public func register() async throws(HostingError) -> Registration {
-        try await Self.turns.perform(for: kind, cancelled: HostingError(.cancelled), cancellation: .shield) { () async throws(HostingError) in try await register(kind.service) }
+        try await Self.locks.withLock(for: kind, cancelled: HostingError(.cancelled)) { () async throws(HostingError) in
+            try await withTaskCancellationShield { () async throws(HostingError) in try await register(kind.service) }
+        }
     }
 
     public func unregister() async throws(HostingError) {
-        try await Self.turns.perform(for: kind, cancelled: HostingError(.cancelled), cancellation: .shield) { () async throws(HostingError) in try await unregister(kind.service) }
+        try await Self.locks.withLock(for: kind, cancelled: HostingError(.cancelled)) { () async throws(HostingError) in
+            try await withTaskCancellationShield { () async throws(HostingError) in try await unregister(kind.service) }
+        }
     }
 
     private func register(_ service: SMAppService) async throws(HostingError) -> Registration {

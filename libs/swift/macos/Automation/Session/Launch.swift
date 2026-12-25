@@ -160,8 +160,8 @@ extension SessionRegistry {
                     case .success(.success(let reply)): [.opened(reply: reply)]
                     case .success(.failure(let failures)): failures.errors.map { failure in .failed(failure: AutomationError(.event(failure))) }
                     }
-                } against: { () async -> [LaunchEvent] in
-                    await session.states().first { state in state.is(\.exited) || state.running?.prompting == true }.map { state in [LaunchEvent.state(state: state)] } ?? []
+                } against: { () async -> Result<[LaunchEvent], Never>? in
+                    await session.states().first { state in state.is(\.exited) || state.running?.prompting == true }.map { state in .success([.state(state: state)]) } ?? .success([])
                 }
             case (.success(nil), _), (.success, nil): []
             }

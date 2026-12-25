@@ -114,22 +114,21 @@ package final class AXObserverSession: Sendable {
         }
 
         func apply(_ change: NotificationChange, to targets: [Target], for id: UUID) async -> [NSAccessibility.Notification: AXError] {
-            let slot = ContinuationSlot<[NSAccessibility.Notification: AXError], Never>()
-            return await withTaskCancellationHandler {
-                await slot.wait {
-                    queue.async { [self] in
-                        let operation: (Target, UUID) -> AXError =
-                            switch change {
-                            case .add: install(_:for:)
-                            case .remove: uninstall(_:for:)
-                            }
-                        let answers = Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, slot.isWaiting ? operation(target, id) : .cannotComplete) })
-                        slot.resolve(.success(answers))
-                    }
+            let answers = Deferred<[NSAccessibility.Notification: AXError], Never>()
+            let answered = await withTaskCancellationHandler {
+                queue.async { [self] in
+                    let operation: (Target, UUID) -> AXError =
+                        switch change {
+                        case .add: install(_:for:)
+                        case .remove: uninstall(_:for:)
+                        }
+                    answers.resolve(Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, answers.isResolved ? .cannotComplete : operation(target, id)) }))
                 }
+                return await answers.outcome()
             } onCancel: {
-                slot.resolve(.success(Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, .cannotComplete) })))
+                answers.resolve([:])
             }
+            return answered?.get() ?? Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, .cannotComplete) })
         }
 
         private func install(_ target: Target, for id: UUID) -> AXError {

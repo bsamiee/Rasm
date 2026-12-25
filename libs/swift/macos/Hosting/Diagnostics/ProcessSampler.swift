@@ -61,7 +61,7 @@ package enum ProcessSampler: Sendable {
                     try await Subprocess.Configuration(
                         executable: .name(configuration.executableName),
                         arguments: [String(process.pid), String(max(1, Int((duration / .seconds(1)).rounded(.up)))), "-mayDie", "-file", report.path(percentEncoded: false)]
-                    ).run(input: .none, output: .discarded, error: .string(limit: configuration.errorByteLimit)) { _ in }
+                    ).output(.discarded, errorLimit: configuration.errorByteLimit)
                 })
             return switch Result(catching: { () throws(Errno) in try ProcessInstance(of: process.pid) }) {
             case .success(let current) where current != process:

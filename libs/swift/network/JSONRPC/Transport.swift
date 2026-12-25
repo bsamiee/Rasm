@@ -59,7 +59,7 @@ final class Descriptor: Sendable {
     func withPeer<Value: Sendable>(reading input: FileDescriptor, maxLineBytes: Int, _ body: @Sendable (Peer) async throws(JSONRPCError) -> Value) async throws(JSONRPCError) -> Value {
         let queue = DispatchQueue(label: String(reflecting: Self.self))
         _ = try JSONRPCError.catching(as: JSONRPCError.Reason.system) { () throws(Errno) in try fileCall { Darwin.fcntl(descriptor.rawValue, F_SETNOSIGPIPE, 1) } }
-        let released = Deferred<Int32>()
+        let released = Deferred<Int32, Never>()
         let output = DispatchIO(type: .stream, fileDescriptor: descriptor.rawValue, queue: queue) { [self] error in withExtendedLifetime(self) { _ = released.resolve(error) } }
         return try await AggregateError<JSONRPCError>.withCleanup(
             { () async throws(JSONRPCError) in
@@ -72,9 +72,9 @@ final class Descriptor: Sendable {
             },
             cleanup: { () async throws(JSONRPCError) in
                 output.close(flags: .stop)
-                switch await Result(catching: released.wait) {
-                case .success(let error) where error != 0: throw JSONRPCError(.system(Errno(rawValue: error)))
-                case .success, .failure: ()
+                switch await released.outcome() {
+                case .success(let error)? where error != 0: throw JSONRPCError(.system(Errno(rawValue: error)))
+                case .success, nil: ()
                 }
             }, combine: JSONRPCError.combined)
     }

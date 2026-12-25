@@ -7,15 +7,10 @@ internal import System
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Environment {
-    public static func loginShell<Value>(
-        within timeout: Duration, shutDownWithin grace: Duration = .zero, outputLimit: Int = Configuration.outputByteLimit, errorLimit: Int = Configuration.outputByteLimit,
-        minimumPasswdBuffer: Int = 1024, as snapshot: ([Key: String]) -> Value = Self.custom
-    ) async throws(ProcessError) -> Value {
-        let uid = getuid()
-        try ProcessError.checkCancellation()
-        let timeoutCheck: Result<Void, ProcessError> = timeout > .zero ? .success(()) : .failure(.init(.timedOut(timeout)))
-        try timeoutCheck.get()
-        let (user, home, login) = try account(of: uid, capacity: max(sysconf(_SC_GETPW_R_SIZE_MAX), minimumPasswdBuffer, 1))
+    public static func loginShell(
+        within timeout: Duration, shutDownWithin grace: Duration = .zero, outputLimit: Int = Configuration.outputByteLimit, errorLimit: Int = Configuration.outputByteLimit
+    ) async throws(ProcessError) -> [Key: String] {
+        let (user, home, login) = try account(of: getuid(), capacity: max(sysconf(_SC_GETPW_R_SIZE_MAX), 1024))
         let shell = FilePath(login.isEmpty ? _PATH_BSHELL : login)
         let marker = UUID().uuidString
         let command = Configuration(
@@ -24,11 +19,10 @@ extension Environment {
                 executablePathOverride: shell.lastComponent.map { name in "-" + name.string }, remainingValues: ["-c", #"/usr/bin/printf '%s\000' "# + marker + "; exec /usr/bin/env -0"]),
             environment: .custom(["HOME": home, "LOGNAME": user, "PATH": _PATH_DEFPATH, "SHELL": shell.string, "USER": user]), workingDirectory: FilePath(home),
             platformOptions: .session(shutDownWithin: grace))
-        let result = try await command.run(input: .none, output: .bytes(limit: max(0, outputLimit)), error: .string(limit: max(0, errorLimit)), within: timeout) { _ in }
-        let printed = Data(result.standardOutput)
+        let printed = try await command.output(.data(limit: max(0, outputLimit)), errorLimit: errorLimit, within: timeout)
         let boundary = Data((marker + "\0").utf8)
         return switch printed.range(of: boundary) {
-        case let range?: snapshot(variables(printed[range.upperBound...].split(separator: 0)))
+        case let range?: variables(printed[range.upperBound...].split(separator: 0))
         case nil: throw .init(.environmentMissing(shell: shell))
         }
     }

@@ -185,7 +185,7 @@ extension ApplicationSession {
                 case nil:
                     switch try await Task.race(
                         { () async throws(AutomationError) -> Bool? in try await self.next({ change in change[case: \.frontmost] == false ? true : nil }, in: activations, clock: clock) },
-                        until: { () async -> Result<Bool?, AutomationError>? in
+                        against: { () async -> Result<Bool?, AutomationError>? in
                             var others = frontChanges.filter { event in
                                 switch event {
                                 case .frontmostApplicationChanged(let active): active != process
@@ -352,7 +352,7 @@ extension ApplicationSession {
                 reply.finish()
                 return answer
             }()
-            let readback: [Container]? = try await Task.withTimeout(self.policy.messagingTimeout, clock: clock) { () async throws(AutomationError) -> [Container] in
+            let readback: [Container]? = try await Task.withDeadline(clock.now.advanced(by: self.policy.messagingTimeout), clock: clock) { () async throws(AutomationError) -> [Container] in
                 let wakes = chain(
                     [Result<AXError, AutomationError>?.none].async,
                     merge(events.filter { message in message.is(\.state) || message.is(\.observation) }.map { _ in Result<AXError, AutomationError>?.none }, replies.map(Optional.some)))

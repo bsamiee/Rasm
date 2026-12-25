@@ -233,10 +233,8 @@ actor AntigravityClient: ProviderClient {
     }
 
     private func output(of invocation: Configuration, within limit: Duration) async throws(AccountError) -> Data {
-        do throws(ProcessError) {
-            return try await invocation.run(
-                input: .none, output: .data(limit: Configuration.outputByteLimit), error: .string(limit: Configuration.outputByteLimit), within: limit, clock: SuspendingClock()
-            ) { _ in }.standardOutput
-        } catch { throw AccountError(.antigravity, child: error) }
+        do throws(ProcessError) { return try await invocation.output(.data(limit: Configuration.outputByteLimit), within: limit, clock: SuspendingClock()) } catch {
+            throw AccountError(.antigravity, child: error)
+        }
     }
 }

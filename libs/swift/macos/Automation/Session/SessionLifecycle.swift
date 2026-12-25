@@ -67,6 +67,7 @@ extension ApplicationSession {
             await self.follow(windows: windows, started: started)
         } against: {
             _ = await stop.first { _ in true }
+            return .success(())
         }
         await withTaskCancellationShield { await close() }
     }
@@ -179,7 +180,7 @@ extension ApplicationSession {
                         case nil: await self.state
                         }
                     },
-                    until: { [instance, deadline = policy.messagingTimeout * 5] () async -> Result<InstanceState, AutomationError>? in
+                    against: { [instance, deadline = policy.messagingTimeout * 5] () async -> Result<InstanceState, AutomationError>? in
                         let deliver = { (eventClass: AEEventClass, eventID: AEEventID, parameters: sending [(AEKeyword, NSAppleEventDescriptor)]) async -> Result<Void, ApplicationError> in
                             let event = NSAppleEventDescriptor.event(class: eventClass, id: eventID, target: NSAppleEventDescriptor(processIdentifier: pid), parameters: parameters)
                             do throws(ApplicationError) { return .success(try await NSAppleEventDescriptor.send(event, within: deadline, reading: { _ in })) } catch { return .failure(error) }
@@ -546,7 +547,7 @@ extension ApplicationSession {
         case false: await run()
         case true:
             switch await Result(catching: { () async throws(AutomationError) in
-                try await reconcileTurns.perform(for: 0, cancelled: AutomationError(.cancelled)) { () async throws(AutomationError) in await run() }
+                try await reconciling.withLock(cancelled: AutomationError(.cancelled)) { () async throws(AutomationError) in await run() }
             }) {
             case .success(let updated): updated
             case .failure: state

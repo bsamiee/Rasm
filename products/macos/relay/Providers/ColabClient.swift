@@ -97,9 +97,7 @@ actor ColabClient: ProviderClient {
             environment: .custom(environment.filter { key, _ in !key.rawValue.hasPrefix("CLOUDSDK_") && key != "GOOGLE_APPLICATION_CREDENTIALS" }).updating(["CLOUDSDK_CONFIG": staging.filePath.string]
             ), workingDirectory: staging.filePath, platformOptions: .session(shutDownWithin: .seconds(2)))
         let outcome = await Result { () async throws(AccountError) in
-            do throws(ProcessError) {
-                _ = try await invocation.run(input: .none, output: .discarded, error: .string(limit: Configuration.outputByteLimit), within: Self.signInLimit, clock: SuspendingClock()) { _ in }
-            } catch { throw AccountError(.colab, child: error) }
+            do throws(ProcessError) { try await invocation.output(.discarded, within: Self.signInLimit, clock: SuspendingClock()) } catch { throw AccountError(.colab, child: error) }
             switch try staging.appending(path: "application_default_credentials.json").contents() {
             case let data?: try await data.write(to: target)
             case nil: throw AccountError(.signInRequired(.colab, .missing))
@@ -137,11 +135,7 @@ actor ColabClient: ProviderClient {
     }
 
     private func text(of invocation: Configuration, within limit: Duration) async throws(AccountError) -> String {
-        do throws(ProcessError) {
-            return try await invocation.run(
-                input: .none, output: .string(limit: Configuration.outputByteLimit), error: .string(limit: Configuration.outputByteLimit), within: limit, clock: SuspendingClock()
-            ) { _ in }.standardOutput
-        } catch {
+        do throws(ProcessError) { return try await invocation.output(within: limit, clock: SuspendingClock()) } catch {
             let revoked =
                 switch error.reason {
                 case .exit(_, _, let standardError): standardError.contains("invalid_grant") || standardError.contains("RefreshError")

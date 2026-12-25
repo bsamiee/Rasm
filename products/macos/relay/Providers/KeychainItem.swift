@@ -51,10 +51,7 @@ nonisolated struct KeychainItem: Sendable {
         let invocation = Configuration(
             executable: .path("/usr/bin/security"), arguments: arguments, environment: .custom([:]), workingDirectory: URL.homeDirectory.filePath,
             platformOptions: .session(shutDownWithin: .seconds(2)))
-        do throws(ProcessError) {
-            return try await invocation.run(input: input, output: .string(limit: Configuration.outputByteLimit), error: .string(limit: Configuration.outputByteLimit), within: .seconds(15)) { _ in }
-                .standardOutput
-        } catch {
+        do throws(ProcessError) { return try await invocation.output(input: input, within: .seconds(15)) } catch {
             return switch error.reason {
             case .exit(_, .exited(code(errSecItemNotFound)), _): nil
             case .exit(_, .exited(code(errSecInteractionNotAllowed)), _): throw AccountError(.keychain(errSecInteractionNotAllowed))

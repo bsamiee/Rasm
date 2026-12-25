@@ -107,9 +107,15 @@ extension WindowController {
             case .query(let kind), .observe(let kind): await kind.reply(for: self.snapshot)
             }
         }
-        return switch timeout {
-        case let limit? where limit > .zero: try await Task.withTimeout(limit, expired: WindowControlError(.requestTimedOut), clock: clock, dispatch)
-        case .some, .none: try await dispatch()
+        let limit = timeout.flatMap { limit in limit > .zero ? limit : nil }
+        let reply =
+            switch limit {
+            case let limit?: try await Task.withDeadline(clock.now.advanced(by: limit), clock: clock, dispatch)
+            case nil: try await dispatch()
+            }
+        return switch reply {
+        case let reply?: reply
+        case nil: throw WindowControlError(.requestTimedOut)
         }
     }
 

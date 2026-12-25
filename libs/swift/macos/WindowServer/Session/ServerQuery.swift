@@ -341,7 +341,7 @@ extension ServerConnection {
             switch active() {
             case resolved.spaceID: return resolved
             case _ where timeout > .zero:
-                _ = await Task.withTimeout(timeout, clock: clock) {
+                _ = await Task.withDeadline(clock.now.advanced(by: timeout), clock: clock) {
                     await withTaskGroup(of: Bool.self) { group in
                         group.addTask { await workspaceChanges.contains { _ in active() == resolved.spaceID } }
                         switch serverChanges {

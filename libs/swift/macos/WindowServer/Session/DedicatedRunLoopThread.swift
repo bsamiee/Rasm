@@ -38,16 +38,16 @@ package final class DedicatedRunLoopThread: Sendable {
     package let runLoop: CFRunLoop
 
     package init(name: String, qualityOfService: QualityOfService = .userInitiated) {
-        runLoop = BlockingSlot<CFRunLoop>.wait { deliver in
-            let thread = Thread {
-                var context = unsafe CFRunLoopSourceContext()
-                let keepAlive = RunLoopSource(source: unsafe CFRunLoopSourceCreate(nil, 0, &context), runLoop: CFRunLoopGetCurrent())
-                deliver(CFRunLoopGetCurrent())
-                withExtendedLifetime(keepAlive) { CFRunLoopRun() }
-            }
-            (thread.name, thread.qualityOfService) = (name, qualityOfService)
-            thread.start()
+        let started = Deferred<CFRunLoop, Never>()
+        let thread = Thread {
+            var context = unsafe CFRunLoopSourceContext()
+            let keepAlive = RunLoopSource(source: unsafe CFRunLoopSourceCreate(nil, 0, &context), runLoop: CFRunLoopGetCurrent())
+            started.resolve(CFRunLoopGetCurrent())
+            withExtendedLifetime(keepAlive) { CFRunLoopRun() }
         }
+        (thread.name, thread.qualityOfService) = (name, qualityOfService)
+        thread.start()
+        runLoop = started.wait().get()
     }
 
     deinit { stop() }
@@ -64,8 +64,9 @@ extension CFRunLoop {
     }
 
     package func run<Value: Sendable, Failure: Error>(_ work: @escaping @Sendable () throws(Failure) -> Value) throws(Failure) -> Value {
-        let outcome: Result<Value, Failure> =
-            CFRunLoopGetCurrent() === self ? Result(catching: work) : BlockingSlot<Result<Value, Failure>>.wait { deliver in perform { deliver(Result(catching: work)) } }
-        return try outcome.get()
+        let finished = Deferred<Value, Failure>()
+        let run: @Sendable () -> Void = { finished.resolve(with: Result(catching: work)) }
+        CFRunLoopGetCurrent() === self ? run() : perform(run)
+        return try finished.wait().get()
     }
 }

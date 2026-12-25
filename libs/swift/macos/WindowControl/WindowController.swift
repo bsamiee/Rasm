@@ -75,7 +75,7 @@ public actor WindowController: Service {
     private var registrations: [SystemShortcut: GlobalHotKey.Availability] = [:]
     private var observationDepth = 0
     private let refreshInterval = Broadcast<Duration>()
-    private let turns = TurnQueue<UInt8>()
+    private let lock = AsyncLock()
     private var published: DesktopSnapshot?
     private var session: WindowServerSession?
     private var registrar: Task<HotkeyRegistrar, Never>?
@@ -232,7 +232,7 @@ public actor WindowController: Service {
     }
 
     @discardableResult public func reloadWorkspaceLayouts() async throws(WindowControlError) -> [WorkspaceLayoutSnapshot] {
-        try await turns.perform(for: 0, cancelled: WindowControlError(.cancelled)) { () async throws(WindowControlError) in
+        try await lock.withLock(cancelled: WindowControlError(.cancelled)) { () async throws(WindowControlError) in
             let loaded = try await layoutPersistence?.loadAll()
             state.workspaceLayouts = loaded?.keyed(by: \.id) ?? state.workspaceLayouts
             return snapshot.workspaceLayouts
@@ -256,13 +256,13 @@ public actor WindowController: Service {
         exchange(&animations, with: [:]).values.forEach { $0.cancel() }
         exchange(&reveals, with: [:]).values.forEach { reveal in reveal.cancel() }
         workspacePlacementExpiry.take()?.cancel()
-        _ = try await turns.perform(for: 0, cancelled: WindowControlError(.cancelled)) { () async throws(WindowControlError) in try await apply(.shutdown) }
+        _ = try await lock.withLock(cancelled: WindowControlError(.cancelled)) { () async throws(WindowControlError) in try await apply(.shutdown) }
     }
 
     // --- [SETTINGS]
 
     public func update(_ edit: @Sendable (inout WindowSettings) -> Void) async throws(WindowControlError) {
-        try await turns.perform(for: 0, cancelled: WindowControlError(.cancelled)) { () async throws(WindowControlError) in
+        try await lock.withLock(cancelled: WindowControlError(.cancelled)) { () async throws(WindowControlError) in
             try loadSettings()
             var next = state.settings
             edit(&next)
@@ -441,7 +441,7 @@ public actor WindowController: Service {
     }
 
     private func installInputs(_ hotkeys: HotkeyRegistrar) async throws(WindowControlError) {
-        try await turns.perform(for: 0, cancelled: WindowControlError(.cancelled)) { () async throws(WindowControlError) in
+        try await lock.withLock(cancelled: WindowControlError(.cancelled)) { () async throws(WindowControlError) in
             do throws(WindowControlError) { state.bindings = try await configureHotKeys(hotkeys, settings: state.settings) } catch { logger.warning("Desktop shortcuts unavailable", error: error) }
             await Permission.request([.listenEvent]).forEach { missing in logger.warning("\(missing)") }
             configureEventTap(state.settings.input.eventTap)
@@ -547,7 +547,7 @@ public actor WindowController: Service {
     private func receive(_ event: DesktopEvent, from session: WindowServerSession) async { await observe { await reconcile(event, in: session) } }
 
     private func observe(_ work: () async -> Void) async {
-        do throws(WindowControlError) { try await turns.perform(for: 0, cancelled: WindowControlError(.cancelled)) { () async throws(WindowControlError) in await work() } } catch
+        do throws(WindowControlError) { try await lock.withLock(cancelled: WindowControlError(.cancelled)) { () async throws(WindowControlError) in await work() } } catch
             where error.reason.is(\.cancelled)
         {} catch { logger.error("\(error)") }
     }
@@ -668,7 +668,7 @@ public actor WindowController: Service {
     }
 
     public func execute(_ command: WindowCommand, target: WindowTarget = .focused, modifiers: ModifierMask = []) async throws(WindowControlError) -> CommandExecutionSummary {
-        try await turns.perform(for: 0, cancelled: WindowControlError(.cancelled)) { () async throws(WindowControlError) in
+        try await lock.withLock(cancelled: WindowControlError(.cancelled)) { () async throws(WindowControlError) in
             let shiftHeld = modifiers.contains(.shift)
             let window = command.requiresTargetWindow(shiftHeld: shiftHeld) ? state.resolveWindow(for: target) : nil
             try validate(command, window: window, shiftHeld: shiftHeld)
@@ -709,9 +709,9 @@ public actor WindowController: Service {
     // --- [DISPATCH]
 
     @discardableResult func dispatch(_ event: DesktopEvent) async -> [DesktopEffect] {
-        do throws(WindowControlError) {
-            return try await turns.perform(for: 0, cancelled: WindowControlError(.cancelled)) { () async throws(WindowControlError) in try await apply(event).effects }
-        } catch where error.reason.is(\.cancelled) { return [] } catch {
+        do throws(WindowControlError) { return try await lock.withLock(cancelled: WindowControlError(.cancelled)) { () async throws(WindowControlError) in try await apply(event).effects } } catch
+            where error.reason.is(\.cancelled)
+        { return [] } catch {
             logger.error("\(error)")
             return []
         }

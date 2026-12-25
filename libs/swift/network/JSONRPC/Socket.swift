@@ -60,19 +60,19 @@ enum Socket {
     private static func waitForConnect(_ socket: Descriptor, failing failed: (Errno) -> JSONRPCError.Reason) async throws(JSONRPCError) {
         let fd = socket.descriptor.rawValue
         let source = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: .global())
-        let ready = Deferred<Void>()
-        let closed = Deferred<Void>()
+        let ready = Deferred<Void, Never>()
+        let closed = Deferred<Void, Never>()
         source.setEventHandler {
             source.cancel()
-            ready.resolve(())
+            ready.resolve()
         }
-        source.setCancelHandler { [socket] in withExtendedLifetime(socket) { _ = closed.resolve(()) } }
+        source.setCancelHandler { [socket] in withExtendedLifetime(socket) { _ = closed.resolve() } }
         source.activate()
-        let outcome = await Result(catching: ready.wait)
+        let outcome = await ready.outcome()
         source.cancel()
-        await withTaskCancellationShield { _ = await Result(catching: closed.wait) }
+        await withTaskCancellationShield { _ = await closed.outcome() }
         switch outcome {
-        case .failure: throw JSONRPCError(.cancelled)
+        case nil: throw JSONRPCError(.cancelled)
         case .success:
             var pending: Int32 = 0
             var length = socklen_t(MemoryLayout.size(ofValue: pending))
@@ -165,7 +165,7 @@ enum Socket {
             }
         }
         source.cancel()
-        await withTaskCancellationShield { _ = await Result(catching: closed.wait) }
+        await withTaskCancellationShield { _ = await closed.outcome() }
         let cleanup = Result { () throws(JSONRPCError) in
             try withExtendedLifetime(listener) { () throws(JSONRPCError) in try JSONRPCError.catching(as: failed) { () throws(Errno) in try unlink(name, in: directoryFD, matching: bound) } }
         }
@@ -174,12 +174,12 @@ enum Socket {
 
     private static func accepting(
         on listener: Descriptor, allowedUser: UserID, backlog: Int32, onDrop: @escaping @Sendable (JSONRPCError) -> Void
-    ) -> (ResultStream<Descriptor, Errno>, any DispatchSourceRead, Deferred<Void>) {
+    ) -> (ResultStream<Descriptor, Errno>, any DispatchSourceRead, Deferred<Void, Never>) {
         let queue = DispatchQueue(label: String(reflecting: Self.self))
         let source = DispatchSource.makeReadSource(fileDescriptor: listener.descriptor.rawValue, queue: queue)
         let (clients, continuation) = ResultStream<Descriptor, Errno>.makeStream(bufferingPolicy: .bufferingOldest(Int(backlog)))
-        let closed = Deferred<Void>()
-        source.setCancelHandler { [listener] in _ = withExtendedLifetime(listener) { closed.resolve(()) } }
+        let closed = Deferred<Void, Never>()
+        source.setCancelHandler { [listener] in _ = withExtendedLifetime(listener) { closed.resolve() } }
         source.setEventHandler {
             _ = sequence(state: source) { source -> Result<Int32, Errno>? in
                 let available = source.isCancelled ? nil : listener.descriptor

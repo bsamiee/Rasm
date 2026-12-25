@@ -68,7 +68,7 @@ public struct Lockfile: Sendable {
             case let interval?:
                 await Task.race { () async -> RaceOutcome<Value, Failure> in
                     .body(await Result { () async throws(Failure) -> Value in try await body() })
-                } until: { () async -> Result<RaceOutcome<Value, Failure>, Never>? in
+                } against: { () async -> Result<RaceOutcome<Value, Failure>, Never>? in
                     await holder.heartbeat(every: interval, clock: clock).map { error in .success(.lost(error)) }
                 }
             case nil: .body(await Result { () async throws(Failure) -> Value in try await body() })
@@ -140,8 +140,8 @@ public struct Lockfile: Sendable {
                             }
                         }.first { outcome in outcome[case: \.success] != false }
                         _ = try (change ?? .failure(.init(.cancelled))).get()
-                    } against: { () async throws(FileError) in
-                        try await FileError.catching { try await clock.sleep(until: wake, tolerance: nil) }
+                    } against: {
+                        await Result { () async throws(FileError) in try await FileError.catching { try await clock.sleep(until: wake, tolerance: nil) } }
                     }
                 }
             }

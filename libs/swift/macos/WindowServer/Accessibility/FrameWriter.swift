@@ -89,7 +89,7 @@ package final class FrameWriter: Sendable {
         let request: FrameWriteRequest
     }
 
-    private static let turns = TurnQueue<pid_t>()
+    private static let locks = AsyncLock(keyedBy: pid_t.self)
     private static let unanswered: [WindowServerError.Reason] = [.unanswered, .unansweredMayHaveRun, .accessibility(AccessibilityStatus(.cannotComplete))]
     private static let unsupported: [WindowServerError.Reason] = [.notOpen, .accessibility(AccessibilityStatus(.attributeUnsupported)), .accessibility(AccessibilityStatus(.notImplemented))]
 
@@ -232,7 +232,7 @@ package final class FrameWriter: Sendable {
     private func write(_ batch: [Pending], of pid: pid_t, in displays: [Display], held: @escaping @Sendable (Pending) -> Bool) async -> FrameWriteReport {
         let suspending = policy.suspendEnhancedUserInterface ? !(await isAssistiveTechnologyActive()) : false
         let written = await Result { () async throws(WindowServerError) -> FrameWriteReport in
-            try await Self.turns.perform(for: pid, cancelled: WindowServerError(.cancelled)) { [self] () async throws(WindowServerError) -> FrameWriteReport in
+            try await Self.locks.withLock(for: pid, cancelled: WindowServerError(.cancelled)) { [self] () async throws(WindowServerError) -> FrameWriteReport in
                 try await accessor.perform(pid: pid, priority: .high) { [self] () throws(WindowServerError) -> FrameWriteReport in
                     let body = { [self] in
                         settle(batch, held: held) { request throws(WindowServerError) in
