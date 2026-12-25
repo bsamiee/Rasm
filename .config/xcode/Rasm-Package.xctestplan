@@ -115,6 +115,14 @@
       "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
+        "identifier": "NowPlayingTests",
+        "name": "NowPlayingTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "PrivacyTests",
         "name": "PrivacyTests"
       }

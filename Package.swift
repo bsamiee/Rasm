@@ -231,6 +231,10 @@ let exported: [(target: Target, suite: Suite?)] = [
         ["Encoding", "Files", "Processes", "CasePathsCore", "Clocks", "Configuration", "InMemoryLogging", "InMemoryTracing", "Instrumentation", "Logging", "OTel", "ServiceLifecycle", "Tracing"]
     ),
     (
+        library("NowPlaying", "libs/swift/macos/NowPlaying", ["Concurrency", "Encoding", "Processes", "AsyncAlgorithms", "MemberwiseInit", "Subprocess"]),
+        ["Concurrency", "Processes", "CasePathsCore", "Subprocess"]
+    ),
+    (
         library(
             "Privacy", "libs/swift/macos/Privacy", ["Concurrency", "Encoding", "Host", "MacOSSPI", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Subprocess"],
             swift: resourceSwiftSettings), ["Processes", "CasePathsCore"]
