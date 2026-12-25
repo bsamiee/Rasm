@@ -18,14 +18,18 @@ struct MarkdownNode: Identifiable, Sendable {
     let picture: URL?
     let children: [Self]
 
-    static func parse(_ source: String, baseURL: URL?) -> [Self] {
+    static func parse(_ source: String, baseURL: URL?, depthLimit: Int = 32) -> [Self] {
         let options = AttributedString.MarkdownParsingOptions(failurePolicy: .returnPartiallyParsedIfPossible, appliesSourcePositionAttributes: true)
         let text: AttributedString =
             switch Result(catching: { try AttributedString(markdown: source, options: options, baseURL: baseURL) }) {
             case .success(let parsed): parsed
             case .failure: AttributedString(source)
             }
-        return nodes(text.runs[\.presentationIntent].map { intent, range in (path: (intent?.components ?? [])[...], text: text[range]) }, in: source)
+        let runs = text.runs[\.presentationIntent].map { intent, range in
+            let path = intent?.components ?? []
+            return (path: path.count > depthLimit ? path.prefix(1) + path.suffix(depthLimit - 1) : path[...], text: text[range])
+        }
+        return nodes(runs, in: source)
     }
 
     private static func nodes(_ runs: [(path: ArraySlice<PresentationIntent.IntentType>, text: AttributedSubstring)], in source: String) -> [Self] {

@@ -54,6 +54,13 @@ struct MarkdownTests {
         expectNoDifference(MarkdownNode.parse("a", baseURL: nil).first?.children.count, 0)
     }
 
+    @Test func quotesNestedWithoutLimitEndInTheirText() {
+        let quotes = MarkdownNode.parse(String(repeating: ">", count: 200) + " a", baseURL: nil, depthLimit: 8)
+        let levels = Array(sequence(first: quotes) { nodes in nodes.first.flatMap { node in node.children.isEmpty ? nil : node.children } })
+        expectNoDifference(levels.count, 8)
+        expectNoDifference(levels.last?.first.map { node in String(node.text.characters) }, "a")
+    }
+
     @Test func readsTheRolesOfALanguageItKnowsAlone() async {
         let code = "\u{1F600} // note\nlet a = \"b\""
         let spans = await CodeHighlighter.standard.language("swift").render(code)?.renderingSpans ?? []
