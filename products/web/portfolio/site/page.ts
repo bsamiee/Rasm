@@ -4,8 +4,8 @@ import { Icon } from '@rasm/web-ui/display/icon';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
-import { Array, Effect, Match, Option, Record, Schema, UndefinedOr } from 'effect';
-import { Command, Component, Head, Renderer, Router, UiSchema } from 'effect/ui';
+import { Array, Effect, Match, Option, Record, Schema, Stream, UndefinedOr } from 'effect';
+import { Command, Component, Head, Renderer, Router, Subscription, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlHead } from 'effect/ui/html';
 import { Button, DialogTrigger } from 'effect/ui/kit';
 import { ArrowDown, ArrowUp, Plus } from 'lucide';
@@ -52,7 +52,8 @@ const PageModel = Schema.Struct({
 
 const PageMessage = UiSchema.TaggedEnum({
     Arrived: { route: SiteRoute, landing: Schema.Boolean },
-    Navigated: { route: SiteRoute, hash: Schema.String },
+    Navigated: { route: SiteRoute },
+    FollowedSection: { route: SiteRoute, section: Schema.String },
     PickedEntry: { href: Schema.String },
     RestedEntry: { rested: project },
     LeftEntry: { rested: project },
@@ -100,6 +101,23 @@ const committed = <A>(read: () => A) =>
         Renderer.Refs.use(({ lookup }) => lookup(RootRef)),
         read,
     );
+
+const followedSections = Subscription.make(
+    'followedSections',
+    Stream.unwrap(
+        Router.Router.useSync(({ changes }) =>
+            changes.pipe(
+                Stream.map(({ url, hash }) =>
+                    Option.filter(SiteRoute.parse(url), (route) => hash.length > 1 && (searched(route).project !== undefined || !Option.exists(SiteRoute.fromFragment(hash), (linked) => searched(linked).project !== undefined))).pipe(
+                        Option.map((route) => SiteMessage.FollowedSection({ route, section: hash.slice(1) })),
+                    ),
+                ),
+                Stream.filter(Option.isSome),
+                Stream.map(({ value }) => value),
+            ),
+        ),
+    ),
+);
 
 const Arrive = Command.make('SitePage.Arrive', { args: { route: SiteRoute } }, ({ route }) =>
     committed(() => {
@@ -178,18 +196,16 @@ const LazyAppearanceChoice = Component.lazy('AppearanceChoice', () => import('#/
 const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: PageModel, message: PageMessage, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
     init: ($) => $.set({ route: $.props.route, selections: select({}, $.props.route), revised: null, preview: null, editor: { loaded: false, attempt: 0 }, overviewed: null, picture: undefined, pushed: false }).run(Arrive.make({ route: $.props.route })),
     head: ({ model, props }) => describe(activeDocument(model, props).portfolio, model.route, props.origin),
-    subscriptions: ({ model }) => [Router.subscription(SiteRoute, model.route, (route, { hash }) => PageMessage.Navigated({ route, hash }))],
+    subscriptions: ({ model }) => [Router.subscription(SiteRoute, model.route, (route) => PageMessage.Navigated({ route })), followedSections],
     update: {
         Arrived: ($, { route, landing }) => {
             const { project: entry, edit } = searched(route);
-            return $.evolve(showLayer($.model, route)).run(Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop), ...(landing && entry !== undefined ? [Reach.make({ section: SiteRoute.anchor({ id: entry }) })] : []), ...(edit === undefined ? [] : [focusOpener]));
+            return $.evolve(showLayer($.model, route)).run(...(landing && entry !== undefined ? [Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop), Reach.make({ section: SiteRoute.anchor({ id: entry }) })] : []), ...(edit === undefined ? [] : [focusOpener]));
         },
-        Navigated: ($, { route, hash }) => {
+        Navigated: ($, { route }) => $.evolve({ route, selections: (selections) => select(selections, route), ...showLayer($.model, route) }),
+        FollowedSection: ($, { route, section }) => {
             const { project: entry } = searched(route);
-            const next = $.evolve({ route, selections: (selections) => select(selections, route), ...showLayer($.model, route) });
-            const section = hash.slice(1);
-            const focus = entry !== undefined && section === SiteRoute.anchor({ id: entry }) ? SiteRoute.heading({ id: entry }) : section;
-            return section === '' ? next : next.run(Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop), Reach.make({ section, focus }));
+            return $.run(Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop), Reach.make({ section, focus: entry !== undefined && section === SiteRoute.anchor({ id: entry }) ? SiteRoute.heading({ id: entry }) : section }));
         },
         PickedEntry: ($, { href }) => $.run(Router.Retry.make({ attempt: { _tag: 'Navigate', href, replace: false, scroll: false } }).pipe(Command.asNoop)),
         RestedEntry: ($, { rested }) => {

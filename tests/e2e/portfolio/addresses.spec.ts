@@ -152,6 +152,22 @@ it('moves focus past the header by the skip link', ENGINES, async ({ page }) => 
     await expect(page.getByRole('region', { name: 'Projects and studies' })).toBeFocused();
 });
 
+it('moves focus past the header by the skip link pressed before the page has started', ENGINES, async ({ page }) => {
+    await page.addInitScript(() => {
+        const listen = document.addEventListener.bind(document);
+        Object.assign(document, {
+            addEventListener: (...registration: Parameters<typeof listen>) => {
+                listen(...registration);
+                (registration[0] === 'submit' && Reflect.deleteProperty(document, 'addEventListener') ? document.querySelector<HTMLAnchorElement>('[data-skip-link]') : null)?.click();
+            },
+        });
+    });
+
+    await page.goto('/');
+
+    await expect(page.getByRole('region', { name: 'Projects and studies' })).toBeFocused();
+});
+
 it('keeps the page whole, its links working and its drawings open without what Safari 18.2 and Firefox 133 lack', ENGINES, async ({ page }) => {
     await page.addInitScript(() => {
         const late: readonly (readonly [object, readonly string[]])[] = [
