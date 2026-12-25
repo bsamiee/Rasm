@@ -7,13 +7,13 @@ import { HttpServerRespondable, type HttpStatus } from 'effect/http';
 
 class HostingError extends ReasonError.tagged<HostingError>()(
     'HostingError',
-    { Unavailable: { status: Schema.optionalKey(Schema.Int) }, Unconfigured: {}, Missing: {}, Invalid: {}, Unsupported: { fields: Schema.NonEmptyArray(Schema.String) }, Limited: {} },
-    { severity: { Missing: 'Warn', Invalid: 'Warn', Unsupported: 'Warn', Limited: 'Warn' } },
+    { Unavailable: { status: Schema.optionalKey(Schema.Int) }, Unconfigured: {}, Missing: {}, Invalid: {}, Unsupported: { fields: Schema.NonEmptyArray(Schema.String) }, RateLimited: {} },
+    { severity: { Missing: 'Warn', Invalid: 'Warn', Unsupported: 'Warn', RateLimited: 'Warn' } },
 ) {
-    static readonly #statuses = { Unavailable: 'ServiceUnavailable', Unconfigured: 'ServiceUnavailable', Missing: 'InternalServerError', Invalid: 'InternalServerError', Unsupported: 'InternalServerError', Limited: 'TooManyRequests' } as const satisfies Record<HostingError['reason']['_tag'], HttpStatus.Literal>;
+    static readonly #statuses = { Unavailable: 'ServiceUnavailable', Unconfigured: 'ServiceUnavailable', Missing: 'InternalServerError', Invalid: 'InternalServerError', Unsupported: 'InternalServerError', RateLimited: 'TooManyRequests' } as const satisfies Record<HostingError['reason']['_tag'], HttpStatus.Literal>;
 
     override get [ErrorReporter.ignore](): boolean {
-        return this.reason._tag === 'Limited';
+        return this.reason._tag === 'RateLimited';
     }
 
     [HttpServerRespondable.symbol]() {

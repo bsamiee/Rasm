@@ -23,7 +23,6 @@
         "../../libs/typescript/network/ssh/**/*.ts",
         "../../libs/typescript/observability/telemetry/node.ts",
         "../../libs/typescript/system/tui/**/*.ts",
-        "../../libs/typescript/web/hosting/server/node.ts",
         "../../plugins/shared/*/skills/*/scripts/*.ts",
         "../../products/apps/adobe/atelier/**/*.ts",
         "../../products/developer/**/*.ts",

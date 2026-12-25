@@ -18,24 +18,26 @@
         "./auth/identity": "./auth/identity.ts",
         "./auth/session": "./auth/session.ts",
         "./cloudflare/worker": "./cloudflare/worker.ts",
-        "./cloudflare/worker-config.node": "./cloudflare/worker-config.node.ts",
+        "./cloudflare/config.node": "./cloudflare/config.node.ts",
         "./cloudflare/workers-kv": "./cloudflare/workers-kv.ts",
         "./deploy/cloudflare.node": "./deploy/cloudflare.node.ts",
-        "./deploy/container.node": "./deploy/container.node.ts",
+        "./deploy/container-spec.node": "./deploy/container-spec.node.ts",
         "./deploy/docker.node": "./deploy/docker.node.ts",
-        "./deploy/r2-bucket-rules.node": "./deploy/r2-bucket-rules.node.ts",
-        "./deploy/r2-credentials.node": "./deploy/r2-credentials.node.ts",
+        "./deploy/create-account-token.node": "./deploy/create-account-token.node.ts",
+        "./deploy/create-r2-bucket-rules.node": "./deploy/create-r2-bucket-rules.node.ts",
+        "./deploy/create-r2-credentials.node": "./deploy/create-r2-credentials.node.ts",
         "./errors": "./errors.ts",
+        "./host": "./host.ts",
         "./html/hydrate": "./html/hydrate.ts",
         "./html/renderer": "./html/renderer.ts",
-        "./mount": "./mount.ts",
-        "./server": {
-            "workerd": "./server/worker.ts",
-            "default": "./server/node.ts"
+        "./html/routes": "./html/routes.ts",
+        "./serve": {
+            "workerd": "./serve.worker.ts",
+            "default": "./serve.node.ts"
         },
         "./vite/asset-headers.node": "./vite/asset-headers.node.ts",
         "./vite/node-server.node": "./vite/node-server.node.ts",
-        "./vite/site-assets.node": "./vite/site-assets.node.ts",
+        "./vite/site-icons.node": "./vite/site-icons.node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

@@ -21,7 +21,7 @@ const encodeManifest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)
 const parseIconName = Schema.decodeUnknownOption(MasterFile.Name);
 const decodeIconName = Schema.decodeUnknownEffect(MasterFile.Name);
 
-const siteAssets = ({ fill, background, icon, manifest }: { readonly fill: typeof ColorScheme.Adaptive.Type; readonly background: typeof ColorScheme.Adaptive.Type; readonly icon: typeof MasterFile.Name.Encoded; readonly manifest?: Omit<WebAppManifest, 'icons'> & { readonly name: string } }): Plugin => {
+const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: typeof ColorScheme.Adaptive.Type; readonly background: typeof ColorScheme.Adaptive.Type; readonly icon: typeof MasterFile.Name.Encoded; readonly manifest?: Omit<WebAppManifest, 'icons'> & { readonly name: string } }): Plugin => {
     const iconFile = parse(icon);
     const colors = { light: { fill: fill.light, background: background.light }, dark: { fill: fill.dark, background: background.dark } };
     const hex = Record.map(colors, (pair) => Record.map(pair, (color) => color.toHex()));
@@ -80,7 +80,7 @@ const siteAssets = ({ fill, background, icon, manifest }: { readonly fill: typeo
         ),
     );
     return {
-        name: '@rasm/web-hosting/vite/site-assets.node',
+        name: '@rasm/web-hosting/vite/site-icons.node',
         applyToEnvironment: ({ config: { consumer } }) => consumer === 'client',
         configResolved: (config) => {
             state.config = config;
@@ -145,4 +145,4 @@ const services = Layer.unwrap(Effect.tryPromise({ try: () => import('@effect/pla
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { siteAssets };
+export { siteIcons };

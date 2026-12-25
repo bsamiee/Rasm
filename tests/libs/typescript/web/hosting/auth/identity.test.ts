@@ -95,7 +95,7 @@ it.effect(
 it.effect(
     'reads every request as signed out and unauthorized when access is unconfigured with an empty allowlist',
     Effect.fnUntraced(function* () {
-        const options = { request: new Request('https://app.example/'), allowedEmails: ['fallback@example.com'], config: { ALLOWED: '[]' } } as const;
+        const options = { request: new Request('https://app.example/'), allowedEmails: ['fallback@example.com'], config: { APP_ALLOWED_EMAILS: '[]' } } as const;
         const [session, signedIn, allowed] = yield* Effect.all([requestWithIdentity(Identity.session, options), requestWithIdentity(Effect.flip(Identity.requireSignedIn), options), requestWithIdentity(Effect.flip(Identity.requireAllowed), options)]);
         assert.deepStrictEqual([session, signedIn._tag, allowed._tag], ['signedOut', 'Unauthorized', 'Unauthorized']);
     }),
@@ -122,8 +122,8 @@ it.effect(
     Effect.fnUntraced(function* () {
         const cf = yield* Identity.encodeEnv({ ...ACCESS, teamDomain: new URL(ACCESS.teamDomain).host }, ['Alice@Example.com']);
         const forward = yield* Identity.encodeEnv({ _tag: 'ForwardAuth', id: 'X-Auth-User', email: 'X-Auth-Email', name: 'X-Auth-Name', logout: '/logout' });
-        const decoded = yield* Effect.forEach([cf.ACCESS, cf.ALLOWED ?? '[]', forward.ACCESS], (encoded) => Schema.decodeEffect(JSON_UNKNOWN)(encoded));
-        assert.deepStrictEqual({ decoded, forwardAllowed: forward.ALLOWED }, { decoded: [{ ...ACCESS, teamDomain: new URL(ACCESS.teamDomain).href }, ['Alice@Example.com'], { _tag: 'ForwardAuth', id: 'x-auth-user', email: 'x-auth-email', name: 'x-auth-name', logout: '/logout' }], forwardAllowed: undefined });
+        const decoded = yield* Effect.forEach([cf.APP_IDENTITY_PROVIDER, cf.APP_ALLOWED_EMAILS ?? '[]', forward.APP_IDENTITY_PROVIDER], (encoded) => Schema.decodeEffect(JSON_UNKNOWN)(encoded));
+        assert.deepStrictEqual({ decoded, forwardAllowed: forward.APP_ALLOWED_EMAILS }, { decoded: [{ ...ACCESS, teamDomain: new URL(ACCESS.teamDomain).href }, ['Alice@Example.com'], { _tag: 'ForwardAuth', id: 'x-auth-user', email: 'x-auth-email', name: 'x-auth-name', logout: '/logout' }], forwardAllowed: undefined });
     }),
 );
 
@@ -248,7 +248,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { handler } = yield* makeWebApp({ allowedEmails: ['dev@example.com'], development: true });
         const form = { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-site': 'same-origin' };
-        const signedIn = yield* Effect.promise(() => handler(new Request(`https://app.example${Session.signIn('/studio?view=grid')}`, { method: 'POST', headers: form, body: 'email=dev%40example.com' })));
+        const signedIn = yield* Effect.promise(() => handler(new Request(`https://app.example${Session.signInHref('/studio?view=grid')}`, { method: 'POST', headers: form, body: 'email=dev%40example.com' })));
         const setCookie = Cookies.fromSetCookie(signedIn.headers.get('set-cookie') ?? '');
         const cookie = Cookies.toCookieHeader(setCookie);
         const session = yield* Effect.promise(() => handler(new Request('https://app.example/probe/session', { headers: { cookie } })).then((response) => response.json()));
@@ -289,7 +289,7 @@ it.effect.each([
     Effect.fnUntraced(function* ({ target, location }) {
         const config = yield* Identity.encodeEnv({ _tag: 'ForwardAuth', id: 'x-id', email: 'x-email', logout: '/out' });
         const { handler } = yield* makeWebApp({ allowedEmails: ['a@example.com'], config });
-        const response = yield* Effect.promise(() => handler(new Request(`https://app.example${Session.signIn(target)}`)));
+        const response = yield* Effect.promise(() => handler(new Request(`https://app.example${Session.signInHref(target)}`)));
         assert.deepStrictEqual([response.status, response.headers.get('location'), response.headers.get('cache-control')], [302, location, 'private, no-store']);
     }),
 );

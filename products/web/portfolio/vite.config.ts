@@ -5,7 +5,7 @@ import { checks } from '@rasm/vite/checks';
 import { readySignal } from '@rasm/vite/ready-signal';
 import { assetHeaders } from '@rasm/web-hosting/vite/asset-headers.node';
 import { nodeServer } from '@rasm/web-hosting/vite/node-server.node';
-import { siteAssets } from '@rasm/web-hosting/vite/site-assets.node';
+import { siteIcons } from '@rasm/web-hosting/vite/site-icons.node';
 import { ingest } from '@rasm/web-media/ingest/vite.node';
 import { ThemePlugin } from '@rasm/web-ui/theme.node';
 import { defineConfig, type PluginOption } from 'vite';
@@ -28,7 +28,7 @@ export default defineConfig({
         pdfViewerAssets,
         ingest,
         readySignal(),
-        siteAssets({ fill: theme.color.colors['accent-text'], background: theme.color.colors.canvas, icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }),
+        siteIcons({ fill: theme.color.colors['accent-text'], background: theme.color.colors.canvas, icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }),
         cloudflare({ types: { generate: false } }),
         assetHeaders(hosting),
         nodeServer('./server/main.ts'),

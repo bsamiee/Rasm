@@ -266,7 +266,7 @@ Each suite or case group names the production change that turns it red and the m
 - `bench-typography` `icu`: build or baked data of `@rasm/icu` slowing load, segmentation, reordering, or case mapping (`wall_ns`, `alloc_bytes`)
 - `bench-typography` `@rasm/typography`: shaping, line breaking, or kerning repeated per run, line, or glyph (`wall_ns`, `alloc_bytes`)
 - `bench-typography` `@rasm/typography` faces and subsets: wOFF2 decoding or subsetting done more than once per face (`wall_ns`, `alloc_bytes`)
-- `bench-web` `@rasm/web-hosting`: `Renderer.render` doing work per row beyond writing it (`wall_ns`, `alloc_bytes`)
+- `bench-web` `@rasm/web-hosting`: `HtmlRenderer.render` doing work per row beyond writing it (`wall_ns`, `alloc_bytes`)
 - `bench-web` `@rasm/web-media`: image probe decoding more of the file than its header and placeholder need (`wall_ns`)
 - `bench-web` `@rasm/web-ui`: `FocusStrip` placing per step, or listbox reorder touching extra nodes (`wall_ns`, layout and style durations)
 - `bench-oxlint` `oxlint-plugin-taraz`: rule visiting more nodes or building a matcher per file (`wall_ns`)

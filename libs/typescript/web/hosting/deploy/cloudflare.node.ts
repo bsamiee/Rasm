@@ -1,6 +1,8 @@
 import { BUILD_OUTPUT_ROOT, type BuildOutputWorker, DEFAULT_WORKER_DIRECTORY_NAME, readBuildOutput } from '@cloudflare/build-output-utils';
 import {
     D1Database,
+    EmailRoutingCatchAll,
+    EmailRoutingRule,
     getWorkersDeploymentsOutput,
     getZeroTrustOrganizationOutput,
     getZoneOutput,
@@ -27,9 +29,9 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import { App } from '#/app';
 import { Identity } from '#/auth/identity';
 import { Session } from '#/auth/session';
-import { createR2BucketRules } from '#/deploy/r2-bucket-rules.node';
-import { createR2Credentials } from '#/deploy/r2-credentials.node';
-import { stageAssetTree } from '#/deploy/stage-assets.node';
+import { createR2BucketRules } from '#/deploy/create-r2-bucket-rules.node';
+import { createR2Credentials } from '#/deploy/create-r2-credentials.node';
+import { stageAssets } from '#/deploy/stage-assets.node';
 import { HostingError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -93,7 +95,7 @@ const decodePostgresUrl = Schema.decodeEffect(
 
 const decodeSecret = Schema.decodeUnknownPromise(Schema.NonEmptyString);
 
-const indexNamedUnique = <B extends { readonly name?: string | undefined }>(kind: string, entries: readonly B[], setting?: (entry: B) => unknown) =>
+const indexByName = <B extends { readonly name?: string | undefined }>(kind: string, entries: readonly B[], setting?: (entry: B) => unknown) =>
     Effect.reduce(entries, Record.empty<string, B>, (indexed, entry) =>
         Effect.fromNullishOr(entry.name).pipe(
             Effect.mapError(() => HostingError.of({ _tag: 'Invalid' }, `${kind}.name`)),
@@ -113,7 +115,7 @@ const stageWorkerVersion = Effect.fnUntraced(function* ({ config, bundleDir, ass
     const modulePath = (name: string) => path.join(modulesDir, name);
     const writeModule = (destination: string, write: ReturnType<FileSystem.FileSystem['writeFile']>) => fs.makeDirectory(path.dirname(destination), { recursive: true }).pipe(Effect.andThen(write));
     const unavailableModules = HostingError.from({ _tag: 'Unavailable' }, modulesDir);
-    const assets = assetsDir === undefined ? undefined : { directory: yield* stageAssetTree(assetsDir, assetsDestination), config: config.assets };
+    const assets = assetsDir === undefined ? undefined : { directory: yield* stageAssets(assetsDir, assetsDestination), config: config.assets };
     const headers = yield* Effect.filter(Array.fromNullishOr(UndefinedOr.map(assetsDir, (directory) => path.join(directory, App.workerAssets.headers))), (file) => fs.exists(file));
     const files = [
         ...(UndefinedOr.map(bundleDir, (directory) => Record.collect(config.manifest?.modules ?? {}, (name, { type }) => ({ name, contentType: MODULE_CONTENT_TYPES[type], source: path.join(directory, name), contentFile: modulePath(name) }))) ?? []),
@@ -222,18 +224,18 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
             () => HostingError.of({ _tag: 'Unsupported', fields: ['containers'] }, app.name),
         ),
     );
-    const systemBindings: Record.ReadonlyRecord<string, BindingSpec> = { [App.environmentVariable]: { type: 'plain_text', text: environment }, ...Record.fromEntries(hyperdrive) };
+    const systemBindings: Record.ReadonlyRecord<string, BindingSpec> = { [App.variables.environment]: { type: 'plain_text', text: environment }, ...Record.fromEntries(hyperdrive) };
     const configs = Record.values(buildOutput.workers).map(Struct.get('config'));
     const configured = configs.flatMap(({ env = {} }) => Record.values(env));
     const r2Bindings = configured.filter((binding) => binding.type === 'r2');
     const jurisdictions = Array.dedupe(r2Bindings.map((binding) => binding.jurisdiction ?? 'default'));
-    const buckets = yield* jurisdictions.length > 1 ? HostingError.of({ _tag: 'Invalid' }, `${app.name}.r2.jurisdiction`) : indexNamedUnique('r2', r2Bindings);
-    const produced = yield* indexNamedUnique(
+    const buckets = yield* jurisdictions.length > 1 ? HostingError.of({ _tag: 'Invalid' }, `${app.name}.r2.jurisdiction`) : indexByName('r2', r2Bindings);
+    const produced = yield* indexByName(
         'queue',
         configured.filter((binding) => binding.type === 'queue'),
         Struct.get('deliveryDelay'),
     );
-    const databases = yield* indexNamedUnique(
+    const databases = yield* indexByName(
         'd1',
         configured.filter((binding) => binding.type === 'd1').filter(({ id }) => id === undefined),
         Struct.get('jurisdiction'),
@@ -277,7 +279,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
                     accountId,
                     name: qualify(entry.config.name),
                     subdomain: { enabled: workersDev, previewsEnabled: previewUrls },
-                    observability: UndefinedOr.map(entry.config.observability, Struct.pick(['enabled', 'headSamplingRate', 'issues', 'logs', 'traces'])),
+                    observability: UndefinedOr.map(entry.config.observability, Struct.pick(['enabled', 'headSamplingRate', 'issues', 'logs', 'redactQueryString', 'traces'])),
                     logpush: entry.config.logpush,
                     tailConsumers: entry.config.tailConsumers?.map(({ worker }) => ({ name: qualifyInternal(worker) })),
                 },
@@ -298,12 +300,11 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
                 const triggers = config.triggers ?? [];
                 const exported = config.exports ?? {};
                 const unsupportedFields = [
-                    ...Array.dedupe(triggers.filter(({ type }) => type !== 'queue' && type !== 'scheduled' && type !== 'fetch').map(({ type }) => `triggers.${type}`)),
+                    ...Array.dedupe(triggers.filter(({ type }) => type === 'connect').map(({ type }) => `triggers.${type}`)),
                     ...Record.keys(
                         Record.filter(
                             {
                                 'placement.hint': Predicate.hasProperty(config.placement, 'hint') && config.placement.hint !== undefined,
-                                'observability.redactQueryString': config.observability?.redactQueryString !== undefined,
                                 'exports.workflow.events': Record.some(exported, (entry) => entry.type === 'workflow' && entry.events !== undefined),
                                 images: config.images !== undefined,
                                 experimental: config.experimental !== undefined,
@@ -347,7 +348,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
                                           opts,
                                       );
                                       const access = output({ _tag: 'CloudflareAccess' as const, teamDomain: getZeroTrustOrganizationOutput({ accountId }, invokeOpts).authDomain, audience: application.aud }).apply((provider) => Effect.runPromiseWith(context)(Identity.encodeEnv(provider)));
-                                      return { [Identity.variables.provider]: { type: 'plain_text', text: access[Identity.variables.provider] } };
+                                      return { [App.variables.identityProvider]: { type: 'plain_text', text: access[App.variables.identityProvider] } };
                                   },
                               }),
                           }
@@ -391,7 +392,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
                                 'ai-search-namespace': ({ namespace }) => bind({ namespace }),
                                 artifacts: ({ namespace }) => bind({ namespace }),
                                 'secrets-store-secret': (stored) => bind(Struct.pick(stored, ['storeId', 'secretName'])),
-                                'rate-limit': ({ namespace, simple }) => bind({ namespaceId: `${Math.abs(Hash.string(qualify(namespace)))}`, simple }, 'ratelimit'),
+                                'rate-limit': ({ namespace, simple, scope }) => (scope === undefined ? bind({ namespaceId: `${Math.abs(Hash.string(qualify(namespace)))}`, simple }, 'ratelimit') : HostingError.of({ _tag: 'Unsupported', fields: [`env.${variable}.scope`] }, workerName)),
                                 'send-email': (email) => bind(Struct.pick(email, ['destinationAddress', 'allowedDestinationAddresses', 'allowedSenderAddresses'])),
                             }),
                             Match.when({ type: Match.is('assets', 'ai', 'browser', 'images', 'media', 'version-metadata', 'worker-loader') }, () => bind({})),
@@ -467,6 +468,11 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
                         }),
                     ),
                 );
+                const emails = (isProduction ? triggers.flatMap((trigger) => (trigger.type === 'email' ? trigger.addresses : [])) : []).map((mailbox) => {
+                    const [recipient, zone] = String.split(mailbox, '@');
+                    const routed = { zoneId: getZoneOutput({ filter: { name: zone, account: { id: accountId } } }, invokeOpts).zoneId, enabled: true, name: workerName, actions: [{ type: 'worker', values: [script.name] }] };
+                    return recipient === '*' ? new EmailRoutingCatchAll(`${workerName}-${mailbox}`, { ...routed, matchers: [{ type: 'all' }] }, triggerOptions) : new EmailRoutingRule(`${workerName}-${mailbox}`, { ...routed, matchers: [{ type: 'literal', field: 'to', value: mailbox }] }, triggerOptions);
+                });
                 const consumers = triggers
                     .filter((trigger) => trigger.type === 'queue')
                     .flatMap((trigger) =>
@@ -505,7 +511,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
                             triggerOptions,
                         ),
                 );
-                return { url: address, domains: customDomains.map(({ hostname }) => hostname), version: version.id, previews: version.urls, invoked: [...cron, ...routes, ...consumers, ...workflows].map(({ urn }) => urn) };
+                return { url: address, domains: customDomains.map(({ hostname }) => hostname), version: version.id, previews: version.urls, invoked: [...cron, ...routes, ...emails, ...consumers, ...workflows].map(({ urn }) => urn) };
             }),
         ),
     );

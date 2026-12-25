@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { App } from '@rasm/web-hosting/app';
-import { cloudflareConfig } from '@rasm/web-hosting/cloudflare/worker-config.node';
+import { cloudflareConfig } from '@rasm/web-hosting/cloudflare/config.node';
 import { HostingError } from '@rasm/web-hosting/errors';
 import { Duration, Result } from 'effect';
 

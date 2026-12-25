@@ -1,12 +1,11 @@
 import { existsSync } from 'node:fs';
 import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { layer } from '@effect/platform-node/NodePath';
 import { exactRegex } from '@rolldown/pluginutils';
 import { Array, Effect, Formatter, Option, Predicate, Record } from 'effect';
 import { defaultClientConditions, defaultServerConditions, type EnvironmentOptions, type Plugin, type Rolldown, type UserConfig } from 'vite';
 import { App } from '#/app';
-import { stageAssetTree } from '#/deploy/stage-assets.node';
+import { stageAssets } from '#/deploy/stage-assets.node';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -81,7 +80,7 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
                     environments: { client, [App.bundle.environment]: server },
                 } = config;
                 const stages = error === undefined && write && name === (this.meta.watchMode ? 'client' : App.bundle.environment);
-                return stages && client !== undefined && server !== undefined && existsSync(resolve(root, client.build.outDir)) ? stageAssetTree(resolve(root, client.build.outDir), resolve(root, server.build.outDir, App.bundle.assets)).pipe(Effect.asVoid, Effect.provide(layer), Effect.runPromise) : undefined;
+                return stages && client !== undefined && server !== undefined && existsSync(resolve(root, client.build.outDir)) ? stageAssets(resolve(root, client.build.outDir), resolve(root, server.build.outDir, App.bundle.assets)).pipe(Effect.asVoid, Effect.runPromise) : undefined;
             },
         },
         buildApp: {

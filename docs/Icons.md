@@ -39,7 +39,7 @@ Each host form, its build owner, and files it writes:
 |  [04]   | Grasshopper 2 | `Rasm.Grasshopper.targets`                           | Embedded `<TypeName>.ghicon` and `mark.ghicon`         |
 |  [05]   | Blender       | `rasm.editors.resources.icons`                       | Previews tinted per place, turned variants             |
 |  [06]   | Chrome        | `@rasm/web-extension/vite.node`                      | Manifest PNG sizes                                     |
-|  [07]   | Web           | `@rasm/web-hosting/vite/site-assets.node`            | ICO, adaptive SVG, touch and manifest PNGs, links      |
+|  [07]   | Web           | `@rasm/web-hosting/vite/site-icons.node`            | ICO, adaptive SVG, touch and manifest PNGs, links      |
 
 ## [03]-[APPLE]
 

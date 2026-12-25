@@ -91,7 +91,7 @@ const beginUpload = Effect.fn('beginUpload')(
         Effect.catchTag('NoSuchElementError', () => HttpApiError.Conflict.make()),
     ),
 );
-const claimed = <A, R>(statement: Effect.Effect<readonly A[], SqlError.SqlError, R>) =>
+const requireRow = <A, R>(statement: Effect.Effect<readonly A[], SqlError.SqlError, R>) =>
     statement.pipe(
         Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => HttpApiError.Conflict.make()),
         Effect.asVoid,
@@ -106,7 +106,7 @@ const attachUpload = Effect.fn('attachUpload')(
                 SELECT 1 FROM json_each(uploads) u, json_each(u.value, '$.objects') o WHERE u.value ->> '$.discard' = 0 AND o.value ->> '$.key' = ${key}
             ) RETURNING id`,
         ),
-    claimed,
+    requireRow,
 );
 const completeUpload = Effect.fn('completeUpload')(
     (assetId: typeof Asset.Id.Type, attempt: string) =>
@@ -115,7 +115,7 @@ const completeUpload = Effect.fn('completeUpload')(
                 SELECT 1 FROM json_each(uploads) u WHERE u.value ->> '$.id' = ${attempt} AND (u.value ->> '$.discard' = 0 OR ${sql('objectKey')} IS NOT NULL)
             ) RETURNING id`,
         ),
-    claimed,
+    requireRow,
 );
 
 // --- [REMOVALS]

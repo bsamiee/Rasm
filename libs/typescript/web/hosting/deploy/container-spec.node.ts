@@ -1,17 +1,15 @@
-import { createRequire } from 'node:module';
 import { join } from 'node:path/posix';
 import process from 'node:process';
-import { Config, Duration, Effect, Formatter, Match, Predicate, Record, Result, Schema, SemVer, String, Struct } from 'effect';
+import { Config, Duration, Effect, Formatter, Match, Record, Result, Schema, SemVer, String, Struct } from 'effect';
 import { HttpStatus } from 'effect/http';
 import { App } from '#/app';
 import { HostingError } from '#/errors';
+import manifest from '#/package.json' with { type: 'json' };
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const require = createRequire(import.meta.url);
 const MOUNT = '/data';
 const ARCH_MAP = { amd64: 'x64', arm64: 'arm64' } as const;
-const image = Schema.decodeUnknownSync(Schema.Struct({ nx: Schema.Struct({ metadata: Schema.Struct({ docker: Schema.Struct({ images: Schema.Struct({ debian: Schema.NonEmptyString }) }) }) }) }))(require('#/package.json')).nx.metadata.docker.images.debian;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -20,7 +18,7 @@ const decodeChecksum = Schema.decodeEffect(Schema.String.check(Schema.isPattern(
 const decodeVersion = Schema.decodeEffect(Schema.SemVerFromString);
 const decodeUrl = Schema.decodeEffect(Schema.URLFromString);
 
-const planContainer = Effect.fn('planContainer')(function* ({
+const containerSpec = Effect.fn('containerSpec')(function* ({
     app,
     environment,
     port = 8080,
@@ -33,17 +31,17 @@ const planContainer = Effect.fn('planContainer')(function* ({
     readonly port?: number;
     readonly bundle: string;
     readonly storage?: string;
-    readonly runtime?: { readonly version?: string; readonly sourceBase?: string; readonly checksums?: Readonly<Record<(typeof ARCH_MAP)[keyof typeof ARCH_MAP], `sha256:${string}`>> };
+    readonly runtime?: { readonly version?: string; readonly releaseUrl?: string; readonly checksums?: Readonly<Record<(typeof ARCH_MAP)[keyof typeof ARCH_MAP], `sha256:${string}`>> };
 }) {
     yield* decodePort(port).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'port')));
     yield* Record.has(app.env, 'PORT') ? HostingError.of({ _tag: 'Invalid' }, 'PORT') : Effect.void;
     const parsedVersion = yield* decodeVersion(String.replace(/^v/v, '')(runtime?.version ?? process.version)).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'runtime.version')));
     const version = `v${SemVer.format(parsedVersion)}`;
     yield* Effect.forEach(runtime?.checksums === undefined ? [] : Record.toEntries(runtime.checksums), ([arch, checksum]) => decodeChecksum(checksum).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `runtime.checksums.${arch}`))), { discard: true });
-    const releaseBase =
-        runtime?.sourceBase === undefined
+    const releaseUrl =
+        runtime?.releaseUrl === undefined
             ? new URL((version === process.version ? process.release.sourceUrl : undefined) ?? `https://nodejs.org/download/release/${version}/`)
-            : yield* decodeUrl(runtime.sourceBase).pipe(Effect.mapBoth({ onSuccess: (url) => (url.pathname.endsWith('/') ? url : new URL(`${url.pathname}/${url.search}${url.hash}`, url)), onFailure: HostingError.from({ _tag: 'Invalid' }, 'runtime.sourceBase') }));
+            : yield* decodeUrl(runtime.releaseUrl).pipe(Effect.mapBoth({ onSuccess: (url) => (url.pathname.endsWith('/') ? url : new URL(`${url.pathname}/${url.search}${url.hash}`, url)), onFailure: HostingError.from({ _tag: 'Invalid' }, 'runtime.releaseUrl') }));
     const { protect } = App.environments[environment];
     const bucketEntries = Record.filter(app.env, App.Binding.$is('Bucket'));
     const bucketNames = Record.map(bucketEntries, (_, variable) => app.storageName(environment, variable, storage));
@@ -51,14 +49,14 @@ const planContainer = Effect.fn('planContainer')(function* ({
         Record.filterMap(app.env, (binding, variable) =>
             Match.value(binding).pipe(
                 Match.tag('Postgres', 'Secret', 'Webhook', () => Result.succeed(Config.Redacted(variable))),
-                Match.tag('Kv', 'Workflow', 'DurableObject', () => HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`).pipe(Result.succeed)),
+                Match.tag('Images', () => HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`).pipe(Result.succeed)),
                 Match.when({ _tag: 'Bucket', infrequentAccess: (ages) => !Record.isEmptyRecord(ages) }, () => HostingError.of({ _tag: 'Unsupported', fields: ['infrequentAccess'] }, `${app.name}.${variable}`).pipe(Result.succeed)),
                 Match.orElse(() => Result.failVoid),
             ),
         ),
         { concurrency: 'unbounded' },
     );
-    const mounts = Record.map(Record.filter(app.env, Predicate.or(App.Binding.$is('Sqlite'), App.Binding.$is('Queue'))), (_, variable) => ({ name: app.resourceName(environment, variable), target: join(MOUNT, variable), protect }));
+    const mounts = Record.map(Record.filter(app.env, App.isStored), (_, variable) => ({ name: app.resourceName(environment, variable), target: join(MOUNT, variable), protect }));
     const volumes = Record.values(mounts);
     const release = `node-${version}-linux`;
     const readiness = [
@@ -69,7 +67,7 @@ const planContainer = Effect.fn('planContainer')(function* ({
     ] as const;
     const archives = Record.toEntries(ARCH_MAP).flatMap(([platform, arch]) => {
         const checksum = runtime?.checksums?.[arch];
-        const add = ['ADD', ...(checksum === undefined ? [] : [`--checksum=${checksum}`]), '--unpack=true', new URL(`${release}-${arch}.tar.xz`, releaseBase).href, '/'].join(' ');
+        const add = ['ADD', ...(checksum === undefined ? [] : [`--checksum=${checksum}`]), '--unpack=true', new URL(`${release}-${arch}.tar.xz`, releaseUrl).href, '/'].join(' ');
         return [`FROM scratch AS ${platform}`, add];
     });
     return {
@@ -78,7 +76,7 @@ const planContainer = Effect.fn('planContainer')(function* ({
                 '# syntax=docker/dockerfile:1',
                 ...archives,
                 'FROM ${TARGETARCH} AS release',
-                `FROM ${image}`,
+                `FROM ${manifest.nx.metadata.docker.images.debian}`,
                 'RUN apt-get update && apt-get install --yes --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/* && useradd --uid 1000 --user-group node',
                 `RUN install -d -o node -g node ${[MOUNT, ...volumes.map(Struct.get('target'))].join(' ')}`,
                 `COPY --from=release /${release}-*/bin/node /usr/local/bin/`,
@@ -97,7 +95,7 @@ const planContainer = Effect.fn('planContainer')(function* ({
             context: { location: bundle },
         },
         readiness: { path: App.probes.readiness, command: ['CMD', ...readiness] as const },
-        env: { ...Record.map(mounts, ({ target }) => join(target, 'database.sqlite')), ...bucketNames, ...secretVariables, PORT: `${port}`, [App.environmentVariable]: environment },
+        env: { ...Record.map(mounts, ({ target }) => join(target, 'database.sqlite')), ...bucketNames, ...secretVariables, PORT: `${port}`, [App.variables.environment]: environment },
         volumes,
         buckets: Record.mapEntries(bucketEntries, ({ abortMultipartUpload, expire = {}, cors = [] }, variable) => [app.storageName(environment, variable, storage), { protect, abortMultipartUpload, expire: expire[environment] ?? {}, cors }]),
     };
@@ -105,4 +103,4 @@ const planContainer = Effect.fn('planContainer')(function* ({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { planContainer };
+export { containerSpec };

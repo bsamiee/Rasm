@@ -1,13 +1,14 @@
-import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { ResponsePolicy } from '@rasm/http/policy/response';
-import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { validateHtml } from '@rasm/testing/web/validate-html';
-import { Renderer } from '@rasm/web-hosting/html/renderer';
-import { Array, Duration, Effect, FileSystem, Layer, Option, Path, pipe, Record, Schema, String } from 'effect';
+import { HostingError } from '@rasm/web-hosting/errors';
+import { HtmlRenderer } from '@rasm/web-hosting/html/renderer';
+import { htmlRoutes } from '@rasm/web-hosting/html/routes';
+import { Array, Deferred, Duration, Effect, Layer, Option, pipe, Record, Schema, String, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { Cookies, HttpEffect, HttpServerResponse } from 'effect/http';
-import { Head } from 'effect/ui';
+import { Cookies, HttpRouter, HttpServerResponse } from 'effect/http';
+import { AsyncResult } from 'effect/reactivity';
+import { Head, Query, Route } from 'effect/ui';
 import { Html, HtmlHead, HtmlHydrate } from 'effect/ui/html';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -24,12 +25,31 @@ const DrawingsPage = Html.component({ name: 'DrawingsPage', props: DrawingsProps
     view: (h) => h.main(h.h1(h.props.title), h.p(h.props.sheet)),
 });
 
+class CountRooms extends Query.Service<CountRooms>()('test/CountRooms', { success: Schema.String, staleTime: '1 minute' }) {}
+
+const SchedulePage = Html.component({ name: 'SchedulePage', model: Schema.Struct({}), message: Schema.Never, queries: { rooms: { query: CountRooms, args: () => ({}) } } }).make({
+    init: () => ({}),
+    update: ($) => $.model,
+    view: (h) => h.p(AsyncResult.match(h.queries.rooms, { onInitial: () => 'Counting rooms', onFailure: () => 'Unknown', onSuccess: ({ value }) => value })),
+});
+
+const SiteRoute = Route.union({ Home: Route.make('/'), NotFound: Route.make('/*') });
+
+const SitePage = Html.component({ name: 'SitePage', props: Schema.Struct({ route: SiteRoute }), model: Schema.Struct({}), message: Schema.Never }).make({ init: () => ({}), update: ($) => $.model, view: (h) => h.h1(SiteRoute.match(h.props.route, { Home: () => 'Drawings', NotFound: () => 'Page not found' })) });
+
+const renderer = (options?: Parameters<typeof HtmlRenderer.make>[1]) =>
+    Layer.effect(
+        HtmlRenderer,
+        HtmlRenderer.make(() => Effect.succeed(SHELL), { noncePlaceholder: NONCE_PLACEHOLDER, ...options }),
+    ).pipe(Layer.merge(SecureRandom.layerWebCrypto));
+
 const renderPage = Effect.fn('renderPage')(
-    function* (props: DrawingsProps, options: Parameters<typeof Renderer.render>[2] = {}) {
-        const response = HttpServerResponse.toWeb(yield* Renderer.render(DrawingsPage, props, { includeProps: true, ...options }));
+    function* (props: DrawingsProps, options: Parameters<typeof HtmlRenderer.render>[2] = {}) {
+        const response = HttpServerResponse.toWeb(yield* HtmlRenderer.render(DrawingsPage, props, { includeProps: true, ...options }));
         return { headers: response.headers, html: yield* Effect.promise(() => response.text()) };
     },
-    Effect.provide([Layer.effect(Renderer, Renderer.make({ fetch: HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.html(SHELL))) }, { noncePlaceholder: NONCE_PLACEHOLDER })), SecureRandom.layerWebCrypto]),
+    Effect.scoped,
+    Effect.provide(renderer()),
 );
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -96,73 +116,71 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { headers, html } = yield* renderPage({ title: 'Drawings', sheet: 'Sheet A-101' });
         assert.isNull(headers.get('content-security-policy'));
-        assert.notMatch(html, /\bnonce\s*=/v);
+        assert.notInclude(html, NONCE_PLACEHOLDER);
     }),
 );
 
 it.effect(
-    'cancels the body of an unavailable shell, retries it, and serves the first good shell from cache after the peer changes it',
+    'reads a failed template again, then serves the first good one from its cache alone',
     Effect.fnUntraced(function* () {
-        const cancelled = Promise.withResolvers<void>();
-        const answers = [new Response(new ReadableStream<Uint8Array>({ cancel: () => cancelled.resolve() }), { status: 503 }), new Response('first revision'), new Response('second revision')].values();
-        const renderer = yield* Renderer.make({ fetch: (request) => Promise.resolve(request.url === 'http://localhost/plans/' ? (answers.next().value ?? new Response(null, { status: 410 })) : new Response(null, { status: 404 })) });
-        const failure = yield* Effect.flip(renderer.shell('/plans/'));
-        yield* Effect.promise(() => cancelled.promise);
-        const shells = yield* Effect.all([renderer.shell('/plans/'), renderer.shell('/plans/')]);
-
-        assert.deepStrictEqual({ reason: failure.reason, subject: failure.subject, shells }, { reason: { _tag: 'Unavailable', status: 503 }, subject: '/plans/', shells: ['first revision', 'first revision'] });
+        const revisions = [undefined, 'first', 'second'].values();
+        const read = (path: string) => Effect.suspend(() => UndefinedOr.match(revisions.next().value, { onUndefined: () => HostingError.of({ _tag: 'Unavailable', status: 503 }, path), onDefined: (revision) => Effect.succeed(SHELL.replace('</body>', `${revision} revision</body>`)) }));
+        const [cached, uncached] = yield* Effect.all([HtmlRenderer.make(read), HtmlRenderer.make(read, { cache: false })]);
+        const shown = ({ template }: typeof cached) => Effect.map(template('/plans/'), (fill) => /(?:first|second) revision/v.exec(fill({ html: '', state: {}, model: undefined, failures: [], head: '', htmlAttributes: '', bodyAttributes: '' }, ''))?.[0]);
+        assert.deepStrictEqual((yield* Effect.flip(cached.template('/plans/'))).reason, { _tag: 'Unavailable', status: 503 });
+        assert.deepStrictEqual(yield* Effect.all([shown(cached), shown(cached), shown(uncached)]), ['first revision', 'first revision', 'second revision']);
     }),
 );
 
 it.effect(
-    'reads a fresh shell each time when caching is disabled',
+    'sends a page at its budget and the result of a slower query after it in the same response, or alone once no deadline is stated',
     Effect.fnUntraced(function* () {
-        const answers = [new Response('first revision'), new Response('second revision')].values();
-        const renderer = yield* Renderer.make({ fetch: () => Promise.resolve(answers.next().value ?? new Response(null, { status: 410 })) }, { cache: false });
-
-        assert.deepStrictEqual(yield* Effect.all([renderer.shell('/plans/'), renderer.shell('/plans/')]), ['first revision', 'second revision']);
-    }),
+        const revealed = yield* Deferred.make<string>();
+        const services = yield* Layer.build(CountRooms.toLayer(() => Deferred.await(revealed)).pipe(Layer.merge(renderer())));
+        const page = (options?: Pick<NonNullable<Parameters<typeof HtmlRenderer.render>[2]>, 'deadline'>) => HtmlRenderer.render(SchedulePage, {}, { budget: 0, ...options }).pipe(Effect.provideContext(services), Effect.map(HttpServerResponse.toWeb));
+        const streamed = yield* page({ deadline: '1 minute' });
+        const whole = yield* Effect.flatMap(page(), (response) => Effect.promise(() => response.text()));
+        const parts = yield* Effect.fromNullishOr(streamed.body).pipe(Effect.map((body) => body.pipeThrough(new TextDecoderStream()).getReader()));
+        const { value = '' } = yield* Effect.promise(() => parts.read());
+        yield* Deferred.succeed(revealed, '12 rooms');
+        const { value: rest = '' } = yield* Effect.promise(() => parts.read());
+        assert.deepStrictEqual([value.includes('Counting rooms'), value.includes('12 rooms'), rest.includes('12 rooms'), whole.includes('Counting rooms'), whole.includes('</html>')], [true, false, true, true, true]);
+    }, Effect.scoped),
 );
 
-it.layer(layer)('shells read from a folder', (methods) => {
-    const files = { 'index.html': 'root index', 'plans/index.html': 'plans index', 'sheet.html': 'sheet' };
-    methods.effect.each([
-        { template: '/', file: 'index.html' },
-        { template: '/plans/', file: 'plans/index.html' },
-        { template: '/sheet.html', file: 'sheet.html' },
-    ] as const)(
-        'resolves $template to $file',
-        Effect.fnUntraced(function* ({ template, file }) {
-            const [root, path, fileSystem] = yield* Effect.all([temporaryFolder(files), Path.Path, FileSystem.FileSystem]);
-            const renderer = yield* Renderer.make({ root, path, fileSystem });
-
-            assert.strictEqual(yield* renderer.shell(template), files[file]);
-        }),
-    );
-
-    methods.effect.each(['/missing.html', '/../outside.html', '/plans/../../outside.html'])(
-        'reports %s as unavailable at its requested route',
-        Effect.fnUntraced(function* (template) {
-            const [parent, path, fileSystem] = yield* Effect.all([temporaryFolder({ 'outside.html': 'outside', 'shell/index.html': 'root index' }), Path.Path, FileSystem.FileSystem]);
-            const renderer = yield* Renderer.make({ root: path.join(parent, 'shell'), path, fileSystem });
-            const failure = yield* Effect.flip(renderer.shell(template));
-
-            assert.deepStrictEqual({ reason: failure.reason._tag, subject: failure.subject }, { reason: 'Unavailable', subject: template });
-        }),
-    );
-});
+it.effect(
+    'serves a routed app under one nonce per response, with 404 for its catch-all route',
+    Effect.fnUntraced(function* () {
+        const pages = htmlRoutes(SitePage, { routes: SiteRoute, responses: ResponsePolicy.make({ contentSecurity: { 'script-src': ["'self'"] } }) }).pipe(Layer.provide(renderer()));
+        const { handler } = yield* Effect.acquireRelease(
+            Effect.sync(() => HttpRouter.toWebHandler(pages, { disableLogger: true })),
+            ({ dispose }) => Effect.promise(dispose),
+        );
+        const answers = yield* Effect.forEach(['/', '/plans'], (path) =>
+            Effect.promise(async () => {
+                const response = await handler(new Request(`https://drawing.example${path}`));
+                return { status: response.status, html: await response.text(), nonce: /'nonce-(?<nonce>[^']+)'/v.exec(response.headers.get('content-security-policy') ?? '')?.groups?.['nonce'] ?? 'absent' };
+            }),
+        );
+        assert.deepStrictEqual(
+            answers.map(({ status, html, nonce }) => ({ status, scripts: html.split(`nonce="${nonce}"`).length - 1, placeholderLeft: html.includes(NONCE_PLACEHOLDER) })),
+            [
+                { status: 200, scripts: 2, placeholderLeft: false },
+                { status: 404, scripts: 2, placeholderLeft: false },
+            ],
+        );
+        assert.strictEqual(new Set(answers.map(({ nonce }) => nonce)).size, 2);
+    }, Effect.scoped),
+);
 
 it.effect(
     'emits document status, cache tags, cache policy and cookies with a caller cache override',
     Effect.fnUntraced(function* () {
         const props: DrawingsProps = { title: 'Drawings', sheet: 'A-103' };
-        const options = { status: 202, tags: ['drawing-3', 'plans'], cookies: Cookies.setUnsafe(Cookies.empty, 'layout', 'grid', { path: '/' }) };
-        const renderer = Layer.effect(
-            Renderer,
-            Renderer.make(() => Effect.succeed(SHELL), { cacheControl: { public: true, 'max-age': Duration.minutes(2) } }),
-        );
-        const normalResponse = yield* Renderer.render(DrawingsPage, props, options).pipe(Effect.provide([renderer, SecureRandom.layerWebCrypto]));
-        const overriddenResponse = yield* Renderer.render(DrawingsPage, props, { ...options, tags: [], headers: { 'Cache-Control': 'no-store' } }).pipe(Effect.provide([renderer, SecureRandom.layerWebCrypto]));
+        const options = { status: 202, cacheTags: ['drawing-3', 'plans'], cookies: Cookies.setUnsafe(Cookies.empty, 'layout', 'grid', { path: '/' }) };
+        const services = yield* Layer.build(renderer({ cacheControl: { public: true, 'max-age': Duration.minutes(2) } }));
+        const normalResponse = yield* HtmlRenderer.render(DrawingsPage, props, options).pipe(Effect.provideContext(services));
+        const overriddenResponse = yield* HtmlRenderer.render(DrawingsPage, props, { ...options, cacheTags: [], headers: { 'Cache-Control': 'no-store' } }).pipe(Effect.provideContext(services));
         const normal = HttpServerResponse.toWeb(normalResponse);
         const overridden = HttpServerResponse.toWeb(overriddenResponse);
         assert.strictEqual(normal.status, 202);
@@ -171,5 +189,5 @@ it.effect(
         assert.include(normal.headers.getSetCookie(), 'layout=grid; Path=/');
         assert.strictEqual(overridden.headers.get('cache-control'), 'no-store');
         assert.isNull(overridden.headers.get('cache-tag'));
-    }),
+    }, Effect.scoped),
 );

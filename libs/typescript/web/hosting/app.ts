@@ -44,7 +44,8 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
     readonly gracefulShutdownTimeout: Duration.Duration;
 }> {
     static readonly Binding = Data.taggedEnum<Binding>();
-    static readonly clustered = Predicate.or(App.Binding.$is('Queue'), Predicate.or(App.Binding.$is('Workflow'), App.Binding.$is('DurableObject')));
+    static readonly isClustered = Predicate.or(App.Binding.$is('Queue'), Predicate.or(App.Binding.$is('Workflow'), App.Binding.$is('DurableObject')));
+    static readonly isStored = Predicate.or(App.isClustered, Predicate.or(App.Binding.$is('Sqlite'), App.Binding.$is('Kv')));
     static readonly environments = { production: { suffix: '', protect: true }, preview: { suffix: '-preview', protect: false } } as const;
     static readonly Bucket = Schema.Struct({
         abortMultipartUpload: PositiveDuration,
@@ -59,14 +60,14 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
         }).pipe(Schema.Array, Schema.optionalKey),
     });
     static readonly bundle = { environment: 'node', entry: 'index', assets: 'assets', chunks: 'chunks' } as const;
-    static readonly workerAssets = { binding: 'ASSETS', variable: 'APP_ASSETS_BINDING', headers: '_headers' } as const;
+    static readonly workerAssets = { binding: 'ASSETS', headers: '_headers' } as const;
     static readonly clusterObjects = { entityNamespace: 'ClusterEntity', workflowNamespace: 'ClusterWorkflow', queueNamespace: 'ClusterDurableQueue', singletonNamespace: 'ClusterSingleton' } as const;
     static readonly probes = { liveness: '/livez', readiness: '/readyz' } as const;
-    static readonly environmentVariable = 'APP_ENVIRONMENT' as const;
+    static readonly variables = { environment: 'APP_ENVIRONMENT', assetsBinding: 'APP_ASSETS_BINDING', identityProvider: 'APP_IDENTITY_PROVIDER', allowedEmails: 'APP_ALLOWED_EMAILS' } as const;
 
     static readonly #decodeBucket = Schema.decodeResult(App.Bucket, { errors: 'all' });
     static readonly #decodeAccess = Schema.decodeResult(Schema.UndefinedOr(Access), { errors: 'all' });
-    static readonly #reservedVariables: ReadonlySet<string> = new Set([App.environmentVariable, App.workerAssets.variable]);
+    static readonly #reservedVariables: ReadonlySet<string> = new Set(Record.values(App.variables));
 
     private constructor(props: Pick<App<E, A>, 'name' | 'env' | 'access' | 'cache' | 'responses' | 'limits' | 'schedules' | 'gracefulShutdownTimeout'>) {
         super(props);
