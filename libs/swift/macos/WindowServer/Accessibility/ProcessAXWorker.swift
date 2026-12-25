@@ -62,6 +62,7 @@ package final class ProcessAXWorker: Sendable {
         var observers: [UUID: Observation] = [:]
         var facts: BoundedCache<AXUIElement, AXUIElement.Facts>
         var tabs: TabGroups<AXElementHandle>
+        var hidden: HiddenWindows
 
         mutating func enter(_ turn: Turn, limit: Int) -> Turn? {
             waiting.insert(turn, at: waiting.firstIndex { queued in turn.priority > queued.priority } ?? waiting.endIndex)
@@ -137,7 +138,8 @@ package final class ProcessAXWorker: Sendable {
                 }
             }
         windows = AXWindowIdentityCache(pid: pid, policy: policy)
-        state = Mutex(State(live: Live(facts: BoundedCache(capacity: policy.factsCapacity), tabs: TabGroups(capacity: policy.windowCacheCapacity))))
+        state = Mutex(
+            State(live: Live(facts: BoundedCache(capacity: policy.factsCapacity), tabs: TabGroups(capacity: policy.windowCacheCapacity), hidden: HiddenWindows(capacity: policy.windowCacheCapacity))))
     }
 
     deinit { shutdown() }
@@ -360,13 +362,46 @@ package final class ProcessAXWorker: Sendable {
 
     // --- [WINDOWS]
 
-    fileprivate func window(_ id: CGWindowID) throws(WindowServerError) -> AXUIElement? {
+    func window(_ id: CGWindowID) throws(WindowServerError) -> AXUIElement? {
         switch windows.element(for: id) {
-        case let cached?: cached
+        case let cached?: return cached
         case nil:
-            try application.windows().first { element in timed(element).drawingWindowID == id }.map { element throws(WindowServerError) in
+            let found: AXUIElement? =
+                switch try application.windows().first(where: { element in timed(element).drawingWindowID == id }) {
+                case let listed?: listed
+                case nil: try hiddenWindow(id)
+                }
+            return try found.map { element throws(WindowServerError) in
                 try windows.store(element, for: id)
                 return element
+            }
+        }
+    }
+
+    private func hiddenWindow(_ id: CGWindowID) throws(WindowServerError) -> AXUIElement? {
+        let (search, started) = (policy.hiddenWindowSearch, currentInstant())
+        switch state.withLock({ held in held.live?.hidden.lookup(id, at: started) }) {
+        case .known(let number)?: return AXUIElement.remote(number, of: pid)
+        case .resting?, nil: return nil
+        case .unknown(let first)?:
+            let walked = try HiddenWindows.walk(for: id, from: first, limit: search.limit) { number, found throws(WindowServerError) in
+                try WindowServerError.checkCancellation()
+                return answer(of: number, within: search.duration - started.duration(to: currentInstant()), besides: found)
+            }
+            state.withLock { held in held.live?.hidden.record(walked, for: id, retryingAt: currentInstant().advanced(by: search.rest)) }
+            return walked.found[id].flatMap { number in AXUIElement.remote(number, of: pid) }
+        }
+    }
+
+    private func answer(of number: UInt64, within left: Duration, besides found: [CGWindowID: UInt64]) -> HiddenWindows.Answer {
+        switch left > .zero ? AXUIElement.remote(number, of: pid) : nil {
+        case nil: return .silence
+        case let element?:
+            _ = bounded(element, within: left)
+            return switch element.drawingWindow {
+            case (.cannotComplete, _): .silence
+            case (_, let window?): found[window] == nil && element.role == .window ? .window(window) : .part
+            case (_, nil): .nothing
             }
         }
     }
@@ -374,7 +409,9 @@ package final class ProcessAXWorker: Sendable {
     fileprivate func read<Value>(_ element: AXUIElement, for id: CGWindowID, _ body: (AXUIElement) throws(WindowServerError) -> Value) throws(WindowServerError) -> Value {
         do throws(WindowServerError) { return try body(timed(element)) } catch {
             switch error {
-            case .notOpen: windows.remove(id)
+            case .notOpen:
+                windows.remove(id)
+                state.withLock { held in held.live?.hidden.forget(id) }
             default: ()
             }
             throw error

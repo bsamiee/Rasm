@@ -48,6 +48,12 @@ public struct AccessibilityNotification: Sendable {
         }
     }
 
+    @MemberwiseInit(.public) public struct HiddenWindowSearch: Equatable, Sendable {
+        public var duration: Duration = .milliseconds(150)
+        public var limit: Int = 3_000
+        public var rest: Duration = .seconds(5)
+    }
+
     @MemberwiseInit(.public) public struct Policy: Equatable, Sendable {
         public var messagingTimeout: Duration = .seconds(1)
         public var unresponsiveStallThreshold: Duration = .seconds(1)
@@ -57,6 +63,7 @@ public struct AccessibilityNotification: Sendable {
         public var windowCacheCapacity: Int = 256
         public var factsCapacity: Int = 16_384
         public var menuSearchDepth: Int = 4
+        public var hiddenWindowSearch: HiddenWindowSearch = HiddenWindowSearch()
     }
 
     private struct Worker: Sendable {

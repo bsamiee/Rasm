@@ -81,7 +81,7 @@ extension ServerConnection {
         let read = await Result { () async throws(WindowServerError) -> (isEnabled: Bool, isFullScreen: Bool)? in
             let worker = try accessibility.worker(for: target.ownerPID)
             return try await worker.perform(priority: .medium) { () throws(WindowServerError) -> (isEnabled: Bool, isFullScreen: Bool)? in
-                let window = try worker.application.windows().first { window in worker.timed(window).drawingWindowID == target.id }
+                let window = try worker.window(target.id).map(worker.timed)
                 let button = try window?.elements(.closeButton).first.map(worker.timed)
                 let (enabled, fullScreen) = (try button?.value(.enabled), try window?.value(.fullScreen))
                 return button.map { _ in (enabled != .bool(value: false), fullScreen == .bool(value: true)) }

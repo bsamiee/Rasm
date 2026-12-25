@@ -361,6 +361,36 @@ struct AccessibilityTests {
         expectNoDifference(Set(Dictionary(grouping: keys.keys) { window in keys[window] }.values.map(Set.init)), expected)
     }
 
+    // --- [HIDDEN_WINDOWS]
+
+    private static let elements: [UInt64: HiddenWindows.Answer] = [2: .window(70), 5: .window(71), 6: .part, 9: .window(72)]
+
+    @Test func aSearchForAWindowTheAppDoesNotListGoesOnWhereItLastAnswered() throws {
+        let asked = Mutex<[UInt64]>([])
+        var hidden = HiddenWindows(capacity: 8)
+        let (now, retry) = (ContinuousClock.now, ContinuousClock.now.advanced(by: .seconds(5)))
+        let search = { (id: CGWindowID, first: UInt64, limit: Int) throws(WindowServerError) in
+            try HiddenWindows.walk(for: id, from: first, limit: limit) { number, _ in
+                asked.withLock { asked in asked.append(number) }
+                return Self.elements[number] ?? .nothing
+            }
+        }
+        expectNoDifference(hidden.lookup(71, at: now), .unknown(from: 0))
+        hidden.record(try search(71, 0, 100), for: 71, retryingAt: retry)
+        expectNoDifference([70, 71, 72].map { id in hidden.lookup(id, at: now) }, [.known(2), .known(5), .unknown(from: 6)])
+        hidden.record(try search(72, 6, 2), for: 72, retryingAt: retry)
+        expectNoDifference([now, retry].map { instant in hidden.lookup(72, at: instant) }, [.resting, .unknown(from: 7)])
+        hidden.record(try search(72, 7, 100), for: 72, retryingAt: retry)
+        expectNoDifference(hidden.lookup(72, at: now), .known(9))
+        expectNoDifference(asked.withLock { asked in asked }, [0, 1, 2, 3, 4, 5, 6, 7, 7, 8, 9])
+    }
+
+    @Test func anAppThatStopsAnsweringEndsTheSearch() throws {
+        let walked = try HiddenWindows.walk(for: 71, from: 0, limit: .max) { number, _ in number == 3 ? .silence : Self.elements[number] ?? .nothing }
+        expectNoDifference(walked.found, [70: 2])
+        expectNoDifference(walked.next, 3)
+    }
+
     // --- [FRAMES]
 
     struct WriteCase: Sendable {

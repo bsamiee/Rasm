@@ -2,6 +2,7 @@
 
 #include <ApplicationServices/ApplicationServices.h> // IWYU pragma: export
 #include <CoreFoundation/CFBase.h>
+#include <CoreFoundation/CFData.h>
 #include <CoreGraphics/CGWindow.h>
 #include <stdbool.h>
 
@@ -34,6 +35,7 @@ CF_ASSUME_NONNULL_BEGIN
 
 SPI_WEAK_IMPORT(AXError, ax_ui_element_get_window, _AXUIElementGetWindow, AXUIElementRef element, CGWindowID* window);
 SPI_WEAK_IMPORT(AXError, ax_ui_element_get_actual_pid, _AXUIElementGetActualPid, AXUIElementRef element, pid_t* pid);
+SPI_WEAK_IMPORT(CF_RETURNS_RETAINED AXUIElementRef _Nullable, ax_ui_element_create_with_remote_token, _AXUIElementCreateWithRemoteToken, CFDataRef token);
 
 CF_ASSUME_NONNULL_END
 CF_EXTERN_C_END

@@ -4,6 +4,7 @@ internal import CasePathsCore
 @unsafe @preconcurrency public import CoreFoundation
 public import CoreGraphics
 internal import Encoding
+internal import Foundation
 internal import MacOSSPI
 internal import MemberwiseInit
 internal import OrderedCollections
@@ -434,7 +435,12 @@ extension AXUIElement {
 
     public var drawingWindowID: CGWindowID? { drawingWindow.window }
 
-    private var drawingWindow: (answer: AXError, window: CGWindowID?) {
+    static func remote(_ number: UInt64, of pid: pid_t) -> AXUIElement? {
+        let token = Data([pid, 0, 0x636F_636F].flatMap { (field: Int32) in unsafe withUnsafeBytes(of: field, Array.init) } + (unsafe withUnsafeBytes(of: number, Array.init)))
+        return if #_hasSymbol(_AXUIElementCreateWithRemoteToken) { _AXUIElementCreateWithRemoteToken(token as CFData) } else { nil }
+    }
+
+    var drawingWindow: (answer: AXError, window: CGWindowID?) {
         let (answer, window): (AXError, CGWindowID) =
             if #_hasSymbol(unsafe _AXUIElementGetWindow) { written(kCGNullWindowID) { window in unsafe _AXUIElementGetWindow(self, &window) } } else { (.notImplemented, kCGNullWindowID) }
         return (answer, Self.succeeded((answer, window)).flatMap { window in window == kCGNullWindowID ? nil : window })

@@ -141,6 +141,8 @@ Functions:
       SwiftName: '_AXUIElementGetWindow(_:_:)'
     - Name: ax_ui_element_get_actual_pid
       SwiftName: '_AXUIElementGetActualPid(_:_:)'
+    - Name: ax_ui_element_create_with_remote_token
+      SwiftName: '_AXUIElementCreateWithRemoteToken(_:)'
 
     # --- [DISPLAY_SERVICES]
 
