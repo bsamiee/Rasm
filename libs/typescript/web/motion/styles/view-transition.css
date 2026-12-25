@@ -1,6 +1,8 @@
 /* --- [MOTION] ----------------------------------------------------------------------- */
 
 @layer motion {
+    :root { view-transition-name: none; }
+
     ::view-transition { pointer-events: none; }
 
     ::view-transition-group(*) { animation-duration: var(--motion-spatial-duration); animation-timing-function: var(--motion-spatial-easing); }
