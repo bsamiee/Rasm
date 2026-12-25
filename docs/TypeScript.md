@@ -135,10 +135,19 @@ Each check compiles the files one project owns under each runtime listing them:
 `@rasm/testing/vitest` declares projects, and `@rasm/nx-vitest` infers targets from Vitest's resolved config.
 
 [PROJECTS]:
-- Root `vitest.config.ts` discovers packages with `*.test.ts` under `tests/{libs,products,tools,support,e2e}/`, and Vitest selects tests within each package
+- Root `vitest.config.ts` discovers packages with `*.test.ts` under `tests/{libs,products,tools,support,e2e}/`
 - `tests/benchmarks/typescript/vitest.config.ts` discovers packages with `*.bench.ts`
-- Package manifests supply project names, and local Vitest or Vite configs own their suites
-- Browser and Worker projects select `*.browser.test.ts` and `*.workers.test.ts`. Nx loads Vitest beside each config
+- Package manifests supply project names. Packages holding `*.browser.test.ts` get a browser project beside their Node project
+- Packages needing Vite plugins or Workers state them in a `vitest.config.ts` of their own, over the same settings
+
+```ts
+export default vitestConfig(import.meta.dirname, {
+    projects: { browser: { plugins: [ThemePlugin(Theme.default)] }, workers: { plugins: [cloudflareTest({ config: true })] } },
+});
+```
+
+- `projects` takes the options of `node`, `browser` and `workers`, and any other project a package names with its `include`
+- Packages drawing with `TestHost` run their Node suites a second time with each render last, which fails a step that leans on when one runs
 - Packages whose `os` leaves out the current system stay out of Vitest's project list, and of direct runs with it
 - `@rasm/nx-vitest` still states rows for such a package, from the workspace's package list, as rows the executor ends
 - Such a package belongs to the nearest configuration above it and takes the projects that configuration gives its other packages
@@ -147,9 +156,11 @@ Each check compiles the files one project owns under each runtime listing them:
 - `playwrightConfig` of `@rasm/testing/playwright/config` retries no test and fails a run where a retried test passes
 
 [RUNS]:
-- Shared Node projects load existing `global-setup.ts` and `setup.ts`, and each test file runs in a fork of its own
+- Node projects load `global-setup.ts` and `setup.ts` of their package, and each test file runs in a fork of its own
 - `isolate: false` stays unset, as a module mock (`vi.mock`) binds only modules loaded after it and stays bound in the files that follow
-- Shared settings restrict snapshot writes and restore mocks, stubs, and randomness. Integration suites own exceptions to the default timeout
+- Shared settings restrict snapshot writes and restore mocks, stubs, and randomness
+- Tests and hooks have 30 seconds, and 5 minutes in packages declaring `testcontainers`, whose first run pulls an image
+- `expect.poll` waits half of those 30 seconds, so its message arrives before the case is stopped
 - `provideScoped(key, start)` of `@rasm/testing/provide-scoped` is a `setup` holding one scoped effect for a run (a container, a compiler server)
 - Files read its value by `inject(key)`, typed `Effect.Success<typeof start>` in `ProvidedContext` of `vitest`, and open a database or bucket each
 - Direct Vitest runs write attachments under `.artifacts/vitest/<config owner>/`. Nx assigns attachments per project

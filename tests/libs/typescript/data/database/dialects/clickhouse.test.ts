@@ -3,7 +3,7 @@ import { assert, layer } from '@effect/vitest';
 import { Database } from '@rasm/database/database';
 import { Clickhouse } from '@rasm/database/dialects/clickhouse';
 import { Table } from '@rasm/database/schema/table';
-import { containerImages } from '@rasm/testing/container-images';
+import manifest from '@rasm/testing/package.json' with { type: 'json' };
 import { ClickHouseContainer, type StartedClickHouseContainer } from '@testcontainers/clickhouse';
 import { Array, BigDecimal, Context, DateTime, Effect, Layer, Logger, Number, Option, Predicate, Queue, Record, Ref, References, Schema, Stream, Struct } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
@@ -167,7 +167,7 @@ const releasedStatements = [
     'ALTER TABLE "visits" MODIFY COLUMN "ratio" CODEC(Gorilla, ZSTD(3))',
 ];
 const server = Effect.gen(function* () {
-    const container = yield* Effect.acquireDisposable(Effect.promise(() => new ClickHouseContainer(containerImages.clickhouse).withTmpFs({ '/var/lib/clickhouse': 'rw' }).start()));
+    const container = yield* Effect.acquireDisposable(Effect.promise(() => new ClickHouseContainer(manifest.nx.metadata.docker.images.clickhouse).withTmpFs({ '/var/lib/clickhouse': 'rw' }).start()));
     const admin = Context.get(yield* Layer.build(ClickhouseClient.layer(container.getClientOptions())), SqlClient.SqlClient);
     return { container, admin, created: yield* Ref.make(0) };
 }).pipe(Layer.effect(Server));

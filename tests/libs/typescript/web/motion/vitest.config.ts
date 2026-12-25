@@ -4,4 +4,4 @@ import { ThemePlugin } from '@rasm/web-ui/theme.node';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default vitestConfig(import.meta.dirname, { browser: { plugins: [ThemePlugin(Theme.default)] } });
+export default vitestConfig(import.meta.dirname, { projects: { browser: { plugins: [ThemePlugin(Theme.default)] } } });

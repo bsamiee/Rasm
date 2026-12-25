@@ -124,6 +124,7 @@ it.layer(Layer.provideMerge(Bundle.layer, [layerNodeHttp, layer]), { excludeTest
         Effect.fnUntraced(function* () {
             const [dated, state] = yield* Effect.all([folder, folder]);
             yield* FileSystem.FileSystem.use((files) => files.copyFile(join(root, 'index.html'), join(dated, 'index.html')));
+            yield* FileSystem.FileSystem.use((files) => files.symlink(join(import.meta.dirname, 'node_modules'), join(dated, 'node_modules')));
             yield* build({ root: dated }, { worker: { compatibilityDate: '2026-08-03' }, node: false });
             const { client } = yield* startWorker({ root: dated, state, env: { LOG_LEVEL: 'warning', ...(yield* Identity.encodeEnv(forwarded)) } });
             assert.strictEqual((yield* client.get(App.probes.liveness)).status, 204);

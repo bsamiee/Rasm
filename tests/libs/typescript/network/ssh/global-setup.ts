@@ -1,7 +1,7 @@
 import { lookup } from 'node:dns/promises';
 import { posix } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
-import { containerImages } from '@rasm/testing/container-images';
+import manifest from '@rasm/testing/package.json' with { type: 'json' };
 import { provideScoped } from '@rasm/testing/provide-scoped';
 import { Array, Cause, Effect, FileSystem, Path, Record, String, Struct } from 'effect';
 import { NetAddress } from 'effect/net';
@@ -40,7 +40,7 @@ const start = Effect.gen(function* () {
     const policy = ['-f', '/dev/null', ...Record.toEntries(options).flatMap(([option, value]) => ['-o', `${option}=${value}`])];
     const container = yield* Effect.acquireDisposable(
         Effect.promise(() =>
-            new GenericContainer(containerImages.sshd)
+            new GenericContainer(manifest.nx.metadata.docker.images.sshd)
                 .withExposedPorts(...listening)
                 .withTmpFs({ '/tmp': 'rw' })
                 .withCopyFilesToContainer(Record.values({ ...held, HostKey: { ...held.HostKey, mode: 0o600 } }))

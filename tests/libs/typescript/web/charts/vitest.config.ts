@@ -4,4 +4,4 @@ import { uiVite } from '@rasm/web-ui/vite.node';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default vitestConfig(import.meta.dirname, { browser: { plugins: [uiVite(Theme.of({}))] } });
+export default vitestConfig(import.meta.dirname, { projects: { browser: { plugins: [uiVite(Theme.of({}))] } } });

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/testing",
     "private": true,
-    "description": "Shared test configs and environments for Vitest, Playwright, container images, temporary folders, web pages, and sample fonts",
+    "description": "Shared test configs and environments for Vitest, Playwright, temporary folders, web pages, and sample fonts",
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -9,7 +9,6 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./container-images": "./container-images.ts",
         "./playwright/app-test": "./playwright/app-test.ts",
         "./playwright/chrome-extension": "./playwright/chrome-extension.ts",
         "./playwright/config": "./playwright/config.ts",

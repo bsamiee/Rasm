@@ -2,7 +2,7 @@ import { PgClient } from '@effect/sql-pg';
 import { SqliteClient } from '@effect/sql-sqlite-node';
 import { assert, it, layer } from '@effect/vitest';
 import { RecordQuery } from '@rasm/records/query';
-import { containerImages } from '@rasm/testing/container-images';
+import manifest from '@rasm/testing/package.json' with { type: 'json' };
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import { Array, Effect, Layer, Option, Order, Predicate, Record, Redacted, Result, Schema, Struct } from 'effect';
 import { SqlClient, type SqlError } from 'effect/sql';
@@ -89,7 +89,7 @@ agreesWith('SQLite', 'TEXT', SqliteClient.layer({ filename: ':memory:' }));
 agreesWith(
     'PostgreSQL under the collation of a language',
     'TEXT COLLATE "en-x-icu"',
-    Effect.promise(() => new PostgreSqlContainer(containerImages.postgres).withCommand(['postgres', '-c', 'fsync=off']).withTmpFs({ '/var/lib/postgresql': 'rw' }).start()).pipe(
+    Effect.promise(() => new PostgreSqlContainer(manifest.nx.metadata.docker.images.postgres).withCommand(['postgres', '-c', 'fsync=off']).withTmpFs({ '/var/lib/postgresql': 'rw' }).start()).pipe(
         Effect.acquireDisposable,
         Effect.map((container) => PgClient.layer({ url: Redacted.make(container.getConnectionUri()), maxConnections: 1 })),
         Layer.unwrap,

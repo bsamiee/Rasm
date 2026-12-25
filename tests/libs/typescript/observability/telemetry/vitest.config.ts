@@ -28,4 +28,4 @@ const collector: Plugin = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default vitestConfig(import.meta.dirname, { browser: { plugins: [collector], resolve: { alias: { '@opentelemetry/api': fileURLToPath(import.meta.resolve('@opentelemetry/api')) } } } });
+export default vitestConfig(import.meta.dirname, { projects: { browser: { plugins: [collector], resolve: { alias: { '@opentelemetry/api': fileURLToPath(import.meta.resolve('@opentelemetry/api')) } } } } });

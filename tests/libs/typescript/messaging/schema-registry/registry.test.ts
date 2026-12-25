@@ -182,7 +182,7 @@ const exchanges = (methods: Vitest.MethodsNonLive<SchemaRegistry>) => {
 
 layer(SchemaRegistry.layerMemory())('SchemaRegistry in memory', exchanges);
 
-layer(Redpanda.layer, { timeout: '5 minutes' })('Redpanda', (server) => {
+layer(Redpanda.layer)('Redpanda', (server) => {
     server.layer(overHttp)('SchemaRegistry over HTTP', (methods) => {
         exchanges(methods);
 

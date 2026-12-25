@@ -1,30 +1,39 @@
 import { existsSync, globSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, matchesGlob, resolve } from 'node:path';
 import process from 'node:process';
 import type { Page } from '@playwright/test';
 import { playwright } from '@vitest/browser-playwright';
 import { Duration, Effect, Record, Schema } from 'effect';
 import { searchForWorkspaceRoot } from 'vite';
-import { defaultExclude, mergeConfig, type Plugin, type TestProjectInlineConfiguration, type ViteUserConfig } from 'vitest/config';
+import { defaultExclude, mergeConfig, type TestProjectInlineConfiguration, type ViteUserConfig } from 'vitest/config';
 import type { BrowserCommand } from 'vitest/node';
-import { containerImages } from '#/container-images';
+import manifest from '#/package.json' with { type: 'json' };
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BASE_TIMEOUT = Duration.toMillis('30 seconds');
+const CONTAINER_TIMEOUT = Duration.toMillis('5 minutes');
 const EXCLUDE = [...defaultExclude, '**/*.spec.ts'];
 const DISCOVERY_EXCLUDE = [...defaultExclude, '**/.*/**', '**/fixtures/**'];
 const ENGINES = ['chromium', 'firefox', 'webkit'] as const;
+const RENDERS = /\bTestHost\b[^;]+\bfrom 'effect\/ui\/testing'/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeManifest = Schema.Struct({ name: Schema.NonEmptyString, os: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) }).pipe(Schema.fromJsonString, Schema.decodeSync);
+const decodeManifest = Schema.Struct({ name: Schema.NonEmptyString, os: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))), devDependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }).pipe(
+    Schema.fromJsonString,
+    Schema.decodeSync,
+);
 const locate = (root: string, cache: string) => {
-    const { name, os } = decodeManifest(readFileSync(join(root, 'package.json'), 'utf-8'));
-    return { root, name, cacheDir: join(cache, 'vite', 'node_modules', name), supported: os.includes(process.platform) || os.every((system) => system.startsWith('!') && system !== `!${process.platform}`) };
+    const { name, os, devDependencies } = decodeManifest(readFileSync(join(root, 'package.json'), 'utf-8'));
+    return {
+        root,
+        name,
+        cacheDir: join(cache, 'vite', 'node_modules', name),
+        startsContainers: Record.keys(devDependencies).some((dependency) => /^(?:@testcontainers\/|testcontainers$)/v.test(dependency)),
+        supported: os.includes(process.platform) || os.every((system) => system.startsWith('!') && system !== `!${process.platform}`),
+    };
 };
-
-const browserInstances = ENGINES.map((browser) => ({ browser, exclude: [...EXCLUDE, ...ENGINES.filter((other) => other !== browser).map((other) => `**/!(*.${browser}).${other}.browser.test.ts`)] }));
 
 const browserOutputs = (artifacts: string, declared: TestProjectInlineConfiguration): TestProjectInlineConfiguration =>
     declared.test?.browser === undefined
@@ -45,45 +54,52 @@ const browserOutputs = (artifacts: string, declared: TestProjectInlineConfigurat
               declared,
           );
 
-const vitestConfig = (
-    folder: string,
-    suites:
-        | { readonly packages: string; readonly benchmarks?: (member: ReturnType<typeof locate>) => readonly TestProjectInlineConfiguration[] }
-        | { readonly browser?: Omit<TestProjectInlineConfiguration, 'test'>; readonly workers?: Plugin; readonly parts?: Record.ReadonlyRecord<string, TestProjectInlineConfiguration> },
-): ViteUserConfig => {
+const suiteProjects = ({ root, name, cacheDir, startsContainers }: ReturnType<typeof locate>, { node = {}, browser: page = {}, workers, ...others }: Readonly<Record<string, TestProjectInlineConfiguration>> = {}): readonly TestProjectInlineConfiguration[] => {
+    const sources = globSync('**/*.ts', { cwd: root, exclude: DISCOVERY_EXCLUDE });
+    const files = sources.filter((file) => file.endsWith('.test.ts'));
+    const hosted: Readonly<Record<string, TestProjectInlineConfiguration>> = {
+        ...others,
+        ...(files.some((file) => file.endsWith('.browser.test.ts')) && {
+            browser: mergeConfig(
+                {
+                    root,
+                    cacheDir,
+                    optimizeDeps: { force: true, entries: ['**/*.worker.ts'] },
+                    test: { include: ['**/*.browser.test.ts'], browser: { enabled: true, instances: ENGINES.map((browser) => ({ browser, exclude: [...EXCLUDE, ...ENGINES.filter((other) => other !== browser).map((other) => `**/!(*.${browser}).${other}.browser.test.ts`)] })) } },
+                },
+                page,
+            ),
+        }),
+        ...(workers !== undefined && { workers: mergeConfig({ test: { include: ['**/*.workers.test.ts'] } }, workers) }),
+    };
+    const exclude = Record.values(hosted).flatMap(({ test }) => test?.include ?? []);
+    const suites = files.filter((file) => !exclude.some((pattern) => matchesGlob(file, pattern)));
+    const [globalSetup, setupFiles] = ['global-setup.ts', 'setup.ts'].map((file) => [join(root, file)].filter(existsSync));
+    const shared = mergeConfig({ test: { name, dir: root, exclude, globalSetup, setupFiles, ...(startsContainers && { testTimeout: CONTAINER_TIMEOUT, hookTimeout: CONTAINER_TIMEOUT }) } }, node);
+    return [
+        ...(suites.length > 0 ? [shared] : []),
+        ...(sources.some((file) => RENDERS.test(readFileSync(join(root, file), 'utf-8'))) ? [mergeConfig(shared, { test: { name: `${name} rendering last`, include: suites, env: { EFFECT_UI_TEST_FLUSH: 'last' } } })] : []),
+        ...Record.collect(hosted, (label, declared) => mergeConfig(declared, { test: { name: `${name} ${label}` } })),
+    ];
+};
+
+const vitestConfig = (folder: string, suites: { readonly packages: string; readonly projects?: (member: ReturnType<typeof locate>) => readonly TestProjectInlineConfiguration[] } | { readonly projects: Readonly<Record<string, TestProjectInlineConfiguration>> }): ViteUserConfig => {
     const workspace = searchForWorkspaceRoot(folder);
     const cache = resolve(workspace, process.env['CACHE_DIR'] ?? '.cache');
     const artifacts = resolve(workspace, process.env['ARTIFACTS_DIR'] ?? '.artifacts', 'vitest');
     const suite = locate('packages' in suites ? workspace : folder, cache);
-    const output = join(artifacts, suite.name);
-    const benchmarks = 'packages' in suites ? suites.benchmarks : undefined;
-    const parts: Record.ReadonlyRecord<string, TestProjectInlineConfiguration> =
-        'packages' in suites
-            ? {}
-            : mergeConfig(
-                  {
-                      ...((suites.browser !== undefined || suites.workers !== undefined) && { node: {} }),
-                      ...(suites.workers !== undefined && { workers: { plugins: [suites.workers], test: { include: ['**/*.workers.test.ts'] } } }),
-                      ...(suites.browser !== undefined && { browser: mergeConfig(suites.browser, { optimizeDeps: { force: true }, test: { include: ['**/*.browser.test.ts'], browser: { enabled: true, instances: browserInstances } } }) }),
-                  },
-                  suites.parts ?? {},
-              );
-    const owned = Record.values(parts).flatMap(({ test }) => test?.include ?? []);
-    const projects =
+    const members =
         'packages' in suites
             ? globSync(suites.packages, { cwd: folder, exclude: DISCOVERY_EXCLUDE })
                   .map((file) => join(folder, dirname(file)))
-                  .filter((root) => globSync('{vitest,vite}.config.{ts,js,mts,mjs,cts,cjs}', { cwd: root }).length === 0 && globSync(benchmarks === undefined ? '**/*.test.ts' : '**/*.bench.ts', { cwd: root, exclude: DISCOVERY_EXCLUDE }).length > 0)
+                  .filter((root) => globSync('{vitest,vite}.config.{ts,js,mts,mjs,cts,cjs}', { cwd: root }).length === 0)
                   .map((root) => locate(root, cache))
                   .filter(({ supported }) => supported)
-                  .flatMap((member) => {
-                      const { root } = member;
-                      const globalSetup = join(root, 'global-setup.ts');
-                      const setupFiles = join(root, 'setup.ts');
-                      const test = { name: member.name, dir: root, ...(existsSync(globalSetup) && { globalSetup }), ...(existsSync(setupFiles) && { setupFiles: [setupFiles] }) };
-                      return (benchmarks?.(member) ?? [{ test }]).map((declared) => browserOutputs(join(artifacts, member.name), declared));
-                  })
-            : Record.collect(parts, (label, declared) => browserOutputs(output, mergeConfig(declared, { test: { name: `${suite.name} ${label}`, ...(declared.test?.include === undefined && { exclude: owned }) } })));
+            : [suite];
+    const projects = members.flatMap((member) => {
+        const declared = 'packages' in suites ? (suites.projects?.(member) ?? suiteProjects(member)) : suiteProjects(member, suites.projects);
+        return declared.map((project) => browserOutputs(join(artifacts, member.name), project));
+    });
     return {
         root: suite.root,
         cacheDir: suite.cacheDir,
@@ -92,28 +108,27 @@ const vitestConfig = (
             exclude: EXCLUDE,
             allowOnly: false,
             update: 'none',
-            testTimeout: benchmarks === undefined ? BASE_TIMEOUT : Duration.toMillis('10 minutes'),
+            testTimeout: BASE_TIMEOUT,
             hookTimeout: BASE_TIMEOUT,
+            expect: { poll: { timeout: BASE_TIMEOUT / 2 } },
             restoreMocks: true,
             restoreRandom: true,
             unstubEnvs: true,
             unstubGlobals: true,
             chaiConfig: { includeStack: true, truncateThreshold: 0 },
-            attachmentsDir: join(output, 'attachments'),
+            attachmentsDir: join(artifacts, suite.name, 'attachments'),
             fsModuleCachePath: join(cache, 'vitest', suite.name),
             silent: 'passed-only',
             injectCjsGlobals: false,
             experimental: { traceTimeline: true },
-            ...(benchmarks !== undefined && { seed: 'bench' }),
-            ...(projects.length > 0 && { projects }),
-            ...('packages' in suites && projects.length === 0 && { include: [] }),
+            ...(projects.length > 0 ? { projects } : { include: [] }),
         },
     };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-process.env['RYUK_CONTAINER_IMAGE'] ??= containerImages.ryuk;
+process.env['RYUK_CONTAINER_IMAGE'] ??= manifest.nx.metadata.docker.images.ryuk;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -15,6 +15,7 @@ import { createBuilder, type InlineConfig } from 'vite';
 const build = Effect.fnUntraced(function* (app: App, worker: NonNullable<Parameters<typeof hostedApp>[1]['worker']>, config: InlineConfig = {}, files: Readonly<Record<string, string>> = {}) {
     const fs = yield* FileSystem.FileSystem;
     const root = yield* fs.makeTempDirectoryScoped();
+    yield* fs.symlink(join(import.meta.dirname, '../node_modules'), join(root, 'node_modules'));
     yield* Effect.forEach(Object.entries({ 'server.js': 'export default { fetch: () => new Response(null) };', ...files }), ([name, text]) => fs.writeFileString(join(root, name), text), { discard: true });
     const { workers } = yield* Effect.tryPromise({
         try: () =>
