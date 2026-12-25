@@ -2,6 +2,7 @@ internal import Algorithms
 internal import AppKit
 internal import ConcurrencyExtras
 internal import Foundation
+internal import IdentifiedCollections
 internal import Observation
 internal import OrderedCollections
 public import SwiftUI
@@ -14,7 +15,7 @@ private struct CommandContribution: Equatable {
     let overlayID: UUID?
     let scopeDepth: Int?
     let title: LocalizedStringResource
-    let commands: [Command]
+    let commands: IdentifiedArrayOf<Command>
     weak var actions: CommandSectionActions?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -102,7 +103,7 @@ enum WindowCommandAdmission: Equatable {
             }
         }
         let next = Dictionary(candidates, uniquingKeysWith: { first, latest in first.rank == latest.rank ? latest : first }).mapValues(\.route)
-        let retired = runners.filter { key, _ in registrations[key.source]?.commands.contains { $0.id == key.id } != true }
+        let retired = runners.filter { key, _ in registrations[key.source]?.commands[id: key.id] == nil }
         routes = next
         let routed = Dictionary(uniqueKeysWithValues: ranked.map { contribution, _ in (contribution.source, contribution.commands.filter { next[$0.id]?.source == contribution.source }) })
         inventory = CommandInventory(ranked.flatMap { contribution, _ in routed[contribution.source] ?? [] })
@@ -218,7 +219,7 @@ enum WindowCommandAdmission: Equatable {
     private func complete(_ key: ExecutionKey, outcome: Result<Void, any Error>?) {
         runners[key] = nil
         switch outcome {
-        case .some(.success) where registrations[key.source]?.commands.last(where: { $0.id == key.id })?.presentation.recordsRecent == true:
+        case .some(.success) where registrations[key.source]?.commands[id: key.id]?.presentation.recordsRecent == true:
             recent = inventory.recording(key.id, in: recent, limit: recentLimit)
             switch storage {
             case let storageKey?: UserDefaults.standard.set(recent.map(\.rawValue), forKey: storageKey)
@@ -680,7 +681,8 @@ private struct CommandSection: ViewModifier {
             }
         }
         let contribution = CommandContribution(
-            center: center, source: source, overlayID: overlays?.parent(overlayPresentation), scopeDepth: scopeDepth, title: title, commands: forwarded, actions: actions)
+            center: center, source: source, overlayID: overlays?.parent(overlayPresentation), scopeDepth: scopeDepth, title: title,
+            commands: IdentifiedArray(forwarded, uniquingIDsWith: { _, last in last }), actions: actions)
         return content.onAppear { install(contribution) }.onChange(of: contribution) { _, current in
             switch registered {
             case .some: install(current)
