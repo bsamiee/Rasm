@@ -617,7 +617,8 @@ public final class Renderer: Sendable {
         let validGrid: Bool =
             switch grid {
             case .threads(let threads): isCountable(threads)
-            case .threadgroups(let groups): isCountable(groups, by: objectThreads)
+            case .threadgroups(let groups):
+                isCountable(groups, by: objectThreads) && (state.maxTotalThreadsPerObjectThreadgroup > 0 || groups.count <= Double(state.maxTotalThreadgroupsPerMeshGrid))
             case .indirect:
                 try { () throws(RenderingError) in
                     try RenderingError.require(device.supportsFamily(.apple9), .deviceFamily(.apple9))

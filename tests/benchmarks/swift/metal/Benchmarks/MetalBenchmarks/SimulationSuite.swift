@@ -416,17 +416,18 @@ internal enum SimulationSuite {
                 let density = try scalarR16Texture(device: surfaces.device, width: 256, height: 256, frame: 1)
                 let depth = try await nativeDepthTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
                 let camera = try defaultViewportCamera(width: resolution.width, height: resolution.height)
-                let cover = try GroundCover(device: surfaces.device, pixelFormat: surfaces.output.pixelFormat)
                 let species = [
                     GroundCover.Species(height: 0.25...0.65, halfWidth: 0.03, flexibility: 0.6, color: SIMD3(0.22, 0.52, 0.18)),
                     GroundCover.Species(height: 0.35...0.85, halfWidth: 0.025, flexibility: 0.8, color: SIMD3(0.32, 0.58, 0.22))
                 ]
+                let cover = GroundCover(
+                    species: species, patches: SIMD2(grid.columns, grid.rows), worldBoundsXZ: SIMD4(-4, -8, 8, 8), lodDistance: 12, wind: SIMD3(0.6, 0, 0.2),
+                    gusts: .init(wavelength: 1.6, advection: SIMD2(1.2, 0.4), evolution: 0.2), seed: 5, terrainAlignment: 0.55)
                 return WorkloadDescriptor(label: "Sim.groundCover", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [terrain, density, depth]) {
                     frame, graph throws(RenderingError) in
-                    try cover.encode(
-                        terrain: terrain, density: density, destination: surfaces.output, depth: depth, species: species, patches: SIMD2(grid.columns, grid.rows), worldBoundsXZ: SIMD4(-4, -8, 8, 8),
-                        clipFromWorld: camera.clipFromWorld, camera: SIMD3(0, 1.5, 2), lodDistance: 12, wind: SIMD3(0.6, 0, 0.2), time: Float(frame) * 0.5 + 0.1, into: &graph, bladesPerPatch: 32,
-                        seed: 5, gusts: .init(wavelength: 1.6, advection: SIMD2(1.2, 0.4), evolution: 0.2), terrainAlignment: 0.55)
+                    try graph.encode(
+                        cover.pass(
+                            terrain: terrain, density: density, clipFromWorld: camera.clipFromWorld, camera: SIMD3(0, 1.5, 2), time: Double(frame) * 0.5 + 0.1, into: surfaces.output, depth: depth))
                 }
             }
         }

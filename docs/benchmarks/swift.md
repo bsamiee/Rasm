@@ -153,7 +153,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Simulation` `OceanSurface.encode`: `OceanSurface.evolve` seeds its spectrum per frame (`gpu_ns`)
 - `Simulation` `ParticleSystem.encode`: flocking scans all particles in place of `SpatialCellIndex` cells (`gpu_ns`)
 - `Simulation` `CurveTubeScene.encode`: curve geometry turns non-opaque (`gpu_ns`)
-- `Simulation` `GroundCover.encode`: `GroundCover` ignores its distance thinning (`gpu_ns`)
+- `Simulation` `GroundCover.encode`: `ground_cover` ignores its distance thinning (`gpu_ns`)
 - `Simulation` `TrailAgents.encode`: `TrailAgents` cache keys on time, reallocating agents and fields (`alloc_count`)
 - `Transitions` `ImageTransition.encode`: `ImageTransition.minifies` holds for every case, building pyramids for all (`gpu_ns`)
 - `Transitions` `RenderedImageTransition.bokehDissolve`: `filterablePyramid` builds the full mip chain (`gpu_ns`)
