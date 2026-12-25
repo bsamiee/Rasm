@@ -146,7 +146,8 @@ private actor InMemoryClient: ProviderClient {
             running.store.activate(bo)
             await running.settled(bo)
             expectNoDifference(running.active, "ada")
-            #expect(bo.failure?.cause.is(\.keyringStorage) == true)
+            let cause = try #require(bo.failure).cause
+            #expect(cause.is(\.keyringStorage))
             expectNoDifference(bo.failure?.operation, .activate)
         }
     }
@@ -160,7 +161,8 @@ private actor InMemoryClient: ProviderClient {
         try await Running.store(["ada", "bo"], active: "ada", refusesWrites: true, folder: TemporaryFolder.current.url) { running in
             let id = try running.account("bo").id
             let refusal = await Result { () async throws(AccountError) in try await running.store.switchAccount(to: id) }
-            #expect(refusal[case: \.failure]?.cause.is(\.keyringStorage) == true)
+            let cause = try #require(refusal[case: \.failure]).cause
+            #expect(cause.is(\.keyringStorage))
         }
     }
 
@@ -364,7 +366,8 @@ private actor InMemoryClient: ProviderClient {
         try Data("{".utf8).write(to: file)
         let store = try AccountStore(state: TemporaryFolder.current.url)
         await store.run(clients: { () async throws(AccountError) in throw .keyringStorage }, conditions: AsyncStream.makeStream().stream)
-        #expect(store.phase[case: \.unavailable]?.is(\.decoding) == true)
+        let reason = try #require(store.phase[case: \.unavailable])
+        #expect(reason.is(\.decoding))
         expectNoDifference(try Data(contentsOf: file), Data("{".utf8))
     }
 }
