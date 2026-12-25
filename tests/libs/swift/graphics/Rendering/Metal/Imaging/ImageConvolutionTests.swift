@@ -27,7 +27,7 @@ internal import Testing
         let reference = try device.texture(.rgba32, 2, 2) { _, _ in gray(0.5) }
         let estimate = try device.texture(.rgba32, 2, 2) { _, _ in gray(0.25) }
         let output = try device.output(.rgba32, 8, 8)
-        _ = try await Renderer.shared(for: device).run([ImageConvolution.restoringDetail(of: source, from: reference, to: estimate, into: output, isDenoised: isDenoised)])
+        _ = try await Renderer.shared(for: device).run(ImageConvolution.restoringDetail(of: source, from: reference, to: estimate, into: output, isDenoised: isDenoised))
         let pixels = try output.raster(.rgba32)
         expectNoDifference([pixels[4, 4], pixels[0, 0]].map { pixel in pixel.x }.map { value in (value * 1_000).rounded() / 1_000 }, [speck, 0.25])
     }
@@ -72,8 +72,8 @@ internal import Testing
             }
             return max(value, slope * value)
         }
-        let pass = try ImageConvolution.features(from: source, weights: kernel, bias: tensor([outputs], bias), negativeSlope: slope, into: target)
-        _ = try await renderer.run([pass])
+        let passes = try ImageConvolution.features(from: source, weights: kernel, bias: tensor([outputs], bias), negativeSlope: slope, into: target)
+        _ = try await renderer.run(passes)
         let storage = try #require(target.buffer)
         let actual = unsafe Array(UnsafeBufferPointer(start: storage.contents().assumingMemoryBound(to: Float.self), count: expected.count))
         expectNoDifference(actual, expected)

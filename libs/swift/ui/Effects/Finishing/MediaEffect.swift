@@ -287,8 +287,8 @@ public enum MediaEffect: Sendable {
                     }
                 }
                 let codes = PixelEncoding(encoding: encoded, alpha: .premultiplied)
-                let prepare = try stages[0].map { target throws(RenderingError) in [try ImagePresentation.copy(source, into: target, color: .init(from: authored, to: codes))] } ?? []
-                let finish = try stages[1].map { decoded throws(RenderingError) in [try ImagePresentation.copy(decoded, into: destination, color: .init(from: codes, to: authored))] } ?? []
+                let prepare = try stages[0].map { target throws(RenderingError) in try ImagePresentation.copy(source, into: target, color: .init(from: authored, to: codes)) } ?? []
+                let finish = try stages[1].map { decoded throws(RenderingError) in try ImagePresentation.copy(decoded, into: destination, color: .init(from: codes, to: authored)) } ?? []
                 let passes = try JPEGParameters(quality: percent, color: color, generations: rounds).passes(from: stages[0] ?? source, into: stages[1] ?? destination)
                 try EffectLibrary.encode(prepare + passes + finish, into: &graph, label: "JPEG")
             }

@@ -402,7 +402,7 @@ extension ParticleSystem {
             }
         let ground = try source.map { source throws(RenderingError) in
             try source.canCopy(to: target)
-                ? Pass.copy(from: source, to: target)
+                ? [Pass.copy(from: source, to: target)]
                 : ImagePresentation.copy(source, into: target, color: ImagePresentation.ColorMapping(from: PixelEncoding(space: context.destination), to: PixelEncoding(space: context.destination)))
         }
         let sprites = try sprites(in: context, session: session, into: graph)
@@ -415,7 +415,7 @@ extension ParticleSystem {
                 vertexBindings: Pass.bindings(buffers: [.buffer(particles), .array(looks.flights), .value(extent), .array(looks.stops), .array(looks.ramps), .value(slices)]),
                 fragmentBindings: sprites.map { sprites in Pass.bindings([sprites], buffers: [.value(isTinted ? UInt32(1) : 0)]) } ?? [:])
         }
-        try EffectLibrary.encode([ground, paint, isAttachment ? nil : Pass.copy(from: target, to: destination)].compactMap(\.self), into: &graph, label: "Effects.Particles")
+        try EffectLibrary.encode((ground ?? []) + [paint] + (isAttachment ? [] : [Pass.copy(from: target, to: destination)]), into: &graph, label: "Effects.Particles")
     }
 
     private func record(_ births: ParticleSystem.Births, primaries: Int, extent: SIMD2<Float>, context: EffectContext, budget: EffectBudget) -> ParticleSystemRecord {

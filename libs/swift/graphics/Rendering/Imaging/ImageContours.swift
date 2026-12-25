@@ -51,7 +51,7 @@ public enum ImageEdges: Sendable {
             let stages = try operators.enumerated().map { index, operation throws(RenderingError) in
                 let record = EdgeFoldParameters(strongest: strongest, first: index == 0 ? 1 : 0)
                 let prior = index == 0 ? response : totals[(index - 1) % 2]
-                return [try operation.pass(from: source, into: response), ImageGPU.kernel("edge_fold", into: totals[index % 2], reading: [response, prior], buffers: [.value(record)])]
+                return try operation.passes(from: source, into: response) + [ImageGPU.kernel("edge_fold", into: totals[index % 2], reading: [response, prior], buffers: [.value(record)])]
             }
             return stages.flatMap(\.self) + [ImageGPU.kernel("edge_response", into: target, reading: [totals[(stages.count - 1) % 2]], buffers: [.value(resolved)])]
         }

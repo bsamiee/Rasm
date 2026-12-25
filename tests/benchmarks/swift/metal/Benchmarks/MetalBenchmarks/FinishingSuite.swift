@@ -180,7 +180,7 @@ internal enum FinishingSuite {
                     let source = frame == 0 ? surfaces.naturalA : surfaces.naturalB
                     let reference = frame == 0 ? surfaces.naturalB : surfaces.naturalA
                     let (match, passes) = try ColorMatch.fit(source: source, reference: reference, by: .transport(size: lattice))
-                    try graph.encode(passes + [match.pass(from: source, into: surfaces.output)])
+                    try graph.encode(passes + match.passes(from: source, into: surfaces.output))
                 }
             }
         }

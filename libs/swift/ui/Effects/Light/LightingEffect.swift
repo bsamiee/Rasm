@@ -317,7 +317,7 @@ public enum LightingEffect: Sendable {
                 let intermediate = try session.resources(of: ImageConvolution.self, for: (input.width, input.height), in: graph) { allocator throws(RenderingError) in
                     try allocator.texture(width: input.width, height: input.height, pixelFormat: .rgba16Float, label: "Halation.Horizontal")
                 }
-                try graph.encode([across.pass(from: input, into: intermediate), down.pass(from: intermediate, into: target)])
+                try graph.encode(across.passes(from: input, into: intermediate) + down.passes(from: intermediate, into: target))
             default:
                 try BlurEffect.Gaussian(radius: radius, sigma: radius / 3, edge: .clamp).encode(
                     source: input, destination: target, context: context.withTime(context.time, destination: .extendedLinearSRGB), budget: budget, session: session.instance(layer), into: &graph)

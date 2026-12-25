@@ -73,7 +73,7 @@ public struct ColorMatch: Sendable {
 
     // --- [APPLYING]
 
-    public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let masks = [protection].compactMap(\.self)
         try ImageGPU.match([source] + masks, target)
         try ImageGPU.requireDisjoint([model], from: target)
@@ -85,7 +85,7 @@ public struct ColorMatch: Sendable {
             case (_, nil): "match_apply"
             case (_, .some): "match_apply_protected"
             }
-        return ImageGPU.kernel(kernel, into: target, reading: [source, model] + masks, buffers: [.value(settings), ImageGPU.origin])
+        return [ImageGPU.kernel(kernel, into: target, reading: [source, model] + masks, buffers: [.value(settings), ImageGPU.origin])]
     }
 }
 

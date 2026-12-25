@@ -44,23 +44,25 @@ internal import simd
     public var halfPlane: HalfPlane? = nil
     public var clip: SIMD4<Float> = SIMD4(0, 0, 1, 1)
 
-    public func pass(_ source: any MTLTexture, into target: any MTLTexture, at placement: CGRect? = nil, color: ColorMapping? = nil, load: MTLLoadAction = .clear) throws(RenderingError) -> Pass {
+    public func passes(_ source: any MTLTexture, into target: any MTLTexture, at placement: CGRect? = nil, color: ColorMapping? = nil, load: MTLLoadAction = .clear) throws(RenderingError) -> [Pass] {
         let conversion = try colorRecord(color, from: source, to: target)
         let corners = placement.map { area in SIMD4<Float>(Float(2 * area.minX - 1), Float(1 - 2 * area.minY), Float(2 * area.maxX - 1), Float(1 - 2 * area.maxY)) }
         try RenderingError.require(corners.map { edges in edges.indices.allSatisfy { edges[$0].isFinite } } ?? true, .region)
         let (vertex, count) = corners == nil ? ("present_vertex", 3) : ("present_placed_vertex", 6)
         let bindings = Pass.bindings([source], buffers: [.value(try uniforms(for: source)), conversion.map { .value($0) }])
-        return Pass.render(into: target, load: load) {
-            .draw(
-                .functions(vertex: vertex, fragment: conversion == nil ? "present_fragment" : "present_color_fragment", library: .rendering, blendModes: [blend]),
-                .primitives(.triangle, vertexCount: count), vertexBindings: corners.map { [.buffer(1): .value($0)] } ?? [:], fragmentBindings: bindings)
-        }
+        return [
+            Pass.render(into: target, load: load) {
+                .draw(
+                    .functions(vertex: vertex, fragment: conversion == nil ? "present_fragment" : "present_color_fragment", library: .rendering, blendModes: [blend]),
+                    .primitives(.triangle, vertexCount: count), vertexBindings: corners.map { [.buffer(1): .value($0)] } ?? [:], fragmentBindings: bindings)
+            }
+        ]
     }
 
     public func projected(
         _ source: any MTLTexture, into target: any MTLTexture, projection: ProjectedPresentationUniforms, depth: (any MTLTexture)? = nil, cutBy planes: [SIMD4<Float>] = [], color: ColorMapping? = nil,
         load: MTLLoadAction = .clear
-    ) throws(RenderingError) -> Pass {
+    ) throws(RenderingError) -> [Pass] {
         let conversion = try colorRecord(color, from: source, to: target)
         let cuts = try Self.cuts(planes, through: projection.worldToClip)
         switch depth {
@@ -81,12 +83,14 @@ internal import simd
         record.presentation = try uniforms(for: source)
         let fragment = "present_projected_\(cuts.isEmpty ? "" : "clipped_")\(conversion == nil ? "fragment" : "color_fragment")"
         let fragmentBindings = Pass.bindings([source], buffers: [nil, conversion.map { .value($0) }]).merging(cuts) { _, cut in cut }
-        return Pass.render(into: target, load: load) {
-            .draw(
-                .functions(vertex: "present_projected_vertex", fragment: fragment, library: .rendering, blendModes: [blend]),
-                .primitives(.triangle, vertexCount: 6 * Int(grid.columns) * Int(grid.rows)), vertexBindings: [.texture(0): .texture(depth ?? source)], fragmentBindings: fragmentBindings,
-                sharedBindings: [.buffer(0): .value(record)])
-        }
+        return [
+            Pass.render(into: target, load: load) {
+                .draw(
+                    .functions(vertex: "present_projected_vertex", fragment: fragment, library: .rendering, blendModes: [blend]),
+                    .primitives(.triangle, vertexCount: 6 * Int(grid.columns) * Int(grid.rows)), vertexBindings: [.texture(0): .texture(depth ?? source)], fragmentBindings: fragmentBindings,
+                    sharedBindings: [.buffer(0): .value(record)])
+            }
+        ]
     }
 
     private static func cuts(_ planes: [SIMD4<Float>], through worldToClip: PackedFloat4x4) throws(RenderingError) -> [Pass.Binding: Pass.Argument] {
@@ -119,12 +123,12 @@ internal import simd
         return PresentationUniforms(opacity: opacity, flipped: flipped ? 1 : 0, softwareLinear: softwareInterpolation || !filterable ? 1 : 0, halfPlane: plane, clip: clip)
     }
 
-    public static func copy(_ source: any MTLTexture, into target: any MTLTexture, color: ColorMapping? = nil) throws(RenderingError) -> Pass {
+    public static func copy(_ source: any MTLTexture, into target: any MTLTexture, color: ColorMapping? = nil) throws(RenderingError) -> [Pass] {
         let array = target.textureType == .type2DArray
         try ImageGPU.match([source], target, type: array ? .type2DArray : .type2D)
         return switch color {
-        case let mapping?: ImageGPU.kernel(array ? "present_convert_array" : "present_convert", into: target, reading: [source], buffers: [.value(try mapping.record(from: source, to: target))])
-        case nil: ImageGPU.kernel(array ? "present_copy_array" : "present_copy", into: target, reading: [source])
+        case let mapping?: [ImageGPU.kernel(array ? "present_convert_array" : "present_convert", into: target, reading: [source], buffers: [.value(try mapping.record(from: source, to: target))])]
+        case nil: [ImageGPU.kernel(array ? "present_copy_array" : "present_copy", into: target, reading: [source])]
         }
     }
 }
@@ -133,13 +137,13 @@ public enum ImageGuide: Sendable {
     case depth(metersPerUnit: Float)
     case normals
 
-    public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
         switch self {
         case .depth(let meters):
             try RenderingError.require(meters.isFinite && meters > 0, .parameters)
-            return ImageGPU.kernel("depth_meters", into: target, reading: [source], buffers: [.value(DepthMeters(meters: meters))])
-        case .normals: return ImageGPU.kernel("unit_normals", into: target, reading: [source])
+            return [ImageGPU.kernel("depth_meters", into: target, reading: [source], buffers: [.value(DepthMeters(meters: meters))])]
+        case .normals: return [ImageGPU.kernel("unit_normals", into: target, reading: [source])]
         }
     }
 }
@@ -155,9 +159,9 @@ public enum ImageGuide: Sendable {
     public var ambient: ReferenceScene
     public var highlights: [Highlight] = []
 
-    public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
+    public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let samples = highlights.flatMap { light in [SIMD4(light.center.x, light.center.y, light.sharpness, light.intensity), SIMD4(light.color.x, light.color.y, light.color.z, 0)] } + [.zero]
         let table = try ImageGPU.table(samples, on: target.device, rowWidth: samples.count)
-        return ImageGPU.kernel("reference_scene", into: target, reading: [table], buffers: [.value(ambient), ImageGPU.origin])
+        return [ImageGPU.kernel("reference_scene", into: target, reading: [table], buffers: [.value(ambient), ImageGPU.origin])]
     }
 }

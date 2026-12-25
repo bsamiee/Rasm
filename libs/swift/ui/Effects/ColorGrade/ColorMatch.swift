@@ -6,5 +6,5 @@ public import Rendering
 extension ColorMatch: ComputeEffect {
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) { try graph.encode(pass(from: source, into: destination)) }
+    ) throws(RenderingError) { try graph.encode(passes(from: source, into: destination)) }
 }

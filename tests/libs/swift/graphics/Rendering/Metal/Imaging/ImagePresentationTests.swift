@@ -17,10 +17,9 @@ internal import Testing
         let pictures = try colors.map { color in try device.texture(.rgba8, 2, 2) { _, _ in color } }
         let sheet = try device.output(.rgba8, 8, 4)
         let present = ImagePresentation()
-        _ = try await Renderer.shared(for: device).run([
-            present.pass(pictures[0], into: sheet, at: CGRect(x: 0, y: 0, width: 0.25, height: 0.5)),
-            present.pass(pictures[1], into: sheet, at: CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5), load: .load)
-        ])
+        _ = try await Renderer.shared(for: device).run(
+            present.passes(pictures[0], into: sheet, at: CGRect(x: 0, y: 0, width: 0.25, height: 0.5))
+                + present.passes(pictures[1], into: sheet, at: CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5), load: .load))
         let expected = Raster(width: 8, height: 4) { x, y in x < 2 && y < 2 ? colors[0] : x >= 4 && y >= 2 ? colors[1] : .zero }
         expectNoDifference(try sheet.raster(.rgba8), expected)
     }
@@ -28,7 +27,7 @@ internal import Testing
     @Test func refusesAPlaceWithoutBounds() throws {
         let device = try GPU.current.device
         let (picture, sheet) = try (device.output(.rgba8, 2, 2), device.output(.rgba8, 8, 4))
-        #expect(throws: RenderingError.unmet(.region)) { try ImagePresentation().pass(picture, into: sheet, at: .null) }
+        #expect(throws: RenderingError.unmet(.region)) { try ImagePresentation().passes(picture, into: sheet, at: .null) }
     }
 
     @Test func presentsOnlyTheSideLeftOfTheHalfPlaneEdge() async throws {
@@ -36,8 +35,8 @@ internal import Testing
         let renderer = try Renderer.shared(for: device)
         let source = try device.texture(.rgba8, 4, 2) { _, _ in SIMD4<UInt8>(255, 0, 0, 255) }
         let output = try device.output(.rgba8, source.width, source.height)
-        let present = try ImagePresentation(halfPlane: HalfPlane(start: SIMD2(0.5, 0), end: SIMD2(0.5, 1))).pass(source, into: output)
-        _ = try await renderer.run([present])
+        let present = try ImagePresentation(halfPlane: HalfPlane(start: SIMD2(0.5, 0), end: SIMD2(0.5, 1))).passes(source, into: output)
+        _ = try await renderer.run(present)
         expectNoDifference(try output.raster(.rgba8)[0, 0], SIMD4<UInt8>(0, 0, 0, 0))
         expectNoDifference(try output.raster(.rgba8)[3, 1], SIMD4<UInt8>(255, 0, 0, 255))
     }
@@ -48,7 +47,7 @@ internal import Testing
         let drawable = try ImagingQueue(device: device).makeTexture(width: 2, height: 2, role: .drawable, usage: [.renderTarget, .shaderRead])
         let output = try device.output(.rgba8, 2, 2)
         let present = ImagePresentation(blend: .disabled)
-        _ = try await Renderer.shared(for: device).run([present.pass(source, into: drawable), present.pass(drawable, into: output)])
+        _ = try await Renderer.shared(for: device).run(present.passes(source, into: drawable) + present.passes(drawable, into: output))
         expectNoDifference(try output.raster(.rgba8)[0, 0], SIMD4(50, 50, 50, 100))
     }
 
@@ -66,8 +65,8 @@ internal import Testing
         projection.camera = CameraParameters(viewToWorld: identity, lens: lens)
         projection.sheetDepth = 1
         let output = try device.output(.rgba8, side, side)
-        let pass = try ImagePresentation().projected(picture, into: output, projection: projection, cutBy: [SIMD4(1, 0, 0, -1), SIMD4(0, 1, 0, 0)])
-        _ = try await Renderer.shared(for: device).run([pass])
+        let passes = try ImagePresentation().projected(picture, into: output, projection: projection, cutBy: [SIMD4(1, 0, 0, -1), SIMD4(0, 1, 0, 0)])
+        _ = try await Renderer.shared(for: device).run(passes)
         expectNoDifference(try output.raster(.rgba8), Raster(width: side, height: side) { x, y in x < 6 && y >= 4 ? color : .zero })
     }
 }

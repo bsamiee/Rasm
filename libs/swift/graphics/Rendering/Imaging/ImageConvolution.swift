@@ -37,8 +37,8 @@ public struct ImageConvolution: Sendable {
         return (width + Int(size.x) - 1) * (height + Int(size.y) - 1) <= 1_024 ? MTLSize(width: width, height: height, depth: 1) : nil
     }
 
-    public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try sweep(weights: target.device.buffer(copying: weights.span), into: target, reading: source)
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        [try sweep(weights: target.device.buffer(copying: weights.span), into: target, reading: source)]
     }
 
     func sweep(weights: any MTLBuffer, into target: any MTLTexture, reading source: any MTLTexture, function: String? = nil, parameters: Pass.Argument? = nil) throws(RenderingError) -> Pass {
@@ -92,30 +92,30 @@ public struct ImageConvolution: Sendable {
             let across = try Self(size: SIMD2(Int32(row.count), 1), weights: row, across: border, down: border)
             let down = try Self(size: SIMD2(1, Int32(column.count)), weights: column, across: border, down: border)
             let enlarged = isReduced ? [ImageGPU.kernel("cubic_upsample", into: image, reading: [reduced.texture])] : []
-            return try reduced.passes + [across.pass(from: reduced.texture, into: scratch), down.pass(from: scratch, into: reduced.texture)] + enlarged
+            return try reduced.passes + across.passes(from: reduced.texture, into: scratch) + down.passes(from: scratch, into: reduced.texture) + enlarged
         }
     }
 
     public static func restoringDetail(
         of source: any MTLTexture, from reference: any MTLTexture, to estimate: any MTLTexture, into target: any MTLTexture, isDenoised: Bool = false
-    ) throws(RenderingError) -> Pass {
+    ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target, sampling: [reference, estimate])
-        return ImageGPU.kernel(isDenoised ? "denoise_residual" : "apply_residual", into: target, reading: [source, reference, estimate], buffers: [nil, ImageGPU.origin])
+        return [ImageGPU.kernel(isDenoised ? "denoise_residual" : "apply_residual", into: target, reading: [source, reference, estimate], buffers: [nil, ImageGPU.origin])]
     }
 
     public static func adaptiveSharpen(
         _ source: any MTLTexture, into target: any MTLTexture, luminance: SIMD3<Float>, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85
-    ) throws(RenderingError) -> Pass {
+    ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
         try RenderingError.require(
             amount.isFinite && amount >= 0 && radius.isFinite && radius >= 0 && contrast.lowerBound >= 0 && contrast.upperBound.isFinite
                 && [luminance.x, luminance.y, luminance.z].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)
         let parameters = AdaptiveSharpenParameters(
             luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
-        return ImageGPU.kernel("adaptive_sharpen", into: target, reading: [source], buffers: [.value(parameters)])
+        return [ImageGPU.kernel("adaptive_sharpen", into: target, reading: [source], buffers: [.value(parameters)])]
     }
 
-    public static func features(from source: any MTLTensor, weights: any MTLTensor, bias: any MTLTensor, negativeSlope: Float, into target: any MTLTensor) throws(RenderingError) -> Pass {
+    public static func features(from source: any MTLTensor, weights: any MTLTensor, bias: any MTLTensor, negativeSlope: Float, into target: any MTLTensor) throws(RenderingError) -> [Pass] {
         let tensors = [source, weights, bias, target]
         try RenderingError.require(tensors.allSatisfy { $0.device === target.device }, .sameDevice)
         try RenderingError.require(!tensors.dropLast().contains { StorageIdentity.overlaps($0, target) }, .disjointStorage)
@@ -140,8 +140,10 @@ public struct ImageConvolution: Sendable {
             groups = MTLSize(width: count(output[1], width), height: count(output[2], height), depth: bands * output[3])
         default: throw .unmet(.parameters)
         }
-        return Pass(
-            shader, bindings: Pass.bindings(buffers: [.tensor(source), nil, .tensor(weights), .tensor(bias), .tensor(target), .value(negativeSlope)]), library: .rendering,
-            grid: .cooperative(groups, simdgroups: Convolution.featureSIMDGroups))
+        return [
+            Pass(
+                shader, bindings: Pass.bindings(buffers: [.tensor(source), nil, .tensor(weights), .tensor(bias), .tensor(target), .value(negativeSlope)]), library: .rendering,
+                grid: .cooperative(groups, simdgroups: Convolution.featureSIMDGroups))
+        ]
     }
 }

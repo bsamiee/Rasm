@@ -282,31 +282,24 @@ public struct ImageEffectChain: ComputeEffect {
             let working = context.withTime(context.time, destination: context.destination.linear)
             let firstEffect = prepare ? 1 : 0
             let lastEffect = firstEffect + active.count - 1
-            let preparation: Pass? = prepare ? try ImagePresentation.copy(source, into: links[0], color: ImagePresentation.ColorMapping(from: sourceColor, to: workingColor)) : nil
-            switch preparation {
-            case let pass?: try graph.encode(pass)
-            case nil: ()
-            }
+            try graph.encode(prepare ? ImagePresentation.copy(source, into: links[0], color: ImagePresentation.ColorMapping(from: sourceColor, to: workingColor)) : [])
             _ = try active.enumerated().map { index, entry throws(RenderingError) in
                 let step = firstEffect + index
                 let from = step == 0 ? source : links[(step - 1) % count]
                 let to = step == lastEffect && !finish ? destination : links[step % count]
                 try entry.element.encode(source: from, destination: to, context: working, budget: budget, session: session.instance(entry.offset), into: &graph)
             }
-            let completion: Pass? =
+            let completion =
                 finish
                 ? try Self.transfer(
                     links[max(0, lastEffect) % count], into: destination, color: ImagePresentation.ColorMapping(from: workingColor, to: finalColor, highlights: highlights), renderOnly: renderOnly)
-                : nil
-            switch completion {
-            case let pass?: try graph.encode(pass)
-            case nil: ()
-            }
+                : []
+            try graph.encode(completion)
         }
     }
 
-    private static func transfer(_ source: any MTLTexture, into target: any MTLTexture, color: ImagePresentation.ColorMapping, renderOnly: Bool) throws(RenderingError) -> Pass {
-        try renderOnly ? ImagePresentation(blend: .disabled).pass(source, into: target, color: color) : ImagePresentation.copy(source, into: target, color: color)
+    private static func transfer(_ source: any MTLTexture, into target: any MTLTexture, color: ImagePresentation.ColorMapping, renderOnly: Bool) throws(RenderingError) -> [Pass] {
+        try renderOnly ? ImagePresentation(blend: .disabled).passes(source, into: target, color: color) : ImagePresentation.copy(source, into: target, color: color)
     }
 }
 

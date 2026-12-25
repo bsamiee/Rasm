@@ -54,8 +54,8 @@ struct EffectsOracleTests {
         ]
         let state = RenderState(scissors: [MTLScissorRect(x: 2, y: 1, width: chart.width - 4, height: chart.height - 2)])
         let draw = try ChartVisualization.treemap(nodes, into: chart, height: 0, attenuation: 1, light: SIMD3(0, 0, 1), load: .clear, state: state)
-        let present = try ImagePresentation().pass(chart, into: output)
-        _ = try await renderer.run([draw, present])
+        let present = try ImagePresentation().passes(chart, into: output)
+        _ = try await renderer.run([draw] + present)
         expectNoDifference(try output.raster(.rgba8)[3, 3], SIMD4<UInt8>(255, 0, 0, 255))
         expectNoDifference(try output.raster(.rgba8)[9, 3], SIMD4<UInt8>(0, 255, 0, 255))
         expectNoDifference(try output.raster(.rgba8)[1, 3], SIMD4<UInt8>.zero)
@@ -226,7 +226,8 @@ struct EffectsOracleTests {
         #expect(gap.allSatisfy { column in raster[column, 4] == .zero })
     }
 
-    @MainActor @Test(
+    @MainActor
+    @Test(
         .gpu,
         arguments: [
             ImageTransition.MapWipe(map: .direction(.zero), softness: 0), ImageTransition.MapWipe(map: .clock()), ImageTransition.GeometricGrid(feather: 0), ImageTransition.RadialSweep(feather: 0)
