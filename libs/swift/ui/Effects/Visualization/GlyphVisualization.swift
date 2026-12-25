@@ -307,10 +307,10 @@ public struct DryMedium: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum GlyphVisualization: Sendable {
-    fileprivate struct Bitmap: Sendable {
+    struct Bitmap: Sendable {
         let bounds: SIMD4<Float>
         let size: SIMD2<UInt32>
-        let pixels: [UInt32]
+        let pixels: [SIMD4<Float16>]
     }
 
     fileprivate enum Shape: Sendable {
@@ -349,7 +349,7 @@ public enum GlyphVisualization: Sendable {
             }
         }
 
-        fileprivate var bitmap: Bitmap? {
+        var bitmap: Bitmap? {
             switch shape {
             case .outline: nil
             case .bitmap(let bitmap): bitmap
@@ -411,7 +411,8 @@ public enum GlyphVisualization: Sendable {
             return (glyphs: glyphs, transform: transform)
         }
         let ranks = GlyphRevealEffect.ranks(placed.lazy.flatMap { $0.glyphs.lazy.compactMap(\.index).map { $0...$0 } })
-        let workingSpace = rasterColorSpace ?? CGColorSpace(name: CGColorSpace.linearSRGB)
+        let workingSpace = rasterColorSpace ?? CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+        let ink = workingSpace.flatMap { unsafe CGColor(colorSpace: $0, components: [CGFloat(color.x), CGFloat(color.y), CGFloat(color.z), 1]) }
         return try placed.map { entry throws(RenderingError) in
             try entry.glyphs.chunked(on: \.index).map { index, glyphs throws(RenderingError) -> Instance? in
                 let paths = glyphs.compactMap(\.path)
@@ -427,7 +428,7 @@ public enum GlyphVisualization: Sendable {
                 default:
                     let bounds = (paths.map(\.boundingBoxOfPath) + raster.map(\.bounds)).reduce(CGRect.null) { partial, next in partial.union(next) }
                     let bitmap = try Self.bitmap(in: bounds, scale: rasterScale, space: workingSpace) { context in
-                        context.setFillColor(red: CGFloat(color.x), green: CGFloat(color.y), blue: CGFloat(color.z), alpha: 1)
+                        ink.map { context.setFillColor($0) }
                         paths.forEach { path in
                             context.addPath(path)
                             context.fillPath()
@@ -445,11 +446,11 @@ public enum GlyphVisualization: Sendable {
 
     private static func bitmap(in bounds: CGRect, scale: CGFloat, space: CGColorSpace?, draw: (CGContext) -> Void) throws(RenderingError) -> Bitmap {
         let area = bounds.applying(CGAffineTransform(scaleX: scale, y: scale)).integral.insetBy(dx: -1, dy: -1)
-        let stride = MemoryLayout<UInt32>.stride
+        let stride = MemoryLayout<SIMD4<Float16>>.stride
         switch (UInt32(exactly: area.width), UInt32(exactly: area.height), space) {
         case (let width?, let height?, let space?) where width > 0 && height > 0 && width <= UInt32.max / height:
-            let format = CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big)
-            switch unsafe CGContext(data: nil, width: Int(width), height: Int(height), bitsPerComponent: UInt8.bitWidth, bytesPerRow: Int(width) * stride, space: space, bitmapInfo: format) {
+            let format = CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order16Little)
+            switch unsafe CGContext(data: nil, width: Int(width), height: Int(height), bitsPerComponent: MemoryLayout<Float16>.size * UInt8.bitWidth, bytesPerRow: Int(width) * stride, space: space, bitmapInfo: format) {
             case let context?:
                 context.clear(CGRect(x: 0, y: 0, width: Int(width), height: Int(height)))
                 context.translateBy(x: -area.minX, y: -area.minY)
@@ -457,7 +458,7 @@ public enum GlyphVisualization: Sendable {
                 draw(context)
                 switch unsafe context.data {
                 case let data?:
-                    let pixels = unsafe Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt32.self), count: Int(width) * Int(height)))
+                    let pixels = unsafe Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: SIMD4<Float16>.self), count: Int(width) * Int(height)))
                     let local = SIMD4(Float(area.minX / scale), Float(area.minY / scale), Float(area.width / scale), Float(area.height / scale))
                     return Bitmap(bounds: local, size: SIMD2(width, height), pixels: pixels)
                 case nil: throw .unavailable(.bitmapContext(width: Int(width), height: Int(height)))
@@ -481,7 +482,7 @@ public enum GlyphVisualization: Sendable {
         }
         let packed = try geometry(active.map { $0.0.outline?.renderCurves ?? [] }, uniforms: \.uniforms)
         let bitmapOffsets = active.map { UInt64($0.0.bitmap?.pixels.count ?? 0) }.reductions(UInt64(0), +)
-        let bitmapLimit = min(Int(UInt32.max), target.device.maxBufferLength / MemoryLayout<UInt32>.stride)
+        let bitmapLimit = min(Int(UInt32.max), target.device.maxBufferLength / MemoryLayout<SIMD4<Float16>>.stride)
         try RenderingError.require((bitmapOffsets.last ?? 0) <= UInt64(bitmapLimit), .capacity(Int(clamping: bitmapOffsets.last ?? 0), limit: bitmapLimit))
         let count = max(1, Int(bands))
         let offset = max(1e-6, padding)

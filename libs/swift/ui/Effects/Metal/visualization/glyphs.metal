@@ -53,14 +53,14 @@ struct Glyph_vertex {
 };
 
 struct Glyph_bitmap {
-    const device uchar4* pixels;
+    const device half4* pixels;
     uint2 size;
 
     auto get_width() const -> uint { return size.x; }
 
     auto get_height() const -> uint { return size.y; }
 
-    auto read(const uint2 at) const -> float4 { return float4(pixels[at.y * size.x + at.x]) / 255.0F; }
+    auto read(const uint2 at) const -> float4 { return float4(pixels[at.y * size.x + at.x]); }
 };
 
 struct Glyph_field {
@@ -356,7 +356,7 @@ inline auto glyph_ink(const Glyph_surface surface) -> float4 {
     const constant uint2& config [[buffer(5)]],
     const constant float2& styling [[buffer(6)]],
     const constant float2& clip_step [[buffer(7)]],
-    const device uchar4* const pixels [[buffer(8)]]) -> float4 {
+    const device half4* const pixels [[buffer(8)]]) -> float4 {
 #pragma METAL fp math_mode(safe)
     const float3 local = float3(input.local * input.position.w, input.position.w);
     const float3 dx = metal::dfdx(local);

@@ -1,0 +1,36 @@
+internal import CoreGraphics
+internal import CoreText
+internal import Foundation
+internal import Testing
+internal import simd
+
+@testable internal import Effects
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+struct ColorGlyphTests {
+    @Test(arguments: ["🎱", "🕶️", "🖤"]) func aDarkEmojiKeepsTheTonesItsFontDraws(_ emoji: String) throws {
+        let font = CTFontCreateWithName("AppleColorEmoji" as CFString, 16, nil)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: emoji, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
+        let scale: CGFloat = 4
+        let instances = try GlyphVisualization.instances(in: [(line: line, clipTransform: matrix_identity_float4x4)], source: emoji, color: .one, rasterScale: scale)
+        let glyph = try #require(instances.first?.bitmap)
+        let (width, height) = (Int(glyph.size.x), Int(glyph.size.y))
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let format = CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big)
+        let direct = unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space, bitmapInfo: format)
+        let context = try #require(direct)
+        context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: -CGFloat(glyph.bounds.x), y: -CGFloat(glyph.bounds.y))
+        CTLineDraw(line, context)
+        let data = unsafe context.data
+        let drawn = try #require(unsafe data)
+        let codes = unsafe Array(UnsafeBufferPointer(start: drawn.assumingMemoryBound(to: SIMD4<UInt8>.self), count: width * height))
+        let code = { (light: Float) -> Float in 255 * (light <= 0.0031308 ? 12.92 * max(0, light) : 1.055 * pow(light, 1 / 2.4) - 0.055) }
+        let errors = zip(glyph.pixels, codes).filter { _, expected in expected.w == .max }.flatMap { light, expected -> [Float] in
+            (0..<3).map { channel in abs(code(Float(light[channel])) - Float(expected[channel])) }
+        }
+        let largest = try #require(errors.max())
+        #expect(largest < 2)
+    }
+}
