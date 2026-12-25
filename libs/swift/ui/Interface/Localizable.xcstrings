@@ -16282,6 +16282,64 @@
         }
       }
     },
+    "Open a window that offers this command, close what covers it, then run it again.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffne ein Fenster, das diesen Befehl anbietet, schließe, was es verdeckt, und führe ihn dann erneut aus."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abre una ventana que ofrezca este comando, cierra lo que la cubra y vuelve a ejecutarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrez une fenêtre qui propose cette commande, fermez ce qui la recouvre, puis exécutez-la à nouveau."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apri una finestra che offre questo comando, chiudi ciò che la copre, quindi eseguilo di nuovo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコマンドを使えるウインドウを開き、その上に表示されているものを閉じてから、もう一度実行してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 명령을 제공하는 윈도우를 열고, 윈도우를 가리는 항목을 닫은 다음 다시 실행하십시오."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abra uma janela que ofereça este comando, feche o que a cobre e execute-o novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Откройте окно, в котором есть эта команда, закройте то, что его перекрывает, и запустите команду снова."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开提供此命令的窗口，关闭遮挡它的内容，然后再次运行。"
+          }
+        }
+      }
+    },
     "Options": {
       "localizations": {
         "de": {

@@ -33,6 +33,7 @@ internal import System
     case audioEngine(NSError)
     case invalidPattern(String, NSError)
     case slowPattern(String, limit: Duration)
+    case unavailableCommand(CommandID)
     case cancelled
     case aggregate([Self])
 
@@ -53,6 +54,7 @@ internal import System
         case .encoding: String(localized: "Ensure all theme properties can be encoded as finite JSON values.", bundle: .module)
         case .file, .coordination: String(localized: "Check file permissions and available disk space, then try again.", bundle: .module)
         case .slowPattern: String(localized: "Simplify the expression, or search a shorter text.", bundle: .module)
+        case .unavailableCommand: String(localized: "Open a window that offers this command, close what covers it, then run it again.", bundle: .module)
         case .colorScheme, .aggregate, .soundFile, .soundDuration, .soundBuffer, .audioEngine, .invalidPattern, .cancelled: underlyingRecoverySuggestion
         }
     }
