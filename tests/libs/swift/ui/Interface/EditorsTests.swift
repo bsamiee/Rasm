@@ -151,9 +151,12 @@ struct EditorsTests {
         expectNoDifference(session.document.text, source)
     }
 
-    @Test(arguments: [("  let a = 1", "\n  "), ("  if a { ", "\n    "), ("\tcall(", "\n\t  "), ("a", "\n")]) func returnKeepsTheIndentOfItsLineAndDeepensItAfterABracket(
-        _ line: String, _ expected: String
-    ) { expectNoDifference(Indentation.spaces(2).newline(after: line, in: line), expected) }
+    @Test(arguments: [("  let a = 1", "\n  "), ("\tlet a", "\n\t"), ("a", "\n")]) func aNewLineStartsUnderTheOneAboveIt(_ line: String, _ expected: String) {
+        expectNoDifference(Indentation.spaces(4).newline(after: line, in: line), expected)
+    }
+
+    @Test(arguments: [(.spaces(2), "  if a { ", "\n    "), (.tabs, "\tcall(", "\n\t\t"), (.automatic, "   a [", "\n      "), (.spaces(2), "  {}", "\n  ")] as [(Indentation, String, String)])
+    func aNewLineAfterAnOpenBracketStandsOneLevelDeeper(_ indentation: Indentation, _ line: String, _ expected: String) { expectNoDifference(indentation.newline(after: line, in: line), expected) }
 
     @Test(arguments: [("- a", "- "), ("9. nine", "10. "), ("  - [x] done", "  - [ ] "), ("> > q", "> > "), ("---", nil), ("-dash", nil)]) func returnContinuesAListOrQuote(
         _ line: String, _ expected: String?
@@ -231,39 +234,41 @@ struct EditorsTests {
         expectNoDifference(composing.selectedRanges, [NSRange(6..<12)])
     }
 
-    @Test func findQuerySearchesStepsAndReplacesDeterministically() {
-        let text = "Foo foo foobar foo"
-        var wholeWord = FindQuery(pattern: "foo", options: [.wholeWord, .wrapAround])
-        wholeWord.search(text)
-        expectNoDifference(wholeWord.patternError == nil, true)
-        expectNoDifference(wholeWord.matches.count, 3)
+    @Test(
+        arguments: [
+            ("foo", [], "Foo foo foobar foo", [0, 4, 8, 15]), ("foo", [.caseSensitive], "Foo foo foobar foo", [4, 8, 15]), ("foo", [.wholeWord], "Foo foo foobar foo", [0, 4, 15]),
+            ("C++", [.wholeWord], "C++ C+++ xC++", [0]), ("fo+", [], "fo+ foo", [0]), ("fo+", [.regularExpression, .wholeWord], "fo foob foo", [0, 8])
+        ] as [(String, Set<FindOption>, String, [Int])]) func theOptionsDecideWhatMatches(_ pattern: String, _ options: Set<FindOption>, _ text: String, _ locations: [Int])
+    {
+        var query = FindQuery(pattern: pattern, options: options)
+        query.search(text)
+        expectNoDifference(query.matches.map(\.location), locations)
+    }
 
-        var caseSensitive = FindQuery(pattern: "Foo", options: [.caseSensitive])
-        caseSensitive.search(text)
-        expectNoDifference(caseSensitive.matches.count, 1)
+    @Test(arguments: [([], false, 1), ([.regularExpression], true, 0)] as [(Set<FindOption>, Bool, Int)]) func anUnreadableExpressionIsAnErrorAndNotAnEmptyResult(
+        _ options: Set<FindOption>, _ isRefused: Bool, _ count: Int
+    ) {
+        var query = FindQuery(pattern: "[a", options: options)
+        query.search("[a")
+        expectNoDifference(query.patternError?.is(\.invalidPattern) ?? false, isRefused)
+        expectNoDifference(query.matches.count, count)
+    }
 
-        var invalidRegex = FindQuery(pattern: "[unterminated", options: [.regularExpression])
-        invalidRegex.search(text)
-        #expect(invalidRegex.patternError?.is(\.invalidPattern) == true)
-        #expect(invalidRegex.matches.isEmpty)
+    @Test(arguments: [([.wrapAround], [2, 0, 2]), ([], [2, 2, 1])] as [(Set<FindOption>, [Int?])]) func steppingPastAnEndWrapsOnlyWhereAsked(_ options: Set<FindOption>, _ expected: [Int?]) {
+        var query = FindQuery(pattern: "a", options: options)
+        query.search("a a a")
+        let active = [-1, 1, -1].map { offset in
+            query.step(by: offset)
+            return query.activeIndex
+        }
+        expectNoDifference(active, expected)
+    }
 
-        wholeWord.step(by: -1)
-        expectNoDifference(wholeWord.activeIndex, 2)
-        wholeWord.step(by: 1)
-        expectNoDifference(wholeWord.activeIndex, 0)
-        wholeWord.step(by: -1)
-        expectNoDifference(wholeWord.activeIndex, 2)
-
-        var clamped = FindQuery(pattern: "foo", options: [.wholeWord])
-        clamped.search(text)
-        clamped.step(by: -1)
-        clamped.step(by: 1)
-        expectNoDifference(clamped.activeIndex, 2)
-
-        var replacement = FindQuery(pattern: "v(\\d+)", replacement: "r$1", options: [.regularExpression])
-        var versions = "v1 v23"
-        let replaced = replacement.replace(in: &versions, scope: .all)
-        expectNoDifference(versions, "r1 r23")
+    @Test func replacingAllFillsEachMatchWithItsOwnGroupsAndReadsNoInsertedText() {
+        var text = "v1 v23"
+        var query = FindQuery(pattern: "(\\d+)", replacement: "$1$1", options: [.regularExpression])
+        let replaced = query.replace(in: &text, scope: .all)
+        expectNoDifference(text, "v11 v2323")
         expectNoDifference(replaced.count, 2)
     }
 
@@ -300,46 +305,39 @@ struct EditorsTests {
         expectNoDifference(text, "extra foo foo Foo")
     }
 
-    @Test func codeLineIndexHandlesEmptyCRLFAndSurrogatePairs() {
-        let empty = CodeLineIndex()
-        expectNoDifference(empty.lineCount, 1)
-        expectNoDifference(empty.lineRange(forLine: 0), NSRange(location: 0, length: 0))
-        expectNoDifference(empty.position(atUTF16Offset: 0), CodeLinePosition(line: 0, column: 0))
-
-        let text = "let a = \"🚀\"\r\nlet b = 2\n"
-        let index = CodeLineIndex(text: text)
-        expectNoDifference(index.lineCount, 3)
-        expectNoDifference(
-            (0..<index.lineCount).map { line in index.lineRange(forLine: line) }, [NSRange(location: 0, length: 14), NSRange(location: 14, length: 10), NSRange(location: 24, length: 0)])
-        expectNoDifference(index.lineIndex(atUTF16Offset: -5), 0)
-        expectNoDifference(index.lineIndex(atUTF16Offset: 13), 0)
-        expectNoDifference(index.lineIndex(atUTF16Offset: 14), 1)
-        expectNoDifference(index.lineIndex(atUTF16Offset: 999), 2)
-
-        let pos = index.position(atUTF16Offset: 18)
-        expectNoDifference(pos, CodeLinePosition(line: 1, column: 4))
-        expectNoDifference(index.utf16Offset(at: pos), 18)
+    @Test func everyOffsetStandsInTheLineTheLastBreakBeforeItBegins() async {
+        await propertyCheck(
+            input: Gen.element(of: ["a", "\n", "\r", "\r\n", "🚀"]).array(of: 0...200).map { pieces in pieces.compactMap(\.self).joined() },
+            perform: { text in
+                let starts = [0] + text.indices.filter { text[$0].isNewline }.map { text.index(after: $0).utf16Offset(in: text) }
+                let offsets = Array(0...text.utf16.count)
+                let positions = offsets.map { offset in
+                    let line = starts.count { start in start <= offset } - 1
+                    return CodeLinePosition(line: line, column: offset - starts[line])
+                }
+                let index = CodeLineIndex(text: text)
+                expectNoDifference(offsets.map(index.position(atUTF16Offset:)), positions)
+                expectNoDifference(positions.map(index.utf16Offset(at:)), offsets)
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test func codeSyntaxSnapshotResolvesOverlapsFiltersInvalidAndMergesAdjacentSpans() {
-        let source = "let x = \"🚀\""
-        let snapshot = CodeSyntaxSnapshot(
-            source: source,
-            spans: [
-                CodeSyntaxSpan(range: NSRange(location: 0, length: 3), role: .keyword), CodeSyntaxSpan(range: NSRange(location: 0, length: 12), role: .comment),
-                CodeSyntaxSpan(range: NSRange(location: 4, length: 1), role: .variable), CodeSyntaxSpan(range: NSRange(location: 9, length: 1), role: .string),
-                CodeSyntaxSpan(range: NSRange(location: -1, length: 2), role: .number), CodeSyntaxSpan(range: NSRange(location: 5, length: 0), role: .operator)
-            ])
+    @Test(arguments: [("a\nb", -5, 0, 0), ("a\nb", 99, 1, 1), ("a\n", 99, 1, 0), ("", 99, 0, 0)]) func anOffsetOutsideTheTextIsTheNearestOneInside(
+        _ text: String, _ offset: Int, _ line: Int, _ column: Int
+    ) { expectNoDifference(CodeLineIndex(text: text).position(atUTF16Offset: offset), CodeLinePosition(line: line, column: column)) }
 
-        expectNoDifference(
-            snapshot.renderingSpans,
-            [
-                CodeSyntaxSpan(range: NSRange(location: 0, length: 4), role: .comment), CodeSyntaxSpan(range: NSRange(location: 4, length: 1), role: .variable),
-                CodeSyntaxSpan(range: NSRange(location: 5, length: 7), role: .comment)
-            ])
+    @Test(
+        arguments: [
+            ([(0..<12, .comment), (4..<5, .variable)], [(0..<4, .comment), (4..<5, .variable), (5..<12, .comment)]), ([(0..<3, .keyword), (0..<3, .type)], [(0..<3, .type)]),
+            ([(0..<3, .keyword), (3..<6, .keyword)], [(0..<6, .keyword)])
+        ] as [([(Range<Int>, SyntaxRole)], [(Range<Int>, SyntaxRole)])]) func textTakesTheRoleOfTheLastSpanToStartOnIt(_ spans: [(Range<Int>, SyntaxRole)], _ expected: [(Range<Int>, SyntaxRole)])
+    {
+        let (given, drawn) = (spans.map { CodeSyntaxSpan(range: NSRange($0), role: $1) }, expected.map { CodeSyntaxSpan(range: NSRange($0), role: $1) })
+        expectNoDifference(CodeSyntaxSnapshot(source: "let x = \"🚀\"", spans: given).renderingSpans, drawn)
+    }
 
-        let adjacent = CodeSyntaxSnapshot(
-            source: "abcdef", spans: [CodeSyntaxSpan(range: NSRange(location: 0, length: 3), role: .keyword), CodeSyntaxSpan(range: NSRange(location: 3, length: 3), role: .keyword)])
-        expectNoDifference(adjacent.renderingSpans, [CodeSyntaxSpan(range: NSRange(location: 0, length: 6), role: .keyword)])
+    @Test(arguments: [(9..<11, true), (9..<10, false), (-1..<1, false), (11..<13, false), (5..<5, false)]) func aSpanThatSplitsACharacterOrLeavesTheTextIsDropped(_ range: Range<Int>, _ isDrawn: Bool)
+    {
+        let span = CodeSyntaxSpan(range: NSRange(range), role: .string)
+        expectNoDifference(CodeSyntaxSnapshot(source: "let x = \"🚀\"", spans: [span]).renderingSpans, isDrawn ? [span] : [])
     }
 }
