@@ -49,7 +49,8 @@ public final class NotificationDelivery: NSObject, Sendable {
         let isAllowed = requests.isEmpty ? true : try await isAuthorized()
         let before = posted.withLock { held in exchange(&held, with: Self.posted(held, wanted: isAllowed ? immediate : [], in: scope)) }
         let entered = isAllowed ? requests.filter { request in !before.contains(request.identifier) } : []
-        let outcomes = await add(entered).prefix(entered.count).reduce(into: [Result<Void, HostingError>]()) { outcomes, outcome in outcomes.append(outcome) }
+        let outcomes = await add(entered).prefix(entered.count).reduce(into: [(identifier: String, refusal: HostingError?)]()) { outcomes, outcome in outcomes.append(outcome) }
+        posted.withLock { held in held.subtract(Self.refused(outcomes)) }
         let pending: [String] = await withCheckedContinuation { identifiers in
             UNUserNotificationCenter.current().getPendingNotificationRequests { pending in identifiers.resume(returning: pending.map(\.identifier)) }
         }
@@ -58,11 +59,15 @@ public final class NotificationDelivery: NSObject, Sendable {
         }
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: Self.stale(pending, keeping: kept, in: scope))
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: Self.stale(delivered, keeping: kept, in: scope))
-        _ = try outcomes.mapCollectingErrors { outcome throws(HostingError) in try outcome.get() }
-        return isAllowed
+        switch HostingError(outcomes.map(\.refusal)) {
+        case let refusal?: throw refusal
+        case nil: return isAllowed
+        }
     }
 
     static func posted(_ before: Set<String>, wanted: Set<String>, in scope: String) -> Set<String> { before.subtracting(stale(Array(before), keeping: wanted, in: scope)).union(wanted) }
+
+    static func refused(_ outcomes: [(identifier: String, refusal: HostingError?)]) -> [String] { outcomes.filter { outcome in outcome.refusal != nil }.map(\.identifier) }
 
     static func stale(_ identifiers: [String], keeping kept: Set<String>, in scope: String) -> [String] {
         identifiers.filter { identifier in identifier.hasPrefix("\(scope).") && !kept.contains(identifier) }
@@ -77,9 +82,12 @@ public final class NotificationDelivery: NSObject, Sendable {
         return try answer.get()
     }
 
-    private func add(_ requests: [UNNotificationRequest]) -> AsyncStream<Result<Void, HostingError>> {
-        let (outcomes, added) = AsyncStream<Result<Void, HostingError>>.makeStream()
-        requests.forEach { request in UNUserNotificationCenter.current().add(request) { error in added.yield(error.map { error in .failure(HostingError(classifying: error)) } ?? .success(())) } }
+    private func add(_ requests: [UNNotificationRequest]) -> AsyncStream<(identifier: String, refusal: HostingError?)> {
+        let (outcomes, added) = AsyncStream<(identifier: String, refusal: HostingError?)>.makeStream()
+        requests.forEach { request in
+            let identifier = request.identifier
+            UNUserNotificationCenter.current().add(request) { error in added.yield((identifier, error.map(HostingError.init(classifying:)))) }
+        }
         return outcomes
     }
 }

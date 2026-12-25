@@ -17,5 +17,9 @@ struct NotificationDeliveryTests {
         expectNoDifference([shown, withdrawn], [["limit.bo", "sign-in.ada"], ["limit.bo"]])
     }
 
+    @Test func namesTheMessagesTheSystemRefusedSoTheyArePostedAgain() {
+        expectNoDifference(NotificationDelivery.refused([("sign-in.ada", nil), ("sign-in.bo", .cancelled)]), ["sign-in.bo"])
+    }
+
     @Test func aProcessThatIsNoAppDeliversNothing() { #expect(NotificationDelivery() == nil) }
 }
