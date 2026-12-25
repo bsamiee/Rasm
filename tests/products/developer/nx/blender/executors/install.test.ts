@@ -1,5 +1,7 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import process from 'node:process';
 import blender from '@rasm/nx-blender';
 import { install } from '@rasm/nx-blender/executors/install/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
@@ -19,7 +21,7 @@ const test = Workspace.it.extend('installer', ({ workspace }) => {
     vi.stubEnv('BLENDER_BIN', undefined);
     workspace.install(import.meta.resolve('@rasm/nx-blender/package.json')).write({ '.gitignore': 'node_modules\n*.zip\n', 'marker/blender_manifest.toml': manifest([host, other]) });
     return {
-        reporting: (lines: readonly string[] = [INSTALLED], binary = 'blender') => workspace.commands({ [binary]: [`printf '%s\\n' "$@" > '${join(workspace.root, `${binary}.arguments`)}'`, ...lines.map((line) => `printf '%s\\n' '${line}'`)].join('\n') }),
+        reporting: (lines: readonly string[] = [INSTALLED], binary = 'blender', exit = 0) => workspace.commands({ [binary]: [`printf '%s\\n' "$@" > '${join(workspace.root, `${binary}.arguments`)}'`, ...lines.map((line) => `printf '%s\\n' '${line}'`), `exit ${exit}`].join('\n') }),
         received: (binary = 'blender') =>
             readFileSync(join(workspace.root, `${binary}.arguments`), 'utf-8')
                 .trim()
@@ -68,6 +70,25 @@ describe('Blender run', () => {
         installer.reporting(lines);
 
         await expect(installer.run()).rejects.toThrow(`marker_tools-1.2.3.zip: refused (${lines.join('\n')})`);
+    });
+
+    test.for([
+        { case: 'reports its status', lines: [INSTALLED], exit: 0, installed: true },
+        { case: 'reports no status', lines: ['nothing to do'], exit: 0, installed: false },
+        { case: 'reports an error beside the status', lines: [INSTALLED, 'Error: add-on failed to register'], exit: 0, installed: false },
+        { case: 'exits 3 after the status', lines: [INSTALLED], exit: 3, installed: false },
+    ])('judges a Blender that $case in the line a caller runs as it does here: $installed', async ({ lines, exit, installed }, { workspace, installer }) => {
+        installer.reporting(lines, undefined, exit);
+        const [here] = await Promise.allSettled([installer.run()]);
+        const commands = join(workspace.root, 'hand-back');
+        vi.stubEnv('CALLER_PLATFORM', process.platform);
+        vi.stubEnv('BOATPARTY_HAND_BACK', commands);
+        await installer.run();
+        workspace.commands({ boatparty: 'touch "$3"' }).committed();
+
+        const { status, stdout } = spawnSync(...workspace.spawned('sh', [commands], { encoding: 'utf-8' }));
+
+        expect({ here: here.status === 'fulfilled', caller: status === 0, said: stdout }).toStrictEqual({ here: installed, caller: installed, said: `${lines.join('\n')}\n` });
     });
 
     test('takes the binary option over BLENDER_BIN', async ({ workspace, installer }) => {

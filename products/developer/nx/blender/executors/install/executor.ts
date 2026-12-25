@@ -40,7 +40,7 @@ const install = executor(
                 command: [
                     'sh',
                     '-c',
-                    `statuses=$1 failures=$2; shift 2; output=$("$@" 2>&1); printf '%s\\n' "$output"; printf '%s\\n' "$output" | grep -Fxq -e "$statuses" && ! printf '%s\\n' "$output" | grep -Eq -e "$failures"`,
+                    `statuses=$1 failures=$2; shift 2; output=$("$@" 2>&1); ended=$?; printf '%s\\n' "$output"; [ "$ended" -eq 0 ] && printf '%s\\n' "$output" | grep -Fxq -e "$statuses" && ! printf '%s\\n' "$output" | grep -Eq -e "$failures"`,
                     'sh',
                     Status.literals.map((status) => `STATUS ${status} "${declared.id}"`).join('\n'),
                     FAILURES.map((prefix) => `^${prefix}`).join('\n'),
