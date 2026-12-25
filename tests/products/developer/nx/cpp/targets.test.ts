@@ -1,6 +1,7 @@
-import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { cpSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import process from 'node:process';
 import cpp from '@rasm/nx-cpp';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
 import { runInstall } from '@rasm/nx-cpp/executors/install/executor';
@@ -63,9 +64,44 @@ describe('install', () => {
         expect([success, spawnSync(join(workspace.root, 'stage/bin/tool')).status]).toStrictEqual([true, 0]);
         expect(graph.nodes['core']?.data.targets).not.toHaveProperty('install');
     });
+
+    test.for([
+        { machine: 'this machine', handed: false },
+        { machine: 'the caller of a sandbox of its system', handed: true },
+    ])('removes on $machine a file an earlier install wrote and no project installs any more, and keeps those of others', async ({ handed }, { workspace, graphed }) => {
+        const shipped = (name: string, ...files: readonly string[]) => ({ [`${name}/CMakeLists.txt`]: `project(${name} VERSION 0.1.0 LANGUAGES CXX)\nadd_executable(${name} main.cpp)\ninstall(TARGETS ${name})\ninstall(FILES ${files.join(' ')} DESTINATION share)\n`, [`${name}/main.cpp`]: MAIN, ...Record.fromIterableWith(files, (file) => [`${name}/${file}`, name]) });
+        const placed = async (files: Readonly<Record<string, string>>, ...projects: readonly string[]) => {
+            const graph = await graphed({ 'CMakeLists.txt': `${ROOT}add_subdirectory(one)\nadd_subdirectory(two)\n`, '.gitignore': '.cache\nbuild\n', ...files }, { presets: { default: { CMAKE_INSTALL_PREFIX: '${sourceDir}/stage' } } });
+            const commands = join(workspace.root, '.cache/hand-back');
+            workspace.write({ '.cache/hand-back': '' });
+            vi.stubEnv('CALLER_PLATFORM', handed ? process.platform : undefined);
+            vi.stubEnv('BOATPARTY_HAND_BACK', handed ? commands : undefined);
+            await projects.reduce(async (earlier, project) => {
+                await earlier;
+                await workspace.execute(runInstall, { graph, project, target: 'install' });
+            }, Promise.resolve());
+            rmSync(join(workspace.root, 'kept'), { recursive: true, force: true });
+            cpSync(join(workspace.root, '.cache/cmake'), join(workspace.root, 'kept/.cache/cmake'), { recursive: true });
+            execFileSync(...workspace.spawned('sh', [commands], { env: { DESTDIR: '' } }));
+            return readdirSync(join(workspace.root, 'stage/share')).toSorted();
+        };
+        workspace.commands({ boatparty: 'mkdir -p "$(dirname "$3")" && cp -R "kept/$2" "$3"' }).committed();
+        const first = await placed({ ...shipped('one', 'kept.txt', 'moved.txt', 'retired.txt'), ...shipped('two', 'own.txt') }, 'one', 'two');
+        workspace.write({ 'stage/share/foreign.txt': 'by hand' });
+
+        const second = await placed({ ...shipped('one', 'kept.txt'), ...shipped('two', 'moved.txt', 'own.txt') }, 'two', 'one');
+
+        expect({ first, second }).toStrictEqual({ first: ['kept.txt', 'moved.txt', 'own.txt', 'retired.txt'], second: ['foreign.txt', 'kept.txt', 'moved.txt', 'own.txt'] });
+    });
 });
 
 describe('test', () => {
+    test('waits for the build of each project its suite depends on', async ({ graphed }) => {
+        const graph = await graphed({ ...TREE, 'CMakeLists.txt': `${ROOT}add_subdirectory(core)\nadd_subdirectory(suite)\n`, 'suite/CMakeLists.txt': 'project(suite LANGUAGES CXX)\nadd_executable(suite main.cpp)\ntarget_link_libraries(suite PRIVATE core)\nadd_test(NAME suite COMMAND suite)\n', 'suite/main.cpp': MAIN });
+
+        expect(Record.keys(createTaskGraph(graph, {}, ['suite'], ['test'], undefined, {}).tasks).toSorted()).toStrictEqual(['core:build:default', 'suite:build:default', 'suite:test:default']);
+    });
+
     test('runs the tests of one project after its own build, unmoved by a failing sibling', async ({ workspace, graphed }) => {
         const tested = (name: string) => `project(${name} LANGUAGES CXX)\nadd_executable(${name} main.cpp)\nadd_test(NAME ${name} COMMAND ${name})\n`;
         const graph = await graphed({
