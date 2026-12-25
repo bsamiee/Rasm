@@ -10,7 +10,10 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct FieldsTests {
-    @Test func shortcutsPrintTheirModifiersInMenuOrder() { expectNoDifference(ShortcutDisplayFormatter.format(KeyboardShortcut("k", modifiers: [.command, .shift])), "⇧⌘K") }
+    @Test(
+        arguments: [(KeyEquivalent("k"), [.command, .shift], "⇧⌘K"), (.return, .command, "⌘↩"), (.delete, .command, "⌘⌫"), (.upArrow, .option, "⌥↑"), (.escape, [], "⎋")]
+            as [(KeyEquivalent, EventModifiers, String)]) func aShortcutPrintsAsMenusShowIt(key: KeyEquivalent, modifiers: EventModifiers, label: String)
+    { #expect(ShortcutDisplayFormatter.format(KeyboardShortcut(key, modifiers: modifiers)) == label) }
 
     @MainActor @Test func aCopiedSecretIsConcealedAndLeavesUnlessReplaced() async {
         let pasteboard = NSPasteboard.withUniqueName()

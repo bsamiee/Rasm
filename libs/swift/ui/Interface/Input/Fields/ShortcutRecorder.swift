@@ -87,6 +87,7 @@ private enum ShortcutDestination {
     @ObservationIgnored private var monitors: (monitor: EventMonitor, suspension: GlobalHotKey.Suspension, center: CommandCenter?)?
     private var capture: Capture?
     private(set) var validation: ShortcutRecorderValidation = .valid
+    private(set) var isRefused = false
 
     isolated deinit { stop() }
 
@@ -99,11 +100,14 @@ private enum ShortcutDestination {
         }
     }
 
-    private var canMonitor: Bool { RunLoop.current.currentMode != .eventTracking && !CGEventSource.isSecureInputEnabled }
+    private var canMonitor: Bool { RunLoop.current.currentMode != .eventTracking }
 
     func start(windowNumber: Int, destination: ShortcutDestination, requiresPrimaryModifier: Bool, commandCenter: CommandCenter?) {
         stop()
-        switch canMonitor {
+        let window = NSApp.window(withWindowNumber: windowNumber)
+        window?.makeKey()
+        isRefused = window?.isKeyWindow != true
+        switch canMonitor && !isRefused {
         case true:
             let monitor = EventMonitor.local(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
                 switch self {
@@ -273,9 +277,9 @@ public struct ShortcutRecorder: View {
                 recording ? Text("Press a shortcut or Escape to cancel", bundle: .module) : Text("Activate to record a shortcut", bundle: .module))
 
             FieldClearButton(LocalizedStringResource("Clear shortcut", bundle: .module), isVisible: !recording && label != nil) { session.clear(destination) }
-        }.fieldFrame(isActive: recording, pointerStyle: nil).fieldValidation(session.validation.fieldValidation).task {
-            await KeyboardLayout.inputSourceChanges().forEach { _ in layoutGeneration &+= 1 }
-        }.observeWindow(onEvent: { event, _ in
+        }.fieldFrame(isActive: recording, pointerStyle: nil).fieldValidation(
+            session.isRefused ? .invalid(Text("This window cannot take the keyboard.", bundle: .module)) : session.validation.fieldValidation
+        ).task { await KeyboardLayout.inputSourceChanges().forEach { _ in layoutGeneration &+= 1 } }.observeWindow(onEvent: { event, _ in
             switch event {
             case .resignedKey, .applicationDeactivated, .willClose, .miniaturized: session.stop()
             default: ()
@@ -293,6 +297,11 @@ public struct ShortcutRecorder: View {
 enum ShortcutDisplayFormatter: Sendable {
     private static let specialSymbols: [CGKeyCode: (label: String, isFunctionKey: Bool)] = Dictionary(
         uniqueKeysWithValues: Key.Special.allCases.map { special in (special.codes.key, specialDisplay(for: special)) })
+
+    private static let equivalents: [KeyEquivalent: Key.Special] = [
+        .return: .return, .tab: .tab, .space: .space, .delete: .delete, .backspace: .delete, .deleteForward: .forwardDelete, .escape: .escape, .clear: .clear, .home: .home, .end: .end,
+        .pageUp: .pageUp, .pageDown: .pageDown, .leftArrow: .left, .rightArrow: .right, .upArrow: .up, .downArrow: .down
+    ]
 
     @MainActor static func keyLabel(for keyCode: CGKeyCode, charactersIgnoringModifiers: String? = nil) -> String {
         specialSymbols[keyCode]?.label
@@ -320,7 +329,9 @@ enum ShortcutDisplayFormatter: Sendable {
         return CGEventFlags(shortcut.modifiers).modifiers.symbols + keys
     }
 
-    static func format(_ shortcut: KeyboardShortcut) -> String { shortcut.modifiers.modifiers.symbols + String(shortcut.key.character).uppercased() }
+    static func format(_ shortcut: KeyboardShortcut) -> String {
+        shortcut.modifiers.modifiers.symbols + (equivalents[shortcut.key].map { special in specialDisplay(for: special).label } ?? String(shortcut.key.character).uppercased())
+    }
 
     fileprivate static func isFunctionKey(_ keyCode: CGKeyCode) -> Bool { specialSymbols[keyCode]?.isFunctionKey == true }
 
