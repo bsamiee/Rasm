@@ -116,10 +116,12 @@ struct StripAndDynamicsTests {
             [1: CGRect(x: 10, y: 20, width: 300, height: 195), 2: CGRect(x: 10, y: 225, width: 300, height: 195), 3: CGRect(x: 320, y: 20, width: 200, height: 400)])
     }
 
-    @Test(arguments: [
-        (CGSize(width: 800, height: 600), 30, CGRect(x: 120, y: 0, width: 300, height: 600)), (CGSize(width: 400, height: 300), 10, CGRect(x: 100, y: 0, width: 300, height: 300)),
-        (CGSize(width: 600, height: 900), 10, CGRect(x: 0, y: 120, width: 600, height: 300))
-    ]) func refittingKeepsTheActiveColumnInPlaceUnlessItWouldLeaveTheView(size: CGSize, gap: Double, expected: CGRect) {
+    @Test(
+        arguments: [
+            (CGSize(width: 800, height: 600), 30, CGRect(x: 120, y: 0, width: 300, height: 600)), (CGSize(width: 400, height: 300), 10, CGRect(x: 100, y: 0, width: 300, height: 300)),
+            (CGSize(width: 600, height: 900), 10, CGRect(x: 0, y: 120, width: 600, height: 300))
+        ] as [(CGSize, Double, CGRect)]) func refittingKeepsTheActiveColumnInPlaceUnlessItWouldLeaveTheView(size: CGSize, gap: Double, expected: CGRect)
+    {
         let strip = StripWorkspace(
             columns: (1...4).map { member in StripColumn(members: [member], width: .points(value: 300)) }, viewport: StripViewport(activeColumnIndex: 2, offset: 500),
             in: CGSize(width: 800, height: 600), gap: 10)
