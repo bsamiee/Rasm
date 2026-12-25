@@ -2,6 +2,9 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
+    "%@, connected": {
+      "comment": "Accessibility value for a graph port with at least one connection. The argument is its direction."
+    },
     "%@: %@": {
       "comment": "Pairs a chart axis or series label with its formatted value."
     },
@@ -13,6 +16,9 @@
     },
     "Bidirectional": {
       "comment": "Accessibility value for a graph port that both receives and emits connections."
+    },
+    "Cancel Connection": {
+      "comment": "Accessibility action dropping a connection that was started and has no second port yet."
     },
     "Cancel Move": {
       "comment": "Accessibility action cancelling an in-progress canvas drag."
@@ -26,6 +32,15 @@
     "Current": {
       "comment": "Accessibility state for the current graph node."
     },
+    "Destination port obstructed": {
+      "comment": "Accessibility value for a graph edge whose second port is covered by another node."
+    },
+    "Detach Connections": {
+      "comment": "Accessibility action removing every connection of a graph port."
+    },
+    "Graph Overview": {
+      "comment": "Accessibility label for the small map of a whole graph."
+    },
     "Image": {
       "comment": "Command menu title for the focused image viewer."
     },
@@ -34,6 +49,9 @@
     },
     "Input": {
       "comment": "Accessibility value for an input graph port."
+    },
+    "Invalid connection endpoints": {
+      "comment": "Accessibility value for a graph edge whose ends have no usable position."
     },
     "Less": {
       "comment": "Low-end label on the activity heatmap legend."
@@ -59,6 +77,9 @@
     "No Chart Data": {
       "comment": "Empty-state title shown when a chart has no finite samples."
     },
+    "No unobstructed route available": {
+      "comment": "Accessibility value for a graph edge with no way around the nodes between its ends."
+    },
     "Output": {
       "comment": "Accessibility value for an output graph port."
     },
@@ -76,6 +97,9 @@
     },
     "Series": {
       "comment": "Default legend label for chart series."
+    },
+    "Source port obstructed": {
+      "comment": "Accessibility value for a graph edge whose first port is covered by another node."
     },
     "Value": {
       "comment": "Axis label for histogram sample values."

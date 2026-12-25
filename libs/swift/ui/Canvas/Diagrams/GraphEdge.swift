@@ -50,7 +50,7 @@ public struct GraphEdgeRoute: Equatable, Sendable {
         let transformedPath = path.applying(transform)
         return Self(
             waypoints: transformedWaypoints, style: style, startEdge: startEdge, endEdge: endEdge, cornerRadius: cornerRadius, curvature: curvature, path: transformedPath,
-            labelAnchor: labelAnchor.applying(transform), boundingBox: transformedPath.boundingRect, cost: cost)
+            labelAnchor: labelAnchor.applying(transform), boundingBox: boundingBox.applying(transform), cost: cost)
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
@@ -322,8 +322,6 @@ public struct GraphEdge<Label: View>: View {
 
     @Environment(\.graphStyle) private var graphStyle
     @Environment(\.theme) private var theme
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.suppressesPointerHover) private var suppressesPointerHover
     @Environment(\.accessibilityDifferentiateWithoutColor) private var usesNonColorCue
@@ -399,20 +397,19 @@ public struct GraphEdge<Label: View>: View {
             case (nil, true): theme.colors.accent
             case (nil, false): theme.colors.border
             }
-        let resolvedColor = color ?? adaptiveStroke.color(for: colorScheme, contrast: contrast).swiftUIColor
+        let ink = color.map { AnyShapeStyle($0) } ?? AnyShapeStyle(adaptiveStroke)
         let lineWidth = requestedLineWidth.flatMap { width in width.isFinite ? max(edgeStyle.minimumLineWidth, width) : nil } ?? edgeStyle.lineWidth
         let selectedMinimum = edgeStyle.selectedLineWidthMinimum ?? theme.controls.focusRingWidth
         let strokeWidth = isSelected ? max(selectedMinimum, lineWidth + edgeStyle.selectedLineWidthIncrement) : lineWidth
         let viewportScale = isViewportScaled ? CGFloat(1) : (viewport.map { max(0.001, $0.scale) } ?? 1)
         let hitWidth = max(edgeStyle.minimumHitWidth, strokeWidth * edgeStyle.hitWidthMultiplier) / viewportScale
-        let hitPath = resolved.path.strokedPath(StrokeStyle(lineWidth: hitWidth))
         let strokeDash: [CGFloat] =
             switch (resolved.failure, usesNonColorCue && isSelected && dash.isEmpty) {
             case (.some, _): [theme.spacing.xs, theme.spacing.xs]
-            case (nil, true): edgeStyle.selectedDashPattern ?? [theme.spacing.xxs, theme.spacing.xxs]
+            case (nil, true): edgeStyle.selectedDash(at: strokeWidth)
             case (nil, false): dash
             }
-        let interactivePath = resolved.path.stroke(resolvedColor, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round, dash: strokeDash)).contentShape(hitPath).onHoverIntent {
+        let interactivePath = resolved.path.stroke(ink, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round, dash: strokeDash)).contentShape(resolved.path.stroke(style: StrokeStyle(lineWidth: hitWidth))).onHoverIntent {
             admitted in isHovered = admitted
         }.pointerStyle(isEnabled && !suppressesPointerHover && action != nil ? .link : nil)
 

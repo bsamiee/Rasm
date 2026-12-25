@@ -213,19 +213,17 @@ public struct GraphPortView<ID: Hashable & Sendable, Space: CoordinateSpaceProto
                 isDragging = transition.phase == .active
                 onDrag?(transition)
             }
-        ).pointerStyle(pointerStyle).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) { anchor in [port.id: .location(anchor, port.edge.physical(in: layoutDirection))] }.onKeyPress(
-            keys: [.escape, .delete, .deleteForward]) { press in
-                switch (press.key, port.isConnected, onDetach) {
-                case (.escape, _, _) where pending?.wrappedValue != nil:
-                    pending?.wrappedValue = nil
-                    return .handled
-                case (.delete, true, let detach?), (.deleteForward, true, let detach?):
-                    detach()
+        ).pointerStyle(pointerStyle).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) { anchor in [port.id: .location(anchor, port.edge.physical(in: layoutDirection))] }.onKeyPress(.escape) {
+                switch pending {
+                case let pending? where pending.wrappedValue != nil:
+                    pending.wrappedValue = nil
                     return .handled
                 default: return .ignored
                 }
-            }.accessibilityElement(children: .ignore).accessibilityLabel(port.title.map(Text.init) ?? Text("Port", bundle: .module)).accessibilityValue(Text(port.direction.label))
-            .accessibilityAddTraits(port.isConnected || selected ? .isSelected : []).accessibilityActions {
+            }.onDeleteCommand(perform: port.isConnected ? onDetach.map { detach in { detach() } } : nil).accessibilityElement(children: .ignore).accessibilityLabel(
+                port.title.map(Text.init) ?? Text("Port", bundle: .module)
+            ).accessibilityValue(port.isConnected ? Text("\(Text(port.direction.label)), connected", bundle: .module) : Text(port.direction.label)).accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityActions {
                 switch (port.isConnected, onDetach) {
                 case (true, let detach?): Button(action: detach) { Text("Detach Connections", bundle: .module) }
                 default: EmptyView()

@@ -81,6 +81,8 @@ public struct GraphStyle: Equatable, Hashable, Sendable {
             self.hysteresisMargin = hysteresisMargin.isFinite && hysteresisMargin >= 0 ? hysteresisMargin : 12
             self.routingMargin = routingMargin.isFinite && routingMargin >= 0 ? routingMargin : 120
         }
+
+        func selectedDash(at width: CGFloat) -> [CGFloat] { selectedDashPattern ?? [width * 2, width * 2.5] }
     }
 
     public struct Port: Equatable, Hashable, Sendable {
