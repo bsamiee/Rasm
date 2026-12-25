@@ -5,6 +5,7 @@ internal import Foundation
 internal import IOKit.hidsystem
 internal import Keyboard
 internal import SwiftUI
+internal import Tagged
 internal import Testing
 
 @testable internal import Interface

@@ -338,7 +338,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             ], resources: [.copy("Input/Editors/highlightjs")], swift: resourceSwiftSettings),
         [
             "Color", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Keyboard", "Pointer", "Search", "Algorithms", "AsyncAlgorithms", "CasePathsCore", "Clocks", "IdentifiedCollections",
-            "OrderedCollections", "PropertyBased"
+            "OrderedCollections", "PropertyBased", "Tagged"
         ]
     )
 ]
