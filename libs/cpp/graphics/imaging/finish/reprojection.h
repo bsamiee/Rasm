@@ -1,13 +1,13 @@
 #pragma once
 
+#include "../../shading/flow.h"
 #include "../../shading/primitives.h"
 #include "../../shading/projections.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/brdf.h"
-#include "graphics/shading/flow.h"
-#include "graphics/shading/medium.h"
 #include "graphics/shading/sampling.h"
+#include "graphics/shading/surface_layers.h"
+#include "graphics/shading/visibility.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,22 +25,18 @@ typedef struct Depth_relight {
 } Depth_relight;
 
 typedef struct Camera_blur {
-    float discontinuity;
-    float shutter;
-    float reach;
-    uint32_t taps;
-    uint32_t tile;
+    float discontinuity MEANING("Meters between surfaces that hide one another");
+    metal_motion_blur motion;
 } Camera_blur;
 
 typedef struct Camera_velocity {
     metal_camera_parameters current;
     metal_camera_parameters previous;
-    Camera_blur blur;
 } Camera_velocity;
 
 static_assert(sizeof(Depth_relight) == 184U && alignof(Depth_relight) == 4U);
-static_assert(sizeof(Camera_blur) == 20U && alignof(Camera_blur) == 4U);
-static_assert(sizeof(Camera_velocity) == 324U && alignof(Camera_velocity) == 4U);
+static_assert(sizeof(Camera_blur) == 48U && alignof(Camera_blur) == 4U);
+static_assert(sizeof(Camera_velocity) == 304U && alignof(Camera_velocity) == 4U);
 
 #ifdef __METAL_VERSION__
 struct Metric_camera {
@@ -99,23 +95,19 @@ struct Relight_frame {
 
     [[gnu::always_inline]] auto shadowed(const float3 offset, const float trail) const -> bool {
         const uint2 size = depth.extent();
-        const float3 direction = trail > 0.0F ? safe_normalize(offset) : float3(0.0F);
-        const float origin_radius_squared = depth.metric() ? 1.5F : 1.0F;
-        const auto project = [&](const uint step) {
-            const float fraction = float(step + 1U) / float(shadow_steps);
-            const Projected projected = camera.project(size, point + direction * (trail * fraction * fraction));
-            const bool beyond_origin = metal::length_squared(projected.point - pixel) > origin_radius_squared;
-            return float4(projected.point, projected.depth, float(camera.covers(projected.depth) && beyond_origin));
+        const float3 travel = trail * safe_normalize(offset);
+        const float clearance = depth.metric() ? 1.5F : 1.0F;
+        const auto project = [&](const float fraction) {
+            const Projected ahead = camera.project(size, point + travel * (fraction * fraction));
+            const bool clear = camera.covers(ahead.depth) && metal::length_squared(ahead.point - pixel) > clearance;
+            return Projected{present(ahead.point, clear), ahead.depth * depth.range.direction};
         };
-        const auto read = [&](const float2 at) {
-            const float distance = depth(at);
-            return float2(distance, float(depth.covers(distance)));
+        const auto blocker = [&](const uint2 at) {
+            const float distance = depth(shading::sample_position(at));
+            return shading::Blocker{distance * depth.range.direction, float(depth.covers(distance))};
         };
-        const auto covered = [&](const uint, const float projected, const float surface) {
-            const float separation = (projected - surface) * depth.range.direction;
-            return float(separation > shadow_bias && separation < limit);
-        };
-        return trail > 0.0F && shading::trace_occlusion(size, shadow_steps, project, read, covered) > 0.0F;
+        const metal_contact_parameters contact{.bias = shadow_bias, .thickness = limit, .steps = shadow_steps};
+        return trail > 0.0F && shading::contact_occlusion(size, uint2(pixel), contact, 1.0F, project, blocker) > 0.0F;
     }
 
     template <typename Reflectance, typename Light>
@@ -185,9 +177,10 @@ static inline auto relight(const float4 original,
             const float3 base = metal::saturate(albedo_at());
             const float bias = depth.metric() ? metal::max(record.shadow_bias, 0.0025F * center) : record.shadow_bias;
             const Relight_frame<Depth, Camera> frame{point, camera, at, depth, bias, limit, metal::saturate(metal::dot(normal, facing_view)), shadow_steps};
-            const auto lobes = shading::make_brdf_lobes(
-                normal, float3(0.0F), facing_view, {.base_color = packed_float3(base), .roughness = record.roughness}, shading::dielectric_f0, depth.metric() ? 0.02F : 0.0025F);
-            const auto reflectance = [&](const float4 light) { return shading::evaluate_brdf_lobe(lobes, light); };
+            constexpr float measured_smoothness = 0.14F;
+            constexpr float drawn_smoothness = 0.05F;
+            const float roughness = metal::max(record.roughness, depth.metric() ? measured_smoothness : drawn_smoothness);
+            const auto reflectance = shading::viewed(shading::Base{dielectric_surface(base, roughness), shading::basis(normal)}, facing_view, normal);
             const float3 illumination = fold(0U, record.lights, 1U, float3(0.0F), [&](const uint index, const float3 sum) { return sum + frame.lit(reflectance, light_at(index)); });
             const float discontinuity = depth.metric() ? nearest : metal::max(metal::max(west.z, east.z), metal::max(north.z, south.z));
             const float edge = 1.0F - metal::smoothstep((depth.metric() ? 0.65F : 0.5F) * limit, limit, discontinuity);

@@ -27,25 +27,38 @@ TEST_CASE("Block density gates displacement and chroma together and preserves lu
     with_image(width, height, [leading](const Image& image) {
         const auto dense = [leading](NSUInteger x) { return (x < width / 2) == leading; };
         const auto mask = image.plane(width, height, [&](NSUInteger x, NSUInteger) { return std::array{static_cast<float>(dense(x)), 0.0F, 0.0F, 1.0F}; });
-        const metal_scatter_parameters blocks{
-            .density = {.coverage = std::bit_cast<metal_table_texture>(mask.gpuResourceID), .value = 1, .least = 0},
+        const metal_scatter_parameters blocks{.density = {.coverage = std::bit_cast<metal_table_texture>(mask.gpuResourceID), .value = 1, .least = 0},
             .size = {.coverage = {}, .value = 0.125F, .least = 0},
             .gain = {.coverage = {}, .value = 1, .least = 0},
+            .attractor = {},
+            .size_spread = {.table = {}, .law = metal_distribution_code_fixed, .location = 0.0F, .spread = 0.0F, .least = 0.0F, .most = 1.0F, .reserved = 0U},
+            .gain_spread = {.table = {}, .law = metal_distribution_code_fixed, .location = 0.0F, .spread = 0.0F, .least = 0.0F, .most = 1.0F, .reserved = 0U},
+            .sites = {},
+            .stream = {},
+            .attitude = {},
+            .ranks = {1.0F, 1.0F, 0.0F, 0.0F},
             .seed = {.seed = 43, .period = 1024, .stream = 7},
+            .variation = {},
+            .travel = {},
+            .fall = {},
             .spacing = 0.25F,
+            .separation = 0.25F,
             .evenness = 1,
-            .growth = 0,
-            .rise = 0,
+            .attraction = 0.0F,
+            .alignment = 0.0F,
+            .launch = 0.0F,
+            .wander = 0.0F,
+            .wander_rate = 0.0F,
             .lifetime = 0,
             .onset = 0,
             .time = 0,
+            .fade = 0,
             .zoom = 0,
             .parallax = 0,
-            .fade = 0,
+            .recession = 1.0F,
             .levels = 1,
-            .flying = 0,
-            .travel = {}
-        };
+            .layers = 1U,
+            .flying = 0};
         const Glitch_offsets motion{.blocks = blocks, .shift = {2, 3}, .aspect = 1, .jitter = 0, .tear = 0, .tear_period = 1};
         const Glitch_corruption damage{.blocks = blocks, .aspect = 1, .luma = 0, .chroma = 1, .stops = 4};
         constexpr std::array signal{0.375F, -0.125F, 0.125F, 0.75F};

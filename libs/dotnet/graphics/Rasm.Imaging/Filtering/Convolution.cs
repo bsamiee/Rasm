@@ -46,7 +46,34 @@ public closed record ImageFilter {
         float CatEye = 0f, float Swirl = 0f, float Highlights = 0f, Option<PixelPass> Depth = default) : ImageFilter {
         public WrapMode Border { get; init; } = WrapMode.Clamp;
     }
-    public sealed record LocalTone(float Highlights, float Shadows, float Detail, double Cell, double Surround, Gamut Working, float BaseMix = 0.6f) : ImageFilter;
+    public sealed record Film(PixelPass Table, Tone.FilmFrame Frame, bool Printed) : ImageFilter;
+    public sealed record LocalTone(Seq<float> Gains, Gamut Working) : ImageFilter {
+        public LevelRange Range { get; init; } = new(-9f, 6f);
+        public Vector2 Contrast { get; init; } = Vector2.One;
+        public Vector2 Lift { get; init; }
+        public Vector2 Detail { get; init; } = Vector2.One;
+        public float Reach { get; init; } = 2f;
+        public float Edge { get; init; } = 1f;
+        public float Noise { get; init; } = 0.02f;
+        public Option<HazeRemoval> Haze { get; init; }
+    }
+    public sealed record Equalized(int Columns, int Rows, LevelRange Range, float Limit, float Amount, Gamut Working) : ImageFilter;
+    public sealed record Extremum(double Radius, ExtremumShape Shape) : ImageFilter;
+    public sealed record NoiseReduction(float Luminance, float Chroma, int Levels, Option<(float Shot, float Read)> Profile = default) : ImageFilter {
+        public float SmoothShare { get; init; } = 0.25f;
+        public float Clipping { get; init; } = float.PositiveInfinity;
+    }
+    public sealed record DefectRepair(DefectBounds Bounds, float Threshold, Gamut Working) : ImageFilter {
+        public float Softness { get; init; } = 0.25f;
+        public float Isolation { get; init; } = 6f;
+        public float Reach { get; init; } = 20f;
+        public float Dark { get; init; } = 1f;
+        public float Bright { get; init; } = 1f;
+        public double Growth { get; init; } = 2d;
+    }
+    public sealed record FringeRemoval(float Radius, float Contrast, float Amount, float Hue, float HueWidth, Gamut Working) : ImageFilter;
+    public sealed record FlickerRemoval(PixelPass Levels, PixelPass Steady, float Amount, float Limit) : ImageFilter;
+    public sealed record Foreground(PixelPass Matte, float Smoothness = 0.005f, float EdgeWeight = 0.1f, int Sweeps = 3) : ImageFilter;
     public sealed record KuwaharaQuadrants(VaryingNumber Radius, Option<KuwaharaFinish> Finish = default) : ImageFilter {
         public bool Fractional { get; init; }
     }
@@ -59,6 +86,33 @@ public closed record ImageFilter {
         Option<PixelPass> Strength = default, Option<PixelPass> Underlay = default) : ImageFilter;
     public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Strokes, SignalLight Paper) : ImageFilter;
     public sealed record Guided(PixelPass Guide, int Diameter, float Epsilon, Option<PixelPass> Weights = default) : ImageFilter;
+}
+
+public sealed record HazeRemoval(float Strength, Option<Vector3> Air = default) {
+    public float MinimumTransmission { get; init; } = 0.1f;
+    public float AirTolerance { get; init; } = 0.25f;
+    public float VeilPower { get; init; } = 4f;
+    public double VeilShare { get; init; } = 1d / 64d;
+    public float Spread { get; init; } = 0.07f;
+    public float Selectivity { get; init; } = 1f;
+    public float Smoothness { get; init; } = 0.1f;
+    public float Clipping { get; init; } = float.PositiveInfinity;
+}
+
+public closed record DefectBounds {
+    [Description("Defects narrower than twice the radius, in one picture")]
+    public sealed record Small(double Radius) : DefectBounds;
+
+    [Description("Defects of one frame, against its neighbors moved onto it")]
+    public sealed record Frames(PixelPass Previous, PixelPass Next) : DefectBounds;
+}
+
+[SmartEnum]
+public sealed partial class ExtremumShape {
+    public static readonly ExtremumShape Row = new();
+    public static readonly ExtremumShape Column = new();
+    public static readonly ExtremumShape Square = new();
+    public static readonly ExtremumShape Octagon = new();
 }
 
 public closed record PointSpread {

@@ -69,52 +69,6 @@ typedef struct metal_table_texture_3d {
 
 typedef packed_float4 metal_packed_quaternion;
 
-typedef enum Blending_mode_code : uint32_t {
-    blending_mode_code_normal,
-    blending_mode_code_multiply,
-    blending_mode_code_screen,
-    blending_mode_code_overlay,
-    blending_mode_code_darken,
-    blending_mode_code_lighten,
-    blending_mode_code_color_dodge,
-    blending_mode_code_color_burn,
-    blending_mode_code_hard_light,
-    blending_mode_code_soft_light,
-    blending_mode_code_difference,
-    blending_mode_code_exclusion,
-    blending_mode_code_hue,
-    blending_mode_code_saturation,
-    blending_mode_code_color,
-    blending_mode_code_luminosity,
-    blending_mode_code_add,
-    blending_mode_code_subtract,
-    blending_mode_code_divide,
-    blending_mode_code_linear_light,
-    blending_mode_code_dissolve,
-    blending_mode_code_linear_burn,
-    blending_mode_code_darker_color,
-    blending_mode_code_lighter_color,
-    blending_mode_code_vivid_light,
-    blending_mode_code_pin_light,
-    blending_mode_code_hard_mix
-} Blending_mode_code;
-
-typedef enum Pixel_alpha_composition_mode_code : uint32_t {
-    pixel_alpha_composition_mode_code_src_over,
-    pixel_alpha_composition_mode_code_src,
-    pixel_alpha_composition_mode_code_src_atop,
-    pixel_alpha_composition_mode_code_src_in,
-    pixel_alpha_composition_mode_code_src_out,
-    pixel_alpha_composition_mode_code_dest,
-    pixel_alpha_composition_mode_code_dest_atop,
-    pixel_alpha_composition_mode_code_dest_over,
-    pixel_alpha_composition_mode_code_dest_in,
-    pixel_alpha_composition_mode_code_dest_out,
-    pixel_alpha_composition_mode_code_clear,
-    pixel_alpha_composition_mode_code_xor,
-    pixel_alpha_composition_mode_code_plus
-} Pixel_alpha_composition_mode_code;
-
 typedef struct metal_packed_float3x2 {
     packed_float2 rows[3];
 } metal_packed_float3x2;
@@ -280,12 +234,33 @@ static inline auto device_point(const uint2 position, const float2 extent) -> fl
 
 // --- [ITERATION]
 
-template <typename State, typename Step, typename... Continue>
-[[gnu::always_inline]] static inline auto fold(uint index, const uint limit, const uint stride, State state, const Step step, const Continue... continuing) -> State {
-    for (bool pending = stride > 0U && index < limit; pending && (... && continuing(state)); pending = stride < limit - index, index += stride) {
+template <uint Most>
+struct Steps {
+    uint count = Most;
+
+    constexpr Steps() = default;
+    explicit constexpr Steps(const uint wanted) : count(wanted < Most ? wanted : Most) {}
+    explicit constexpr Steps(const float wanted) : Steps(wanted >= 1.0F ? wanted < float(Most) ? uint(wanted) : Most : 0U) {}
+};
+
+template <uint Most, typename State, typename Step, typename... Continue>
+[[gnu::always_inline]] static inline auto fold(const Steps<Most> steps, State state, const Step step, const Continue... continuing) -> State {
+    for (uint index = 0U; index < steps.count && (... && continuing(state)); ++index) {
         state = step(index, state);
     }
     return state;
+}
+
+template <uint Most, typename Body>
+[[gnu::always_inline]] static inline auto each(const Steps<Most> steps, const Body body) -> uint {
+    return fold(steps, 0U, [&](const uint index, const uint) { return (body(index), index + 1U); });
+}
+
+template <typename State, typename Step, typename... Continue>
+[[gnu::always_inline]] static inline auto fold(const uint first, const uint limit, const uint stride, State state, const Step step, const Continue... continuing) -> State {
+    constexpr uint most = 1U << 20U;
+    const uint rounds = stride > 0U && first < limit ? metal::min((limit - first - 1U) / metal::max(stride, 1U), most - 1U) + 1U : 0U;
+    return fold(Steps<most>(rounds), state, [&](const uint round, const State held) { return step(first + round * stride, held); }, continuing...);
 }
 
 template <typename Body>

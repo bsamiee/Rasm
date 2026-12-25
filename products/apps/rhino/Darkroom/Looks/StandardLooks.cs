@@ -25,7 +25,7 @@ internal static class StandardLooks {
                 Tint = new Unicolour("#FFD4A3"),
             }),
             Stock<Vignette>(new Vignette.Outline(Width: 1f, Height: 1f) { Elliptical = true, Highlights = 0.6f }, 0.17f),
-            Grain(0.026f, 0.12f), Stock(ImageFormation.Default)),
+            Grain(0.5f, 0.35f), Stock(ImageFormation.Default)),
         Stack("19344495-2b22-ab52-c776-860a176b138b", "Noon",
             Light(0.34f), Warmth(5650d),
             Stock(new ContrastGrade(Amount: 1.18f, Pivot: 0.22f, Vibrance: 0.11f, Saturation: 0.96f)),
@@ -42,7 +42,7 @@ internal static class StandardLooks {
             }),
             Stock(Halation.Default with { Threshold = 0.94f, Radius = ShortSideLength.Create(PixelExtent.Reference.Share(11d)) }, 0.63f),
             Stock(Bloom.Default with { Threshold = 0.7f, Strength = 0.12f, Size = ShortSideLength.Create(0.09f) }),
-            Grain(0.075f, 0.16f), Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmStock.Nostalgia)))),
+            Grain(1f, 1f, FilmStock.Vision3Tungsten500), Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Nostalgia)))),
         Stack("76a155c0-e31f-dc87-1d21-43626873fc49", "Mist",
             Light(0.22f), Warmth(6400d),
             Stock(Bloom.Default with { Threshold = 0.42f, Strength = 0.15f, Size = ShortSideLength.Create(0.21f) }),
@@ -51,7 +51,7 @@ internal static class StandardLooks {
             Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumLowContrast)))),
         Stack("b2bffa9f-a0b7-5c8c-5bc0-d28fe60eeb54", "Cyanotype",
             Light(0.32f), Stock(new ContrastGrade(Amount: 1.04f)),
-            Grain(0.022f, 0f), Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumLowContrast))),
+            Grain(0.4f, 0f), Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumLowContrast))),
             Stock(new GradientMapping(PrintRamp(
                 (0f, "#11264A"), (0.055f, "#174572"), (0.22f, "#4282AE"), (0.54f, "#A5C6D4"), (0.87f, "#F3F0E3"), (1f, "#FAF6EB"))),
                 stage: EffectStage.Display)),
@@ -90,10 +90,8 @@ internal static class StandardLooks {
             Stock(new ContrastGrade(Amount: 1.14f, Pivot: -0.5f)),
             Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.Greyscale)))),
         Stack("784217aa-2281-b391-65ca-505ab5d7c3d2", "Silver Print",
-            Stock(new ContrastGrade(Amount: 1.03f, Saturation: 0f)), Grain(0.061f, 0f),
-            Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmStock.Silver with {
-                PrintCharacteristic = FilmCharacteristic.Default with { Toe = new(0.42f, 0.24f), Shoulder = new(0.64f, 0.83f) },
-            }))),
+            Stock(new ContrastGrade(Amount: 1.03f, Saturation: 0f)), Grain(1f, 0f, FilmStock.TriX400),
+            Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Silver))),
             Stock(new GradientMapping(PrintRamp(
                 (0f, "#24252A"), (0.16f, "#737374"), (0.58f, "#CCCBBD"), (1f, "#F8F2E3"))), stage: EffectStage.Display)),
         Stack("3db15b36-eaae-0e3d-28d2-502a7e51ed8f", "Print",
@@ -102,7 +100,7 @@ internal static class StandardLooks {
         Stack("ac1695df-8476-e36f-f573-f3e8fc889543", "Film",
             Balance(shadows: new(1.02f, 0.985f, 0.95f, 1.05f), midtones: new(1.02f, 1.015f, 0.98f, 1f),
                 highlights: new(0.99f, 1.01f, 1.03f, 0.96f), highlightChroma: 0.85f),
-            Grain(0.06f, 0.19f), Stock(new ImageFormation(ToneMapping.FilmicView.Default))),
+            Grain(1f, 0.5f), Stock(new ImageFormation(ToneMapping.FilmicView.Default))),
         Stack("67c25e44-c140-46aa-9f22-28dee8f2abb3", "Material Proof",
             Stock(new ImageFormation(new ToneMapping.PbrNeutral()))),
     ];
@@ -154,8 +152,8 @@ internal static class StandardLooks {
             },
         });
 
-    private static Effect<FilmGrain> Grain(float amount, float chroma)
-        => Stock(FilmGrain.Default with { Intensity = amount, Chroma = chroma, Shadows = 0.55f, Midtones = 0.9f, Highlights = 0.22f });
+    private static Effect<FilmGrain> Grain(float amount, float chroma, FilmStock? stock = null)
+        => Stock(FilmGrain.Default with { Intensity = amount, Chroma = chroma, Stock = stock ?? FilmStock.Vision3Daylight250 });
 
     private static ColorRamp.Smooth PrintRamp(params Seq<(float At, string Ink)> stops)
         => new(stops.Map(static stop => new Stop(new ColorValue.Fixed(new Unicolour(stop.Ink)), Fraction.Clamped(stop.At))));

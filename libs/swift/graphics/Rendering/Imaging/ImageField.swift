@@ -191,7 +191,7 @@ public struct ImageDistanceProgram: Sendable {
     }
 
     public func copies(
-        _ elements: ScatterParameters, colors: ImageColorTable, style: ShapeLayer, radius: Float, into target: any MTLTexture, turn: Float = 0, sizeSpread: Float = 0, density: (any MTLTexture)? = nil,
+        _ elements: ScatterParameters, colors: ImageColorTable, style: ShapeLayer, radius: Float, into target: any MTLTexture, turn: Float = 0, sizeSpread: Float = 0, thinness: Float = 0.04, density: (any MTLTexture)? = nil,
         size: (any MTLTexture)? = nil, gain: (any MTLTexture)? = nil
     ) throws(RenderingError) -> Pass {
         let reads = [density, size, gain].compactMap(\.self)
@@ -202,7 +202,7 @@ public struct ImageDistanceProgram: Sendable {
                 && elements.spacing.isFinite && elements.spacing > 0 && (1...32).contains(elements.levels) && (0...1).contains(elements.evenness)
                 && numbers.allSatisfy { $0.value.isFinite && $0.least.isFinite }, .parameters)
         let program = ImageRecord(
-            ShapeCopies(elements: elements, style: style, program: layout, radius: radius, turn: turn, sizeSpread: sizeSpread),
+            ShapeCopies(elements: elements, style: style, program: layout, radius: radius, turn: turn, sizeSpread: sizeSpread, thinness: min(max(thinness, 0), 1), reserved: 0),
             attaching: [(\.elements.density.coverage, density), (\.elements.size.coverage, size), (\.elements.gain.coverage, gain)], prefixed: false, followedBy: steps)
         let data = try target.device.buffer(copying: program.bytes.span)
         return ImageGPU.kernel("shape_copies", into: target, reading: [colors.texture], buffers: [.buffer(data)], indirectReads: reads)

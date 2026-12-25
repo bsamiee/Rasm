@@ -30,6 +30,21 @@ public closed partial record Transfer : IConvertible<string> {
         public float Offset { get; }
         internal Option<string> Key { get; }
 
+        internal (float Scale, float Shift, float Slope, float Joint) Curve
+            => ExponentStyle.Joint(new(Exponent), new(Offset)) switch {
+                _ when Offset is 0f => (1f, 0f, 0f, 0f),
+                var (knee, slope) => (1f / (1f + Offset), Offset / (1f + Offset), slope.X, knee.X),
+            };
+
+        internal (Func<float, float> Light, Func<float, float> Signal) Functions {
+            get {
+                (float scale, float shift, float slope, float joint) = Curve;
+                return (
+                    signal => signal >= joint ? float.Pow(float.Max(scale * signal + shift, 0f), Exponent) : slope * signal,
+                    light => light >= slope * joint ? (float.Pow(light, 1f / Exponent) - shift) / scale : slope is 0f ? 0f : light / slope);
+            }
+        }
+
         public static Fin<Gamma> Of(float exponent, float offset = 0f)
             => Fault.Unless(
                     float.IsFinite(exponent) && float.IsFinite(offset) && exponent > 0f && offset >= 0f
@@ -204,7 +219,7 @@ public closed partial record Transfer : IConvertible<string> {
 
     private static readonly Func<(Transfer Function, Gamut Working), (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal)> s_responses
         = memo(static (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) ((Transfer Function, Gamut Working) encoding) => encoding.Function switch {
-            Gamma gamma => Channels(GammaResponse(gamma)),
+            Gamma gamma => Channels(gamma.Functions),
             Pq { Range: var range } => Channels((
                 signal => (float)RgbModels.Rec2100Pq.ToLinear(float.Clamp(signal, 0f, 1f), range),
                 light => (float)RgbModels.Rec2100Pq.FromLinear(double.Clamp(light, 0d, 10_000d / range.WhiteLuminance), range))),
@@ -218,11 +233,6 @@ public closed partial record Transfer : IConvertible<string> {
         => (Channels(pair.Light), Channels(pair.Signal));
 
     private static Func<Vector3, Vector3> Channels(Func<float, float> curve) => color => new(curve(color.X), curve(color.Y), curve(color.Z));
-
-    private static (Func<float, float> Light, Func<float, float> Signal) GammaResponse(Gamma gamma) {
-        IccCurve curve = IccCurve.Of(gamma);
-        return (curve.Light, curve.Signal);
-    }
 
     // --- [TEXT]
 
@@ -266,6 +276,6 @@ public closed partial record Transfer : IConvertible<string> {
 
     protected virtual bool PrintMembers(StringBuilder builder) => builder.Append(ToValue()).Length > 0;
 
-    private static Fin<T> Number<T>(string text) where T : INumberBase<T>
+    internal static Fin<T> Number<T>(string text) where T : INumberBase<T>
         => T.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out T? number) ? number : Fault.Of(ImagingReason.Malformed, text);
 }

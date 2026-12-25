@@ -35,7 +35,11 @@ TEST_CASE("Convolution weighs each clamped neighbour by the tap at its offset", 
             const float value = ramp(static_cast<int>(x), static_cast<int>(y));
             return std::array{value, 2 * value, -value, 1.0F};
         });
-        const auto actual = image.pass(entry, {input}, {image.uniform(window), image.uniform(metal_grid_origin{}), checked(image.gpu.upload(weights))}, {}, MTLSizeMake(4, 2, 1));
+        const auto actual = image.pass(
+            {.entry = entry,
+                .buffers = {{.index = 0, .buffer = image.uniform(window)}, {.index = 2, .buffer = checked(image.gpu.upload(weights))}},
+                .textures = {{.index = 1, .texture = input}},
+                .threadgroup = MTLSizeMake(4, 2, 1)});
         image.each_pixel(actual, [&](std::size_t x, std::size_t y, const auto& texel) {
             CAPTURE(x, y);
             const float sum = std::ranges::fold_left(std::views::enumerate(weights), 0.0F, [&](float total, const auto& tap) {
@@ -67,7 +71,10 @@ TEST_CASE("Convolution sums every tap of a window deeper than the widest blur a 
         const auto count = static_cast<std::size_t>(across) * down;
         const std::vector weights(count, 1.0F / static_cast<float>(count));
         constexpr std::array white{1.0F, 1.0F, 1.0F, 1.0F};
-        const auto actual = image.pass("convolution", {image.solid(white, side, side)}, {image.uniform(window), image.uniform(metal_grid_origin{}), checked(image.gpu.upload(weights))});
+        const auto actual = image.pass(
+            {.entry = "convolution",
+                .buffers = {{.index = 0, .buffer = image.uniform(window)}, {.index = 2, .buffer = checked(image.gpu.upload(weights))}},
+                .textures = {{.index = 1, .texture = image.solid(white, side, side)}}});
         CHECK_THAT(actual, Catch::Matchers::RangeEquals(std::views::repeat(white, side * side)));
     });
 }

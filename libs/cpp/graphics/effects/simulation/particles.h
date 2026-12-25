@@ -1,0 +1,55 @@
+#pragma once
+
+#include "../../shading/parameter.h"
+#include "fluids.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct particle {
+    packed_float3 position PARAMETER("m", -__FLT_MAX__, __FLT_MAX__, "Place in the domain");
+    float age PARAMETER("s", 0.0F, __FLT_MAX__, "Time since birth");
+    packed_float3 velocity PARAMETER("m/s", -__FLT_MAX__, __FLT_MAX__, "Velocity");
+    float life PARAMETER("s", 0.0F, __FLT_MAX__, "Age at which it ends. 0 marks an empty slot");
+    float diameter PARAMETER("m", 0.0F, __FLT_MAX__, "Diameter of the grain");
+    float temperature PARAMETER("K", 0.0F, 6000.0F, "Temperature of the grain");
+    uint32_t seed;
+    uint32_t reserved;
+} particle;
+
+typedef struct particle_material {
+    float density PARAMETER("kg/m3", 0.0F, 20000.0F, "Mass of the grain per volume") USUAL(20.0F, 8000.0F);
+    float heat_capacity PARAMETER("J/(kg.K)", 1.0F, 10000.0F, "Heat that warms one kilogram by one kelvin") USUAL(400.0F, 2000.0F);
+    float emissivity PARAMETER("1", 0.0F, 1.0F, "Share of blackbody heat the grain radiates");
+    float bounce PARAMETER("1", 0.0F, 1.0F, "Share of the speed into a wall a grain keeps when it leaves");
+    float grip PARAMETER("1", 0.0F, 1.0F, "Share of the speed along a wall lost at each touch");
+} particle_material;
+
+typedef struct particle_birth {
+    float life PARAMETER("s", 0.0F, __FLT_MAX__, "Median life");
+    float life_spread PARAMETER("1", 0.0F, 3.0F, "Natural logarithm of the spread of lives");
+    float diameter PARAMETER("m", 0.0F, 1.0F, "Median diameter") USUAL(1e-6F, 1e-2F);
+    float diameter_spread PARAMETER("1", 0.0F, 3.0F, "Natural logarithm of the spread of diameters");
+    float temperature PARAMETER("K", 0.0F, 6000.0F, "Temperature at birth");
+    float scatter PARAMETER("m/s", 0.0F, __FLT_MAX__, "Spread of the velocity at birth in every direction");
+} particle_birth;
+
+typedef struct particle_step {
+    simulation_domain domain;
+    particle_material material;
+    particle_birth birth;
+    packed_float3 gravity PARAMETER("m/s2", -__FLT_MAX__, __FLT_MAX__, "Acceleration of a free grain");
+    packed_float3 wind PARAMETER("m/s", -__FLT_MAX__, __FLT_MAX__, "Velocity of the air where no fluid is solved");
+    float air_density PARAMETER("kg/m3", 0.0F, __FLT_MAX__, "Mass of the air per volume");
+    float air_viscosity PARAMETER("Pa.s", 0.0F, __FLT_MAX__, "Dynamic viscosity of the air") USUAL(1e-5F, 1e-3F);
+    float air_temperature PARAMETER("K", 0.0F, 6000.0F, "Temperature grains cool to");
+    float time;
+    float interval;
+    uint32_t capacity;
+    uint32_t first;
+    uint32_t born;
+    uint32_t seed;
+} particle_step;
+
+static_assert(sizeof(particle) == 48U && alignof(particle) == 4U && __builtin_offsetof(particle, diameter) == 32U);
+static_assert(sizeof(particle_material) == 20U && sizeof(particle_birth) == 24U);
+static_assert(sizeof(particle_step) == 140U && alignof(particle_step) == 4U && __builtin_offsetof(particle_step, gravity) == 80U);

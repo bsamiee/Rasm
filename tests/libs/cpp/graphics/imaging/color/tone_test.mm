@@ -17,7 +17,6 @@
 extern "C" {
 #include "graphics/imaging/color/aces.h"
 #include "graphics/imaging/color/tone.h"
-#include "graphics/imaging/optics/tone.h"
 }
 
 namespace imaging {
@@ -92,50 +91,28 @@ TEST_CASE("An ACES rendering gives neutral light its flared contrast curve and t
             CAPTURE(linkage);
             matches(image.color_program(inverted ? "aces_inverse" : "aces_forward", settings(inverted), plane, {tables}, linkage));
         });
-        const auto origin = image.uniform(metal_grid_origin{});
-        matches(image.pass("color_aces", {plane}, {image.uniform(settings(inverted)), origin}, {tables}));
-        matches(image.pass("color_aces", {plane}, {image.uniform(settings(!inverted)), origin}, {tables}, {}, {{.index = 1, .value = inverted}}));
+        matches(image.pass("color_aces", {plane}, {image.uniform(settings(inverted))}, {tables}));
+        matches(image.pass("color_aces", {plane}, {image.uniform(settings(!inverted))}, {tables}, {}, {{.index = 1, .value = inverted}}));
     });
 }
 
-TEST_CASE("Local tone interpolates weighted stops across slice pairs and excludes invalid observations", "[gpu][color]") {
-    constexpr auto source = std::to_array<std::array<float, 4>>({{0.25F, 0.125F, 0.5F, 0.25F}, {0.5F, 0.25F, 0.125F, 0.75F}, {0.125F, 0.5F, 0.25F, 0.5F}, {1, 2, 3, 0}});
-    constexpr auto levels = std::to_array<std::array<float, 4>>({{1.5F, 0, 0, 1}, {3, 0, 0, 1}, {std::numeric_limits<float>::quiet_NaN(), 0, 0, 0}, {1, 0, 0, 1}});
-    constexpr Tone_stops placement{.density = 0.5F, .slices = 4};
-    constexpr Tone_splat grid{.pitch = source.size(), .slices = placement.slices};
-    constexpr Local_tone_parameters grade{.highlights = 2, .shadows = 1, .detail = 1, .scale = 1.0F / grid.pitch, .pivot = 0, .base_mix = 0};
-    with_image(source.size(), 1, [&](const Image& image) {
-        const auto cell = MTLSizeMake(1, 1, 1);
-        const auto input = image.plane(source, source.size());
-        constexpr auto shared = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-        const auto samples = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, shared));
-        const auto slabs = checked(image.gpu.texture(cell, MTLPixelFormatRGBA32Float, shared, {}, {.slices = grid.slices / 2}));
-        const auto broad = checked(image.gpu.texture(cell, MTLPixelFormatRG32Float, shared));
-        const test::metal::Dispatch place{
-            .entry = "tone_stops",
-            .grid = image.extent,
-            .buffers = {{.buffer = image.uniform(placement)}},
-            .textures = {{.texture = samples}, {.index = 1, .texture = input}, {.index = 2, .texture = image.plane(levels, levels.size())}, {.index = 3, .texture = image.solid({-1, 0, 0, 1})}}
+TEST_CASE("Every inverse tone curve returns the scene light its curve took", "[gpu][color]") {
+    const auto scene = std::views::iota(-8, 3) | std::views::transform([](int stop) static {
+        const auto light = std::exp2(static_cast<float>(stop));
+        return std::array{light, 0.6F * light, 0.35F * light, 1.0F};
+    }) | std::ranges::to<std::vector>();
+    with_image(scene.size(), 1, [&](const Image& image) {
+        const auto returns = [&](const std::string& curve, const auto& settings) {
+            CAPTURE(curve);
+            const auto shown = image.color_program(curve, settings, image.plane(scene, scene.size()), {});
+            const auto restored = image.color_program(curve + "_inverse", settings, image.plane(shown, shown.size()), {});
+            CHECK_THAT(restored | std::views::join, Catch::Matchers::RangeEquals(scene | std::views::join, test::Tolerance{1e-6, 5e-3}));
         };
-        const test::metal::Dispatch splat{
-            .entry = "tone_splat",
-            .grid = cell,
-            .buffers = {{.buffer = image.uniform(grid)}},
-            .textures = {{.texture = slabs}, {.index = 1, .texture = broad}, {.index = 2, .texture = samples}},
-            .threadgroup = MTLSizeMake(16, 16, 1),
-            .threadgroups = cell
-        };
-        const auto actual = image.pass({.entry = "local_tone",
-                                           .buffers = {{.buffer = image.uniform(grade)}},
-                                           .textures = {{.index = 1, .texture = input}, {.index = 2, .texture = samples}, {.index = 3, .texture = slabs}, {.index = 4, .texture = broad}}},
-            {place, splat});
-        image.each_pixel(actual, [&](NSUInteger x, NSUInteger, const auto& pixel) {
-            constexpr std::array stops{51.0 / 22, 75.0 / 26, 1.5, 0.0};
-            const auto [red, green, blue, alpha] = source[x];
-            const auto gain = static_cast<float>(std::exp2(stops[x]));
-            CAPTURE(x, gain);
-            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{red * gain, green * gain, blue * gain, alpha}, test::Tolerance{2e-6, 2e-6}));
-        });
+        returns("tone_curve_peak", Tone_curve_peak_parameters{.middle_gray = 0.18F, .shown_gray = 0.18F, .contrast = 1.2F, .peak = 4});
+        returns("tone_curve_sigmoid", Tone_curve_sigmoid_parameters{.white = 1, .exponent = 1.5F, .skew = 1, .middle_gray = 0.18F});
+        returns("tone_curve_reinhard", Tone_curve_parameters{});
+        returns("tone_curve_reinhard_extended", Tone_curve_reinhard_extended_parameters{.white = 16});
+        returns("tone_curve_hable", Tone_curve_hable_parameters{.white = 11.2F, .a = 0.22F, .b = 0.3F, .c = 0.1F, .d = 0.2F, .e = 0.01F, .f = 0.3F});
     });
 }
 

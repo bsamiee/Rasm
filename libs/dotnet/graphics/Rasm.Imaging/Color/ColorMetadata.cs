@@ -11,14 +11,12 @@ public sealed record ColorMetadata {
         => (Content, EdrHeadroom, ContentAverageLightLevel, MasteringPeakNits) = (content, edrHeadroom, contentAverageLightLevel, masteringPeakNits);
 
     public PixelContent Content { get; }
-    public ColorEncoding Encoding => Content.Encoding.IfNone(s_linearSrgb);
+    public ColorEncoding Encoding => Content.Encoding.IfNone(static () => ColorEncoding.Linear(Gamut.StandardRgb));
     public float EdrHeadroom { get; }
     public Option<float> ContentAverageLightLevel { get; }
     public Option<float> MasteringPeakNits { get; }
 
-    private static readonly ColorEncoding s_linearSrgb = ColorEncoding.Linear(Gamut.StandardRgb);
-
-    public static ColorMetadata LinearSrgb { get; } = new(new PixelContent.Colors(AlphaConvention.Associated, s_linearSrgb));
+    public static ColorMetadata LinearSrgb { get; } = Linear(Gamut.StandardRgb);
     public static ColorMetadata Srgb { get; } = Display(Gamut.StandardRgb);
     public static ColorMetadata LinearDisplayP3 { get; } = Linear(Gamut.DisplayP3);
     public static ColorMetadata DisplayP3 { get; } = Display(Gamut.DisplayP3);

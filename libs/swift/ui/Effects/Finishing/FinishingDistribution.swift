@@ -1,4 +1,5 @@
 internal import EffectsLayout
+public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -7,90 +8,25 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FinishingColorMatch: ComputeEffect {
-    public struct Configuration: Equatable, Sendable {
-        public static let standard = Self()
-
-        public let histogramBins: Int
-        public let maxSampleExtent: Int
-        public let adaptation: Float
-
-        public init(histogramBins: Int = 128, maxSampleExtent: Int = 64, adaptation: Float = 0.75) {
-            self.histogramBins = max(2, histogramBins)
-            self.maxSampleExtent = max(1, maxSampleExtent)
-            self.adaptation = adaptation.isFinite ? simd_clamp(adaptation, 0, 1) : 0.75
-        }
-    }
-
-    public let lattice: any MTLTexture
-    public let strength: Float
+    public let match: ImageColorMatch
+    public let settings: ColorMatchParameters
     public let protection: (any MTLTexture)?
 
-    private init(lattice: any MTLTexture, strength: Float, protection: (any MTLTexture)?) {
-        self.lattice = lattice
-        self.strength = strength.isFinite ? simd_clamp(strength, 0, 1) : 1
-        self.protection = protection
+    public init(_ match: ImageColorMatch, settings: ColorMatchParameters = ImageColorMatch.standard, protection: (any MTLTexture)? = nil) {
+        (self.match, self.settings, self.protection) = (match, settings, protection)
     }
 
-    public static func fit(
-        source: any MTLTexture, reference: any MTLTexture, rounds: UInt8, size: UInt8, session: ComputeEffectSession, into graph: inout PassGraph, seed: UInt32 = 0,
-        configuration: Configuration = .standard
-    ) throws(RenderingError) -> Self {
-        try RenderingError.require(2...128 ~= size, .parameters)
-        let (side, bins) = (Int(size), configuration.histogramBins)
-        let lattice = try session.makeTexture(width: side, height: side, pixelFormat: .rgba16Float, label: "Finishing.ColorMatch", depth: side)
-        let scratch = try session.resources(of: Self.self, for: (side, bins), in: graph) { allocator throws(RenderingError) in
-            (
-                table: try allocator.texture(width: side, height: side, pixelFormat: .rgba16Float, label: "Finishing.ColorMatchScratch", depth: side),
-                curve: try allocator.texture(width: bins, height: 1, pixelFormat: .r32Float, label: "Finishing.MatchQuantile"),
-                histogram: try allocator.buffer(of: SIMD2<UInt32>.self, count: bins, label: "Finishing.MatchHistogram")
-            )
-        }
-        try scratch.curve.validateWrite(inputs: [source, reference], device: graph.commandQueue.device, matchingSize: false)
-        let iterations = configuration.adaptation > 0 ? Int(rounds) : 0
-        let tables = iterations.isMultiple(of: 2) ? [scratch.table, lattice] : [lattice, scratch.table]
-        let requested = SIMD2(min(configuration.maxSampleExtent, max(source.width, reference.width)), min(configuration.maxSampleExtent, max(source.height, reference.height)))
-        let maximumSamples = Double(UInt32.max / UInt32(UInt8.max))
-        let fraction = min(1, (maximumSamples / (Double(requested.x) * Double(requested.y))).squareRoot())
-        let extent = SIMD2(max(1, UInt32(Double(requested.x) * fraction)), max(1, UInt32(Double(requested.y) * fraction)))
-        let samples = Pass.Grid.threads(MTLSize(width: Int(extent.x), height: Int(extent.y), depth: 1))
-        let histogram = Pass.Argument.buffer(scratch.histogram)
-        let distributions: [Pass] =
-            switch iterations {
-            case 0: []
-            default:
-                try { () throws(RenderingError) in
-                    let pipeline = try EffectLibrary.computePipeline("match_accumulate", device: graph.commandQueue.device)
-                    let grid = Pass.Grid.threadgroups(MTLSize(width: 2, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: pipeline.threadExecutionWidth, height: 1, depth: 1))
-                    return (0..<iterations).flatMap { round in
-                        let record = Pass.Argument.value(ColorMatchRecord(samples: extent, bins: UInt32(bins), round: UInt32(round), seed: seed, adaptation: configuration.adaptation))
-                        let current = tables[round % 2]
-                        return [
-                            Pass.fill(scratch.histogram, range: 0..<scratch.histogram.length, value: 0),
-                            EffectLibrary.pass("match_sample", textures: [source, reference, current], buffers: [histogram, record], grid: samples),
-                            Pass(pipeline: pipeline, bindings: Pass.bindings(buffers: [histogram, record]), grid: grid),
-                            EffectLibrary.pass("match_curve", textures: [scratch.curve], buffers: [histogram]),
-                            EffectLibrary.pass("match_remap", textures: [tables[(round + 1) % 2], current, scratch.curve], buffers: [record])
-                        ]
-                    }
-                }()
-            }
-        let smooth = EffectLibrary.pass("match_smooth", textures: [lattice, scratch.table])
-        try EffectLibrary.encode([EffectLibrary.pass("match_identity", textures: [tables[0]])] + distributions + [smooth], into: &graph)
-        return Self(lattice: lattice, strength: 1, protection: nil)
+    public static func fit(source: any MTLTexture, references: [any MTLTexture], rounds: Int = 12, side: Int = 25, seed: UInt32 = 0, into graph: inout PassGraph) throws(RenderingError) -> Self {
+        let match = try ImageColorMatch(source: source, references: references, side: side, rounds: rounds, seed: seed)
+        try EffectLibrary.encode(match.fitting, into: &graph)
+        return Self(match)
     }
-
-    public var size: Int { lattice.width }
-
-    public func applied(strength: Float, protection: (any MTLTexture)? = nil) -> Self { Self(lattice: lattice, strength: strength, protection: protection) }
 
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let device = graph.commandQueue.device
-        try destination.validateWrite(inputs: [source, protection].compactMap(\.self), device: device)
-        try RenderingError.require(lattice.device === device, .sameDevice)
-        let pass = EffectLibrary.pass("match_apply", textures: [destination, source, lattice, protection], buffers: [.value(strength)])
-        try EffectLibrary.encode([pass], into: &graph)
+        try destination.validateWrite(inputs: [source, protection].compactMap(\.self), device: graph.commandQueue.device)
+        try EffectLibrary.encode([match.pass(from: source, into: destination, settings: settings, protection: protection)], into: &graph)
     }
 }
 

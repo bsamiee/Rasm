@@ -8,21 +8,7 @@ internal import VectorLayout
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct MetalPipelineUnitTests {
-    @Test func packsAndClampsPoint16QuantizedCoordinatesAndCurveFlag() {
-        let exact = Point16(x: 12_345, y: 23_456, isCurve: true)
-        expectNoDifference(exact.packed, 0x5BA0_B039)
-        expectNoDifference(exact.x, 12_345)
-        expectNoDifference(exact.y, 23_456)
-        expectNoDifference(exact.isCurve, true)
-
-        let clamped = Point16(x: 50_000, y: 40_000, isCurve: false)
-        expectNoDifference(clamped.packed, 0x7FFF_7FFF)
-        expectNoDifference(clamped.x, 0x7FFF)
-        expectNoDifference(clamped.y, 0x7FFF)
-        expectNoDifference(clamped.isCurve, false)
-    }
-
-    @Test func splitsNonMonotonicQuadraticAtExactExtremumAndHandlesDegenerateAndSharpCurves() {
+    @Test func splitsNonMonotonicQuadraticAtExactExtremumAndDropsDegeneratePaths() {
         let arch = VectorGeometry.splitQuadraticMonotonic(SIMD2<Float>(0, 0), SIMD2<Float>(10, 20), SIMD2<Float>(20, 0))
         expectNoDifference(arch.count, 2)
         let tolerance: Float = 1e-4
@@ -35,19 +21,6 @@ struct MetalPipelineUnitTests {
         #expect(delta1X < tolerance)
         #expect(delta1Y < tolerance)
 
-        let sharp = VectorGeometry.subdivideOutliner(SIMD2<Float>(0, 0), SIMD2<Float>(10, 0), SIMD2<Float>(10, 10))
-        expectNoDifference(sharp.count, 2)
-
-        let hairpin = VectorGeometry.subdivideOutliner(SIMD2<Float>(0, 0), SIMD2<Float>(20, 0), SIMD2<Float>(0, 1))
-        let hairpinCount = hairpin.count
-        #expect(hairpinCount >= 4)
-
-        let smooth = VectorGeometry.subdivideOutliner(SIMD2<Float>(0, 0), SIMD2<Float>(10, 0), SIMD2<Float>(20, 1))
-        expectNoDifference(smooth.count, 1)
-
-        let degenerateQuad = VectorGeometry.subdivideOutliner(SIMD2<Float>(5, 5), SIMD2<Float>(5, 5), SIMD2<Float>(5, 5))
-        expectNoDifference(degenerateQuad.count, 0)
-
         let nonFinite = VectorGeometry.splitQuadraticMonotonic(SIMD2<Float>(.nan, 0), SIMD2<Float>(10, 10), SIMD2<Float>(20, 0))
         expectNoDifference(nonFinite.count, 0)
 
@@ -56,8 +29,8 @@ struct MetalPipelineUnitTests {
                 VectorPath(segments: [.line(SIMD2<Float>(4, 4), SIMD2<Float>(4, 4)), .line(SIMD2<Float>(.infinity, 0), SIMD2<Float>(10, 10))], fillColor: SIMD4<Float>(1, 0, 0, 1)),
                 VectorPath(segments: [.cubic(SIMD2<Float>(0, 0), SIMD2<Float>(0, 80), SIMD2<Float>(80, -80), SIMD2<Float>(80, 0))], fillColor: SIMD4<Float>(0, 1, 0, 1))
             ], viewportWidth: 128, viewportHeight: 128)
-        expectNoDifference(degenerateScene.primitives.count, 1)
-        #expect(degenerateScene.primitives[0].quadCount >= 2)
+        expectNoDifference(degenerateScene.pathIndices, [1])
+        expectNoDifference(degenerateScene.path(at: 0).curveCount, 1)
     }
 
     @Test func sharesTranslatedVectorPointsAndSeparatesDistinctShapesAndScales() {
@@ -68,10 +41,10 @@ struct MetalPipelineUnitTests {
             segments: [.line(SIMD2<Float>(18, 18), SIMD2<Float>(66, 18)), .line(SIMD2<Float>(66, 18), SIMD2<Float>(42, 66)), .line(SIMD2<Float>(42, 66), SIMD2<Float>(18, 18))],
             fillColor: SIMD4<Float>(0, 1, 0, 1))
         let scene = VectorGeometry.buildScene(paths: [triangle, shiftedTint], viewportWidth: 64, viewportHeight: 64)
-        expectNoDifference(scene.primitives.count, 2)
+        expectNoDifference(scene.pathIndices.count, 2)
         expectNoDifference(scene.deduplicatedGeometryCount, 1)
-        expectNoDifference(scene.primitives[0].pointOffset, scene.primitives[1].pointOffset)
-        expectNoDifference(scene.primitives[0].quadCount, 3)
+        expectNoDifference(scene.path(at: 0).firstCurve, scene.path(at: 1).firstCurve)
+        expectNoDifference(scene.path(at: 0).curveCount, 3)
 
         let alternate = VectorPath(
             segments: [
@@ -80,7 +53,7 @@ struct MetalPipelineUnitTests {
             ], fillColor: triangle.fillColor)
         let variants = VectorGeometry.buildScene(paths: [triangle, alternate], viewportWidth: 64, viewportHeight: 64)
         expectNoDifference(variants.deduplicatedGeometryCount, 2)
-        #expect(variants.primitives[0].pointOffset != variants.primitives[1].pointOffset)
+        #expect(variants.path(at: 0).firstCurve != variants.path(at: 1).firstCurve)
 
         let parallelPaths: [VectorPath] = (0..<24).map { index in
             let dx = Float((index % 6) * 10)
@@ -94,10 +67,10 @@ struct MetalPipelineUnitTests {
                 ], fillColor: SIMD4<Float>(1, Float(index) / 24, 0, 1))
         }
         let parallelScene = VectorGeometry.buildScene(paths: parallelPaths, viewportWidth: 256, viewportHeight: 256)
-        expectNoDifference(parallelScene.primitives.count, 24)
+        expectNoDifference(parallelScene.pathIndices.count, 24)
         expectNoDifference(parallelScene.deduplicatedGeometryCount, 2)
-        expectNoDifference(parallelScene.primitives[0].pointOffset, parallelScene.primitives[2].pointOffset)
-        expectNoDifference(parallelScene.primitives[1].pointOffset, parallelScene.primitives[3].pointOffset)
+        expectNoDifference(parallelScene.path(at: 0).firstCurve, parallelScene.path(at: 2).firstCurve)
+        expectNoDifference(parallelScene.path(at: 1).firstCurve, parallelScene.path(at: 3).firstCurve)
     }
 
     @Test func deduplicatesAdjacentAndZeroTimestampsAndComputesDuration() {

@@ -1,5 +1,6 @@
 using System.Numerics;
 using Rasm.Imaging.Color;
+using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Grade;
 
@@ -41,18 +42,7 @@ public sealed partial class HueRange {
 
     public ColorTransform Weight(GradingStyle style, Gamut working) => new ColorTransform.HueWeight(this, style, working);
 
-    private static float HexconeHue(Vector3 rgb) {
-        (double red, double green, double blue) = (rgb.X, rgb.Y, rgb.Z);
-        double high = double.Max(red, double.Max(green, blue));
-        double delta = high - double.Min(red, double.Min(green, blue));
-        double sextant = red >= high
-            ? 1d + (green - blue) / delta
-            : green >= high
-                ? 3d + (blue - red) / delta
-                : 5d + (red - green) / delta;
-        double turns = sextant / 6d;
-        return (float)(turns - double.Floor(turns));
-    }
+    private static float HexconeHue(Vector3 rgb) => (float)((new Unicolour(ColourSpace.Rgb, rgb.X, rgb.Y, rgb.Z).Hsb.H / 360d + 1d / 6d) % 1d);
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref Vector3 center, ref Vector3 width, ref Vector3 softness)
         => validationError = Vector3.AllWhereAllBitsSet(Vector3.IsFinite(center) & Vector3.GreaterThanOrEqual(width, Vector3.Zero)

@@ -26,6 +26,8 @@ public interface IEffect<TSelf> where TSelf : class, IEffect<TSelf> {
             _ => None,
         });
 
+    public bool Idle => false;
+
     public EffectNeeds Needs => EffectNeeds.FromSettings(this);
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context);
@@ -66,19 +68,17 @@ public closed record EffectResult {
             Picture { Pass: PixelPass.Point { Transform: ColorTransform.Affine affine } point }
                 when effect.Blend == BlendingMode.Normal && masks.IsEmpty && ReferenceEquals(point.Input, input) && effect.Mixed is > 0f and < 1f
                 => input.Graded(new ColorTransform.Affine(affine.Matrix * PixelPass.Exposure(effect.Exposure).Matrix), effect.Mixed),
-            Picture { Pass: var pass } => effect.Blend.Mixed(input, pass.Exposed(effect.Exposure), effect.Mixed, masks).IfNone(input),
-            Layer { Pass: var pass, Backdrop: var backdrop } => effect.Blend.Radiated(
+            Picture { Pass: var pass } => effect.Blend.Mixed(input, pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending).IfNone(input),
+            Layer { Pass: var pass, Backdrop: var backdrop } => effect.Blend.Layered(
                 backdrop.Bind(ground => BlendingMode.Normal.Mixed(input, ground, effect.Mixed, masks)).IfNone(input),
-                pass.Exposed(effect.Exposure), effect.Mixed, masks),
-            Light { Pass: var pass } => effect.Blend == BlendingMode.Normal || effect.Blend == BlendingMode.Add
-                ? BlendingMode.Normal.Composite(input, pass.Exposed(effect.Exposure).Opaque, effect.Mixed, masks, AlphaComposition.Plus).WithAlpha(input)
-                : effect.Blend.Composite(input, pass.Exposed(effect.Exposure).Opaque, effect.Mixed, masks, AlphaComposition.SrcAtop),
+                pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending),
+            Light { Pass: var pass } => effect.Blend.Composite(input, pass.Exposed(effect.Exposure), effect.Mixed, masks, AlphaComposition.Light, context.Blending),
             Movement { Samples: var samples, Finish: var finish } =>
                 from plane in Coverage.Plane(masks, context.Extent)
                 let warped = new PixelPass.Warped(input, samples) { Share = new VaryingNumber(effect.Mixed, Coverage: plane) }
                 from combined in finish.Match(
-                    Some: step => step(warped).Map(finished => effect.Blend.Mixed(warped, finished.Exposed(effect.Exposure), effect.Mixed, masks).IfNone(warped)),
-                    None: () => effect.Blend.Mixed(input, warped, 1f, []).IfNone(input))
+                    Some: step => step(warped).Map(finished => effect.Blend.Mixed(warped, finished.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending).IfNone(warped)),
+                    None: () => effect.Blend == BlendingMode.Normal ? warped : effect.Blend.Mixed(input, warped, effect.Mixed, masks, context.Blending).IfNone(input))
                 select combined,
         });
 }
@@ -267,7 +267,7 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
         => Runs
             ? State.Cons(toSeq(Motions.Bind(static motion => motion.Curve is MotionCurve.Keys { Points: var keys } ? keys.Map(static key => key.Time) : []).Distinct())
                     .Choose(time => Motions.FoldM(State, (held, motion) => motion.Moved(held, time)).As().ToOption()))
-                .Fold(Where.Needs + Modulation.Needs, static (needs, state) => needs + state.Needs)
+                .Fold(Where.Needs + Modulation.Needs, static (needs, state) => state.Idle ? needs : needs + state.Needs)
                 + Motions.Fold(EffectNeeds.None, static (needs, motion) => needs + motion.Clock.Needs)
             : EffectNeeds.None;
 
@@ -275,7 +275,7 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
 
     internal override Fin<Option<EffectStep>> Stepped(PixelPass input, EffectContext context)
         => from state in Motions.FoldM(State, (held, motion) => motion.Moved(held, context)).As()
-           from found in state.Pass(input, context)
+           from found in state.Idle ? Option<EffectResult>.None : state.Pass(input, context)
            from step in found.Traverse(result => result.Joined(input, this, context).Map(mixed => new EffectStep(
                this, input, result,
                ReferenceEquals(input, mixed) || (Kind.Stage == EffectStage.SceneLight && mixed is PixelPass.Point { Transform.Statistics.IsEmpty: true })

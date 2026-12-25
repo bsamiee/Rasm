@@ -1,0 +1,231 @@
+{
+  "pairings": {
+    "material_alloy/copper+material_corrosion/green_copper": [
+      "copper/copper-01"
+    ],
+    "material_alloy/copper+material_finish/crosshatched": [
+      "metal/substance-cross-brushed-copper",
+      "metal/substance-cross-brushed-copper"
+    ],
+    "material_alloy/iron+material_corrosion/layered_rust": [
+      "metal/polyhaven-rust-coarse-01",
+      "metal/ambientcg-rust-004"
+    ],
+    "material_alloy/stainless_steel+material_finish/hairline": [
+      "steel/stainless-brushed-elongated",
+      "metal/ambientcg-metal-009"
+    ],
+    "material_alloy/stainless_steel+material_finish/radial": [
+      "steel/stainless-brushed-radial",
+      "metal/ambientcg-metal-009"
+    ],
+    "material_alloy/titanium+material_finish/angel_hair": [
+      "metal/substance-random-brushed-titanium",
+      "metal/substance-random-brushed-titanium"
+    ],
+    "material_banded_stone/cipollino": [
+      "marble/substance-cipollino-marble",
+      "marble/substance-cipollino-marble"
+    ],
+    "material_banded_stone/onyx": [
+      "onyx/ambientcg-onyx-015",
+      "onyx/ambientcg-onyx-015"
+    ],
+    "material_banded_stone/palissandro": [
+      "marble/palissandro-bronzo",
+      "marble/substance-cipollino-marble"
+    ],
+    "material_banded_stone/travertine_classico": [
+      "travertine/vein-cut-facade",
+      "travertine/ambientcg-travertine-009"
+    ],
+    "material_banded_stone/travertine_giallo": [
+      "travertine/yellow-polished",
+      "travertine/ambientcg-travertine-009"
+    ],
+    "material_banded_stone/travertine_noce": [
+      "travertine/brown-polished",
+      "travertine/ambientcg-travertine-009"
+    ],
+    "material_brick/extruded": [
+      "brick/smooth-red"
+    ],
+    "material_brick/handmade": [
+      "brick/polyhaven-castle-brick-02-red"
+    ],
+    "material_brick/reclaimed": [
+      "brick/reclaimed-lime-mortar"
+    ],
+    "material_brick/sandfaced": [
+      "brick/sandfaced-yellow"
+    ],
+    "material_concrete/board_marked": [
+      "concrete/board-form-damaged",
+      "concrete/ambientcg-concrete-034"
+    ],
+    "material_concrete/ground": [
+      "concrete/honed-polished-8663",
+      "concrete/ambientcg-concrete-034"
+    ],
+    "material_concrete/steel_formed": [
+      "concrete/bare-13",
+      "concrete/ambientcg-concrete-034"
+    ],
+    "material_concrete/trowelled": [
+      "concrete/poured-floor",
+      "concrete/ambientcg-concrete-034"
+    ],
+    "material_concrete/washed": [
+      "concrete/exposed-aggregate",
+      "concrete/ambientcg-concrete-034"
+    ],
+    "material_concrete/worn": [
+      "concrete/polyhaven-concrete-floor-worn-001",
+      "concrete/ambientcg-concrete-034"
+    ],
+    "material_crystalline/bianco_sardo": [
+      "granite/grey-speckled",
+      "granite/ambientcg-granite-002a"
+    ],
+    "material_crystalline/blue_pearl": [
+      "granite/blue-pearl",
+      "granite/ambientcg-granite-002a"
+    ],
+    "material_crystalline/charcoal_gneiss": [
+      "granite/gneissic-charcoal",
+      "granite/ambientcg-granite-002a"
+    ],
+    "material_crystalline/imperial_porphyry": [
+      "granite/black-porphyritic",
+      "granite/ambientcg-granite-002a"
+    ],
+    "material_crystalline/rosa_porrino": [
+      "granite/pink-gray",
+      "granite/ambientcg-granite-002a"
+    ],
+    "material_glazed_tile/clear": [
+      "tile/ambientcg-tiles-107",
+      "tile/ambientcg-tiles-107"
+    ],
+    "material_hide/cow": [
+      "leather/ambientcg-leather-030",
+      "leather/ambientcg-leather-030"
+    ],
+    "material_knit/cable": [
+      "fabric/cable-knit",
+      "fabric/polyhaven-wool-boucle"
+    ],
+    "material_leather/aniline": [
+      "leather/polyhaven-brown-leather",
+      "leather/ambientcg-leather-030"
+    ],
+    "material_leather/pigmented": [
+      "leather/ambientcg-leather-030",
+      "leather/ambientcg-leather-030"
+    ],
+    "material_molded/polystyrene_beads": [
+      "plastic/polyhaven-polystyrene"
+    ],
+    "material_molded/rubber": [
+      "rubber/ambientcg-rubber-004",
+      "rubber/ambientcg-rubber-004"
+    ],
+    "material_molded/sponge": [
+      "plastic/ambientcg-sponge-001",
+      "plastic/ambientcg-sponge-001"
+    ],
+    "material_paint/peeling_plaster": [
+      "plaster/polyhaven-cracked-concrete-wall",
+      "plaster/ambientcg-painted-plaster-017"
+    ],
+    "material_paint/peeling_steel": [
+      "metal/ambientcg-painted-metal-004",
+      "metal/ambientcg-painted-metal-004"
+    ],
+    "material_pile/boucle": [
+      "fabric/polyhaven-wool-boucle",
+      "fabric/polyhaven-wool-boucle"
+    ],
+    "material_pile/carpet_loop": [
+      "carpet/ambientcg-carpet-016",
+      "carpet/ambientcg-carpet-016"
+    ],
+    "material_pile/corduroy": [
+      "fabric/corduroy",
+      "fabric/polyhaven-wool-boucle"
+    ],
+    "material_pile/felt": [
+      "fabric/polyhaven-polar-fleece",
+      "fabric/polyhaven-wool-boucle"
+    ],
+    "material_pile/terry": [
+      "fabric/polyhaven-terry-cloth",
+      "fabric/polyhaven-wool-boucle"
+    ],
+    "material_pile/velvet": [
+      "fabric/polyhaven-velour-velvet",
+      "fabric/polyhaven-wool-boucle"
+    ],
+    "material_terrazzo/bianco_nero": [
+      "terrazzo/black-tile",
+      "terrazzo/ambientcg-terrazzo-005"
+    ],
+    "material_terrazzo/standard": [
+      "terrazzo/ambientcg-terrazzo-005",
+      "terrazzo/ambientcg-terrazzo-005"
+    ],
+    "material_terrazzo/venetian": [
+      "terrazzo/large-chip-cream",
+      "terrazzo/ambientcg-terrazzo-005"
+    ],
+    "material_veined/breccia": [
+      "marble/breccia-yellow",
+      "marble/substance-pavonazzetto-marble"
+    ],
+    "material_veined/calacatta_gold": [
+      "marble/calacatta-gold",
+      "marble/ambientcg-marble-012"
+    ],
+    "material_veined/calacatta_viola": [
+      "marble/calacatta-viola",
+      "marble/ambientcg-marble-012"
+    ],
+    "material_veined/emperador": [
+      "marble/emperador-fractured",
+      "marble/ambientcg-marble-012"
+    ],
+    "material_veined/nero_marquina": [
+      "marble/nero-marquina",
+      "marble/ambientcg-marble-012"
+    ],
+    "material_veined/nero_saint_laurent": [
+      "marble/nero-saint-laurent",
+      "marble/ambientcg-marble-012"
+    ],
+    "material_veined/verde_guatemala": [
+      "marble/verde-guatemala",
+      "marble/ambientcg-marble-012"
+    ],
+    "material_weave/denim": [
+      "fabric/polyhaven-denim-fabric-06",
+      "fabric/polyhaven-hessian-380"
+    ],
+    "material_weave/herringbone": [
+      "fabric/polyhaven-poly-wool-herringbone",
+      "fabric/polyhaven-hessian-380"
+    ],
+    "material_weave/hessian": [
+      "fabric/polyhaven-hessian-380",
+      "fabric/polyhaven-hessian-380"
+    ],
+    "material_weave/linen": [
+      "fabric/polyhaven-rough-linen",
+      "fabric/polyhaven-hessian-380"
+    ],
+    "material_weave/waffle": [
+      "fabric/waffle-weave",
+      "fabric/polyhaven-hessian-380"
+    ]
+  },
+  "surfaces": {}
+}

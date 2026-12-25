@@ -3,6 +3,7 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/fields.h"
+#include "graphics/shading/random/sequences.h"
 #include "overlays.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -43,6 +44,8 @@ static inline auto overlay_shadow(const float distance, const float feather) -> 
     const float extent = overlay_shadow_extent(feather);
     return distance < extent ? half(metal::saturate(sdf_analytic_shadow(distance, feather) - sdf_analytic_shadow(extent, feather))) : 0.0H;
 }
+
+static inline auto overlay_dither(const float2 position) -> half3 { return half3((sample_sequence(uint2(position), 0U, 0U).triple(0U) - 0.5F) / float(UCHAR_MAX)); }
 
 static inline auto overlay_effective_alpha(const half alpha, const bool reduce_transparency) -> half { return metal::select(alpha, half(alpha > 0.0H), reduce_transparency); }
 

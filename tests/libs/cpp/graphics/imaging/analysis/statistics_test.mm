@@ -94,17 +94,14 @@ TEST_CASE("Histogram accumulation and readback preserve odd integer counts above
     with_image(expected.size(), 1, [&](const Image& image) {
         const auto output = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Uint, MTLTextureUsageShaderWrite));
         const auto counters = checked(image.gpu.upload(initial));
-        const auto origin = image.uniform(metal_grid_origin{});
         const std::array steps{
             Step{test::metal::Dispatch{
                 .entry = "histogram_accumulate",
                 .grid = MTLSizeMake(source.size(), 1, 1),
-                .buffers = {{.index = 0, .buffer = image.uniform(settings)}, {.index = 1, .buffer = origin}, {.index = 2, .buffer = counters}},
+                .buffers = {{.index = 0, .buffer = image.uniform(settings)}, {.index = 2, .buffer = counters}},
                 .textures = {{.index = 0, .texture = image.plane(source, source.size())}}
             }},
-            Step{test::metal::Dispatch{
-                .entry = "histogram_integer_counts", .grid = image.extent, .buffers = {{.index = 1, .buffer = origin}, {.index = 2, .buffer = counters}}, .textures = {{.index = 0, .texture = output}}
-            }}
+            Step{test::metal::Dispatch{.entry = "histogram_integer_counts", .grid = image.extent, .buffers = {{.index = 2, .buffer = counters}}, .textures = {{.index = 0, .texture = output}}}}
         };
         const auto actual = image.read<std::array<std::uint32_t, 4>>(output, steps);
         CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected));

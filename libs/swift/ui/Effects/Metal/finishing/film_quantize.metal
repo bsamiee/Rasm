@@ -4,16 +4,17 @@
 #include "graphics/effects/media.h"
 #include "graphics/imaging/finish/dither.h"
 #include "graphics/imaging/finish/glitch.h"
-#include "graphics/imaging/finish/grain.h"
 #include "graphics/imaging/finish/jpeg.h"
+#include "graphics/imaging/media/grain.h"
 #include "graphics/imaging/procedural/cells.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/sequences.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Threshold : uint { bayer, gradient, white, blue };
+enum class Threshold : uint { dispersed, white, blue, mask };
 
 struct Mosaic_cell {
     float2 center;
@@ -36,53 +37,51 @@ static inline auto media_pixel(const float2 uv, const uint2 extent) -> uint2 { r
 
 // --- [FILM]
 
-struct Film_grain {
-    Grain_parameters record;
+struct Grained {
+    Picture_grain record;
 
-    auto operator()(const Site at) const -> half4 {
-        const uint2 extent = media_extent(at);
-        return at.shown(film_grain(at.linear(at.color), media_pixel(at.uv(), extent), extent, record));
-    }
+    auto operator()(const Site at) const -> half4 { return at.shown(grained(at.linear(at.color), media_pixel(at.uv(), media_extent(at)), record)); }
 };
 
-struct Film_damage {
+struct Damaged {
     shader_film_damage record;
 
     auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
-        const uint2 extent = media_extent(site);
         const float2 position = site.position + float2(record.weave);
-        const uint2 pixel = media_pixel(swiftui_normalized_uv(position, site.bounds), extent);
-        const float4 color = site.linear(at.clamped(position));
-        const float4 window = float4(record.marks.window);
-        const float2 canvas = window.z > 0.0F ? window.zw : float2(extent);
-        const float2 origin = window.xy - canvas * 0.5F;
-        const float4 scratched =
-            film_damage(color, float2(pixel) + 0.5F + origin, canvas, record.marks, [&](const Spot_parameters spot, const uint index, const float2 offset) __attribute__((noinline)) {
-                const shader_scatter placement = index == 0U ? record.specks : index == 1U ? record.dirt : record.blotches;
-                const auto read = scatter_reader(
-                    placement, site.place(), [&](const float2 sample) { return at.clamped(sample); }, site.bounds.xy - origin * site.pixel, float2(metal::min(canvas.x, canvas.y) * site.pixel));
-                return spots(spot, placement.elements, offset, canvas, read);
-            });
-        return site.shown(record.flutter.depth > 0.0F ? flicker(scratched, record.flutter) : scratched);
+        const uint2 pixel = media_pixel(swiftui_normalized_uv(position, site.bounds), media_extent(site));
+        return site.shown(flicker(damaged(site.linear(at.clamped(position)), pixel, record.picture, site.items<Film_marks>()), record.flutter));
     }
 };
 
 // --- [SIGNALS]
 
 struct Phosphor {
-    shader_phosphor record;
+    uint reserved;
 
     auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
-        const float2 centered = site.uv() * 2.0F - 1.0F;
-        const float2 uv = 0.5F + 0.5F * centered * (1.0F + record.curvature * metal::length_squared(centered));
-        const auto lit = [&] {
-            const uint2 extent = media_extent(site);
-            const float4 color = site.linear(at.clamped(site.bounds.xy + uv * site.bounds.zw));
-            return site.shown(raster_applied(color, media_pixel(uv, extent), extent, record.raster));
+        const device shader_tube_display* const set = site.items<shader_tube_display>();
+        const device Display_tube* const tube = &set->tube;
+        const Display_view view = set->view;
+        const Display_face face = tube->screen.face;
+        const float2 size = face.size;
+        const float2 sweep = display::swept(tube);
+        const float2 extent = site.extent() / site.pixel;
+        const float2 pixel = (site.position - site.bounds.xy) / site.pixel;
+        const display::Sight sight = display::sighted(face, view, pixel, extent);
+        const auto picture = [&](const float2 place) { return metal::all(place == metal::saturate(place)) ? site.linear(at.clamped(site.bounds.xy + place * site.bounds.zw)) : float4(0.0F); };
+        const auto beam = [&](const float2 place) {
+            const float3 light = picture(float2((place.x - 0.5F) * size.x / sweep.x + 0.5F, place.y)).rgb;
+            return display::Beam{light, display::spot_radius(tube, light)};
         };
-        return metal::all(uv == metal::saturate(uv)) ? lit() : half4(0.0H);
+        const auto older = [](const float2, const display::Beam landed) { return landed.energy; };
+        const auto halo = [&](const float2 point) { return picture(point / sweep + 0.5F).rgb; };
+        const auto lit = [&] {
+            const float3 shown = display::tube_light(tube, view, sight, pixel.y / extent.y, beam, older, halo);
+            return site.shown(float4(display::housed(face, view, sight, shown, halo), picture(sight.point / size + 0.5F).a));
+        };
+        return display::within(face, sight.point) ? lit() : half4(0.0H);
     }
 };
 
@@ -90,39 +89,28 @@ struct Tape_static {
     shader_tape_static record;
 
     auto operator()(const Layer_site at) const -> half4 {
+        constexpr float samples_per_cycle = 2.5F;
         const Site site = at;
-        const uint2 extent = media_extent(site);
-        const uint2 pixel = media_pixel(site.uv(), extent);
-        const uint row = scanline(pixel.y, record.snow.lines, extent.y);
-        const float jitter = 2.0F * unit_draws(int4(0, int(row), 0, 0), seeded(record.snow.seed)).x - 1.0F;
-        const float bottom = 1.0F - site.uv().y;
-        const float head = record.head_switch > 0.0F ? metal::saturate(1.0F - bottom / record.head_switch) : 0.0F;
-        const float shift = record.weave + record.tracking * jitter + head * record.head_switch * metal::min(site.extent().x, site.extent().y);
-        const auto tap = [&](const float x) { return unpremultiply(float4(at.clamped(site.position + float2(shift + x, 0.0F)))); };
-        const float4 center = tap(0.0F);
-        const float3 blurred = record.bleed > 0.0F ? 0.5F * center.rgb + 0.25F * (tap(-record.bleed).rgb + tap(record.bleed).rgb) : center.rgb;
-        const auto signal = [&](const float3 color) { return jpeg_ycbcr((transferred(site.encoding) ? color : srgb_encoded(color)) * 255.0F) / 255.0F; };
-        const float3 ycc(signal(center.rgb).x, signal(blurred).yz);
-        const float4 held = metal::any(float2(record.noise.level) > 0.0F) ? video_noise_applied(float4(ycc, center.a), pixel, extent, record.noise) : float4(ycc, center.a);
-        const float3 rgb = jpeg_rgb(held.rgb * 255.0F) / 255.0F;
-        const float3 stored = transferred(site.encoding) ? rgb : srgb_decoded(rgb);
-        const Snow_parameters snow{
-            .density =
-                {.coverage = record.snow.density.coverage,
-                    .value = record.density.least < 1.0F ? varied(
-                                                               record.density, site.place(), [&] { return at.center(); })
-                                                         : record.density.value,
-                    .least = record.snow.density.least},
-            .lines = record.snow.lines,
-            .length = record.snow.length,
-            .amount = record.snow.amount,
-            .hum = record.snow.hum,
-            .hum_phase = record.snow.hum_phase,
-            .luma = record.snow.luma,
-            .seed = record.snow.seed,
-            .start = record.snow.start
+        const Video_raster raster = record.path.raster;
+        const auto dropouts = [&] {
+            Video_path path = record.path;
+            path.tape.dropouts = record.dropouts.least < 1.0F ? varied(record.dropouts, site.place(), [&] { return at.center(); }) : record.dropouts.value;
+            return path;
         };
-        return half4(snow_applied(premultiply(float4(stored, center.a)), pixel, extent, snow));
+        const video::Clock clock(dropouts(), samples_per_cycle * record.path.tape.band.luma);
+        const float2 signal(raster.timing.picture * clock.rate, float(raster.active));
+        const float2 place = site.uv() * signal;
+        const uint row = metal::min(uint(place.y), raster.active - 1U);
+        const auto scanned = [&](const float column, const uint line) {
+            const float2 point = site.bounds.xy + float2(column, float(line) + 0.5F) / signal * site.bounds.zw;
+            const float3 straight = unpremultiply(float4(at.clamped(point))).rgb;
+            return video::component_of(transferred(site.encoding) ? straight : srgb_encoded(straight));
+        };
+        const auto track = [&](const int column, const uint line) { return scanned(float(column) + 0.5F, line); };
+        const auto component = [&](const float column, const uint line) { return video::played(clock, column, line, track); };
+        const float3 light = video::shown(clock, place.x, row, video::line_error(clock, row), component);
+        const float alpha = float(at.center().a);
+        return half4(premultiply(float4(transferred(site.encoding) ? srgb_encoded(light) : light, alpha)));
     }
 };
 
@@ -263,26 +251,25 @@ template <Threshold Mode>
 struct Dither {
     shader_dither record;
 
-    auto threshold(const float2 position, const metal::texture2d<half> map) const -> float3 {
-        const float2 shifted = position + float2(pcg(uint3(record.seed, 0U, 0U)).xy & 255U);
+    auto threshold(const uint2 pixel, const metal::texture2d<half> map) const -> float3 {
+        const uint2 shift = pcg(uint3(record.seed, record.frame, 0U)).xy >> 16U;
         switch (Mode) {
-        case Threshold::bayer:
-            return float3(bayer_threshold(as_type<uint2>(int2(metal::floor(shifted)))));
-        case Threshold::gradient:
-            return float3(ign_dither(shifted));
+        case Threshold::dispersed:
+            return float3(dispersed_threshold(pixel + shift, record.doublings));
         case Threshold::white:
-            return cell_draws(position, record.seed);
+            return unit_draws(pcg(uint3(pixel, pcg(uint3(record.seed, record.frame, 0U)).x)));
         case Threshold::blue:
-            return float3(map.read(uint2(shifted) % uint2(map.get_width(), map.get_height())).rgb);
+            return sample_sequence(pixel, record.frame, record.seed).triple(0U);
+        case Threshold::mask:
+            return float3(map.read((pixel + shift) % texture_extent(map)).rgb);
         }
     }
 
     auto operator()(const Site at) const -> half4 {
         return map_straight(at.color, [&](const half3 rgb) {
-            const float steps = metal::max(1.0F, record.levels - 1.0F);
-            const float3 code = metal::saturate(float3(rgb)) * steps;
-            const float3 sample = threshold(metal::floor((at.position - at.bounds.xy) / at.pixel), at.image);
-            return uniform_coded(float4(float3(rgb), 1.0F), steps, record.spread * triangular(sample, code, steps)).rgb;
+            const uint2 pixel = as_type<uint2>(int2(metal::floor((at.position - at.bounds.xy) / at.pixel)));
+            const auto light = [encoding = at.encoding](const float3 code) { return transferred(encoding) ? srgb_decoded(code) : code; };
+            return quantized(float3(rgb), metal::max(1.0F, record.levels - 1.0F), record.spread * (threshold(pixel, at.image) - 0.5F), light);
         });
     }
 };
@@ -359,16 +346,16 @@ struct Glyph_mosaic {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_IMAGE_EFFECT("film_grain", half4, Film_grain);
-INSTANTIATE_IMAGE_EFFECT("film_damage", SwiftUI::Layer, Film_damage);
+INSTANTIATE_IMAGE_EFFECT("film_grain", half4, Grained);
+INSTANTIATE_IMAGE_EFFECT("film_damage", SwiftUI::Layer, Damaged);
 INSTANTIATE_IMAGE_EFFECT("phosphor", SwiftUI::Layer, Phosphor);
 INSTANTIATE_IMAGE_EFFECT("tape_static", SwiftUI::Layer, Tape_static);
 INSTANTIATE_IMAGE_EFFECT("block_glitch", SwiftUI::Layer, Block_glitch);
 INSTANTIATE_IMAGE_EFFECT("jpeg_blocks", SwiftUI::Layer, Jpeg);
-INSTANTIATE_IMAGE_EFFECT("dither_bayer", half4, Dither<Threshold::bayer>);
-INSTANTIATE_IMAGE_EFFECT("dither_gradient", half4, Dither<Threshold::gradient>);
+INSTANTIATE_IMAGE_EFFECT("dither_dispersed", half4, Dither<Threshold::dispersed>);
 INSTANTIATE_IMAGE_EFFECT("dither_white", half4, Dither<Threshold::white>);
 INSTANTIATE_IMAGE_EFFECT("dither_blue", half4, Dither<Threshold::blue>);
+INSTANTIATE_IMAGE_EFFECT("dither_mask", half4, Dither<Threshold::mask>);
 INSTANTIATE_IMAGE_EFFECT("halftone_screen", half4, Halftone_screen);
 INSTANTIATE_IMAGE_EFFECT("mosaic", SwiftUI::Layer, Mosaic);
 INSTANTIATE_IMAGE_EFFECT("glyph_mosaic", SwiftUI::Layer, Glyph_mosaic);

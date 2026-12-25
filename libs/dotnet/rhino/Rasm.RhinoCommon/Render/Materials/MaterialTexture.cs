@@ -1,7 +1,10 @@
 using System.Numerics;
+using System.Runtime.Intrinsics;
 using Rasm.Storage.Files;
-using Rasm.Imaging.Files;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -40,10 +43,11 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
             select applied);
 
     public static IO<Seq<MaterialTexture>> Publish(
-        MaterialPlanes<PixelFrame> maps, Seq<TextureType> roles, Func<TextureType, PixelFrame, IO<FilePath>> publish,
-        int channel, TextureWrapType wrap, UnitsNet.Length heightSpan = default, float tangentTurns = 0f)
+        MaterialMaps maps, Seq<TextureType> roles, Func<TextureType, PixelFrame, IO<FilePath>> publish,
+        int channel, TextureWrapType wrap, UnitsNet.Length heightSpan = default, float tangentTurns = 0f,
+        UnitsNet.Luminance whiteLuminance = default)
         => roles.Distinct().MapM(role =>
-            from sampled in IO.lift(() => Plane(maps, role, heightSpan, tangentTurns))
+            from sampled in IO.lift(() => Evaluated(maps, role, heightSpan, tangentTurns, whiteLuminance))
             from file in publish(role, sampled)
             select new MaterialTexture(role, new ContentSource.Image(file)) {
                 Amount = role is TextureType.PBR_Displacement ? Some<Either<double, UnitsNet.Length>>(heightSpan) : None,
@@ -58,25 +62,45 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
                 ],
             });
 
-    private static Fin<PixelFrame> Plane(MaterialPlanes<PixelFrame> maps, TextureType role, UnitsNet.Length heightSpan, float turns) {
+    private static Fin<PixelFrame> Evaluated(MaterialMaps maps, TextureType role, UnitsNet.Length heightSpan, float turns, UnitsNet.Luminance whiteLuminance) {
         float span = (float)heightSpan.Meters;
+        float white = (float)whiteLuminance.CandelasPerSquareMeter;
         return role switch {
-            TextureType.PBR_BaseColor => maps.BaseColor.Map(maps.BaseColor.Content, static color => new Vector4(color.AsVector3(), 1f)),
-            TextureType.PBR_Alpha => Scalar(maps.BaseColor, static color => color.W),
-            TextureType.PBR_Roughness => Scalar(maps.Properties, static properties => properties.Y),
-            TextureType.PBR_Metallic => Scalar(maps.Properties, static properties => properties.Z),
-            TextureType.Bump or TextureType.PBR_Displacement when float.IsFinite(span) && span > 0f =>
-                Scalar(maps.Properties, properties => float.Clamp(0.5f + properties.X / span, 0f, 1f)),
-            TextureType.PBR_Anisotropic => Scalar(maps.Direction, static axis => float.Min(1f, float.Abs(axis.Z) * float.Hypot(axis.X, axis.Y))),
-            TextureType.PBR_Anisotropic_Rotation => Scalar(maps.Direction, axis => {
-                float angle = turns + 0.25f * (float.Atan2Pi(axis.Y, axis.X) + (axis.Z < 0f ? 1f : 0f));
+            TextureType.PBR_BaseColor => Color(static surface => Vector3.Lerp(surface.@base.AsVector3() * surface.@base[3], surface.conductor.AsVector3() * surface.conductor_weight, surface.conductor[3])),
+            TextureType.PBR_SubsurfaceScattering => Color(static surface => surface.subsurface.AsVector3()),
+            TextureType.PBR_Emission when white is > 0f and < float.PositiveInfinity => Color(surface => surface.emission.AsVector3() * (surface.emission[3] / white)),
+            TextureType.PBR_Alpha => Scalar(static texel => texel.surface.opacity),
+            TextureType.Opacity => Scalar(static texel => 1f - texel.surface.transmission[3]),
+            TextureType.PBR_OpacityIor => Scalar(static texel => float.Clamp(texel.surface.ior - 1f, 0f, 1f)),
+            TextureType.PBR_OpacityRoughness or TextureType.PBR_Roughness => Scalar(static texel => {
+                RoughnessLobe lobe = texel.surface.SpecularLobe;
+                float ratio = 1f - lobe.Anisotropy;
+                return lobe.Roughness * float.RootN(2f * ratio / (1f + ratio * ratio), 4);
+            }),
+            TextureType.PBR_Metallic => Scalar(static texel => texel.surface.conductor[3]),
+            TextureType.PBR_Specular => Scalar(static texel => {
+                float slope = (texel.surface.ior - 1f) / (texel.surface.ior + 1f);
+                return float.Clamp(texel.surface.specular[3] * slope * slope / 0.08f, 0f, 1f);
+            }),
+            TextureType.PBR_Subsurface => Scalar(static texel => texel.surface.subsurface[3]),
+            TextureType.PBR_Sheen => Scalar(static texel => texel.surface.fuzz[3]),
+            TextureType.PBR_Clearcoat => Scalar(static texel => texel.surface.coat[3]),
+            TextureType.PBR_ClearcoatRoughness => Scalar(static texel => texel.surface.coat_roughness),
+            TextureType.PBR_Anisotropic => Scalar(static texel => float.Min(1f, texel.surface.SpecularLobe.Anisotropy / 0.9f)),
+            TextureType.PBR_Anisotropic_Rotation => Scalar(texel => {
+                float angle = turns + 0.25f * float.Atan2Pi(texel.surface.anisotropy[1], texel.surface.anisotropy[0]);
                 return angle - float.Floor(angle);
             }),
-            TextureType.PBR_Sheen => Scalar(maps.Direction, static axis => axis.W),
+            TextureType.Bump or TextureType.PBR_Displacement when span is > 0f and < float.PositiveInfinity => Scalar(texel => Height(texel.height)),
+            TextureType.PBR_ClearcoatBump when span is > 0f and < float.PositiveInfinity => Scalar(texel => Height(texel.coat_height)),
             _ => Fault.Of(RhinoReason.Unsupported, role),
         };
-    }
 
-    private static PixelFrame Scalar(PixelFrame frame, Func<Vector4, float> value)
-        => frame.Map(new PixelContent.Values(), pixel => new Vector4(new Vector3(value(pixel)), 1f));
+        float Height(float meters) => float.Clamp(0.5f + meters / span, 0f, 1f);
+
+        PixelFrame Color(Func<metal_surface_properties, Vector3> value)
+            => maps.Evaluate(new PixelContent.Colors(AlphaConvention.Straight, ColorMetadata.LinearSrgb.Encoding), texel => new Vector4(value(texel.surface), 1f));
+
+        PixelFrame Scalar(Func<material_texel, float> value) => maps.Evaluate(new PixelContent.Values(), texel => new Vector4(new Vector3(value(texel)), 1f));
+    }
 }

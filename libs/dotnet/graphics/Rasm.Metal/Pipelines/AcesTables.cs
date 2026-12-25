@@ -138,5 +138,5 @@ internal static class AcesTables {
         return float.CopySign(response / (ConeOffset + response), value);
     }
 
-    private static metal_packed_float3x3 Packed(Matrix4x4 rows) => new() { c0 = rows.X.AsVector3(), c1 = rows.Y.AsVector3(), c2 = rows.Z.AsVector3() };
+    internal static metal_packed_float3x3 Packed(this Matrix4x4 rows) => new() { c0 = rows.X.AsVector3(), c1 = rows.Y.AsVector3(), c2 = rows.Z.AsVector3() };
 }

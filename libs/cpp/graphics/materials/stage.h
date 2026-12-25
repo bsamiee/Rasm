@@ -2,26 +2,32 @@
 
 #include "../shading/parameter.h"
 #include "../shading/surface_properties.h"
+#include "texel.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
 struct Surface_state;
 #define STAGE auto operator()(const Surface_state held) const -> Surface_state;
+#define JOIN auto operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state;
 #else
 #define STAGE
+#define JOIN
 #endif
 
 #ifdef __METAL_VERSION__
 
-#include "../effects/surface.h"
 #include "../shading/dual.h"
+#include "../shading/surface_location.h"
 
 struct Surface_surroundings {
     float4 sky;
     float2 convexity;
-    float loose;
-    float water;
+    float2 runoff;
+    Dual<2> loose;
+    Dual<2> water;
+    Dual<2> worn;
+    uint region;
 };
 
 struct Surface_state {
@@ -29,9 +35,11 @@ struct Surface_state {
     Surface_surroundings surroundings;
     Surface_location site;
     Surface_location stock;
+    float2 period;
     Dual<2> height;
     Dual<2> coat;
     Dual<2> edge;
+    Dual<2> bed;
     float pores;
     float moisture;
     float oxide;
@@ -52,7 +60,14 @@ struct Surface_state {
         return with<&Surface_state::surface, &Surface_state::constituent>(phase_mixed(surface, other, held), held > 0.5F ? kind : constituent);
     }
 
-    auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height>(height + rise); }
+    auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height, &Surface_state::coat>(height + rise, coat + rise); }
+};
+
+template <typename Recipe, auto... Stage>
+struct Formed {
+    Recipe recipe;
+
+    auto operator()(const Surface_state held) const -> Surface_state { return (held >> ... >> (recipe.*Stage)); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -62,32 +77,8 @@ static inline auto operator>>(const Surface_state held, const Stage stage) -> Su
     return stage(held);
 }
 
-static inline auto along(const Dual<3> field, const Surface_location at) -> Dual<2> { return along(field, at.dx, at.dy); }
-
-static inline auto dielectric_surface() -> metal_surface_properties {
-    return {
-        .base = float4(1.0F),
-        .conductor = float4(1.0F, 1.0F, 1.0F, 0.0F),
-        .edge = float3(1.0F),
-        .specular = float4(1.0F),
-        .roughness = 0.3F,
-        .ior = 1.5F,
-        .opacity = 1.0F,
-        .transmission = float4(1.0F, 1.0F, 1.0F, 0.0F),
-        .subsurface = float4(1.0F, 1.0F, 1.0F, 0.0F),
-        .coat = float4(1.0F, 1.0F, 1.0F, 0.0F),
-        .coat_ior = 1.6F,
-        .coat_darkening = 1.0F,
-        .fuzz_roughness = 0.5F,
-        .fuzz = float4(1.0F, 1.0F, 1.0F, 0.0F),
-        .film_ior = 1.4F,
-        .conductor_weight = 1.0F,
-        .emission = float4(1.0F, 1.0F, 1.0F, 0.0F),
-    };
-}
-
-static inline auto unformed(const Surface_location at, const Surface_surroundings surroundings = {float4(0.0F, 0.0F, 1.0F, 1.0F), float2(0.0F), 0.0F, 0.0F}) -> Surface_state {
-    return {.surface = dielectric_surface(), .surroundings = surroundings, .site = at, .stock = at, .edge = -INFINITY};
+static inline auto unformed(const Surface_location at, const Surface_surroundings surroundings = {.sky = float4(float3(material_texel_unformed().sky), material_texel_unformed().visibility)}, const float2 period = float2(0.0F)) -> Surface_state {
+    return {.surface = dielectric_surface(), .surroundings = surroundings, .site = at, .stock = at, .period = period, .edge = material_texel_unformed().edge_distance, .bed = -INFINITY};
 }
 
 #endif

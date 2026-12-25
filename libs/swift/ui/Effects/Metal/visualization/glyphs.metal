@@ -29,7 +29,7 @@ constexpr constant float2 glyph_cross[] = {float2(-1.0F, 0.0F), float2(1.0F, 0.0
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Glyph_curve {
-    metal::float3x2 points;
+    Quadratic_arc arc;
     uint channels;
 };
 
@@ -169,7 +169,7 @@ static inline auto glyph_winding(const device float4* const curves, const device
             const float2 control = axis(controls.xy);
             const bool cubic = metal::isfinite(controls.z);
             const float2 second = cubic ? axis(controls.zw) : control;
-            const auto solved = [&] { return cubic ? cubic_winding(metal::float4x2(start, control, second, end), point) : -sq_bezier_winding(metal::float3x2(start, control, end), point); };
+            const auto solved = [&] { return cubic ? cubic_winding(metal::float4x2(start, control, second, end), point) : -Quadratic_arc{start, control, end}.winding(point); };
             const float2 lower = metal::min(metal::min(start, end), metal::min(control, second));
             const float2 upper = metal::max(metal::max(start, end), metal::max(control, second));
             const int side = int(end.y > point.y) - int(start.y > point.y);
@@ -182,17 +182,17 @@ static inline auto glyph_winding(const device float4* const curves, const device
 static inline auto glyph_curve(const device float4* const curves, const uint index) -> Glyph_curve {
     const float4 ends = curves[index * 2U];
     const float4 control = curves[index * 2U + 1U];
-    return {metal::float3x2(ends.xy, control.xy, ends.zw), as_type<uint>(control.z)};
+    return {{ends.xy, control.xy, ends.zw}, as_type<uint>(control.z)};
 }
 
 static inline auto glyph_signed_distances(const device float4* const curves, const uint2 span, const float2 at) -> float4 {
     const auto nearer = [&](const Glyph_curve entry, const Glyph_nearest held) {
-        const auto [curve, channels] = entry;
-        const float exact = sq_bezier_distance_sq(curve, at);
-        const float2 from = at - curve[0];
-        const float2 to = at - curve[2];
-        const float2 start = curve[1] - curve[0];
-        const float2 end = curve[2] - curve[1];
+        const auto [arc, channels] = entry;
+        const float exact = metal::length_squared(arc.closest(at).offset);
+        const float2 from = at - arc.start;
+        const float2 to = at - arc.end;
+        const float2 start = arc.control - arc.start;
+        const float2 end = arc.end - arc.control;
         const float2 sides = float2(wedge(start, from), wedge(end, to));
         const float2 lines = sides * sides / (float2(metal::length_squared(start), metal::length_squared(end)) + FLT_MIN);
         const bool2 past = bool2(metal::dot(start, from) < 0.0F && metal::length_squared(from) <= exact + 1e-6F, metal::dot(end, to) > 0.0F && metal::length_squared(to) <= exact + 1e-6F);
@@ -207,10 +207,10 @@ static inline auto glyph_signed_distances(const device float4* const curves, con
     };
     return finish(fold(span.x, span.y, 1U, Glyph_nearest{float3(INFINITY), float3(-1.0F), 0}, [&](const uint index, const Glyph_nearest held) {
         const Glyph_curve entry = glyph_curve(curves, index);
-        const float2 lower = metal::min3(entry.points[0], entry.points[1], entry.points[2]);
-        const float2 upper = metal::max3(entry.points[0], entry.points[1], entry.points[2]);
+        const float2 lower = metal::min3(entry.arc.start, entry.arc.control, entry.arc.end);
+        const float2 upper = metal::max3(entry.arc.start, entry.arc.control, entry.arc.end);
         const float gap = metal::length_squared(metal::max(metal::max(lower - at, at - upper), 0.0F));
-        const Glyph_nearest wound{held.exact, held.extended, held.winding + sq_bezier_winding(entry.points, at)};
+        const Glyph_nearest wound{held.exact, held.extended, held.winding + entry.arc.winding(at)};
         return gap > metal::max3(held.exact.x, held.exact.y, held.exact.z) * (1.0F + 1e-5F) ? wound : nearer(entry, wound);
     }));
 }

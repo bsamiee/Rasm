@@ -71,7 +71,7 @@ public closed record GlassSurface {
         public Angle Direction { get; init; } = Angle.FromDegrees(-90);
 
         public static Raindrops Default { get; } = new(new Scatter(ShortSideLength.Create(0.027f), ShortSideLength.Create(0.0045f)) {
-            Density = 0.7f, Levels = 3, Growth = 1f, Evenness = 0.3f, Life = Some(NodaTime.Duration.FromSeconds(6)),
+            Density = 0.7f, Levels = 3, Sizes = Distribution.PerLevel(1f, 3), Evenness = 0.3f, Life = Some(NodaTime.Duration.FromSeconds(6)),
         });
     }
 

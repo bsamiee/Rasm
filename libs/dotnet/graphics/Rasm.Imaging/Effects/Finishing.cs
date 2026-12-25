@@ -36,12 +36,12 @@ public sealed record Deband(
 
     public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(16d));
 
+    bool IEffect<Deband>.Idle => (float)Radius is 0f && Dither is 0f;
+
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => from valid in Fault.Unless(Threshold is >= 0f and <= 1f && Dither is >= 0f and <= 4f, ImagingReason.Range, (Threshold, Dither))
            let radius = (float)double.Min(Radius.Pixels(context.Extent), int.Max(context.Extent.Width, context.Extent.Height))
-           select radius is 0f && Dither is 0f
-               ? Option<EffectResult>.None
-               : Some(context.Picture(new Finishing.Debanding(input, radius, Threshold, Dither)));
+           select Some(context.Picture(new Finishing.Debanding(input, radius, Threshold, Dither)));
 }
 
 public sealed record EdgeAntialias(
@@ -54,14 +54,12 @@ public sealed record EdgeAntialias(
     [Description("What antialiasing leaves alone")]
     public Option<Coverage> Protection { get; init; }
 
-    public EffectNeeds Needs => Protection.Map(static coverage => coverage.Needs).IfNone(EffectNeeds.None);
+    bool IEffect<EdgeAntialias>.Idle => Protection == Some(Coverage.Whole);
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => from valid in Fault.Unless(Threshold is >= 0f and <= 1f && Search is >= 1 and <= byte.MaxValue, ImagingReason.Range, (Threshold, Search))
            from protection in Protection.Traverse(coverage => coverage.Plane(input, context)).As()
-           select Protection == Some(Coverage.Whole)
-               ? Option<EffectResult>.None
-               : Some(context.Picture(new Finishing.Antialiasing(input, protection.Flatten(), context.Working.Luminance, context.Signal is not Transfer.Linear, Threshold, Search)));
+           select Some(context.Picture(new Finishing.Antialiasing(input, protection.Flatten(), context.Working.Luminance, context.Signal is not Transfer.Linear, Threshold, Search)));
 }
 
 [SmartEnum]

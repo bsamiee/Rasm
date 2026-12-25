@@ -78,7 +78,7 @@ struct Concrete {
                 const auto resolved = [&] {
                     const float z = depth / pitch;
                     const float first = metal::max(0.0F, metal::floor(z - cap_limit / pitch));
-                    const uint count = uint(metal::floor(z + cap_limit / pitch) - first + 1.0F);
+                    const uint count = uint(metal::clamp(metal::floor(z + cap_limit / pitch) - first + 1.0F, 1.0F, 4.0F));
                     return cells.cells(float2(extent * sizes.y / pitch), Surface_moments{}, [&](const float2 cell, const float2 local, const Surface_moments held) {
                         const auto bulk = [&] {
                             return fold(0U, count, 1U, held, [&](const uint layer, const Surface_moments sum) { return sum.cavity(candidate(cell, local, first + float(layer), 37U)); });
@@ -154,23 +154,29 @@ struct Concrete {
         const Surface_location paste_at{float3(at.point.xy, paste_depth), stock_at.dx, stock_at.dy};
         const float lapped = (1.0F - wash) * (1.0F - fracture) * metal::smoothstep(0.0F, paste_scale, removal);
         const float loading = 0.76F * metal::saturate(record.aggregate_exposure);
-        const float coarse = 0.69F * loading;
-        const float fine = (loading - coarse) / (1.0F - coarse);
         const float cover = metal::max(0.0F, record.aggregate_cover);
-        const metal::array<Aggregate_stock, 2> grades{
-            Aggregate_stock::graded(sizes, Aggregate_stock::intensity(coarse), metal::max(sizes.y, grain_pitch), 0.55F, cover, float2(6.0F * grain_pitch, 0.6F), branch(field.finish.seed, 9U), 1U),
-            Aggregate_stock::graded(
-                0.22F * sizes, Aggregate_stock::intensity(fine), metal::max(0.22F * sizes.y, 0.27F * grain_pitch), 0.55F, cover, float2(1.62F * grain_pitch, 0.6F), branch(field.finish.seed, 21U), 0U)
+        constexpr float finer = 0.22F;
+        const float2 widths = 2.0F * float2(sizes.y, metal::max(sizes.x, finer * sizes.y));
+        const material_packing stock{
+            .grading = {.openings = float4(widths, finer * widths), .passing = float4(1.0F, 0.31F, 0.31F, 0.0F), .finest = 0.5F * finer * widths.y},
+            .shape = angular_shape(0.55F),
+            .volume = loading,
+            .patch = 6.0F * grain_pitch,
+            .segregation = 0.6F,
+            .seed = branch(field.finish.seed, 9U)
         };
         const float4 light = metal::mix(record.base, float4(record.aggregate_light.rgb, record.base.a), record.aggregate_light.a);
         const float4 dark = metal::mix(record.base, float4(record.aggregate_dark.rgb, record.base.a), record.aggregate_dark.a);
-        const auto aggregate_tone = [&](const uint grade, const float mark) { return premultiply(metal::mix(metal::mix(dark, light, mark), record.base, 0.48F * float(grade != 0U))); };
-        const auto aggregate_color = [&](const uint grade, const float4 mark, const float3 point, const float width, const float rind) {
-            const float mineral = filtered_gradient(point * 5.0F + 11.0F * mark.xyz, 5.0F * width, branch(grades[grade].seed, 13U));
-            return aggregate_tone(grade, mark.x) * float4(float3(1.0F + 0.23F * mineral - 0.11F * rind), 1.0F);
+        const auto aggregate_tone = [&](const uint grade, const float mark) { return premultiply(metal::mix(metal::mix(dark, light, mark), record.base, 0.48F * float(grade >= 2U))); };
+        const auto aggregate_color = [&](const uint grade, const float4 mark, const float3 point, const float width) {
+            const float mineral = filtered_gradient(point * 5.0F + 11.0F * mark.xyz, 5.0F * width, branch(stock.seed, 13U + grade));
+            return aggregate_tone(grade, mark.x) * float4(float3(1.0F + 0.23F * mineral), 1.0F);
         };
-        const auto aggregate_mean = [&] { return metal::array<float4, 2>{aggregate_tone(0U, 0.5F), aggregate_tone(1U, 0.5F)}; };
-        const auto stone = aggregate_section(grades, stock_at, float2(wash_clearance, fracture), record.aggregate_relief * (0.22F - 0.16F * lapped), aggregate_color, aggregate_mean);
+        const float struck = depth - wash_clearance;
+        const Surface_location face{float3(at.point.xy, -struck), float3(at.dx.xy, 0.0F), float3(at.dy.xy, 0.0F)};
+        const material_exposure exposure{.cut = metal::max(struck - cover, 0.0F), .recess = wash_clearance, .hold = float2(0.35F, 0.25F) * fracture};
+        const auto cut = stone_moments(stock, face, exposure, record.aggregate_relief * (0.22F - 0.16F * lapped), aggregate_color);
+        const Surface_moments stone{cut.pigment, cut.coverage, cut.slope, cut.height + wash_clearance, cut.energy};
         const float mineral = metal::saturate(stone.coverage.x + stone.coverage.y);
         const float pullout = metal::saturate(stone.coverage.z);
         const Surface_moments pores = air(field, paste_at, board) * metal::saturate(1.0F - mineral - pullout);

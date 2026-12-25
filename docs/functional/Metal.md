@@ -127,24 +127,37 @@ Choose the representation at the point where its value becomes known.
 
 ## [04]-[ITERATION]
 
-Map independent outputs over the grid, expand static taps with packs, and express variable work as a bounded fold, the one place a loop appears.
+Map independent outputs over the grid, expand static taps with packs, and express variable work as a fold, the one place a loop appears. Its type carries the most steps it can take, as macOS never stops a command that runs on and the screen waits behind it.
 
 ```metal
-template <typename State, typename Step>
-static inline auto fold(const uint first, const uint limit, const uint stride, const State start, const Step step) -> State {
+template <uint Most>
+struct Steps {
+    uint count = Most;
+
+    constexpr Steps() = default;
+    explicit constexpr Steps(const uint wanted) : count(wanted < Most ? wanted : Most) {}
+    explicit constexpr Steps(const float wanted) : Steps(wanted >= 1.0F ? wanted < float(Most) ? uint(wanted) : Most : 0U) {}
+};
+
+template <uint Most, typename State, typename Step>
+static inline auto fold(const Steps<Most> steps, const State start, const Step step) -> State {
     State state = start;
-    for (uint index = first; index < limit; index += stride) { state = step(index, state); }
+    for (uint index = 0U; index < steps.count; ++index) { state = step(index, state); }
     return state;
 }
 
 static inline auto strongest(const metal::array<float3, 9> window, constant metal::float3x3* const weights, const uint count) -> float3 {
-    return fold(0U, count, 1U, float3(0.0F), [&](const uint index, const float3 peak) {
+    return fold(Steps<16U>(count), float3(0.0F), [&](const uint index, const float3 peak) {
         const auto response = [=](const auto... tap) { return (... + (window[tap] * weights[index][tap / 3U][tap % 3U])); };
         return metal::max(peak, metal::abs(response(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U)));
     });
 }
 ```
 
+- Bound a count from a record, buffer, texture or float in the shader, and let the constant that bounds it state the control's range too
+- Expect any bits in a record a host laid out for another version. The `0.6` of a moved field reads as 1,058,642,330 octaves
+- Bound a walk over links by the number of links, and a walk along a ray by the cells it can cross
+- Multiply nested bounds and the grid they run over before the first dispatch, as each can be small and their product minutes
 - Derive static tap indices with `metal::integer_sequence` when the stencil follows one pattern
 - Put termination on the state before the next step. A covered pixel can stop sampling early when the step has no collective operations
 - Write the fold as a loop, as a recursive one can consume GPU stack per element under instrumentation or a specialization that skips inlining
@@ -321,3 +334,4 @@ Use the expression that represents the operation's meaning.
 |  [07]   | Derivative function, or taps beside a height for its slope    | One field over `Dual`                                               |
 |  [08]   | Struct or function per combination of layers                  | Callable record with a deduction guide                              |
 |  [09]   | Row of `bool` and `uint` template parameters                  | One struct value                                                    |
+|  [10]   | Loop to `record.count`, `UINT_MAX` or `uint(ceil(x))`         | `fold(Steps<Most>(count), start, step)`                             |

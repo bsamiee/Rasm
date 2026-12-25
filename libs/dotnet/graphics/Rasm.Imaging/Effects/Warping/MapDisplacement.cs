@@ -24,16 +24,16 @@ public closed record MapDisplacement : IEffect<MapDisplacement> {
 
     public static MapDisplacement Default { get; } = new Displaced(MapReading.Gradient) { Field = CoverageSource.Clouds.Default, Amount = new(0.035f) };
 
+    bool IEffect<MapDisplacement>.Idle => this is Displaced { Amount: { X: 0f, Y: 0f } };
+
     public EffectNeeds Needs
         => this switch {
-            Displaced { Amount: { X: 0f, Y: 0f } } => EffectNeeds.None,
             Coordinates coordinates => new() { Images = [coordinates.Source] },
             Displaced displaced => displaced.Source.Match(Some: static path => new EffectNeeds { Images = [path] }, None: () => displaced.Field.Needs),
         };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => this switch {
-            Displaced { Amount: { X: 0f, Y: 0f } } => Option<EffectResult>.None,
             Displaced displaced =>
                 from map in displaced.Source.Traverse(context.Image).As()
                 from field in map.IsSome ? Option<PixelPass>.None : displaced.Field.Plane(input, context)

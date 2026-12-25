@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using MathNet.Numerics;
 using Rasm.Imaging.Color;
@@ -21,12 +22,15 @@ public closed record ToneCurveShape {
 
     public sealed record Hable(float A, float B, float C, float D, float E, float F, WhiteLevel White) : ToneCurveShape;
 
+    [Description("Curve that holds middle gray and its contrast whatever the display's peak")]
+    public sealed record Peak(float Contrast, float ShownGray, float White) : ToneCurveShape;
+
     internal Seq<FrameStatistic> Statistics
         => this switch {
             Drago drago => drago.White.Statistics,
             ReinhardExtended extended => extended.White.Statistics,
             Hable hable => hable.White.Statistics,
-            Sigmoid or Segmented or Reinhard => [],
+            Sigmoid or Segmented or Reinhard or Peak => [],
         };
 
     internal Fin<Unit> Validated()
@@ -37,6 +41,7 @@ public closed record ToneCurveShape {
                 && curve.Shoulder < curve.End && Positive(curve.End) && Positive(curve.Gamma) && Positive(curve.White)
                 && Positive(curve.Top) && curve.Top > curve.Toe.Y + curve.Shoulder - curve.Toe.X,
             Drago curve => curve.Bias is > 0f and <= 1f && Positive(curve.Scale) && ValidWhite(curve.White),
+            Peak curve => Positive(curve.Contrast) && curve.ShownGray is > 0f && curve.White > curve.ShownGray && float.IsFinite(curve.White),
             Reinhard => true,
             ReinhardExtended curve => ValidWhite(curve.White),
             Hable curve => curve.A is >= 0f and < float.PositiveInfinity && curve.B is >= 0f and < float.PositiveInfinity

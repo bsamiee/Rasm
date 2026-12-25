@@ -28,22 +28,48 @@ internal readonly record struct TemporalDenoisedKey(
     TemporalKey Base, MTLPixelFormat DiffuseFormat, MTLPixelFormat SpecularFormat, MTLPixelFormat NormalFormat, MTLPixelFormat RoughnessFormat,
     Option<MTLPixelFormat> HitDistanceFormat, Option<MTLPixelFormat> StrengthFormat, Option<MTLPixelFormat> TransparencyFormat);
 
+internal readonly record struct InterpolationKey(
+    PixelExtent Input, PixelExtent Output, MTLPixelFormat ColorFormat, MTLPixelFormat DepthFormat, MTLPixelFormat MotionFormat,
+    MTLPixelFormat OutputFormat, Option<MTLPixelFormat> OverlayFormat);
+
 internal sealed class LockedScaler<T>(T scaler) : IDisposable where T : IDisposable {
     internal Lock Gate { get; } = new();
     internal T Scaler { get; } = scaler;
-    internal bool HasHistory { get; set; }
+    internal bool HasHistory { get; private set; }
+
+    internal Unit Recorded(IMTLCommandBuffer command) {
+        HasHistory = true;
+        command.AddCompletedHandler(done => HasHistory &= done.Status is MTLCommandBufferStatus.Completed);
+        return unit;
+    }
 
     public void Dispose() => Scaler.Dispose();
+}
+
+internal sealed class AccumulatedFrames(Seq<IMTLTexture> prior, Seq<IMTLTexture> next) : IDisposable {
+    internal Seq<IMTLTexture> Prior { get; private set; } = prior;
+    internal Seq<IMTLTexture> Next { get; private set; } = next;
+
+    internal IMTLTexture Turned() {
+        (Prior, Next) = (Next, Prior);
+        return Prior[0];
+    }
+
+    public void Dispose() => (Prior + Next).Iter(static texture => texture.Dispose());
 }
 
 internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
     private sealed class History : IDisposable {
         internal HistorySlot<TemporalKey, IMTLFXTemporalScaler> Temporal { get; } = new();
         internal HistorySlot<TemporalDenoisedKey, IMTLFXTemporalDenoisedScaler> Denoised { get; } = new();
+        internal HistorySlot<InterpolationKey, IMTLFXFrameInterpolator> Interpolated { get; } = new();
+        internal HistorySlot<PixelExtent, AccumulatedFrames> Accumulated { get; } = new();
 
         public void Dispose() {
             using HistorySlot<TemporalKey, IMTLFXTemporalScaler> prior = Temporal;
-            Denoised.Dispose();
+            using HistorySlot<TemporalDenoisedKey, IMTLFXTemporalDenoisedScaler> denoised = Denoised;
+            using HistorySlot<InterpolationKey, IMTLFXFrameInterpolator> interpolated = Interpolated;
+            Accumulated.Dispose();
         }
     }
 
@@ -84,6 +110,34 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
 
     internal Fin<Lifetime<LockedScaler<IMTLFXTemporalDenoisedScaler>>> TemporalDenoised(TemporalHistory history, TemporalDenoisedKey key)
         => _histories.GetValue(history, static _ => new()).Denoised.Open(key, CreatedTemporalDenoised);
+
+    internal Fin<Lifetime<LockedScaler<IMTLFXFrameInterpolator>>> Interpolated(TemporalHistory history, InterpolationKey key)
+        => _histories.GetValue(history, static _ => new()).Interpolated.Open(key, CreatedInterpolator);
+
+    internal Fin<Lifetime<LockedScaler<AccumulatedFrames>>> Accumulated(TemporalHistory history, PixelExtent extent)
+        => _histories.GetValue(history, static _ => new()).Accumulated.Open(extent, CreatedFrames);
+
+    private Fin<LockedScaler<AccumulatedFrames>> CreatedFrames(PixelExtent extent) {
+        return (Frame(), Frame()).Apply(static (prior, next) => new LockedScaler<AccumulatedFrames>(new AccumulatedFrames(prior, next))).As();
+
+        Fin<Seq<IMTLTexture>> Frame() => Seq(MTLPixelFormat.RGBA16Float, MTLPixelFormat.RGBA16Float, MTLPixelFormat.RG32Uint).Traverse(format => {
+            using MTLTextureDescriptor descriptor = new() {
+                PixelFormat = format, Width = (nuint)extent.Width, Height = (nuint)extent.Height, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
+                StorageMode = MTLStorageMode.Private,
+            };
+            return Optional(device.CreateTexture(descriptor)).ToFin(Fault.Of(MetalReason.Refused, extent));
+        }).As().Map(static textures => textures.Strict());
+    }
+
+    private Fin<LockedScaler<IMTLFXFrameInterpolator>> CreatedInterpolator(InterpolationKey key)
+        => Fault.Unless(MTLFXFrameInterpolatorDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name).Bind(_ => {
+            using MTLFXFrameInterpolatorDescriptor descriptor = new() {
+                InputWidth = (nuint)key.Input.Width, InputHeight = (nuint)key.Input.Height, OutputWidth = (nuint)key.Output.Width, OutputHeight = (nuint)key.Output.Height,
+                ColorTextureFormat = key.ColorFormat, DepthTextureFormat = key.DepthFormat, MotionTextureFormat = key.MotionFormat, OutputTextureFormat = key.OutputFormat,
+                UITextureFormat = key.OverlayFormat.IfNone(MTLPixelFormat.Invalid),
+            };
+            return Locked(descriptor.Create(device), key);
+        });
 
     private Fin<LockedScaler<IMTLFXSpatialScaler>> CreatedSpatial(SpatialKey key)
         => Fault.Unless(MTLFXSpatialScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
@@ -175,11 +229,14 @@ internal static class Upscaling {
     internal static IO<Unit> Encode(CommandScope scope, PixelPass.Upscaled pass, MPSImage source, MPSImage destination)
         => from input in source.Colored
            from output in destination.Colored
-           from matched in IO.lift(Fault.Unless(output == pass.Extent, MetalReason.Mismatch, (output, pass.Extent)))
+           from matched in IO.lift(Fault.Unless(output == pass.Extent && (input == output || pass.Method is not (UpscaleMethod.Interpolated or UpscaleMethod.Accumulated)),
+               MetalReason.Mismatch, (input, output, pass.Extent)))
            from encoded in pass.Method switch {
                UpscaleMethod.Spatial spatial => Spatial(scope, source.Texture, destination, input, output, spatial.ColorMode),
                UpscaleMethod.Temporal temporal => Temporal(scope, source.Texture, destination, input, output, temporal.Inputs),
                UpscaleMethod.TemporalDenoised denoised => TemporalDenoised(scope, source.Texture, destination, input, output, denoised.Inputs, denoised.Guides),
+               UpscaleMethod.Interpolated interpolated => Interpolated(scope, source.Texture, destination, output, interpolated),
+               UpscaleMethod.Accumulated accumulated => Accumulated(scope, source.Texture, destination, output, accumulated),
            }
            select encoded;
 
@@ -249,6 +306,51 @@ internal static class Upscaling {
             }, scaler.Encode, temporal: true)
             select encoded).Bracket();
 
+    private static IO<Unit> Interpolated(CommandScope scope, IMTLTexture source, MPSImage destination, PixelExtent output, UpscaleMethod.Interpolated pass)
+        => (from depth in scope.Image(pass.Frame.Depth)
+            from input in depth.Colored
+            from motion in MatchedGuide(scope, pass.Frame.Motion, input)
+            from previous in MatchedGuide(scope, pass.Previous, output)
+            from overlay in MatchedGuide(scope, pass.Overlay.Map(static shown => shown.Picture), output)
+            from held in IO.lift(() => scope.Encoder.Scalers.Interpolated(pass.Frame.History, new InterpolationKey(
+                input, output, source.PixelFormat, depth.Texture.PixelFormat, motion.PixelFormat, destination.PixelFormat, overlay.Map(static texture => texture.PixelFormat)))
+                .Map(scope.Stream.Resources.Hold))
+            let scaler = held.Value.Scaler
+            from encoded in Scaled(scope, held.Value, destination, output, (scaler.OutputTextureUsage, texture => scaler.OutputTexture = texture), [
+                (Some(source), scaler.ColorTextureUsage, texture => scaler.ColorTexture = texture),
+                (Some(previous), scaler.ColorTextureUsage, texture => scaler.PrevColorTexture = texture),
+                (Some(depth.Texture), scaler.DepthTextureUsage, texture => scaler.DepthTexture = texture),
+                (Some(motion), scaler.MotionTextureUsage, texture => scaler.MotionTexture = texture),
+                (overlay, scaler.UITextureUsage, texture => scaler.UiTexture = texture),
+            ], () => {
+                (scaler.JitterOffsetX, scaler.JitterOffsetY) = (pass.Frame.Jitter.X, pass.Frame.Jitter.Y);
+                (scaler.MotionVectorScaleX, scaler.MotionVectorScaleY) = (pass.Frame.MotionScale.X, pass.Frame.MotionScale.Y);
+                (scaler.DepthReversed, scaler.ShouldResetHistory) = (pass.Frame.DepthReversed, pass.Frame.Reset || !held.Value.HasHistory);
+                (scaler.DeltaTime, scaler.NearPlane, scaler.FarPlane) = ((float)pass.Interval.TotalSeconds, pass.Near, pass.Far);
+                (scaler.FieldOfView, scaler.AspectRatio) = ((float)pass.VerticalFieldOfView.Degrees, (float)output.Width / output.Height);
+                scaler.UITextureComposited = pass.Overlay.Exists(static shown => shown.Composited);
+            }, scaler.Encode, temporal: true)
+            select encoded).Bracket();
+
+    private static IO<Unit> Accumulated(CommandScope scope, IMTLTexture source, MPSImage destination, PixelExtent extent, UpscaleMethod.Accumulated pass)
+        => (from valid in IO.lift(Fault.Unless(pass.Settings.IsValid && pass.Interval >= NodaTime.Duration.Zero, ImagingReason.Range, (pass.Settings, pass.Interval)))
+            from depth in MatchedGuide(scope, pass.Depth, extent)
+            from motion in MatchedGuide(scope, pass.Motion, extent)
+            from normal in MatchedGuide(scope, pass.Normal, extent)
+            from held in IO.lift(() => scope.Encoder.Scalers.Accumulated(pass.History, extent).Map(scope.Stream.Resources.Hold))
+            let frames = held.Value.Scaler
+            let kernel = Parameters.Of(new metal_accumulation {
+                interval = (float)pass.Interval.TotalSeconds, half_life = pass.Reset || !held.Value.HasHistory ? 0f : (float)pass.Settings.HalfLife.TotalSeconds,
+                response = (float)pass.Settings.Response.TotalSeconds, clip = pass.Settings.Clip, certainty = pass.Settings.Certainty,
+                separation = pass.Settings.Separation, turn = (float)pass.Settings.Turn.Radians,
+            }).Called("history_accumulate", 32L)
+            from accumulated in kernel.Encode(scope.Stream, IO.lift(() => scope.Encoder.Pipelines.Kernel(kernel.Library, kernel.Function)), frames.Next[0],
+                [.. frames.Next.Tail.Map(Some), Some(source), Some(motion), Some(depth), normal, .. frames.Prior.Map(Some)])
+            from recorded in IO.lift(() => held.Value.Recorded(scope.Stream.RootCommandBuffer))
+            from mean in IO.lift(frames.Turned).Bind(scope.Wrap)
+            from shown in scope.Dispatch("present_copy", destination, [mean])
+            select shown).Bracket();
+
     private static IO<(TemporalKey Key, IMTLTexture Depth, IMTLTexture Motion, Option<IMTLTexture> Reactive, Option<IMTLTexture> Exposure)> Tracked(
         CommandScope scope, IMTLTexture source, MPSImage destination, PixelExtent input, PixelExtent output, TemporalInputs inputs)
         => from depth in MatchedGuide(scope, inputs.Depth, input)
@@ -290,7 +392,7 @@ internal static class Upscaling {
 
         Unit Encoded(IMTLTexture written) {
             lock (held.Gate) {
-                ignore(scope.Stream.Settled().Spent((long)extent.Width * extent.Height));
+                ignore(scope.Stream.Settled().Spent(typeof(T).Name, (long)extent.Width * extent.Height));
                 ignore(scope.Stream.Resources.Lent(read.Add(written)));
                 try {
                     configure();
@@ -306,8 +408,8 @@ internal static class Upscaling {
         }
 
         Unit Submitted() {
+            ignore(held.Recorded(scope.Stream.RootCommandBuffer));
             scope.Stream.CommitAndContinue();
-            held.HasHistory = true;
             return unit;
         }
     }

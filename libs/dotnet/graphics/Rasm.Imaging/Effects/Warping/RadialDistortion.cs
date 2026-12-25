@@ -22,12 +22,10 @@ public sealed record Twirl(float Falloff = 1f, int Arms = 0) : IEffect<Twirl>, I
 
     public static Twirl Default { get; } = new();
 
+    bool IEffect<Twirl>.Idle => (float)Angle.Radians is 0f || (float)Radius is 0f;
+
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => (float)Angle.Radians switch {
-            0f => Option<EffectResult>.None,
-            _ when (float)Radius is 0f => Option<EffectResult>.None,
-            var turn => Some(Resampling.Displaced(new Displacement.Twirl(turn, Radius, Falloff, Arms, (float)ArmOffset.Radians), Center)),
-        };
+        => Some(Resampling.Displaced(new Displacement.Twirl((float)Angle.Radians, Radius, Falloff, Arms, (float)ArmOffset.Radians), Center));
 }
 
 public sealed record Bulge(float Amount = 0.35f) : IEffect<Bulge>, IDomains<Bulge> {
@@ -42,12 +40,9 @@ public sealed record Bulge(float Amount = 0.35f) : IEffect<Bulge>, IDomains<Bulg
 
     public static Bulge Default { get; } = new();
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Amount switch {
-            0f => Option<EffectResult>.None,
-            _ when (float)Radius is 0f => Option<EffectResult>.None,
-            _ => Some(Resampling.Displaced(new Displacement.Bulge(Amount, Mode.Axes, Radius), Center)),
-        };
+    bool IEffect<Bulge>.Idle => Amount is 0f || (float)Radius is 0f;
+
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) => Some(Resampling.Displaced(new Displacement.Bulge(Amount, Mode.Axes, Radius), Center));
 }
 
 [SmartEnum<string>]

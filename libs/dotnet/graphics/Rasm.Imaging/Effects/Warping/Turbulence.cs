@@ -47,5 +47,5 @@ public sealed record Turbulence(
             :
                 from noise in new NoiseSource(Basis, ScaleX, ScaleY, DriftX: 0f, DriftY: Rate, Evolution: Evolution).Validated()
                 select Some(Resampling.Displaced(new Displacement.Turbulence(
-                    noise, Amount, Clock.At(context).Held.TotalSeconds, HashSeed.Of(NoiseSequence.Turbulence, Seed)), UnitPoint.Center.Vector));
+                    noise, Amount, Clock.At(context).Held.TotalSeconds, HashSeed.Of<Turbulence>(Seed)), UnitPoint.Center.Vector));
 }

@@ -97,10 +97,10 @@ Tags:
     # --- [GLASS]
 
     - { Name: shader_rib_profile, SwiftName: RibProfile, EnumKind: CFClosedEnum }
-    - { Name: shader_glass_lighting, SwiftName: GlassLightingRecord }
-    - { Name: shader_clear_glass, SwiftName: ClearGlassRecord }
-    - { Name: shader_liquid_lens, SwiftName: LiquidLensRecord }
-    - { Name: shader_glass_bevel, SwiftName: GlassBevelRecord }
+    - { Name: shader_illumination, SwiftName: IlluminationRecord }
+    - { Name: shader_glass, SwiftName: GlassRecord }
+    - { Name: shader_glass_ink, SwiftName: GlassInk, EnumKind: CFClosedEnum }
+    - { Name: shader_glass_panel, SwiftName: GlassPanelRecord }
     - Name: shader_glass_relief
       SwiftName: GlassReliefRecord
       Fields:
@@ -165,11 +165,8 @@ Tags:
     # --- [MEDIA]
 
     - { Name: shader_film_damage, SwiftName: FilmDamageRecord }
-    - { Name: shader_phosphor, SwiftName: PhosphorRecord }
-    - Name: shader_tape_static
-      SwiftName: TapeStaticRecord
-      Fields:
-          - { Name: head_switch, SwiftName: headSwitch }
+    - { Name: shader_tape_static, SwiftName: TapeStaticRecord }
+    - { Name: shader_tube_display, SwiftName: TubeDisplayRecord }
     - { Name: shader_block_glitch, SwiftName: BlockGlitchRecord }
     - { Name: shader_dither, SwiftName: DitherRecord }
     - { Name: shader_mosaic, SwiftName: MosaicRecord }
@@ -465,8 +462,6 @@ Tags:
       SwiftName: CloudsRecord
       Fields:
           - { Name: shadow_steps, SwiftName: shadowSteps }
-          - { Name: history_offset, SwiftName: historyOffset }
-          - { Name: history_rejection, SwiftName: historyRejection }
           - { Name: scattering_albedo, SwiftName: scatteringAlbedo }
     - Name: shader_weather
       SwiftName: WeatherRecord
@@ -520,14 +515,6 @@ Tags:
 
     # --- [FINISHING]
 
-    - Name: shader_gain_map
-      SwiftName: GainMapRecord
-      Fields:
-          - { Name: standard_offset, SwiftName: standardOffset }
-          - { Name: alternate_offset, SwiftName: alternateOffset }
-    - { Name: shader_deband, SwiftName: DebandRecord }
-    - { Name: shader_edge_antialias, SwiftName: EdgeAntialiasRecord }
-    - { Name: shader_engraving, SwiftName: EngravingRecord }
     - Name: shader_relight
       SwiftName: RelightRecord
       Fields:
@@ -539,12 +526,6 @@ Tags:
           - { Name: angular_radius, SwiftName: angularRadius }
           - { Name: shadow_distance, SwiftName: shadowDistance }
     - { Name: shader_camera_blur, SwiftName: CameraBlurRecord }
-    - { Name: shader_guided_filter, SwiftName: GuidedFilterRecord }
-    - Name: shader_dehaze
-      SwiftName: DehazeRecord
-      Fields:
-          - { Name: minimum_transmission, SwiftName: minimumTransmission }
-    - { Name: shader_detail_tone, SwiftName: DetailToneRecord }
     - { Name: shader_ink_contours, SwiftName: InkContoursRecord }
     - Name: shader_image_hatch
       SwiftName: ImageHatchRecord
@@ -569,7 +550,6 @@ Tags:
       Fields:
           - { Name: density_power, SwiftName: densityPower }
           - { Name: faint_dot_threshold, SwiftName: faintDotThreshold }
-    - { Name: shader_color_match, SwiftName: ColorMatchRecord }
 
     # --- [PROCEDURAL]
 
@@ -584,9 +564,21 @@ Tags:
     - Name: shader_starfield
       SwiftName: StarfieldRecord
       Fields:
-          - { Name: ray_width, SwiftName: rayWidth }
           - { Name: dust_range, SwiftName: dustRange }
           - { Name: palette_count, SwiftName: paletteCount }
+    - Name: star_instrument
+      SwiftName: StarInstrumentParameters
+      Fields:
+          - { Name: edge_angle, SwiftName: edgeAngle }
+          - { Name: vane_width, SwiftName: vaneWidth }
+          - { Name: vane_angle, SwiftName: vaneAngle }
+    - { Name: population_element, SwiftName: PopulationElement }
+    - { Name: population_draw, SwiftName: PopulationDraw }
+    - { Name: Star_drawing, SwiftName: StarDrawing }
+    - { Name: population_emission, SwiftName: PopulationEmission }
+    - { Name: population_relaxation, SwiftName: PopulationRelaxation }
+    - { Name: population_sprite, SwiftName: PopulationSprite }
+    - { Name: Population_layer, SwiftName: PopulationLayer }
     - { Name: shader_noise_field, SwiftName: NoiseFieldRecord }
     - { Name: shader_plasma_bands, SwiftName: PlasmaBandsRecord }
     - { Name: shader_plasma_field, SwiftName: PlasmaFieldRecord }
@@ -611,58 +603,43 @@ Tags:
 
     # --- [TRANSITIONS]
 
-    - { Name: shader_transition_map_kind, SwiftName: TransitionMapKind, EnumKind: CFClosedEnum }
-    - { Name: shader_transition_displacement, SwiftName: TransitionDisplacement, EnumKind: CFClosedEnum }
+    - { Name: shader_picture_fit, SwiftName: PictureFit, EnumKind: CFClosedEnum }
+    - { Name: shader_picture_edge, SwiftName: PictureEdge, EnumKind: CFClosedEnum }
+    - { Name: shader_transition_limit, SwiftName: TransitionLimit, EnumKind: CFOpenEnum }
     - { Name: shader_transition_frame, SwiftName: TransitionFrame }
-    - { Name: shader_transition_map, SwiftName: TransitionMap }
-    - Name: shader_linear_crossfade
-      SwiftName: LinearCrossfade
+    - { Name: shader_transition_light, SwiftName: TransitionLight }
+    - Name: shader_order
+      SwiftName: OrderRecord
       Fields:
-          - { Name: highlight_weight, SwiftName: highlightWeight }
-    - { Name: shader_map_wipe, SwiftName: MapWipe }
-    - Name: shader_container_morph
-      SwiftName: ContainerMorph
+          - { Name: cell_corners, SwiftName: cellCorners }
+          - { Name: cell_angle, SwiftName: cellAngle }
+    - { Name: shader_front, SwiftName: FrontRecord }
+    - Name: shader_flow
+      SwiftName: FlowRecord
+      Fields:
+          - { Name: gradient_width, SwiftName: gradientWidth }
+    - { Name: shader_order_transition, SwiftName: OrderTransition }
+    - { Name: shader_camera_transition, SwiftName: CameraTransition }
+    - Name: shader_container_transition
+      SwiftName: ContainerTransition
       Fields:
           - { Name: from_rect, SwiftName: fromRect }
           - { Name: to_rect, SwiftName: toRect }
           - { Name: from_radius, SwiftName: fromRadius }
           - { Name: to_radius, SwiftName: toRadius }
-          - { Name: pixel_length, SwiftName: pixelLength }
           - { Name: shadow_feather, SwiftName: shadowFeather }
-    - Name: shader_displace_crossfade
-      SwiftName: DisplaceCrossfade
-      Fields:
-          - { Name: blur_radius, SwiftName: blurRadius }
-    - { Name: shader_transition_shutter, SwiftName: TransitionShutter }
-    - { Name: shader_cross_zoom, SwiftName: CrossZoom }
-    - { Name: shader_whip_pan, SwiftName: WhipPan }
-    - { Name: shader_transition_material, SwiftName: TransitionMaterial }
-    - { Name: shader_page_curl, SwiftName: PageCurl }
-    - { Name: shader_tile_flip, SwiftName: TileFlip }
-    - { Name: shader_panel_fold, SwiftName: PanelFold }
-    - Name: shader_bokeh_dissolve
-      SwiftName: BokehDissolve
-      Fields:
-          - { Name: highlight_gain, SwiftName: highlightGain }
-    - Name: shader_flow_morph
-      SwiftName: FlowMorph
-      Fields:
-          - { Name: maximum_travel, SwiftName: maximumTravel }
-    - { Name: shader_depth_push, SwiftName: DepthPush }
-    - Name: shader_shard_break
-      SwiftName: ShardBreak
-      Fields:
-          - { Name: rim_width, SwiftName: rimWidth }
-    - { Name: shader_transition_shard, SwiftName: TransitionShard }
-    - { Name: shader_liquid_wipe, SwiftName: LiquidWipe }
-    - { Name: shader_genie_warp, SwiftName: GenieWarp }
-    - { Name: shader_crosswarp, SwiftName: Crosswarp }
-    - { Name: shader_swirl, SwiftName: Swirl }
-    - { Name: shader_pixelate, SwiftName: Pixelate }
-    - { Name: shader_radial_sweep, SwiftName: RadialSweep }
-    - { Name: shader_wind_dissolve, SwiftName: WindDissolve }
-    - { Name: shader_geometric_grid, SwiftName: GeometricGrid }
-    - { Name: shader_fluid_dust, SwiftName: FluidDust }
+    - { Name: shader_genie_transition, SwiftName: GenieTransition }
+    - { Name: shader_morph_transition, SwiftName: MorphTransition }
+    - { Name: shader_parallax_transition, SwiftName: ParallaxTransition }
+    - { Name: shader_prism_transition, SwiftName: PrismTransition }
+    - { Name: shader_panel_transition, SwiftName: PanelTransition }
+    - { Name: shader_page_transition, SwiftName: PageTransition }
+    - { Name: shader_cloth_transition, SwiftName: ClothTransition }
+    - { Name: shader_shatter_transition, SwiftName: ShatterTransition }
+    - { Name: shader_shard, SwiftName: Shard }
+    - { Name: shader_shard_pose, SwiftName: ShardPose }
+    - { Name: shader_sand_transition, SwiftName: SandTransition }
+    - { Name: shader_melt_transition, SwiftName: MeltTransition }
 
     # --- [PARTICLES]
 
@@ -720,7 +697,10 @@ Tags:
     - { Name: shader_occlusion, SwiftName: OcclusionRecord }
     - { Name: shader_contact_shadow, SwiftName: ContactShadowRecord }
     - { Name: shader_occluded_ghost, SwiftName: OccludedGhostRecord }
-    - { Name: shader_view_history, SwiftName: ViewHistoryRecord }
+    - Name: shader_view_history
+      SwiftName: ViewHistoryRecord
+      Fields:
+          - { Name: current_weight, SwiftName: currentWeight }
     - Name: shader_ground_reflection
       SwiftName: GroundReflectionRecord
       Fields:
@@ -793,6 +773,38 @@ Tags:
     - { Name: shader_dry_media, SwiftName: DryMediaRecord }
     - { Name: shader_flow_emission, SwiftName: FlowEmissionRecord }
     - { Name: shader_flow_particle, SwiftName: FlowParticleRecord }
+
+    # --- [SIMULATION]
+
+    - { Name: simulation_side, SwiftName: SimulationSide, EnumKind: CFClosedEnum }
+    - { Name: simulation_shape_kind, SwiftName: SimulationShapeKind, EnumKind: CFClosedEnum }
+    - { Name: simulation_status, SwiftName: SimulationStatus, EnumKind: CFClosedEnum }
+    - { Name: simulation_solver, SwiftName: SimulationSolver, EnumKind: CFClosedEnum }
+    - { Name: simulation_field, SwiftName: SimulationField, EnumKind: CFClosedEnum }
+    - { Name: simulation_domain, SwiftName: SimulationDomain }
+    - { Name: simulation_shape, SwiftName: SimulationShape }
+    - { Name: simulation_resolution, SwiftName: SimulationResolution }
+    - { Name: simulation_air, SwiftName: SimulationAir }
+    - { Name: simulation_scene, SwiftName: SimulationScene }
+    - { Name: simulation_drawing, SwiftName: SimulationDrawing }
+    - { Name: pressure_sweep, SwiftName: PressureSweep }
+    - { Name: pressure_bottom_solve, SwiftName: PressureBottomSolve }
+    - { Name: fluid_obstacle, SwiftName: FluidObstacle }
+    - { Name: fluid_source, SwiftName: FluidSource }
+    - { Name: fluid_parameters, SwiftName: FluidParameters }
+    - { Name: fluid_step, SwiftName: FluidStep }
+    - { Name: combustion_fuel, SwiftName: CombustionFuel }
+    - { Name: combustion_step, SwiftName: CombustionStep }
+    - { Name: wave_step, SwiftName: WaveStep }
+    - { Name: neighbor_grid, SwiftName: NeighborGrid }
+    - { Name: key_sort_pass, SwiftName: KeySortPass }
+    - { Name: particle, SwiftName: ParticleGrain }
+    - { Name: particle_material, SwiftName: ParticleMaterial }
+    - { Name: particle_birth, SwiftName: ParticleBirth }
+    - { Name: particle_step, SwiftName: ParticleStep }
+    - { Name: fire_line, SwiftName: FireLine }
+    - { Name: fire_medium, SwiftName: FireMedium }
+    - { Name: fire_layer, SwiftName: FireLayer }
 
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 

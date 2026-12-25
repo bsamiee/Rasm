@@ -1,9 +1,9 @@
 #pragma once
 
+#include "parameter.h"
 #include "primitives.h"
-#ifdef __METAL_VERSION__
-#include "filter.h"
-#include "geometry.h"
+#ifndef __METAL_VERSION__
+#include <math.h>
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -11,8 +11,8 @@
 #ifdef __METAL_VERSION__
 namespace shading {
 
-constexpr constant uint occlusion_sector_count = uint(sizeof(uint) * CHAR_BIT);
-constexpr constant float occlusion_sector_angle = M_PI_F / float(occlusion_sector_count);
+constexpr constant float isotropic_phase = 0.25F * M_1_PI_F;
+constexpr constant float3 primary_wavelengths(611.4e-9F, 549.1e-9F, 464.2e-9F);
 
 }
 #endif
@@ -23,17 +23,60 @@ constexpr constant float occlusion_sector_angle = M_PI_F / float(occlusion_secto
 extern "C" {
 #endif
 
-typedef struct metal_occlusion_parameters {
-    float radius;
-    float thickness;
-    float power;
-    uint32_t slices;
-    uint32_t steps;
-    uint32_t seed;
-} metal_occlusion_parameters;
+typedef struct metal_phase_lobe {
+    float asymmetry PARAMETER("1", -1.0F, 1.0F, "Lean of the lobe. 1 is forward, 0 even, -1 back toward the light") USUAL(-0.5F, 0.98F);
+    float alpha PARAMETER("1", 0.0F, INFINITY, "Weight of the squared cosine. 0 is Henyey-Greenstein, 1 with no asymmetry is Rayleigh") USUAL(0.0F, 50.0F);
+} metal_phase_lobe;
 
-static_assert(sizeof(metal_occlusion_parameters) == 24U && alignof(metal_occlusion_parameters) == 4U);
-static_assert(__builtin_offsetof(metal_occlusion_parameters, radius) == 0U && __builtin_offsetof(metal_occlusion_parameters, slices) == 12U);
+typedef struct metal_phase_parameters {
+    metal_phase_lobe first;
+    metal_phase_lobe second;
+    float share PARAMETER("1", 0.0F, 1.0F, "Light the second lobe scatters");
+} metal_phase_parameters;
+
+typedef enum metal_medium_code : uint32_t { metal_medium_code_coefficients, metal_medium_code_tint, metal_medium_code_free_path, metal_medium_code_droplets } metal_medium_code;
+
+typedef struct metal_medium_coefficients {
+    packed_float3 absorption PARAMETER("1/m", 0.0F, INFINITY, "Light turned to heat along each meter");
+    packed_float3 scattering PARAMETER("1/m", 0.0F, INFINITY, "Light sent another way along each meter");
+} metal_medium_coefficients;
+
+typedef struct metal_medium_tint {
+    packed_float3 color PARAMETER("1", 0.0F, 1.0F, "Share of white light left at the depth");
+    float depth PARAMETER("m", 0.0F, INFINITY, "Distance at which light reaches the color");
+    packed_float3 albedo PARAMETER("1", 0.0F, 1.0F, "Share of removed light that scatters") USUAL(0.0F, 1.0F);
+} metal_medium_tint;
+
+typedef struct metal_medium_free_path {
+    packed_float3 length PARAMETER("m", 0.0F, INFINITY, "Mean distance light travels between two events");
+    packed_float3 albedo PARAMETER("1", 0.0F, 1.0F, "Share of events that scatter") USUAL(0.9F, 1.0F);
+} metal_medium_free_path;
+
+typedef struct metal_medium_droplets {
+    float diameter PARAMETER("m", 0.0F, 50.0e-6F, "Width of a drop") USUAL(2.0e-6F, 30.0e-6F);
+    float content PARAMETER("kg/m³", 0.0F, INFINITY, "Liquid held by a cubic meter of air. 0.05e-3 in fog, 0.3e-3 in cumulus") USUAL(0.01e-3F, 3.0e-3F);
+    float liquid_density PARAMETER("kg/m³", 0.0F, INFINITY, "Mass of the liquid. 1000 for water");
+    float liquid_ior PARAMETER("1", 1.0F, 2.0F, "Index of the liquid. 1.333 for water");
+    packed_float3 liquid_absorption PARAMETER("1/m", 0.0F, INFINITY, "Absorption inside the liquid");
+} metal_medium_droplets;
+
+typedef struct metal_medium_parameters {
+    metal_medium_code code;
+    metal_phase_parameters phase MEANING("Directions the medium scatters into. Droplets derive theirs from the diameter");
+    packed_float3 emission PARAMETER("W/(m³ sr)", 0.0F, INFINITY, "Light the medium gives off along each meter");
+
+    union {
+        metal_medium_coefficients coefficients;
+        metal_medium_tint tint;
+        metal_medium_free_path free_path;
+        metal_medium_droplets droplets;
+    };
+} metal_medium_parameters;
+
+static_assert(sizeof(metal_phase_parameters) == 20U && alignof(metal_phase_parameters) == 4U);
+static_assert(sizeof(metal_medium_coefficients) == 24U && sizeof(metal_medium_tint) == 28U && sizeof(metal_medium_free_path) == 24U && sizeof(metal_medium_droplets) == 28U);
+static_assert(sizeof(metal_medium_parameters) == 64U && alignof(metal_medium_parameters) == 4U);
+static_assert(__builtin_offsetof(metal_medium_parameters, emission) == 24U && __builtin_offsetof(metal_medium_parameters, coefficients) == 36U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
@@ -42,211 +85,137 @@ static_assert(__builtin_offsetof(metal_occlusion_parameters, radius) == 0U && __
 #ifdef __METAL_VERSION__
 namespace shading {
 
-struct Occlusion_frame {
-    float2 pixel;
-    float3 center;
-    float3 origin;
-    float3 normal;
-    float3 middle;
-    float3 facing;
+// --- [PHASES]
+
+template <typename T>
+static inline auto draine(const float cosine, const T asymmetry, const float alpha) -> T {
+    const T lean = metal::abs(asymmetry);
+    const T squared = asymmetry * asymmetry;
+    const T away = metal::max(1.0F - cosine * metal::copysign(T(1.0F), asymmetry), T(0.0F));
+    const T axis = metal::max(metal::fma(2.0F * lean, away, (1.0F - lean) * (1.0F - lean)), T(FLT_EPSILON * FLT_EPSILON));
+    return isotropic_phase * (1.0F - squared) * metal::fma(alpha, cosine * cosine, 1.0F) / ((1.0F + alpha * (1.0F + 2.0F * squared) / 3.0F) * axis * metal::sqrt(axis));
+}
+
+static inline auto draine(const float cosine, const metal_phase_lobe lobe) -> float { return draine(cosine, lobe.asymmetry, lobe.alpha); }
+
+static inline auto mean_cosine(const metal_phase_lobe lobe) -> float {
+    const float squared = lobe.asymmetry * lobe.asymmetry;
+    return lobe.asymmetry * (1.0F + lobe.alpha * (3.0F + 2.0F * squared) / 5.0F) / (1.0F + lobe.alpha * (1.0F + 2.0F * squared) / 3.0F);
+}
+
+struct Lobed_phase {
+    metal_phase_parameters lobes;
+
+    auto operator()(const float cosine) const -> float3 { return metal::mix(draine(cosine, lobes.first), draine(cosine, lobes.second), lobes.share); }
+
+    auto asymmetry() const -> float3 { return metal::mix(mean_cosine(lobes.first), mean_cosine(lobes.second), lobes.share); }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+struct Tabulated_phase {
+    metal_table_texture table;
 
-// --- [AMBIENT_OCCLUSION]
+    auto operator()(const float cosine) const -> float3 {
+        const float at = metal::acos(metal::clamp(cosine, -1.0F, 1.0F)) * M_1_PI_F * float(table.get_width() - 1U);
+        const uint first = metal::min(uint(at), table.get_width() - 2U);
+        return metal::mix(table.read(uint2(first, 0U)).rgb, table.read(uint2(first + 1U, 0U)).rgb, at - float(first));
+    }
 
-static inline auto sectors(const float2 endpoints) -> uint {
-    const float2 bounds = float2(metal::min(endpoints.x, endpoints.y), metal::max(endpoints.x, endpoints.y));
-    const uint2 bins = uint2(metal::clamp(metal::ceil(bounds / occlusion_sector_angle + float(occlusion_sector_count - 1U) * 0.5F), 0.0F, float(occlusion_sector_count)));
-    const auto prefix = [](const uint end) { return end == 0U ? 0U : (~0U >> (occlusion_sector_count - end)); };
-    return prefix(bins.y) ^ prefix(bins.x);
+    auto asymmetry() const -> float3 { return table.read(uint2(0U, 1U)).rgb; }
+
+    auto cosine(const float draw) const -> float {
+        const uint last = table.get_width() - 1U;
+        const uint next = metal::clamp(partition_point(0U, last, [&](const uint index) { return table.read(uint2(index, 0U)).a < draw; }), 1U, last);
+        const float2 bounds(table.read(uint2(next - 1U, 0U)).a, table.read(uint2(next, 0U)).a);
+        return metal::mix(metal::cospi(float(next - 1U) / float(last)), metal::cospi(float(next) / float(last)), metal::saturate(safe_div(draw - bounds.x, bounds.y - bounds.x)));
+    }
+};
+
+static inline auto droplet_phase(const float diameter) -> metal_phase_parameters {
+    const float d = diameter * 1e6F;
+    const float log_d = metal::log(d);
+    const auto molecular = [&] { return float4(13.8F * d * d, 1.1456F * d * metal::sin(9.29044F * d), 250.0F, 0.252977F - 312.983F * metal::powr(d, 4.3F)); };
+    const auto aerosol = [&] {
+        const float turn = (log_d - 0.238604F) * (log_d + 1.00667F) / (0.507522F - 0.15677F * log_d);
+        const float lean = 1.19692F * metal::cos(turn) + 1.37932F * log_d + 0.0625835F;
+        return float4(0.862F - 0.143F * log_d * log_d, 0.379685F * metal::cos(lean) + 0.344213F, 250.0F, 0.146209F * metal::cos(3.38707F * log_d + 2.11193F) + 0.316072F + 0.0778917F * log_d);
+    };
+    const auto mist = [&] {
+        const float double_log = metal::log(log_d);
+        return float4(0.0604931F * double_log + 0.940256F,
+            0.500411F - 0.081287F / (metal::tan(log_d) - 2.0F * log_d + 1.27551F),
+            7.30354F * log_d + 6.31675F,
+            0.026914F * (log_d - metal::cos(5.68947F * (double_log - 0.0292149F))) + 0.3764F);
+    };
+    const auto fog = [&] {
+        constexpr float4 scale(-0.0990567F, -2.20679F, -8.29288F, -0.599085F);
+        constexpr float4 shift(-1.67154F, 3.91029F, 5.52825F, -0.641583F);
+        constexpr float4 level(0.0F, -0.428934F, 3.62489F, -0.665888F);
+        return metal::exp(scale / (d + shift) + level);
+    };
+    const float4 fit = d <= 0.1F ? molecular() : d < 1.5F ? aerosol() : d < 5.0F ? mist() : fog();
+    return {{fit.x, 0.0F}, {fit.y, fit.z}, fit.w};
 }
 
-static inline auto occlusion_flux(const uint mask, const float2 normal) -> float2 {
-    const float angle = metal::any(normal != 0.0F) ? metal::precise::atan2(normal.x, normal.y) : 0.0F;
-    const float2 hemisphere = metal::clamp(angle + float2(-M_PI_2_F, M_PI_2_F), -M_PI_2_F, M_PI_2_F);
-    const auto primitive = [&](const float at) {
-        const float2 turn = bearing(metal::abs(at));
-        const float radial = metal::fma(-turn.x, turn.y, metal::abs(at));
-        const float axial = metal::copysign(turn.y * turn.y, at);
-        return metal::dot(normal, float2(radial, axial));
-    };
-    const auto flux = [&](const float2 span) { return metal::max(primitive(span.y) - primitive(span.x), 0.0F); };
+// --- [MEDIA]
 
-    struct Covered {
-        uint mask;
-        float flux;
-    };
+static inline auto channel_mean(const float3 spectrum) -> float { return metal::dot(spectrum, 1.0F / 3.0F); }
 
-    const auto integrate = [&](const uint, const Covered held) {
-        const uint first = metal::ctz(held.mask);
-        const uint end = first + metal::ctz(~(held.mask >> first));
-        const float2 angles = metal::clamp(float2(first, end) * occlusion_sector_angle - M_PI_2_F, hemisphere.x, hemisphere.y);
-        const uint remaining = end < occlusion_sector_count ? held.mask & (~0U << end) : 0U;
-        return Covered{remaining, held.flux + flux(angles)};
-    };
-    const float total = flux(hemisphere);
-    return float2(mask == ~0U ? total : fold(0U, occlusion_sector_count, 1U, Covered{mask, 0.0F}, integrate, [](const Covered held) { return held.mask != 0U; }).flux, total);
+static inline auto swung(const float level, const float variation) -> float { return metal::max(metal::fma(variation, 2.0F * level - 1.0F, 1.0F), 0.0F); }
+
+struct Medium {
+    float3 absorption;
+    float3 scattering;
+    float3 emission;
+
+    auto extinction() const -> float3 { return absorption + scattering; }
+
+    friend auto operator*(const Medium medium, const float density) -> Medium { return {medium.absorption * density, medium.scattering * density, medium.emission * density}; }
+
+    friend auto operator+(const Medium a, const Medium b) -> Medium { return {a.absorption + b.absorption, a.scattering + b.scattering, a.emission + b.emission}; }
+};
+
+static inline auto extinguishing(const float3 extinction, const float3 albedo) -> Medium { return {extinction * (1.0F - albedo), extinction * albedo, float3(0.0F)}; }
+
+static inline auto medium_of(const metal_medium_coefficients medium) -> Medium { return {float3(medium.absorption), float3(medium.scattering), float3(0.0F)}; }
+
+static inline auto medium_of(const metal_medium_tint medium) -> Medium {
+    return extinguishing(-metal::log(metal::clamp(float3(medium.color), FLT_MIN, 1.0F)) / metal::max(medium.depth, FLT_EPSILON), float3(medium.albedo));
 }
 
-template <typename Unproject, typename Project>
-static inline auto occluded_slice(const metal::texture2d<float, metal::access::read> positions,
-    const Unproject unproject,
-    const Project project,
-    const Occlusion_frame frame,
-    const float2 screen_axis,
-    const float2 medium,
-    const float jitter,
-    const uint steps) -> float2 {
-    const uint2 size = texture_extent(positions);
-    const float3 screen_direction = unproject(frame.pixel + screen_axis, 0.5F) - frame.middle;
-    const float3 across_slice = unit(metal::cross(metal::cross(frame.facing, screen_direction), frame.facing));
-    const float2 projected_normal(metal::dot(frame.normal, across_slice), metal::dot(frame.normal, frame.facing));
-    const auto march = [&](const float side, const uint initial) {
-        const float extent = metal::length(project(frame.center + side * medium.x * across_slice) - frame.pixel);
-        const float reach = metal::min(extent, metal::length(float2(size)));
-        const uint count = metal::isfinite(reach) ? metal::min(steps, uint(metal::ceil(reach))) : 0U;
-        const auto sample = [&](const uint index, const uint mask) {
-            const float distance = metal::max(1.0F, reach * ((float(index) + jitter) / float(count)));
-            const float2 point = frame.pixel + side * distance * screen_axis;
-            const auto blocked = [&] {
-                const float4 hit = positions.read(uint2(point));
-                const float3 delta = hit.xyz - frame.origin;
-                const float x = metal::dot(delta, across_slice);
-                const float z = metal::dot(delta, frame.facing);
-                const bool front = hit.w > 0.0F && metal::dot(delta, frame.normal) > 0.0F && metal::length_squared(delta) < medium.x * medium.x;
-                return front ? sectors(metal::precise::atan2(float2(x), float2(z, z - medium.y))) : 0U;
-            };
-            return inside_extent(point, size) ? mask | blocked() : mask;
-        };
-        return fold(0U, count, 1U, initial, sample, [](const uint mask) { return mask != ~0U; });
-    };
-    const uint left = march(-1.0F, 0U);
-    return occlusion_flux(left == ~0U ? left : march(1.0F, left), projected_normal);
+static inline auto medium_of(const metal_medium_free_path medium) -> Medium { return extinguishing(1.0F / metal::max(float3(medium.length), FLT_EPSILON), float3(medium.albedo)); }
+
+static inline auto extinction_efficiency(const float diameter, const float ior, const float3 wavelengths) -> float3 {
+    const float3 shift = (math_tau * diameter * (ior - 1.0F)) / wavelengths;
+    const float3 half_sine = metal::sin(0.5F * shift) / shift;
+    const float3 shallow = shift * shift * (0.5F - shift * shift / 36.0F);
+    return metal::select(2.0F - 4.0F * metal::sin(shift) / shift + 8.0F * half_sine * half_sine, shallow, shift < 0.1F);
 }
 
-template <typename Unproject, typename Project>
-static inline auto ambient_occlusion(const metal::texture2d<float, metal::access::read> positions,
-    const metal::texture2d<float, metal::access::read> normals,
-    const uint2 position,
-    const metal_occlusion_parameters parameters,
-    const Unproject unproject,
-    const Project project) -> float {
-    const float4 center = positions.read(position);
-    const auto shade = [&] {
-        const float3 normal = unit(normals.read(position).xyz);
-        const float2 jitter = random_pixel(position, parameters.seed);
-        const float2 pixel = sample_position(position);
-        const float3 middle = unproject(pixel, 0.5F);
-        const float3 facing = unit(unproject(pixel, 0.0F) - middle);
-        const Occlusion_frame frame{pixel, center.xyz, lifted(center.xyz, normal, 0.0F), normal, middle, facing};
-        const auto sum = [&](const uint slice, const float2 held) {
-            const float angle = (float(slice) + jitter.x) / float(parameters.slices);
-            const float2 axis(metal::cospi(angle), metal::sinpi(angle));
-            return held + occluded_slice(positions, unproject, project, frame, axis, float2(parameters.radius, parameters.thickness), jitter.y, parameters.steps);
-        };
-        const float2 flux = metal::any(normal != 0.0F) ? fold(0U, parameters.slices, 1U, float2(0.0F), sum) : float2(0.0F);
-        return metal::saturate(parameters.power * safe_div(flux.x, flux.y));
-    };
-    return center.w > 0.0F && parameters.radius > 0.0F && parameters.thickness > 0.0F && parameters.steps > 0U ? shade() : 0.0F;
+static inline auto medium_of(const metal_medium_droplets drops) -> Medium {
+    const float fraction = safe_div(drops.content, drops.liquid_density);
+    const float3 scattering = (1.5F * fraction / metal::max(drops.diameter, FLT_MIN)) * extinction_efficiency(drops.diameter, drops.liquid_ior, primary_wavelengths);
+    return {fraction * float3(drops.liquid_absorption), scattering, float3(0.0F)};
 }
 
-template <typename Unproject, typename Project>
-static inline auto ambient_occlusion(const metal::texture2d<float, metal::access::read> positions,
-    const metal::texture2d<float, metal::access::read> normals,
-    const uint2 position,
-    const float4 style,
-    const uint steps,
-    const uint seed,
-    const Unproject unproject,
-    const Project project) -> float {
-    return ambient_occlusion(positions, normals, position, {style.x, style.y, style.z, uint(style.w), steps, seed}, unproject, project);
+static inline auto medium_of(const metal_medium_parameters parameters) -> Medium {
+    const auto held = [&] {
+        switch (parameters.code) {
+        case metal_medium_code_coefficients:
+            return medium_of(parameters.coefficients);
+        case metal_medium_code_tint:
+            return medium_of(parameters.tint);
+        case metal_medium_code_free_path:
+            return medium_of(parameters.free_path);
+        case metal_medium_code_droplets:
+            return medium_of(parameters.droplets);
+        }
+    };
+    return held() + Medium{float3(0.0F), float3(0.0F), float3(parameters.emission)};
 }
 
-static inline auto filtered_occlusion(const metal::texture2d<float, metal::access::read> occlusion,
-    const metal::texture2d<float, metal::access::read> positions,
-    const metal::texture2d<float, metal::access::read> normals,
-    const uint2 position,
-    const float4 settings) -> float {
-    const float4 center = positions.read(position);
-    const int step = int(settings.z);
-    const auto filtered = [&]() {
-        const float original = occlusion.read(position).r;
-        const float3 normal = unit(normals.read(position).xyz);
-        const auto similar = [&](const float3 direction) { return settings.y > 0.0F ? metal::fast::powr(metal::saturate(metal::dot(direction, normal)), settings.y) : 1.0F; };
-        const auto tap = [&](const int index) __attribute__((always_inline)) {
-            const int2 delta(index % 3 - 1, index / 3 - 1);
-            const int2 point = int2(position) + delta * step;
-            const float4 neighbor = clamped(positions, point);
-            const auto weighed = [&] {
-                const float spread = gaussian_weight(metal::length_squared(neighbor.xyz - center.xyz), settings.x);
-                const float weight = spread * similar(unit(clamped(normals, point).xyz)) * float((2 - metal::abs(delta.x)) * (2 - metal::abs(delta.y)));
-                return float2(clamped(occlusion, point).r, 1.0F) * weight;
-            };
-            return neighbor.w > 0.0F && present(neighbor.xyz) ? weighed() : float2(0.0F);
-        };
-        const float2 middle = float2(original, 1.0F) * (4.0F * similar(normal));
-        const auto sum = [&](const auto... index) { return (middle + ... + tap(index)); };
-        const float2 result = sum(0, 1, 2, 3, 5, 6, 7, 8);
-        return safe_div(result.x, result.y, original);
-    };
-    return center.w > 0.0F && present(center.xyz) ? (step != 0 ? filtered() : occlusion.read(position).r) : 0.0F;
-}
-
-// --- [SHADOWS]
-
-template <typename Trace>
-static inline auto sun_occlusion(const float3 position, const float3 normal, const float3 up, const float4 sun, const float2 random, const Trace trace) -> float {
-    const float3 direction = cone_sample(basis(sun.xyz), metal::mix(sun.w, 1.0F, random.x), random.y);
-    return metal::dot(direction, up) > 0.0F && metal::dot(direction, normal) > 0.0F ? trace(position, direction) : 1.0F;
-}
-
-template <typename Project, typename Read, typename Occlusion>
-static inline auto trace_occlusion(const uint2 extent, const uint steps, const Project project, const Read read, const Occlusion occlusion) -> float {
-    struct Hit {
-        uint2 texel;
-        float2 surface;
-        float opacity;
-    };
-
-    const auto march = [&](const uint index, const Hit held) {
-        const float4 point = project(index);
-        const auto sample = [&] {
-            const uint2 texel = uint2(point.xy);
-            const float2 surface = metal::all(texel == held.texel) ? held.surface : read(point.xy);
-            const float opacity = surface.y > 0.0F ? surface.y * occlusion(index, point.z, surface.x) : 0.0F;
-            return Hit{texel, surface, metal::max(held.opacity, opacity)};
-        };
-        return point.w > 0.0F && inside_extent(point.xy, extent) ? sample() : held;
-    };
-    return fold(0U, steps, 1U, Hit{uint2(UINT_MAX), float2(0.0F), 0.0F}, march, [](const Hit held) { return held.opacity < 1.0F; }).opacity;
-}
-
-template <typename Project, typename Depth>
-static inline auto contact_occlusion(const metal::texture2d<float, metal::access::read> positions,
-    const float3 start,
-    const float3 travel,
-    const float thickness,
-    const float fade,
-    const uint steps,
-    const float jitter,
-    const Project project,
-    const Depth depth) -> float {
-    const uint2 size = texture_extent(positions);
-    const auto fraction = [&](const uint index) { return (float(index) + metal::saturate(jitter)) / float(steps); };
-    const auto read = [&](const float2 at) {
-        const float4 hit = positions.read(uint2(at));
-        return hit.w > 0.0F && present(hit.xyz) ? float2(depth(hit.xyz), metal::saturate(hit.w)) : float2(0.0F);
-    };
-    const auto covered = [&](const uint index, const float projected, const float surface) {
-        const float delta = projected - surface;
-        const float within = metal::smoothstep(0.0F, 0.15F * thickness, delta) * (1.0F - metal::smoothstep(0.6F * thickness, thickness, delta));
-        const float falloff = fade < 1.0F ? 1.0F - metal::smoothstep(fade, 1.0F, fraction(index)) : 1.0F;
-        return within * falloff;
-    };
-    return thickness > 0.0F ? trace_occlusion(size, steps, [&](const uint index) { return project(start + travel * fraction(index)); }, read, covered) : 0.0F;
+static inline auto phase_of(const metal_medium_parameters parameters) -> Lobed_phase {
+    return {parameters.code == metal_medium_code_droplets ? droplet_phase(parameters.droplets.diameter) : parameters.phase};
 }
 
 }
-
 #endif

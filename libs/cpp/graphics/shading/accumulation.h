@@ -1,0 +1,140 @@
+#pragma once
+
+#include "parameter.h"
+#include "primitives.h"
+#ifdef __METAL_VERSION__
+#include "color.h"
+#include "projections.h"
+#include "sampling.h"
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct metal_accumulation {
+    float interval MEANING("Seconds since the previous frame");
+    float half_life MEANING("Seconds in which the weight of a frame halves, 0 to start anew");
+    float response MEANING("Seconds in which the short memory halves that tells a change of light from noise");
+    float clip MEANING("Deviations history may lie from its neighborhood, infinity for no limit");
+    float certainty MEANING("Standard errors that count as a change of light, infinity to keep history through any");
+    float separation MEANING("Share of its distance a surface may be off and still be the same one");
+    float turn MEANING("Radians a surface may turn and still be the same one");
+} metal_accumulation;
+
+static_assert(sizeof(metal_accumulation) == 28U && alignof(metal_accumulation) == 4U);
+
+#ifdef __METAL_VERSION__
+namespace shading {
+
+struct Surface {
+    float distance;
+    float4 normal;
+
+    static auto from(const uint2 stored) -> Surface { return {as_type<float>(stored.x), metal::unpack_snorm10a2_to_float(stored.y)}; }
+
+    auto stored() const -> uint2 { return uint2(as_type<uint>(distance), metal::pack_float_to_snorm10a2(normal)); }
+
+    auto agreement(const Surface other, const float slope, const metal_accumulation settings) const -> float {
+        const float apart = metal::abs(other.distance - distance) / metal::max(settings.separation * distance + slope, FLT_MIN);
+        const float angle = metal::any(normal.xyz != 0.0F) ? metal::acos(metal::clamp(metal::dot(safe_normalize(normal.xyz), safe_normalize(other.normal.xyz)), -1.0F, 1.0F)) : 0.0F;
+        const float same = 1.0F - metal::smoothstep(0.5F, 1.0F, metal::max(apart, angle / metal::max(settings.turn, FLT_MIN)));
+        return surface_depth(distance) ? surface_depth(other.distance) ? same : 0.0F : float(!surface_depth(other.distance));
+    }
+};
+
+struct History {
+    float4 mean;
+    float samples;
+    float drift;
+    float variance;
+
+    static auto from(const float4 mean, const float3 state) -> History { return {mean, state.x, state.y, state.z * state.z}; }
+
+    auto state() const -> float4 { return float4(samples, drift, metal::sqrt(variance), 0.0F); }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto remembered(const float interval, const float half_life) -> float { return half_life > 0.0F ? metal::exp2(-interval / half_life) : 0.0F; }
+
+static inline auto accumulated(const metal_accumulation settings, const metal::array<float4, 9> window, const History prior, const float blurred) -> History {
+    const auto weighed = [&](const uint tap) {
+        const bool given = present(window[tap]);
+        const uint2 tent = 2U - metal::absdiff(uint2(tap % 3U, tap / 3U), uint2(1U));
+        const float share = given ? float(tent.x * tent.y) : 0.0F;
+        const float4 level = given ? window[tap] : float4(0.0F);
+        return metal::float3x4(level, level * level, float4(1.0F, share, 0.0F, 0.0F)) * share;
+    };
+    const auto summed = [&](const auto... tap) { return (... + weighed(tap)); };
+    const metal::float3x4 sums = summed(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U);
+    const float whole = metal::max(sums[2].x, 1.0F);
+    const float4 mean = sums[0] / whole;
+    const bool sampled = present(window[4]);
+    const auto blended = [&] {
+        const float4 variance = metal::max(sums[1] / whole - mean * mean, 0.0F) + prior.variance;
+        const float lag = 1.0F - remembered(settings.interval, settings.response);
+        const float drift = metal::mix(prior.drift, rec709_luma(mean.rgb) - blurred, lag);
+        const float error = metal::sqrt(rec709_luma(variance.rgb) * (sums[2].y / (whole * whole)) * lag / (2.0F - lag) + FLT_MIN);
+        const float steady = 1.0F - metal::smoothstep(1.0F, 2.0F, metal::abs(drift) / metal::max(settings.certainty * error, FLT_MIN));
+        const float4 offset = prior.mean - mean;
+        const float kept = 1.0F / metal::max(metal::length(offset / metal::max(settings.clip * metal::sqrt(variance + FLT_MIN), FLT_MIN)), 1.0F);
+        const float4 past = metal::fma(offset, float4(kept), mean);
+        const float held = prior.samples * steady * kept;
+        const float fresh = sampled ? metal::max(1.0F / (held + 1.0F), 1.0F - remembered(settings.interval, settings.half_life)) : 0.0F;
+        const float4 change = sampled ? window[4] - past : float4(0.0F);
+        const float level = rec709_luma(change.rgb);
+        return History{metal::fma(change, float4(fresh), past), sampled ? 1.0F / fresh : held, drift * steady, (1.0F - fresh) * metal::fma(fresh, level * level, prior.variance)};
+    };
+    const bool known = settings.half_life > 0.0F && prior.samples > 0.0F && present(blurred);
+    return !known ? History{sampled ? window[4] : mean, float(sampled), 0.0F, 0.0F} : sums[2].x > 0.0F ? blended() : prior;
+}
+
+template <typename Agreement>
+static inline auto recalled(const metal::texture2d<float> mean, const metal::texture2d<float> state, const float2 at, const Agreement agreement) -> History {
+    constexpr metal::sampler border(metal::coord::pixel, metal::address::clamp_to_zero);
+    constexpr uint headings = 8U;
+    constexpr uint rings = 3U;
+    const float2 foot = at - 0.5F;
+    const int2 first = int2(metal::floor(foot));
+    const float2 phase = foot - float2(first);
+    const auto taken = [&](const int2 texel, const float share) {
+        const float4 level = mean.read(border, texel);
+        const float3 stored = metal::is_null_texture(state) ? float3(float(HALF_MAX), 0.0F, 0.0F) : state.read(border, texel).xyz;
+        const float weight = present(level) && present(stored) ? share * agreement(texel) * metal::min(stored.x, 1.0F) : 0.0F;
+        return weight > 0.0F ? metal::float2x4(level, float4(stored, 1.0F)) * weight : metal::float2x4(0.0F);
+    };
+    const auto corner = [&](const int2 step) {
+        const float2 share = metal::select(1.0F - phase, phase, step == 1);
+        return taken(first + step, share.x * share.y);
+    };
+    const metal::float2x4 here = corner(int2(0, 0)) + corner(int2(1, 0)) + corner(int2(0, 1)) + corner(int2(1, 1));
+    const auto beside = [&] {
+        const metal::float2x4 around = fold(Steps<headings * rings>(), metal::float2x4(0.0F), [&](const uint tap, const metal::float2x4 held) {
+            const float2 heading = bearing(math_tau * float(tap % headings) / float(headings));
+            return held + taken(int2(metal::round(foot)) + int2(metal::round(heading)) * int(2U << (tap / headings)), 1.0F);
+        });
+        return around[1].w > 0.0F ? History::from(around[0] / around[1].w, float3(1.0F, 0.0F, around[1].z / around[1].w)) : History{};
+    };
+    return here[1].w > 0.0F ? History::from(here[0] / here[1].w, here[1].xyz / float3(1.0F, here[1].ww)) : beside();
+}
+
+template <typename Agreement>
+static inline auto accumulated(const metal_accumulation settings,
+    const metal::texture2d<float, metal::access::read> current,
+    const metal::texture2d<float> mean,
+    const metal::texture2d<float> state,
+    const uint2 id,
+    const float2 at,
+    const Agreement agreement) -> History {
+    constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
+    constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
+    const auto level = [&](const auto... corner) { return (... + rec709_luma(mean.sample(linear, at + float2(corner & 1, corner >> 1) - 0.5F).rgb)) * 0.25F; };
+    const int2 texel = int2(id);
+    const auto [nw, n] = current.block_read<2, 1>(edge, texel, int2(-1, -1));
+    const auto [ne, e] = current.block_read<1, 2>(edge, texel, int2(1, -1));
+    const auto [s, se] = current.block_read<2, 1>(edge, texel, int2(0, 1));
+    const auto [w, sw] = current.block_read<1, 2>(edge, texel, int2(-1, 0));
+    return accumulated(settings, {{nw, n, ne, w, current.read(id), e, sw, s, se}}, recalled(mean, state, at, agreement), level(0, 1, 2, 3));
+}
+
+}
+#endif

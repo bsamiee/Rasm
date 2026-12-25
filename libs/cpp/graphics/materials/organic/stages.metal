@@ -1,0 +1,16 @@
+#include "graphics/materials/program.h"
+#include "graphics/materials/organic/hide.h"
+#include "graphics/materials/organic/leather.h"
+#include "graphics/materials/organic/translucent.h"
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+MATERIAL_STAGE(material_emboss);
+MATERIAL_STAGE(material_sueding);
+MATERIAL_STAGE(material_hide);
+MATERIAL_STAGE(material_dressing);
+MATERIAL_STAGE(material_perforation);
+MATERIAL_STAGE(material_quilting);
+MATERIAL_STAGE(material_leather);
+MATERIAL_STAGE(material_pearl);
+MATERIAL_STAGE(material_translucent);

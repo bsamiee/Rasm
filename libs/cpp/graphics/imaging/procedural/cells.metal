@@ -1,13 +1,13 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/imaging/procedural/cells.h"
+#include "graphics/shading/cells.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/sampling.h"
-#include "graphics/shading/voronoi.h"
 
 namespace {
 
@@ -15,14 +15,13 @@ namespace {
 
 struct Mosaic_frame {
     float2 scale;
-    float center;
 
     auto origin(const uint2 slots) const -> int2 {
         const float2 padding = metal::max(metal::floor(0.5F * (float2(slots) - metal::ceil(1.0F / scale))) - 1.0F, 1.0F);
-        return int2(metal::floor(-0.5F / scale - center) - padding);
+        return int2(metal::floor(-0.5F / scale) - padding);
     }
 
-    auto uv(const float2 site) const -> float2 { return (site + center) * scale + 0.5F; }
+    auto uv(const float2 site) const -> float2 { return site * scale + 0.5F; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -91,11 +90,13 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
     const float2 pixels = float2(texture_extent(reference));
     const float2 fine_size = float2(texture_extent(fine));
     const metal_voronoi_parameters voronoi = parameters.cells.voronoi;
-    const Mosaic_frame frame{parameters.pitch / pixels, 0.5F * (1.0F - voronoi.randomness)};
+    const Mosaic_frame frame{parameters.pitch / pixels};
     const int2 cell = frame.origin(texture_extent(output)) + int2(position);
-    const uint field = seeded(parameters.seed);
-    const float2 site = float2(cell) + cell_site(int4(cell, 0, 0), float4(0.0F), 2, voronoi.randomness, field).xy;
-    const float reach = voronoi.randomness == 0.0F ? 0.5F : cell_site_reach(2, voronoi.randomness, voronoi.exponent);
+    const Cells<> cells{{voronoi.exponent}, voronoi.randomness, 0.0F};
+    const auto found = [&, field = seeded(parameters.seed)](const float2 at) { return cells(placed(at).branched(field)); };
+    const float2 middle = float2(cell) + 0.5F;
+    const float2 site = middle + found(middle).site(int2(0)).from;
+    const float reach = voronoi.randomness == 0.0F ? 0.5F : 0.5F * (1.0F + voronoi.randomness) * metal::exp2(1.0F / voronoi.exponent);
     const float2 low = metal::max(frame.uv(site - reach), 0.0F);
     const float2 high = metal::min(frame.uv(site + reach), 1.0F);
     const uint2 samples = uint2(metal::clamp(metal::ceil((high - low) * fine_size), 1.0F, 10.0F));
@@ -107,8 +108,7 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
     const auto sample = [&](const uint index, const metal::float2x4 held) {
         const uint2 tap(index % samples.x, index / samples.x);
         const float2 uv = metal::fma(float2(tap) + 0.5F, step, low);
-        const float2 query = (uv - 0.5F) / frame.scale - frame.center;
-        const auto owner = [&] { return voronoi_nearest({query, voronoi.randomness, field}, voronoi.exponent).cell.xy; };
+        const auto owner = [&] { return found((uv - 0.5F) / frame.scale).first.cell; };
         const bool inside = voronoi.randomness == 0.0F || metal::all(owner() == cell);
         return inside ? metal::float2x4(held[0] + read_fine(uv), held[1] + 1.0F) : held;
     };
@@ -140,31 +140,36 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
     const auto cellular = [&] {
         const auto voronoi = cells.voronoi;
         const bool plain = cells.dimensions == 2 && cells.octaves.detail == 0.0F && cells.distortion == 0.0F && voronoi.smoothness == 0.0F && voronoi.feature == metal_voronoi_feature_code_f1;
-        const Mosaic_frame frame{parameters.pitch / pixels, plain ? 0.5F * (1.0F - voronoi.randomness) : 0.0F};
-        const float4 at(point - frame.center, 0.0F, 0.0F);
-        const uint stream = branch(field, 0U);
-        const auto domain = noise_warp({at, cells.dimensions}, cells.distortion, stream, pixel);
-        const bool euclidean = voronoi.feature == metal_voronoi_feature_code_distance_to_edge || voronoi.feature == metal_voronoi_feature_code_n_sphere_radius || voronoi.exponent == 2.0F;
-        const float exponent = euclidean ? 2.0F : voronoi.exponent;
-        const Cell_lattice lattice{domain.point, voronoi.randomness, field};
-        const auto hit = plain || reach > 0.0F ? voronoi_nearest(lattice, exponent) : Voronoi_site{};
-        const float2 site = plain ? lattice.point.origin.xy + hit.site.xy + frame.center : voronoi_sample(domain.point, cells.octaves, voronoi, field, domain.span).site.xy;
-        const auto border = [&] {
-            const auto face = euclidean || voronoi.randomness == 0.0F ? voronoi_edge(lattice, hit).plane : voronoi_metric_edge(lattice, hit, exponent, reach * domain.span, domain.span);
-            const auto derivative = [&](const float4 step) {
-                const float4 next = noise_warp({at + step, cells.dimensions}, cells.distortion, stream, pixel).point.at;
-                return metal::dot(face.normal, next - domain.point.at);
-            };
-            const float2 gradient = cells.distortion == 0.0F ? face.normal.xy * pixel : float2(derivative(float4(pixel, 0.0F, 0.0F, 0.0F)), derivative(float4(0.0F, pixel, 0.0F, 0.0F)));
-            const float slope = metal::length(gradient);
-            return slope > 0.0F ? float3(face.distance / slope, gradient / slope) : interior;
+        const bool euclidean = voronoi.feature == metal_voronoi_feature_code_distance_to_edge || voronoi.feature == metal_voronoi_feature_code_n_sphere_radius;
+        const Mosaic_frame frame{parameters.pitch / pixels};
+        const metal::float2x2 step(pixel);
+
+        struct Tile {
+            int2 cell;
+            float2 site;
+            float3 edge;
         };
+
+        const Tile hit = at_rank({float4(point, 0.0F, 0.0F), cells.dimensions}, step, [&](const auto place) {
+            const auto stray = gradient_noise(branch(field, 0U)).vector(cells.distortion);
+            const auto at = (cells.distortion != 0.0F ? place.moved(place.at + stray(place)) : place).branched(field);
+            const auto found = Cells<>{{euclidean ? 2.0F : voronoi.exponent}, voronoi.randomness, 0.0F}(at);
+            const auto border = [&] {
+                const auto wall = found.lifted(found.nearest_wall().gap);
+                const float2 gradient = float2(wall.slope[0], wall.slope[1]) * pixel;
+                const float slope = metal::length(gradient);
+                return slope > 0.0F ? float3(wall.value, -gradient) / slope : interior;
+            };
+            const auto site = [&] { return voronoi_sample({lanes_of<4, float>([&](const int axis) { return axis < cells.dimensions ? at.at[axis % decltype(at)::lanes].value : 0.0F; }), cells.dimensions}, cells.octaves, voronoi, field, step).site.xy; };
+            const auto local = at.at.value() + found.first.from;
+            return Tile{int2(found.first.cell[0], found.first.cell[1]), plain ? float2(local[0], local[1]) : site(), reach > 0.0F ? border() : interior};
+        });
         const auto assigned = [&] {
             const uint2 size = texture_extent(means);
-            const uint2 slot = uint2(hit.cell.xy - frame.origin(size));
-            return metal::all(slot < size) ? means.read(slot) : color_at(input, site);
+            const uint2 slot = uint2(hit.cell - frame.origin(size));
+            return metal::all(slot < size) ? means.read(slot) : color_at(input, hit.site);
         };
-        return tile(plain && parameters.pitch >= 1.0F ? assigned() : color_at(means, site), reach > 0.0F ? border() : interior);
+        return tile(plain && parameters.pitch >= 1.0F ? assigned() : color_at(means, hit.site), hit.edge);
     };
     const auto regular = [&] {
         const float2 period = pixels / slots;

@@ -41,8 +41,7 @@ public sealed partial record Gamut : IConvertible<string> {
 
     public Vector4 Linear(Unicolour color) {
         Unicolour held = color.ConvertToConfiguration(Configuration);
-        (double red, double green, double blue) = held.RgbLinear.Tuple;
-        return new((float)red, (float)green, (float)blue, (float)held.Alpha.A);
+        return new(Vector(held.RgbLinear), (float)held.Alpha.A);
     }
 
     public bool Equals([NotNullWhen(true)] Gamut? other) => other is not null && _primaries == other._primaries;
@@ -52,6 +51,13 @@ public sealed partial record Gamut : IConvertible<string> {
     public static Fin<Gamut> Of(Chromaticity red, Chromaticity green, Chromaticity blue, WhitePoint white) {
         Vector256<float> stated = Primaries(red, green, blue, white.Chromaticity);
         return Known.Find(known => Vector256.Sum(Vector256.Abs(known._primaries - stated)) < 1e-3f).Match(Some: Fin.Succ, None: () => Validated(red, green, blue, white));
+    }
+
+    internal static Fin<Gamut> Of(Matrix4x4 toXyz, Vector3 white) {
+        Chromaticity neutral = Point(white);
+        return Of(Point(toXyz.X.AsVector3()), Point(toXyz.Y.AsVector3()), Point(toXyz.Z.AsVector3()), new WhitePoint(neutral.X, neutral.Y));
+
+        static Chromaticity Point(Vector3 xyz) => new WhitePoint(xyz.X, xyz.Y, xyz.Z).Chromaticity;
     }
 
     internal Fin<Gamut> Inset(Vector3 inset, Vector3 rotation) {
@@ -133,8 +139,7 @@ public sealed partial record Gamut : IConvertible<string> {
     private static Fin<Gamut> Read(string value)
         => value.Split(':') switch {
             [PrimariesForm, .. { Length: 8 } stated] => toSeq(stated)
-                .Traverse(static text => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double coordinate) ? Fin.Succ(coordinate) : Fault.Of(ImagingReason.Malformed, text)).As()
-                .Bind(static at => Of(new(at[0], at[1]), new(at[2], at[3]), new(at[4], at[5]), new(at[6], at[7]))),
+                .Traverse(Transfer.Number<double>).As().Bind(static at => Of(new(at[0], at[1]), new(at[2], at[3]), new(at[4], at[5]), new(at[6], at[7]))),
             [PrimariesForm, ..] => Fault.Of(ImagingReason.Malformed, value),
             _ => Known.Find(known => known.Key == Some(value)).ToFin(Fault.Of(ImagingReason.Missing, value)),
         };
@@ -160,10 +165,19 @@ public sealed partial record Gamut : IConvertible<string> {
         => Matrix4x4.Create(image(Vector3.UnitX).AsVector4(), image(Vector3.UnitY).AsVector4(), image(Vector3.UnitZ).AsVector4(), Vector4.UnitW);
 
     internal static Matrix4x4 Columns(Configuration source, ColourSpace from, Configuration target, ColourSpace to)
-        => Columns(basis => {
-            (double first, double second, double third) = new Unicolour(source, from, basis.X, basis.Y, basis.Z).ConvertToConfiguration(target).GetRepresentation(to).Tuple;
-            return new Vector3((float)first, (float)second, (float)third);
-        });
+        => Columns(basis => Vector(new Unicolour(source, from, basis.X, basis.Y, basis.Z).ConvertToConfiguration(target).GetRepresentation(to)));
+
+    internal static Matrix4x4 Homogeneous(ReadOnlySpan<float> values, int columns)
+        => Matrix4x4.Transpose(Matrix4x4.Create(
+            new Vector4(new Vector3(values), columns is 4 ? values[3] : 0f),
+            new Vector4(new Vector3(values[columns..]), columns is 4 ? values[7] : 0f),
+            new Vector4(new Vector3(values[(2 * columns)..]), columns is 4 ? values[11] : 0f),
+            Vector4.UnitW));
+
+    internal static Vector3 Vector(ColourRepresentation value) {
+        (double first, double second, double third) = value.Tuple;
+        return new((float)first, (float)second, (float)third);
+    }
 }
 
 [ComplexValueObject]

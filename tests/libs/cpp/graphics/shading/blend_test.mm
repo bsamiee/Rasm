@@ -13,7 +13,7 @@
 #include "dispatch.hpp"
 
 extern "C" {
-#include "graphics/shading/primitives.h"
+#include "graphics/shading/blend.h"
 }
 
 namespace {

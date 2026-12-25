@@ -11,6 +11,14 @@ public enum VectorSegment: Equatable, Sendable {
 }
 
 extension VectorSegment {
+    var controls: [SIMD2<Float>] {
+        switch self {
+        case .line(let start, let end): [start, start + (end - start) / 3, end + (start - end) / 3, end]
+        case .quadratic(let start, let control, let end): [start, start + (control - start) * (2 / 3), end + (control - end) * (2 / 3), end]
+        case .cubic(let start, let first, let second, let end): [start, first, second, end]
+        }
+    }
+
     public static func contours(of path: CGPath, transform: CGAffineTransform = .identity, closingOpenSubpaths: Bool = false) -> [[Self]] {
         var contours: [[Self]] = []
         var segments: [Self] = []

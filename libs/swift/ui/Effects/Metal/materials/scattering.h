@@ -20,4 +20,4 @@ struct Illuminated_field {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::noinline]] auto finish_color(const Surface_material sample, const Surface_relief relief, const Illuminated_field field, const float2 orientation) -> float3;
+[[gnu::noinline]] auto finish_color(const Surface_material sample, const Surface_relief relief, const Illuminated_field field, const float2 moment) -> float3;

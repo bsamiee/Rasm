@@ -94,9 +94,15 @@ static inline auto texel(const Texture texture, const int2 index, const metal_wr
 }
 
 template <typename T>
-static inline auto clamped(const metal::texture2d<T, metal::access::read> texture, const int2 at) -> metal::vec<T, 4> {
+static inline auto clamped(const metal::texture2d<T, metal::access::read> texture, const int2 at, const int2 offset = int2(0)) -> metal::vec<T, 4> {
     constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
-    return texture.read(edge, at);
+    return texture.read(edge, at, offset);
+}
+
+template <int Columns, int Rows, typename T>
+static inline auto clamped_pair(const metal::texture2d<T, metal::access::read> texture, const int2 at, const int2 offset = int2(0)) -> metal::block_color<metal::vec<T, 4>, Columns, Rows> {
+    constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
+    return texture.template block_read<Columns, Rows>(edge, at, offset);
 }
 
 static inline auto sampled_normal(const metal::texture2d<float, metal::access::read> normals, const uint2 at, const bool available) -> float3 {
@@ -111,6 +117,22 @@ static inline auto same_chart(const metal::texture2d<uint, metal::access::read> 
 }
 
 // --- [FILTERS]
+
+constexpr constant metal::sampler edge_texels(metal::coord::pixel, metal::address::clamp_to_edge);
+
+static inline auto area_average(const metal::texture2d<float, metal::access::read> image, const float2 center, const float2 footprint, const metal::sampler border = edge_texels) -> float4 {
+    constexpr uint widest = 32U;
+    const float2 extent = metal::min(footprint, float(widest - 1U));
+    const float2 low = center - 0.5F * extent;
+    const float2 high = low + extent;
+    const int2 first = int2(metal::floor(low));
+    const uint2 count = uint2(int2(metal::ceil(high)) - first);
+    return fold(Steps<widest * widest>(count.x * count.y), float4(0.0F), [&](const uint index, const float4 held) {
+        const int2 at = first + int2(int(index % count.x), int(index / count.x));
+        const float2 overlap = metal::max(metal::min(high, float2(at + 1)) - metal::max(low, float2(at)), 0.0F) / extent;
+        return held + overlap.x * overlap.y * image.read(border, at);
+    });
+}
 
 static inline auto cubic_bspline_axis(const float grid) -> float4 {
     const float whole = metal::floor(grid);

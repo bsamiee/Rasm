@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/imaging/optics/warping.h"
 #include "graphics/shading/distortion.h"
 #include "graphics/shading/hash.h"
@@ -199,10 +199,9 @@ inline auto bounded_point(const float3 point, const float2 size, const Map_param
 
 [[kernel]] void warped(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> input [[texture(1)]],
-    const device uchar* const buffer [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]]) {
+    const device uchar* const buffer [[buffer(0)]]) {
     const Warped_parameters parameters = *reinterpret_cast<const device Warped_parameters*>(buffer);
-    const uint2 position = grid_position(origin);
+    const uint2 position = grid_position();
     const float2 pixel = float2(position) + 0.5F;
     const float2 destination = float2(texture_extent(output));
     const float2 source = float2(texture_extent(input));
@@ -306,9 +305,9 @@ inline auto bounded_point(const float3 point, const float2 size, const Map_param
     output.write(safe_div(accumulated.sum, accumulated.weight), position);
 }
 
-[[kernel]] void st_map(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uchar* const buffer [[buffer(0)]], constant metal_grid_origin& origin [[buffer(1)]]) {
+[[kernel]] void st_map(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uchar* const buffer [[buffer(0)]]) {
     const St_map_parameters parameters = *reinterpret_cast<const device St_map_parameters*>(buffer);
-    const uint2 position = grid_position(origin);
+    const uint2 position = grid_position();
     const float2 source = float2(parameters.width, parameters.height);
     const device uchar* const maps = step_after<St_map_parameters>(buffer);
     const Mapped sample = mapped(maps + sizeof(metal_step_header), next_record(maps), float2(position) + 0.5F, float2(texture_extent(output)), source, 1.0F);

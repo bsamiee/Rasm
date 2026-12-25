@@ -1,0 +1,8 @@
+---
+Name: ViewportLayout
+
+# --- [TAGS] -----------------------------------------------------------------------------
+
+Tags:
+
+    - { Name: Froxel_history, SwiftName: FroxelHistoryParameters }

@@ -23,7 +23,7 @@ from rasm.nodes.graphs.content import NodeSettings
 from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.records.faults import Outcome
 from rasm.records.stores import content_hash
-from rasm.textures.materials.maps import Plane
+from rasm.textures.materials.listing import Plane
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

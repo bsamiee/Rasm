@@ -1,0 +1,241 @@
+#pragma once
+
+#ifdef __METAL_VERSION__
+
+#include "../shading/primitives.h"
+#include "bezier.h"
+#include "paths.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Pixel_samples {
+    static constexpr constant uint width = metal::numeric_limits<uint>::digits;
+    static constexpr constant uint height = 16U;
+    static constexpr constant uint groups = 4U;
+
+    metal::array<uint4, groups> rows;
+
+    template <typename Row>
+    static auto of(const Row row) -> Pixel_samples {
+        return {{{row(0U), row(1U), row(2U), row(3U)}}};
+    }
+
+    static auto whole() -> Pixel_samples {
+        return of([](const uint) { return uint4(~0U); });
+    }
+
+    static auto row_indices(const uint group) -> uint4 { return uint4(0U, 1U, 2U, 3U) + groups * group; }
+
+    static auto down(const uint group) -> float4 { return (float4(row_indices(group)) + 0.5F) / float(height); }
+
+    static auto beyond(const float4 at, const uint group) -> uint4 {
+        const float4 shift = float4(metal::reverse_bits(row_indices(group))) * 0x1p-32F + 0.5F / float(height);
+        const uint4 first = uint4(metal::clamp(metal::ceil(metal::fma(at, float4(width), -shift)), 0.0F, float(width)));
+        return metal::select(uint4(~0U) << (first % width), uint4(0U), first == width);
+    }
+
+    auto shared(const Pixel_samples other) const -> Pixel_samples {
+        return of([&](const uint group) { return rows[group] & other.rows[group]; });
+    }
+
+    auto area() const -> float {
+        const uint4 counts = fold(0U, groups, 1U, uint4(0U), [&](const uint group, const uint4 sum) { return sum + metal::popcount(rows[group]); });
+        return float(counts.x + counts.y + counts.z + counts.w) / float(width * height);
+    }
+};
+
+struct Pixel_segment {
+    Quadratic_arc arc;
+    float2 rows;
+    float crossing;
+    float2 turn;
+
+    Pixel_segment(const vector_segment segment, const float2 pixel) {
+        const float2 from = float2(segment.start) - pixel;
+        const float2 to = float2(segment.end) - pixel;
+        const float entry = segment.crossing - pixel.y;
+        const float2 down(metal::min(from.y, to.y), metal::max(from.y, to.y));
+        const bool inside = metal::isnan(segment.crossing);
+        arc = {from, float2(segment.control) - pixel, to};
+        turn = metal::sign(to - from);
+        crossing = inside ? INFINITY : entry;
+        rows = inside ? down : turn.x * turn.y > 0.0F ? float2(metal::max(down.x, entry), down.y) : float2(down.x, metal::min(down.y, entry));
+    }
+
+    auto left() const -> bool { return metal::max(arc.start.x, arc.end.x) <= 0.0F; }
+
+    auto right() const -> bool { return metal::min(arc.start.x, arc.end.x) >= 1.0F; }
+
+    auto spanning() const -> bool { return left() && rows.x <= 0.0F && rows.y >= 1.0F; }
+
+    auto settled() const -> bool {
+        const bool absent = right() || rows.x >= rows.y || rows.y <= 0.0F || rows.x >= 1.0F;
+        return (absent || spanning()) && (crossing <= 0.0F || crossing >= 1.0F);
+    }
+
+    auto whole() const -> int { return (spanning() ? int(turn.y) : 0) - (crossing <= 0.0F ? int(turn.x) : 0); }
+
+    auto winding(const float2 at) const -> int {
+        const auto passed = [&] { return arc.at(arc.parameters(1U, float4(at.y)).x).x <= at.x; };
+        return (at.y >= rows.x && at.y < rows.y && passed() ? int(turn.y) : 0) - (at.y >= crossing ? int(turn.x) : 0);
+    }
+
+    auto touches() const -> bool { return !left() && !right() && metal::min(arc.start.y, arc.end.y) < 1.0F && metal::max(arc.start.y, arc.end.y) > 0.0F; }
+
+    auto inner_ends() const -> uint {
+        const auto inside = [](const float2 at) { return uint(metal::all(at > 0.0F && at < 1.0F)); };
+        return inside(arc.start) + inside(arc.end);
+    }
+
+    auto area() const -> float {
+        const float2 span = metal::saturate(rows);
+        const auto partial = [&] {
+            const float4 cuts = Quadratic_arc::parameters(arc.start.yyxx, arc.control.yyxx, arc.end.yyxx, float4(span, 0.0F, 1.0F));
+            const float2 range(metal::min(cuts.x, cuts.y), metal::max(cuts.x, cuts.y));
+            const float2 sides = metal::clamp(cuts.zw, range.x, range.y);
+            const float beside = metal::abs(arc.at(sides.x).y - arc.at(turn.x >= 0.0F ? range.x : range.y).y);
+            const float half_width = 0.5F * (sides.y - sides.x);
+            const float node = half_width * (1.0F / metal::sqrt(3.0F));
+            const float middle = 0.5F * (sides.x + sides.y);
+            const auto density = [&](const float t) { return (1.0F - arc.at(t).x) * arc.velocity(t).y; };
+            return beside + metal::abs(half_width * (density(middle - node) + density(middle + node)));
+        };
+        const float own = span.x >= span.y || right() ? 0.0F : left() ? span.y - span.x : partial();
+        return turn.y * own - (crossing < 1.0F ? turn.x * (1.0F - metal::saturate(crossing)) : 0.0F);
+    }
+};
+
+struct Pixel_winding {
+    float mean;
+    uint unsettled;
+    uint touching;
+    uint inner_ends;
+    float2 rises;
+    float2 falls;
+
+    auto with(const Pixel_segment segment) const -> Pixel_winding {
+        const bool touches = segment.touches();
+        const float2 turn = touches ? segment.turn : float2(0.0F);
+        return {mean + segment.area(), unsettled + uint(!segment.settled()), touching + uint(touches), inner_ends + segment.inner_ends(), metal::max(rises, turn), metal::min(falls, turn)};
+    }
+
+    auto divided_once() const -> bool { return touching <= 1U || (2U * touching - inner_ends <= 2U && metal::any(rises * falls == 0.0F)); }
+
+    auto area(const vector_fill_rule rule) const -> float {
+        constexpr float noise = 0x1p-16F;
+        const float nearest = metal::rint(mean);
+        const float settled = metal::abs(mean - nearest) <= noise ? nearest : mean;
+        const float least = metal::floor(settled);
+        const auto filled = [&](const int above) { return float(winding_filled(int(least) + above, rule)); };
+        return rule == vector_fill_rule_disjoint ? metal::saturate(metal::abs(settled)) : metal::mix(filled(0), filled(1), settled - least);
+    }
+};
+
+template <uint Depth>
+struct Winding_counts {
+    static constexpr constant int limit = 1 << (Depth - 1U);
+
+    metal::array<metal::array<uint4, Depth>, Pixel_samples::groups> planes;
+    int base;
+
+    auto add(const uint group, const uint4 members, const bool negative) -> void {
+        const uint4 inverted(negative ? ~0U : 0U);
+        fold(0U, Depth, 1U, members, [&](const uint plane, const uint4 carry) {
+            const uint4 held = planes[group][plane];
+            planes[group][plane] = held ^ carry;
+            return (held ^ inverted) & carry;
+        });
+    }
+
+    auto add(const Pixel_segment segment) -> void {
+        const auto cut = [&] {
+            const Quadratic_arc arc = segment.arc;
+            const bool crossed = segment.crossing < 1.0F;
+            each(0U, Pixel_samples::groups, 1U, [&](const uint group) {
+                const float4 y = Pixel_samples::down(group);
+                const float4 x = Quadratic_arc::sampled(arc.parameters(1U, y), float4(arc.start.x), float4(arc.control.x), float4(arc.end.x)).position;
+                const auto among = [](const bool4 held) { return metal::select(uint4(0U), uint4(~0U), held); };
+                add(group, among(y >= segment.rows.x && y < segment.rows.y) & Pixel_samples::beyond(x, group), segment.turn.y < 0.0F);
+                crossed ? add(group, among(y >= segment.crossing), segment.turn.x > 0.0F) : void();
+            });
+        };
+        segment.settled() ? void(base += segment.whole()) : cut();
+    }
+
+    auto differing(const uint group, const int winding) const -> uint4 {
+        const int offset = winding - base;
+        return fold(0U, Depth, 1U, uint4(offset < -limit || offset >= limit ? ~0U : 0U), [&](const uint plane, const uint4 held) {
+            return held | (planes[group][plane] ^ (((offset >> plane) & 1) != 0 ? ~0U : 0U));
+        });
+    }
+
+    auto within(const int least) const -> bool {
+        const uint4 outside = fold(0U, Pixel_samples::groups, 1U, uint4(0U), [&](const uint group, const uint4 held) { return held | (differing(group, least) & differing(group, least + 1)); });
+        return metal::all(outside == 0U);
+    }
+
+    auto filled(const vector_fill_rule rule) const -> Pixel_samples {
+        const uint4 parity((base & 1) != 0 ? ~0U : 0U);
+        return Pixel_samples::of([&](const uint group) { return rule == vector_fill_rule_even_odd ? planes[group][0] ^ parity : differing(group, 0); });
+    }
+};
+
+struct Shape_outlines {
+    static constexpr constant uint shallowest = 5U;
+    static constexpr constant uint deepest = 8U;
+
+    constant vector_view& view;
+    const device vector_shape* shapes;
+    const device vector_placement* placements;
+    const device vector_tile* tiles;
+    const device vector_segment* segments;
+
+    auto reference(const uint shape, const uint2 pixel) const -> vector_tile_reference { return {shape, outline_tile(placements[shape], pixel / view.tile_size)}; }
+
+    template <typename State, typename Step>
+    [[gnu::always_inline]] auto over_segments(const vector_tile tile, const State state, const Step step) const -> State {
+        const uint capacity = view.segment_capacity;
+        return fold(metal::min(tile.first, capacity), metal::min(tile.first + tile.count, capacity), 1U, state, [&](const uint at, const State held) { return step(segments[at], held); });
+    }
+
+    auto filled(const uint shape, const float2 at) const -> bool {
+        const float2 pixel = metal::floor(metal::clamp(at, 0.0F, float2(view.width, view.height) - 1.0F));
+        const vector_tile tile = tiles[reference(shape, uint2(pixel)).tile];
+        const int winding = over_segments(tile, tile.backdrop, [&](const vector_segment segment, const int sum) { return sum + Pixel_segment(segment, pixel).winding(at - pixel); });
+        return winding_filled(winding, shapes[shape].fill_rule);
+    }
+
+    template <uint Depth>
+    auto counted(const vector_tile tile, const float2 pixel) const -> Winding_counts<Depth> {
+        Winding_counts<Depth> counts{{}, tile.backdrop};
+        over_segments(tile, 0U, [&](const vector_segment segment, const uint) { return (counts.add(Pixel_segment(segment, pixel)), 0U); });
+        return counts;
+    }
+
+    template <uint Depth>
+    [[gnu::noinline]] auto overlapped(const vector_tile tile, const Pixel_winding winding, const vector_fill_rule rule, const float2 pixel) const -> float {
+        const auto counts = counted<Depth>(tile, pixel);
+        return counts.within(int(metal::floor(winding.mean))) ? winding.area(rule) : counts.filled(rule).area();
+    }
+
+    [[gnu::noinline]] auto samples(const vector_tile_reference at, const uint2 pixel) const -> Pixel_samples {
+        return counted<deepest>(tiles[at.tile], float2(pixel)).filled(shapes[at.shape].fill_rule);
+    }
+
+    auto area(const vector_tile_reference at, const uint2 pixel) const -> float {
+        const vector_tile tile = tiles[at.tile];
+        const vector_fill_rule rule = shapes[at.shape].fill_rule;
+        const auto edged = [&] {
+            const float2 origin = float2(pixel);
+            const auto winding = over_segments(tile, Pixel_winding{float(tile.backdrop), 0U, 0U, 0U, float2(0.0F), float2(0.0F)}, [&](const vector_segment segment, const Pixel_winding held) {
+                return held.with(Pixel_segment(segment, origin));
+            });
+            return rule == vector_fill_rule_disjoint || winding.divided_once()   ? winding.area(rule)
+                   : winding.unsettled < uint(Winding_counts<shallowest>::limit) ? overlapped<shallowest>(tile, winding, rule, origin)
+                                                                                 : overlapped<deepest>(tile, winding, rule, origin);
+        };
+        return tile.count != 0U ? edged() : float(winding_filled(tile.backdrop, rule));
+    }
+};
+
+#endif

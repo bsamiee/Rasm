@@ -202,6 +202,7 @@ struct Render_draw {
     NSUInteger vertex_count{3U};
     NSUInteger instance_count{1U};
     std::vector<Texture_binding> vertex_textures{};
+    std::vector<id<MTLAllocation>> indirect_resources{};
     id<MTLDepthStencilState> _Nullable depth_stencil_state{};
 };
 

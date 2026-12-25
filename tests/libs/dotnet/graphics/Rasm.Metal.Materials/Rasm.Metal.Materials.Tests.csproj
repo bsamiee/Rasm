@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Description>Procedural materials baked and sampled on an Apple silicon GPU</Description>
+        <TestHost>metal</TestHost>
+    </PropertyGroup>
+
+    <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Import Project="../../../../support/dotnet/MacOSHost/MacOSHost.props" />
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Platforms">
+        <SupportedPlatform Remove="@(SupportedPlatform->WithoutMetadataValue('Identity', 'macOS'))" />
+    </ItemGroup>
+
+    <ItemGroup Label="Packages" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+        <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal.Materials/Rasm.Metal.Materials.csproj" />
+        <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
+    </ItemGroup>
+</Project>

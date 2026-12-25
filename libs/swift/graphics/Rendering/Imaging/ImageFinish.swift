@@ -7,7 +7,6 @@ internal import ShadingLayout
 public enum ImageFinish: Sendable {
     public enum Offsets: Sendable {
         case glitch(GlitchOffsets, densityCoverage: (any MTLTexture)? = nil, sizeCoverage: (any MTLTexture)? = nil, gainCoverage: (any MTLTexture)? = nil)
-        case video(VideoSyncParameters, taps: ImageColorTable)
 
         public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
             try RenderingError.require(target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float, .pixelFormat(.rgba16Float))
@@ -15,9 +14,6 @@ public enum ImageFinish: Sendable {
             case .glitch(let settings, let density, let size, let gain):
                 try RenderingError.require(settings.tearPeriod > 0, .parameters)
                 return try ImageFinish.glitch(settings, \.blocks, settings.aspect, density, size, gain, into: target, reading: [], function: "glitch_offsets")
-            case .video(let settings, let taps):
-                try RenderingError.require(taps.texture.height == 1 && settings.lines > 0 && settings.wrinkleBand > 0 && settings.switchBand > 0, .parameters)
-                return ImageGPU.kernel("video_sync", into: target, reading: [taps.texture], buffers: [.value(settings), ImageGPU.origin])
             }
         }
     }
@@ -59,35 +55,40 @@ public enum ImageFinish: Sendable {
 }
 
 public struct ImageColorMatch: Sendable {
-    public var settings: ColorMatchParameters
+    public static let standard = ColorMatchParameters(
+        strength: 0.65, tone: 1, color: 1, limit: 0.25, neutralProtection: 0.75, neutralReach: 0.03, protectedColor: .init(x: 0.7, y: 0.05, z: 0.06), protectedReach: 0.1, protection: 0.75)
 
-    public init(strength: Float = 0.65, tone: Float = 1, color: Float = 1, neutralProtection: Float = 0.75, skinProtection: Float = 0.75) {
-        self.settings = ColorMatchParameters(strength: strength, tone: tone, color: color, neutralProtection: neutralProtection, skinProtection: skinProtection)
+    public let lattice: any MTLTexture
+    public let fitting: [Pass]
+
+    public init(
+        source: any MTLTexture, references: [any MTLTexture], side: Int = 25, rounds: Int = 12, smoothing: Int = 2, seed: UInt32 = 0, adaptation: Float = 0.75, span: Float = 1.25, clipping: Float = 0.98
+    ) throws(RenderingError) {
+        try RenderingError.require(!references.isEmpty && 2...128 ~= side && 0...256 ~= rounds && 0...64 ~= smoothing && 0...1 ~= adaptation && span > 0 && span.isFinite, .parameters)
+        let tables = (
+            try ImageGPU.surface(source, width: side * side, height: side, format: .rgba16Float), try ImageGPU.surface(source, width: side * side, height: side, format: .rgba16Float)
+        )
+        let curve = try ImageGPU.surface(source, width: 256, height: 1, format: .r32Float)
+        let whole = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
+        func table(_ step: Int) -> any MTLTexture { step.isMultiple(of: 2) ? tables.0 : tables.1 }
+        let matched = (0..<max(rounds, 1)).flatMap { round in
+            let record = Pass.Argument.value(ColorMatchRound(round: UInt32(round), seed: seed, adaptation: rounds == 0 ? 0 : adaptation, span: span, clipping: clipping))
+            return [
+                ImageGPU.kernel("color_match_curve", into: curve, reading: [source, references[round % references.count], table(round)], buffers: [record], grid: whole),
+                ImageGPU.kernel("color_match_displaced", into: table(round + 1), reading: [table(round), curve], buffers: [record])
+            ]
+        }
+        let settled = max(rounds, 1)
+        fitting = matched + (settled..<(settled + smoothing)).map { step in ImageGPU.kernel("color_match_smoothed", into: table(step + 1), reading: [table(step)]) }
+        lattice = table(settled + smoothing)
     }
 
-    public init(_ settings: ColorMatchParameters) { self.settings = settings }
-
-    public static func fit(source: any MTLTexture, reference: any MTLTexture, into model: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try ImageGPU.requireDisjoint([source, reference], from: model)
-        try ImageGPU.requireCompatible([source, reference], model)
-        try RenderingError.require(model.width == 64 && model.height == 3, .parameters)
-        let stats = try ImageGPU.surface(model, width: 64, height: 4, format: .rgba32Float)
-        let group = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
-        return [ImageGPU.kernel("match_statistics", into: stats, reading: [source, reference], grid: group), ImageGPU.kernel("match_solve", into: model, reading: [stats], grid: group)]
-    }
-
-    public func pass(from source: any MTLTexture, model: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try ImageGPU.match([source], target, sampling: [model])
-        try RenderingError.require(model.width == 64 && model.height == 3, .parameters)
+    public func pass(from source: any MTLTexture, into target: any MTLTexture, settings: ColorMatchParameters = standard, protection: (any MTLTexture)? = nil) throws(RenderingError) -> Pass {
+        try ImageGPU.match([source], target, sampling: [lattice] + [protection].compactMap(\.self))
         try RenderingError.require(
-            (0...1).contains(settings.strength) && (0...1).contains(settings.tone) && (0...1).contains(settings.color) && (0...1).contains(settings.neutralProtection)
-                && (0...1).contains(settings.skinProtection), .parameters)
-        return ImageGPU.kernel("match_apply", into: target, reading: [source, model], buffers: [.value(settings), ImageGPU.origin])
-    }
-
-    public func passes(from source: any MTLTexture, reference: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let model = try ImageGPU.surface(target, width: 64, height: 3, format: .rgba32Float)
-        return try Self.fit(source: source, reference: reference, into: model) + [pass(from: source, model: model, into: target)]
+            [settings.strength, settings.tone, settings.color, settings.neutralProtection, settings.protection].allSatisfy { 0...1 ~= $0 }
+                && [settings.limit, settings.neutralReach, settings.protectedReach].allSatisfy { $0 > 0 && $0.isFinite }, .parameters)
+        return Pass("color_match_applied", bindings: Pass.bindings([target, source, lattice, protection], buffers: [.value(settings)]), library: .rendering)
     }
 }
 
@@ -109,20 +110,20 @@ public enum ImageQuantization: Sendable {
     public enum PaletteMethod: Sendable {
         case ordered(thresholds: any MTLTexture)
         case whiteNoise
-        case blueNoise(thresholds: any MTLTexture)
+        case blueNoise(mask: (any MTLTexture)? = nil)
         case diffusion(Diffusion)
     }
 
-    case uniform(levels: UInt32, strength: Float = 1, diffusion: Diffusion)
+    case uniform(levels: UInt32, strength: Float = 1, curve: CodeCurve = CodeCurve(kind: .power, exponent: 1, offset: 0), diffusion: Diffusion)
     case palette(ImageColorTable, strength: Float = 1, method: PaletteMethod, period: UInt32 = 0)
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
         switch self {
-        case .uniform(let levels, let strength, let diffusion):
+        case .uniform(let levels, let strength, let curve, let diffusion):
             try RenderingError.require(levels > 1 && (0...1).contains(strength), .parameters)
             let settings = ImageGPU.attach(
-                UniformQuantizationParameters(maxCode: Float(levels - 1), amount: strength, dither: .init(thresholds: .init(), weights: .init(), offset: diffusion.offset, period: 0)),
+                UniformQuantizationParameters(maxCode: Float(levels - 1), amount: strength, evenness: 0, curve: curve, dither: .init(thresholds: .init(), weights: .init(), offset: diffusion.offset, period: 0, frames: 1, reserved: 0)),
                 [(\.dither.weights, diffusion.weights.texture)])
             return try Self.wavefront("uniform_diffusion_kernel", from: [source], into: target, record: .value(settings), diffusion: diffusion)
         case .palette(let entries, let strength, let method, let period):
@@ -130,11 +131,11 @@ public enum ImageQuantization: Sendable {
             switch method {
             case .diffusion(let diffusion):
                 let settings = ImageGPU.attach(
-                    PaletteParameters(strength: strength, dither: .init(thresholds: .init(), weights: .init(), offset: diffusion.offset, period: 0)), [(\.dither.weights, diffusion.weights.texture)])
+                    PaletteParameters(strength: strength, dither: .init(thresholds: .init(), weights: .init(), offset: diffusion.offset, period: 0, frames: 1, reserved: 0)), [(\.dither.weights, diffusion.weights.texture)])
                 return try Self.wavefront("palette_diffusion_kernel", from: [source, entries.texture], into: target, record: .value(settings), diffusion: diffusion)
             case .ordered(let thresholds): return [try Self.ditheredPalette("palette_ordered", source, target, entries.texture, strength, thresholds, period)]
             case .whiteNoise: return [try Self.ditheredPalette("palette_white_noise", source, target, entries.texture, strength, nil, period)]
-            case .blueNoise(let thresholds): return [try Self.ditheredPalette("palette_blue_noise", source, target, entries.texture, strength, thresholds, period)]
+            case .blueNoise(let mask): return [try Self.ditheredPalette("palette_blue_noise", source, target, entries.texture, strength, mask, period)]
             }
         }
     }
@@ -144,7 +145,7 @@ public enum ImageQuantization: Sendable {
     ) throws(RenderingError) -> Pass {
         let reads = thresholds.map { [$0] } ?? []
         try ImageGPU.requireDisjoint(reads, from: target)
-        let settings = ImageGPU.attach(PaletteParameters(strength: strength, dither: .init(thresholds: .init(), weights: .init(), offset: 0, period: period)), [(\.dither.thresholds, thresholds)])
+        let settings = ImageGPU.attach(PaletteParameters(strength: strength, dither: .init(thresholds: .init(), weights: .init(), offset: 0, period: period, frames: 1, reserved: 0)), [(\.dither.thresholds, thresholds)])
         return ImageGPU.kernel(function, into: target, reading: [source, entries], buffers: [.value(settings), ImageGPU.origin], indirectReads: reads)
     }
 

@@ -3,81 +3,121 @@ internal import Darwin
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public struct ImageLocalTone: Sendable {
+    public struct Haze: Sendable {
+        public var strength: Float
+        public var air: SIMD3<Float>?
+        public var minimumTransmission: Float = 0.1
+        public var airTolerance: Float = 0.25
+        public var measurement = AirlightParameters(spread: 0.07, selectivity: 1, smoothness: 0.1, clipping: .infinity)
+
+        public init(strength: Float, air: SIMD3<Float>? = nil) { (self.strength, self.air) = (strength, air) }
+    }
+
+    public var gains: [Float]
+    public var contrast = SIMD2<Float>(1, 1)
+    public var lift = SIMD2<Float>(0, 0)
+    public var detail = SIMD2<Float>(1, 1)
+    public var reach: Float = 2
+    public var edge: Float = 1
+    public var noise: Float = 0.02
+    public var range: ClosedRange<Float> = -9...6
+    public var pivot: Float = 0.18
+    public var haze: Haze?
+    public var luminance = PerceptualColor.rec709LuminanceWeightsFloat
+
+    public init(gains: [Float] = [], haze: Haze? = nil) { (self.gains, self.haze) = (gains, haze) }
+
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try ImageGPU.match([source], target)
+        let short = min(source.width, source.height)
+        let references = max(2, Int(((range.upperBound - range.lowerBound) / edge).rounded(.up)) + 1)
+        try RenderingError.require(
+            short >= 8 && edge > 0 && references <= 64 && reach > 0 && noise >= 0 && pivot > 0 && (gains + [edge, reach, noise, pivot]).allSatisfy(\.isFinite)
+                && [contrast, lift, detail].allSatisfy { $0.x.isFinite && $0.y.isFinite } && (haze.map { $0.strength.isFinite && $0.minimumTransmission > 0 && $0.minimumTransmission <= 1 } ?? true),
+            .parameters)
+        let halvings = short.leadingZeroBitCount.distance(to: Int.bitWidth - 1)
+        let levels = max(2, min(halvings - 1, max(gains.count - 1, 2 + halvings / 2)))
+        let veil = min(max(1, halvings - 6), levels)
+        let pairs = (references + 1) / 2
+        let air = haze?.air ?? SIMD3(repeating: 1)
+        let base = LocalToneParameters(
+            luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), pivot: log2f(pivot), contrast: .init(x: contrast.x, y: contrast.y), lift: .init(x: lift.x, y: lift.y), reach: reach,
+            detail: .init(x: detail.x, y: detail.y), edge: edge, noise: noise, firstReference: range.lowerBound, referenceSpacing: edge, references: UInt32(references), gain: 0, coarsest: 0,
+            measuredAir: haze != nil && haze?.air == nil ? 1 : 0, veilLevel: UInt32(veil), veilPower: 4,
+            haze: .init(
+                air: .init(x: air.x, y: air.y, z: air.z), strength: haze?.strength ?? 0, minimumTransmission: haze?.minimumTransmission ?? 1, airTolerance: haze?.airTolerance ?? 0))
+        func record(at level: Int) -> Pass.Argument {
+            var record = base
+            (record.gain, record.coarsest) = (gains.indices.contains(level) ? gains[level] : 0, level == levels ? 1 : 0)
+            return .value(record)
+        }
+        let sizes = (1...levels).map { level in (width: 1 + (source.width - 1) >> level, height: 1 + (source.height - 1) >> level) }
+        let fields = try sizes.map { size throws(RenderingError) in
+            let layers = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: size.width, height: size.height, mipmapped: false)
+            (layers.textureType, layers.arrayLength, layers.storageMode, layers.usage) = (.type2DArray, 1 + pairs * (haze == nil ? 1 : 2), .private, [.shaderRead, .shaderWrite])
+            return try target.device.texture(layers)
+        }
+        let changes = try sizes.map { size throws(RenderingError) in try ImageGPU.surface(target, width: size.width, height: size.height, format: .r16Float) }
+        let sky = try ImageGPU.surface(target, width: 32, height: 32, format: .rgba16Float)
+        let group = MTLSize(width: 32, height: 32, depth: 1)
+        let measured =
+            haze.map { haze in
+                haze.air == nil
+                    ? [
+                        ImageGPU.kernel(
+                            "airlight", into: sky, reading: [source], buffers: [.value(haze.measurement)],
+                            grid: .threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: group))
+                    ] : []
+            } ?? []
+        let reduced = (1..<levels).map { level in ImageGPU.kernel("local_tone_reduce", into: fields[level], reading: [fields[level - 1]], grid: .threads(sizes[level])) }
+        let collapsed = (1...levels).reversed().map { level in
+            let coarser = min(level, levels - 1)
+            return ImageGPU.kernel(
+                "local_tone_collapse", into: changes[level - 1], reading: [fields[level - 1], fields[coarser], level == levels ? source : changes[coarser]], buffers: [record(at: level)])
+        }
+        return measured + [ImageGPU.kernel("local_tone_fields", into: fields[0], reading: [source, sky], buffers: [record(at: 1)], grid: .threads(sizes[0]))] + reduced + collapsed
+            + [ImageGPU.kernel("local_tone", into: target, reading: [source, fields[0], changes[0], fields[veil - 1], sky], buffers: [record(at: 0)])]
+    }
+}
+
+public struct ImageGuidedFilter: Sendable {
+    public let radius: Int
+    public let tolerance: Float
+    public let downsample: Int
+    public let channels: UInt32
+
+    public init(radius: Int, tolerance: Float, downsample: Int = 4, channels: UInt32 = 4) { (self.radius, self.tolerance, self.downsample, self.channels) = (radius, tolerance, downsample, channels) }
+
+    public func passes(
+        from source: any MTLTexture, guide: (any MTLTexture)? = nil, into target: any MTLTexture, luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat
+    ) throws(RenderingError) -> [Pass] {
+        let variance = tolerance * tolerance
+        try RenderingError.require(radius > 0 && variance > 0 && variance.isFinite && downsample > 0 && (channels == 1 || channels == 4), .parameters)
+        let (width, rows) = (1 + (source.width - 1) / downsample, 1 + (source.height - 1) / downsample)
+        let weights = (x: luminance.x, y: luminance.y, z: luminance.z)
+        let planes = (try ImageGPU.surface(source, width: width, height: rows * Int(channels)), try ImageGPU.surface(source, width: width, height: rows * Int(channels)))
+        let reach = UInt32(1 + (min(max(source.width, source.height), radius) - 1) / downsample)
+        func averaged(_ column: UInt32, _ tolerance: Float) -> Pass {
+            ImageGPU.kernel(
+                "guided_average", into: column == 0 ? planes.1 : planes.0, reading: [column == 0 ? planes.0 : planes.1],
+                buffers: [.value(GuidedAverageParameters(radius: reach, rows: UInt32(rows), column: column, tolerance: tolerance)), ImageGPU.origin])
+        }
+        let moments = GuidedMomentsParameters(luminance: .init(x: weights.x, y: weights.y, z: weights.z), rows: UInt32(rows), channels: channels, externalGuide: guide == nil ? 0 : 1)
+        let restored = GuidedReconstructionParameters(luminance: .init(x: weights.x, y: weights.y, z: weights.z), rows: UInt32(rows), channels: channels)
+        return [
+            ImageGPU.kernel(
+                "guided_moments", into: planes.0, reading: [source, guide ?? source], buffers: [.value(moments), ImageGPU.origin], grid: .threads(MTLSize(width: width, height: rows, depth: 1))),
+            averaged(0, 0), averaged(1, variance), averaged(0, 0), averaged(1, 0),
+            ImageGPU.kernel("guided_reconstruction", into: target, reading: [guide ?? source, planes.0], buffers: [.value(restored), ImageGPU.origin])
+        ]
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ImageOptics {
-    public static func localTone(
-        _ source: any MTLTexture, into target: any MTLTexture, cell: Int, stops: ToneStops, logLuminance: (any MTLTexture)? = nil, minimumLogLuminance: (any MTLTexture)? = nil, local: Double? = nil,
-        surround: Double = 0, highlights: Float = 1, shadows: Float = 1, detail: Float = 1, pivot: Float = 0.18, baseMix: Float = 0,
-        luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat, floor: Float = 1e-6, alpha: PixelAlpha = .premultiplied
-    ) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([source], target)
-        let local = local ?? Double(cell)
-        try RenderingError.require(
-            (1...Int(Int32.max)).contains(cell) && (2...Int32(ToneStops.maximumSlices)).contains(stops.slices) && stops.slices.isMultiple(of: 2) && stops.density.isFinite && stops.density >= 0
-                && [local, surround].allSatisfy({ $0.isFinite && $0 >= 0 }) && [highlights, shadows, detail, pivot].allSatisfy(\.isFinite) && pivot > 0 && (0...1).contains(baseMix), .parameters)
-        let (measurement, levels): ([Pass], any MTLTexture)
-        switch logLuminance {
-        case let supplied?:
-            try ImageGPU.requireMatchingExtent([supplied], source)
-            (measurement, levels) = ([], supplied)
-        case nil:
-            try RenderingError.require(floor.isFinite && floor > 0 && (0..<3).allSatisfy { luminance[$0].isFinite && luminance[$0] >= 0 }, .parameters)
-            let measured = try ImageGPU.surface(source, format: .r32Float)
-            let samples = LuminanceSamples(
-                weights: .init(x: luminance.x, y: luminance.y, z: luminance.z), region: .init(left: 0, top: 0, right: Int32(source.width), bottom: Int32(source.height)), floor: floor,
-                uncovered: .infinity, greatest: 0, logarithmic: 1, stored: alpha == .premultiplied ? 1 : 0)
-            (measurement, levels) = ([ImageGPU.kernel("luminance_samples", into: measured, reading: [source], buffers: [.value(samples)])], measured)
-        }
-        let (minimum, range): ([Pass], any MTLTexture)
-        switch (stops.density, minimumLogLuminance) {
-        case (0, _): (minimum, range) = ([], levels)
-        case (_, let supplied?):
-            try ImageGPU.requireCompatible([supplied], source)
-            (minimum, range) = ([], supplied)
-        case (_, nil): (minimum, range) = try minimumValue(in: levels)
-        }
-        let width = 1 + (source.width - 1) / cell
-        let height = 1 + (source.height - 1) / cell
-        let pairs = Int(stops.slices / 2)
-        let grid = MTLSize(width: width, height: height, depth: 1)
-        let layers = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: width, height: height, mipmapped: false)
-        layers.textureType = .type2DArray
-        layers.arrayLength = pairs
-        layers.storageMode = .private
-        layers.usage = [.shaderRead, .shaderWrite]
-        let slabs = try target.device.texture(layers)
-        let cells = try ImageGPU.surface(target, width: width, height: height, format: .rg32Float)
-        let samples = try ImageGPU.surface(target)
-        let placed = ImageGPU.kernel("tone_stops", into: samples, reading: [source, levels, range], buffers: [.value(stops)])
-        let splat = ImageGPU.kernel(
-            "tone_splat", into: slabs, alsoWriting: [cells], reading: [samples], buffers: [.value(ToneSplatParameters(pitch: Int32(cell), slices: stops.slices))],
-            grid: .threadgroups(grid, threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1)))
-        let blurredSlabs = try Self.blurToneSlabs(slabs, descriptor: layers, grid: grid, sigma: spread(local, pitch: cell))
-        let blurredCells = try ImageConvolution.smooth(spread(surround, pitch: cell), in: cells, maximumReach: max(width, height) - 1, border: .transparentBlack)
-        let parameters = LocalToneParameters(highlights: highlights, shadows: shadows, detail: detail, scale: 1 / Float(cell), pivot: log2f(pivot), baseMix: baseMix)
-        let graded = ImageGPU.kernel("local_tone", into: target, reading: [source, samples, slabs, cells], buffers: [.value(parameters)])
-        return measurement + minimum + [placed, splat] + blurredSlabs + blurredCells + [graded]
-    }
-
-    private static func spread(_ radius: Double, pitch: Int) -> Double {
-        let ratio = radius / Double(pitch)
-        return sqrt(max(0, (-0.25).addingProduct(ratio, ratio)))
-    }
-
-    private static func blurToneSlabs(_ slabs: any MTLTexture, descriptor: MTLTextureDescriptor, grid: MTLSize, sigma: Double) throws(RenderingError) -> [Pass] {
-        let weights = ImageConvolution.gaussianWeights(sigma: sigma, maximumReach: max(grid.width, grid.height) - 1)
-        switch weights.count {
-        case 1: return []
-        default:
-            let scratch = try slabs.device.texture(descriptor)
-            let buffer = try slabs.device.buffer(copying: weights.span)
-            let group = MTLSize(width: slabs.arrayLength, height: 1, depth: 1)
-            return [(scratch, slabs), (slabs, scratch)].enumerated().map { axis, pair in
-                ImageGPU.kernel(
-                    "tone_blur", into: pair.0, reading: [pair.1], buffers: [.value(ToneBlurParameters(taps: UInt32(weights.count), vertical: UInt32(axis))), nil, .buffer(buffer)],
-                    grid: .threadgroups(grid, threadsPerThreadgroup: group))
-            }
-        }
-    }
+extension Pass.Grid {
+    fileprivate static func threads(_ size: (width: Int, height: Int)) -> Self { .threads(MTLSize(width: size.width, height: size.height, depth: 1)) }
 }

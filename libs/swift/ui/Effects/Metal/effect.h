@@ -37,6 +37,8 @@ struct Site {
 
     auto straight(const uint index) const -> float4 { return unpremultiply(float4(colors[index])); }
 
+    auto light(const uint index) const -> float3 { return display_decoded(straight(index).rgb, encoding); }
+
     auto linear(const half4 stored) const -> float4 { return display_decoded_premultiplied(float4(stored), encoding); }
 
     auto shown(const float4 light) const -> half4 { return half4(display_encoded_premultiplied(light, encoding)); }
@@ -73,26 +75,29 @@ struct Layer_site {
 
 struct Limit_share {
     float amount;
-    Blending_mode_code mode;
+    Blending_parameters blending;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LIMITS]
 
-static inline auto blended(const half4 under, const half4 over, const Blending_mode_code mode) -> half4 {
-    const float4 below = unpremultiply(float4(under));
-    const float4 above = unpremultiply(float4(over));
-    return half4(premultiply(float4(metal::mix(above.rgb, blend(mode, below.rgb, above.rgb), below.a), above.a)));
+static inline auto dissolve_at(const Site at, const uint seed) -> float { return dissolve_threshold(uint2(int2(metal::floor((at.position - at.bounds.xy) / at.pixel))), seed); }
+
+static inline auto blended(const Site at, const half4 under, const half4 over, const Blending_parameters blending) -> half4 {
+    return blended_as_stored(at.encoding, blending, under, over, [](const Blending_parameters stated, const float4 backdrop, const float4 source) {
+        return float4(blended_emission(stated, backdrop, packed_layer(source)), source.a);
+    });
 }
 
 template <typename At>
-[[gnu::always_inline]] static inline auto joined(const At at, const half4 over, const Blending_mode_code mode, const float share) -> half4 {
+[[gnu::always_inline]] static inline auto joined(const At at, const half4 over, const Blending_parameters blending, const float share) -> half4 {
+    const float taken = blending.mode == blending_mode_code_dissolve ? float(dissolve_at(at, 0U) < share) : share;
     const auto mixed = [&] {
         const half4 under = at.center();
-        return half4(metal::mix(float4(under), float4(mode == blending_mode_code_normal ? over : blended(under, over, mode)), share));
+        return half4(crossfaded(float4(under), float4(replaces(blending.mode) ? over : blended(at, under, over, blending)), taken));
     };
-    return share >= 1.0F && mode == blending_mode_code_normal ? over : mixed();
+    return taken >= 1.0F && replaces(blending.mode) ? over : mixed();
 }
 
 template <typename Warp>
@@ -105,27 +110,27 @@ struct Warped {
 };
 
 template <typename Effect, typename At>
-[[gnu::always_inline]] static inline auto drawn(const Effect effect, const At at, const Blending_mode_code mode, const float share) -> half4 {
-    return joined(at, effect(at), mode, share);
+[[gnu::always_inline]] static inline auto drawn(const Effect effect, const At at, const Blending_parameters blending, const float share) -> half4 {
+    return joined(at, effect(at), blending, share);
 }
 
 template <typename Warp>
-[[gnu::always_inline]] static inline auto drawn(const Warped<Warp> warp, const Layer_site at, const Blending_mode_code mode, const float share) -> half4 {
-    return joined(at, warp.moved(at, share), mode, 1.0F);
+[[gnu::always_inline]] static inline auto drawn(const Warped<Warp> warp, const Layer_site at, const Blending_parameters blending, const float share) -> half4 {
+    return joined(at, warp.moved(at, share), blending, 1.0F);
 }
 
 template <typename At>
 [[gnu::always_inline]] static inline auto share_of(const At at, const shader_limit limit, const metal::texture2d<half> mask) -> Limit_share {
     const Coverage_place place = at.place();
     const Coverage_place coverage{place.bounds, place.position, place.pixel, place.encoding, mask};
-    return {limit.mix * covered(limit.coverage, coverage, [&] { return at.center(); }), limit.mode};
+    return {limit.mix * covered(limit.coverage, coverage, [&] { return at.center(); }), limit.blending};
 }
 
 template <typename Effect, typename At>
 [[gnu::always_inline]] static inline auto limited(const Effect effect, const At at, const Limit_share share) -> half4 {
     const bool applies = share.amount > 0.0F;
     const auto in_quad = [&] {
-        const half4 altered = drawn(effect, at, share.mode, share.amount);
+        const half4 altered = drawn(effect, at, share.blending, share.amount);
         return applies ? altered : at.center();
     };
     return metal::quad_any(applies) ? in_quad() : at.center();

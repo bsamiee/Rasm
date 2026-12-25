@@ -8,11 +8,16 @@
 #include "graphics/shading/sampling.h"
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum : uint32_t { local_tone_references = 64U };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Guided_moments {
     packed_float3 luminance;
     uint32_t rows;
+    uint32_t channels;
     uint32_t external_guide;
 } Guided_moments;
 
@@ -26,54 +31,64 @@ typedef struct Guided_average {
 typedef struct Guided_reconstruction {
     packed_float3 luminance;
     uint32_t rows;
+    uint32_t channels;
 } Guided_reconstruction;
 
-typedef struct Dark_channel {
-    packed_float3 air;
-    int32_t stride;
-} Dark_channel;
+typedef struct Airlight {
+    float spread;
+    float selectivity;
+    float smoothness;
+    float clipping;
+} Airlight;
 
 typedef struct Depth_haze {
     packed_float3 air;
     float density;
 } Depth_haze;
 
-typedef struct Remove_haze {
+typedef struct Haze {
     packed_float3 air;
     float strength;
     float minimum_transmission;
-} Remove_haze;
+    float air_tolerance;
+} Haze;
 
-typedef struct Detail_pyramid {
+typedef struct Local_tone {
     packed_float3 luminance;
+    float pivot;
+    packed_float2 contrast;
+    packed_float2 lift;
+    float reach;
+    packed_float2 detail;
     float edge;
-    float shadows;
-    float highlights;
-    uint32_t levels;
-} Detail_pyramid;
-
-typedef struct Detail_level {
-    metal_table_texture picture;
+    float noise;
+    float first_reference;
+    float reference_spacing;
+    uint32_t references;
     float gain;
-} Detail_level;
+    uint32_t coarsest;
+    uint32_t measured_air;
+    uint32_t veil_level;
+    float veil_power;
+    Haze haze;
+} Local_tone;
 
-static_assert(sizeof(Guided_moments) == 20U && alignof(Guided_moments) == 4U);
+static_assert(sizeof(Guided_moments) == 24U && alignof(Guided_moments) == 4U);
 static_assert(sizeof(Guided_average) == 16U && alignof(Guided_average) == 4U);
-static_assert(sizeof(Guided_reconstruction) == 16U && alignof(Guided_reconstruction) == 4U);
-static_assert(sizeof(Dark_channel) == 16U && alignof(Dark_channel) == 4U);
+static_assert(sizeof(Guided_reconstruction) == 20U && alignof(Guided_reconstruction) == 4U);
+static_assert(sizeof(Airlight) == 16U && alignof(Airlight) == 4U);
 static_assert(sizeof(Depth_haze) == 16U && alignof(Depth_haze) == 4U);
-static_assert(sizeof(Remove_haze) == 20U && alignof(Remove_haze) == 4U);
-static_assert(sizeof(Detail_pyramid) == 28U && alignof(Detail_pyramid) == 4U);
-static_assert(sizeof(Detail_level) == 16U && alignof(Detail_level) == 8U);
+static_assert(sizeof(Haze) == 24U && alignof(Haze) == 4U);
+static_assert(sizeof(Local_tone) == 108U && alignof(Local_tone) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
 namespace enhancement {
 
-constexpr metal::sampler pixel_sampler(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-
 // --- [FOOTPRINTS]
+
+constexpr constant uint widest_side = 16384U;
 
 template <typename Value, typename Step>
 static inline auto footprint_axis(const uint pixel, const uint length, const uint2 sizes, const Value initial, const Step step) -> Value {
@@ -84,23 +99,14 @@ static inline auto footprint_axis(const uint pixel, const uint length, const uin
     };
 
     const uint2 lower = pixel * sizes;
-    const uint2 first = lower / length;
-    const uint2 boundaries = (lower + sizes - 1U) / length - first;
-    const uint segments = 1U + (sizes.x == sizes.y ? boundaries.x : boundaries.x + boundaries.y);
     const uint span = sizes.x * sizes.y;
     const float unit = 1.0F / float(span);
-    return fold(
-        0U,
-        segments,
-        1U,
-        Interval{first, 0U, initial},
-        [&](const uint, const Interval held) {
-            const uint2 ends = ((held.texels + 1U) * length - lower) * sizes.yx;
-            const uint next = metal::min(span, metal::min(ends.x, ends.y));
-            return Interval{held.texels + uint2(ends <= next), next, step(held.sum, held.texels, float(next - held.through) * unit)};
-        },
-        [=](const Interval held) { return held.through < span; })
-        .sum;
+    const auto crossed = [&](const uint, const Interval held) {
+        const uint2 ends = ((held.texels + 1U) * length - lower) * sizes.yx;
+        const uint next = metal::min(span, metal::min(ends.x, ends.y));
+        return Interval{held.texels + uint2(ends <= next), next, step(held.sum, held.texels, float(next - held.through) * unit)};
+    };
+    return fold(Steps<2U * widest_side>(), Interval{lower / length, 0U, initial}, crossed, [=](const Interval held) { return held.through < span; }).sum;
 }
 
 template <typename Value, typename Step>
@@ -112,108 +118,24 @@ static inline auto footprint(const uint2 position, const uint2 target, const uin
     });
 }
 
-// --- [GUIDED_FILTER]
+// --- [HAZE]
 
-static inline auto guide_level(const float4 color, const packed_float3 coefficients) -> float { return metal::dot(float3(coefficients), unpremultiply_translucent(color).rgb); }
-
-template <typename Luminance>
-static inline auto guided_moments(const metal::texture2d<float, metal::access::write> output,
-    const metal::texture2d<float> input,
-    const metal::texture2d<float> guide,
-    const uint2 position,
-    const uint rows,
-    const uint channels,
-    const bool external,
-    const Luminance luminance) -> void {
-    const uint2 extent(output.get_width(), rows);
-    const uint2 source = texture_extent(input);
-    const uint2 guidance = external ? texture_extent(guide) : source;
-    const auto moments = [&](const uint2 at, const uint2 guided) {
-        const float4 pixel = input.read(at);
-        const float level = luminance(external ? guide.read(guided) : pixel);
-        return metal::float3x4(pixel, pixel * level, float4(level, level * level, 0.0F, 0.0F));
-    };
-    const auto accumulate = [&](const metal::float3x4 sum, const uint2 at, const uint2 guided, const float area) { return sum + moments(at, guided) * area; };
-    const auto mean = metal::all(source == extent && guidance == extent) ? moments(position, position) : footprint(position, extent, source, guidance, metal::float3x4(0.0F), accumulate);
-    const auto write = [&](const auto... band) { (output.write(float4(mean[2].x, mean[0][band], mean[1][band], mean[2].y), position + uint2(0U, band * rows)), ...); };
-    channels == 1U ? write(0U) : write(0U, 1U, 2U, 3U);
+static inline auto least_transmission(const float3 rgb, const float3 air) -> float {
+    const float3 relative = rgb / metal::max(air, FLT_MIN);
+    return metal::min(metal::abs(1.0F - metal::min3(relative.r, relative.g, relative.b)), 1.0F);
 }
 
-static inline auto guided_average(const metal::texture2d<float> input, const uint2 at, const uint rows, const uint radius, const float2 step, const float tolerance) -> float4 {
-    const float row = float(at.y / rows * rows);
-    const float2 first(0.5F, row + 0.5F);
-    const float2 last(float(input.get_width()) - 0.5F, row + float(rows) - 0.5F);
-    const float2 center = float2(at) + 0.5F;
-    const auto tap = [&](const float offset) __attribute__((always_inline)) { return input.sample(pixel_sampler, metal::fma(step, float2(offset), center)); };
-    const uint before = metal::min(radius, uint(metal::dot(center - first, step)));
-    const uint after = metal::min(radius, uint(metal::dot(last - center, step)));
-    const uint span = before + after + 1U;
-    const auto averaged = [&] {
-        const uint leading = radius - before;
-        const uint trailing = radius - after + span % 2U;
-        const float start = -float(before);
-        const float4 left = leading > 0U ? float(leading) * tap(start) : float4(0.0F);
-        const float4 right = trailing > 0U ? float(trailing) * tap(float(after)) : float4(0.0F);
-        const float4 sum = fold(0U, span / 2U, 1U, left + right, [&](const uint pair, const float4 held) { return held + 2.0F * tap(start + 0.5F + 2.0F * float(pair)); });
-        return sum / (2.0F * float(radius) + 1.0F);
-    };
-    const float4 mean = span > 1U ? averaged() : input.read(at);
-    const auto fitted = [&] {
-        const float variance = metal::max(0.0F, metal::fma(-mean.x, mean.x, mean.w));
-        const float slope = metal::fma(-mean.x, mean.y, mean.z) / (variance + tolerance);
-        return float4(slope, metal::fma(-slope, mean.x, mean.y), 0.0F, 0.0F);
-    };
-    return tolerance > 0.0F ? fitted() : mean;
-}
-
-template <typename Luminance>
-static inline auto guided_reconstruction(const metal::texture2d<float> fitted,
-    const metal::texture2d<float, metal::access::read> guide,
-    const uint2 position,
-    const uint2 extent,
-    const uint rows,
-    const uint channels,
-    const Luminance luminance) -> float4 {
-    const float2 uv = (float2(position) + 0.5F) / float2(extent);
-    const uint2 guide_extent = texture_extent(guide);
-    const float level = luminance(metal::all(guide_extent == extent) ? guide.read(position) : bilinear(guide, uv * float2(guide_extent), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp));
-    const float2 low = uv * float2(fitted.get_width(), rows);
-    const float row = metal::clamp(low.y, 0.5F, float(rows) - 0.5F);
-    const auto channel = [&](const uint band) {
-        const float2 model = fitted.sample(pixel_sampler, float2(low.x, row + float(band * rows))).xy;
-        return metal::fma(model.x, level, model.y);
-    };
-    const auto color = [&] {
-        const float alpha = channel(3U);
-        const float share = 1.0F / metal::max(alpha, 1.0F);
-        return alpha > 0.0F ? float4(float3(channel(0U), channel(1U), channel(2U)) * share, metal::min(alpha, 1.0F)) : float4(0.0F);
-    };
-    return channels == 1U ? float4(channel(0U), 0.0F, 0.0F, 1.0F) : color();
-}
-
-// --- [DEHAZING]
-
-template <typename Level>
-[[gnu::always_inline]] static inline auto darkest(const int stride, const Level level) -> float {
-    const auto row = [&](const int y) { return metal::min3(level(int2(-stride, y)), level(int2(0, y)), level(int2(stride, y))); };
-    return stride == 0 ? level(int2(0)) : metal::min3(row(-stride), row(0), row(stride));
-}
-
-static inline auto dark_channel(const float4 color, const float3 air) -> float {
-    const float3 relative = unpremultiply_translucent(color).rgb / metal::max(air, FLT_MIN);
-    return color.a > 0.0F ? metal::saturate(metal::min3(relative.r, relative.g, relative.b)) : 1.0F;
-}
-
-static inline auto depth_haze(const float distance, const float density) -> float { return surface_depth(distance) ? optical_coverage(distance * density) : 0.0F; }
-
-static inline auto dehazed(const float4 source, const float haze, const float3 air, const float strength, const float minimum_transmission) -> float4 {
-    const float veil = metal::max(strength * metal::saturate(haze), 0.0F);
+static inline auto dehazed(const float4 source, const float transmission, const Haze haze) -> float4 {
     const auto recovered = [&] {
-        const float gain = metal::min(veil, 1.0F - minimum_transmission) / metal::max(1.0F - veil, minimum_transmission);
-        const float3 clear = metal::fma(source.rgb - translucency(source.a) * air, float3(gain), source.rgb);
+        const float3 veil = translucency(source.a) * float3(haze.air);
+        const float3 offset = source.rgb - veil;
+        const float3 relative = metal::abs(offset) / metal::max(veil, FLT_MIN);
+        const float distance = metal::max3(relative.r, relative.g, relative.b);
+        const float passed = metal::saturate(metal::max(transmission, haze.minimum_transmission) * metal::max(safe_div(haze.air_tolerance, distance, 1.0F), 1.0F));
+        const float3 clear = metal::fma(offset, float3(metal::powr(passed, -haze.strength) - 1.0F), source.rgb);
         return float4(metal::max(clear, metal::min(0.0F, source.rgb)), source.a);
     };
-    return source.a > 0.0F && veil > 0.0F && minimum_transmission < 1.0F ? recovered() : source;
+    return source.a > 0.0F && haze.strength != 0.0F && transmission < 1.0F ? recovered() : source;
 }
 
 // --- [PYRAMIDS]
@@ -226,8 +148,11 @@ static inline auto pyramid_reduced(const metal::texture2d<float, metal::access::
     const float sign = reduction == Pyramid_reduction::minimum ? -1.0F : 1.0F;
     const auto combined = [&](const float4 a, const float4 b) { return average ? a + b : metal::max(a, b); };
     const auto halved = [&] {
-        const auto tap = [&](const uint x, const uint y) { return sign * source.read(2U * position + uint2(x, y)); };
-        return (average ? 0.25F : sign) * combined(combined(tap(0U, 0U), tap(1U, 0U)), combined(tap(0U, 1U), tap(1U, 1U)));
+        const auto row = [&](const int y) {
+            const auto [left, right] = clamped_pair<2, 1>(source, int2(2U * position), int2(0, y));
+            return combined(sign * left, sign * right);
+        };
+        return (average ? 0.25F : sign) * combined(row(0), row(1));
     };
     const auto area = [&] {
         return sign * footprint(position, target, dimensions, dimensions, float4(average ? 0.0F : -INFINITY), [&](const float4 sum, const uint2 at, const uint2, const float weight) {
@@ -237,16 +162,42 @@ static inline auto pyramid_reduced(const metal::texture2d<float, metal::access::
     return metal::all(dimensions == target) ? source.read(position) : metal::all(dimensions == 2U * target) ? halved() : area();
 }
 
-template <typename Tone>
-static inline auto detail_band(const float delta, const float local, const float gain, const Tone tone) -> float {
-    const float edge = 1.0F - metal::smoothstep(tone.edge * 0.5F, tone.edge, metal::abs(delta));
-    const float weight = metal::mix(tone.shadows, tone.highlights, metal::smoothstep(0.05F, 0.95F, local));
-    return delta * (gain - 1.0F) * edge * weight;
+// --- [LOCAL_TONE]
+
+static inline auto reference_count(const Local_tone tone) -> uint { return metal::clamp(tone.references, 2U, uint(local_tone_references)); }
+
+static inline auto reference_pairs(const Local_tone tone) -> uint { return (reference_count(tone) + 1U) / 2U; }
+
+static inline auto reference_level(const uint index, const Local_tone tone) -> float { return metal::fma(float(index), tone.reference_spacing, tone.first_reference); }
+
+static inline auto light_level(const float3 rgb, const Local_tone tone) -> float {
+    const float level = metal::log2(metal::max(metal::dot(rgb, float3(tone.luminance)), FLT_MIN)) - tone.pivot;
+    return metal::clamp(level, tone.first_reference, reference_level(reference_count(tone) - 1U, tone));
 }
 
-static inline auto detailed(const float4 original, const float change) -> float4 {
-    const float3 rgb = metal::fma(float3(change), float3(translucency(original.a)), original.rgb);
-    return float4(metal::max(rgb, metal::min(0.0F, original.rgb)), original.a);
+template <typename T>
+static inline auto tone_change(const T level, const Local_tone tone) -> T {
+    const auto dark = level < 0.0F;
+    const T squared = level * level;
+    const T contrast = metal::select(T(tone.contrast.y), T(tone.contrast.x), dark);
+    const T lift = metal::select(T(tone.lift.y), T(tone.lift.x), dark);
+    return (contrast - 1.0F) * level + lift * squared / (squared + tone.reach * tone.reach);
+}
+
+struct Remapped {
+    float4 tone;
+    float4 detail;
+    float4 nearness;
+};
+
+static inline auto remapped(const float4 levels, const float reference, const Local_tone tone) -> Remapped {
+    const float4 difference = levels - reference;
+    const float4 squared = difference * difference;
+    const float4 falloff = 1.0F / (1.0F + squared / (tone.edge * tone.edge));
+    const float4 nearness = falloff * falloff;
+    const float grain = tone.noise * tone.noise * metal::exp2(-reference);
+    const float kept = reference < 0.0F ? tone.detail.x : tone.detail.y;
+    return {tone_change(levels - difference * metal::sqrt(falloff), tone), kept * difference * nearness * squared / (squared + grain + FLT_MIN), nearness};
 }
 
 }

@@ -2,6 +2,7 @@
 
 #include "coverage.h"
 #include "graphics/effects/visualization.h"
+#include "graphics/shading/random/sequences.h"
 #include "simulation/particle_flow.h"
 #include "visualization/visualization.h"
 
@@ -89,7 +90,7 @@ struct Trail_vertex {
     const auto rounded = [&] {
         const float4 smaller = float4(metal::nextafter(stored, half4(0.0H)));
         const float4 chance = metal::abs(old - faded) / metal::max(metal::abs(old - smaller), FLT_MIN);
-        const float draw = unit_draws(pcg(uint3(at, frame))).x;
+        const float draw = sample_sequence(at, frame, 0U)(0U).scalar();
         return metal::select(faded, smaller, stranded & (draw < chance));
     };
     return metal::any(stranded) ? rounded() : faded;

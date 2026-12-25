@@ -52,14 +52,15 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         let pipelineLibrary = try PipelineLibrary(device: device, library: library)
 
         let vectorResolve = try await pipelineLibrary.reflectComputeBindings(functionName: "vector_resolve_compute")
-        try vectorResolve.expectBuffer(VectorTileUniforms.self, at: 0, fields: [\.backgroundColor, \.viewportWidth, \.viewportHeight, \.tileSize, \.primitiveCount])
         try vectorResolve.expectBuffer(
-            VectorPrimitive.self, at: 1, fields: [\.bounds, \.fillColor, \.strokeColor, \.pointOffset, \.quadCount, \.strokeWidth, \.fillRule, \.blendMode, \.fillImage, \.strokeImage])
-        try vectorResolve.expectBuffer(UInt32.self, at: 2)
-        try vectorResolve.expectBuffer(VectorTileBin.self, at: 3, fields: [\.offset, \.count])
-        try vectorResolve.expectBuffer(UInt32.self, at: 4)
-        try vectorResolve.expectBuffer(VectorClipSpan.self, at: 5, fields: [\.offset, \.count])
-        try vectorResolve.expectBuffer(VectorClipRecord.self, at: 6, fields: [\.bounds, \.pointOffset, \.quadCount, \.opacity, \.fillRule])
+            VectorView.self, at: 0, fields: [\.transform, \.background, \.width, \.height, \.tileSize, \.shapeCount, \.segmentCapacity, \.tolerance, \.dither, \.encoding])
+        try vectorResolve.expectBuffer(
+            VectorShape.self, at: 1, fields: [\.transform, \.bounds, \.firstCurve, \.curveCount, \.stroke, \.paint, \.mask, \.over, \.fillRule, \.blendMode, \.drawn])
+        try vectorResolve.expectBuffer(VectorPlacement.self, at: 2, fields: [\.outline, \.shown, \.firstTile, \.precedingCurves])
+        try vectorResolve.expectBuffer(VectorTile.self, at: 3, fields: [\.backdrop, \.first, \.count])
+        try vectorResolve.expectBuffer(VectorTileSegment.self, at: 4, fields: [\.start, \.control, \.end, \.crossing])
+        try vectorResolve.expectBuffer(VectorTileBin.self, at: 5, fields: [\.offset, \.count])
+        try vectorResolve.expectBuffer(VectorTileReference.self, at: 6, fields: [\.shape, \.tile])
     }
 
     @Test func readsCroppedTexelsFromSelectedMipLevel() throws {
@@ -355,16 +356,14 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         let sceneBuffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: pipelineLibrary)
         let green = scene.painted { _, path in (.init(SIMD4(0, 1, 0, 1)), .init(path.strokeColor), .normal) }
         let tinted = try await green.makeBuffers(frameRing: ring, pipelineLibrary: pipelineLibrary)
-        #expect(sceneBuffers.geometry.points === tinted.geometry.points)
-        #expect(sceneBuffers.geometry.clipSpans === tinted.geometry.clipSpans)
-        #expect(sceneBuffers.geometry.clips === tinted.geometry.clips)
+        #expect(sceneBuffers.outlines.curves === tinted.outlines.curves)
         let unrelated = try FrameRing(device: device)
         await #expect(throws: RenderingError(.unmet(.sameQueue))) {
             _ = try await unrelated.submit { graph throws(RenderingError) in _ = try sceneBuffers.bindResolve(output: targetTexture, into: &graph) }
         }
         #expect(sceneBuffers.resolveBuffers[3] === tinted.resolveBuffers[3])
         #expect(sceneBuffers.resolveBuffers[4] === tinted.resolveBuffers[4])
-        #expect(sceneBuffers.geometry.primitives !== tinted.geometry.primitives)
+        #expect(sceneBuffers.resolveBuffers[7] !== tinted.resolveBuffers[7])
 
         let submission = try await ring.submit(label: "VectorComputeTest") { graph throws(RenderingError) in
             let table = try sceneBuffers.bindResolve(output: targetTexture, into: &graph)
@@ -423,22 +422,16 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         let raster = try device.makeTexture(width: 24, height: 8, pixelFormat: .rgba16Float, usage: .renderTarget)
         await #expect(throws: RenderingError(.unmet(.disjointStorage))) { _ = try await renderer.run([.vector(painted, into: field)]) }
         _ = try await renderer.run([.vector(painted, into: compute), .vector(painted, into: raster)])
-        let bounds = try #require(scene.primitives.first).bounds
-        let spacing = bounds.z / Float(0x7FFF)
-        func stored(_ x: Int) -> Float { (Float(x) / spacing).rounded() * spacing }
         try [compute, raster].forEach { target in
             let pixels = try target.texels(as: SIMD4<Float16>.self)
             pixels.enumerated().forEach { index, pixel in
                 let (y, x) = index.quotientAndRemainder(dividingBy: target.width)
                 let left = 8 * ((x + 4) / 8) - 2
-                let width = max(0, min(Float(x + 1), stored(left + 4)) - max(Float(x), stored(left)))
-                let area: Float = (2..<6).contains(y) ? width : 0
-                let ideal: Float = (2..<6).contains(y) && (x + 2) % 8 < 4 ? 1 : 0
-                #expect(abs(area - ideal) <= spacing / 2)
+                let area: Float = (2..<6).contains(y) && (left..<left + 4).contains(x) ? 1 : 0
                 let expected = SIMD4<Float>(Float(x) / 8, 0, 0, 0.5) * area
                 let error = simd_abs(SIMD4<Float>(pixel) - expected)
-                let rounding = max(Float(Float16(expected.max()).ulp), 4 * Float.ulpOfOne * bounds.z)
-                #expect(error.max() <= rounding, "Pixel \(x),\(y) produced \(pixel) for packed coverage \(area)")
+                let rounding = max(Float(Float16(expected.max()).ulp), 0x1p-11)
+                #expect(error.max() <= rounding, "Pixel \(x),\(y) produced \(pixel) for coverage \(area)")
             }
         }
     }

@@ -1,0 +1,46 @@
+#pragma once
+
+#include "../../shading/grid.h"
+#include "../../shading/parameter.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct neighbor_grid {
+    packed_float3 lower PARAMETER("m", -__FLT_MAX__, __FLT_MAX__, "First corner of the grid. Points beyond it join the nearest cell");
+    float reach PARAMETER("m", 0.0F, __FLT_MAX__, "Side of a cell, the farthest two neighbors can be apart");
+    uint32_t cells MEANING("Cells along each axis, one deep for a plane")[3];
+    uint32_t stride MEANING("Floats from one point to the next in the buffer that holds them");
+} neighbor_grid;
+
+static_assert(sizeof(neighbor_grid) == 32U && alignof(neighbor_grid) == 4U && __builtin_offsetof(neighbor_grid, cells) == 16U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+
+struct Cells {
+    neighbor_grid grid;
+
+    auto last() const -> uint3 { return uint3(grid.cells[0], grid.cells[1], grid.cells[2]) - 1U; }
+
+    auto at(const float3 point) const -> uint3 {
+        const float3 place = (point - float3(grid.lower)) / grid.reach;
+        return uint3(metal::clamp(metal::select(float3(0.0F), place, metal::isfinite(place)), 0.0F, float3(last())));
+    }
+
+    auto bucket(const uint3 cell) const -> uint { return cell.x + grid.cells[0] * (grid.cells[2] > 1U ? metal::interleave(ushort2(cell.yz)) : cell.y); }
+
+    template <typename State, typename Step>
+    auto around(const device uint* const offsets, const float3 point, const State initial, const Step step) const -> State {
+        const uint3 cell = at(point);
+        const uint3 low = metal::subsat(cell, uint3(1U));
+        const uint3 high = metal::min(cell + 1U, last());
+        const uint2 rows = high.yz - low.yz + 1U;
+        return fold(0U, rows.x * rows.y, 1U, initial, [&](const uint row, const State held) {
+            const uint first = bucket(low + uint3(0U, row % rows.x, row / rows.x));
+            return fold(offsets[first], offsets[first + high.x - low.x + 1U], 1U, held, step);
+        });
+    }
+};
+
+#endif

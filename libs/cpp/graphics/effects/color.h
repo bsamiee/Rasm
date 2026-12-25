@@ -8,6 +8,7 @@
 #endif
 
 #include "../imaging/color/luts.h"
+#include "../shading/blend.h"
 #include "../shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -86,7 +87,7 @@ typedef struct shader_clarity {
 
 typedef struct shader_color_blend {
     uint32_t seed;
-    Blending_mode_code mode;
+    Blending_parameters blending;
 } shader_color_blend;
 
 typedef struct shader_gradient_grade {
@@ -152,7 +153,7 @@ static_assert(sizeof(shader_tone_shape) == 16U && alignof(shader_tone_shape) == 
 static_assert(sizeof(shader_rgb_curves) == 32U && alignof(shader_rgb_curves) == 16U);
 static_assert(sizeof(shader_tone_map) == 20U && alignof(shader_tone_map) == 4U);
 static_assert(sizeof(shader_clarity) == 32U && alignof(shader_clarity) == 16U);
-static_assert(sizeof(shader_color_blend) == 8U && alignof(shader_color_blend) == 4U);
+static_assert(sizeof(shader_color_blend) == 36U && alignof(shader_color_blend) == 4U);
 static_assert(sizeof(shader_gradient_grade) == 16U && alignof(shader_gradient_grade) == 8U);
 static_assert(sizeof(shader_chroma_key) == 32U && alignof(shader_chroma_key) == 8U);
 static_assert(sizeof(shader_vignette) == 24U && alignof(shader_vignette) == 4U);

@@ -325,7 +325,7 @@ public final class FrameRing: Sendable {
             }
         }
         self.device = device
-        vectors = VectorPreparation(device: device, depth: configuration.depth)
+        vectors = VectorPreparation(device: device)
         self.commandQueue = commandQueue
         self.completionEvent = completionEvent
         self.residency = residency

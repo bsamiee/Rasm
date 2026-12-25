@@ -17,7 +17,7 @@ internal static class Tensors {
                from encoded in IO.lift(() => {
                    using NSAutoreleasePool pool = new();
                    CommandStream stream = scope.Stream.Settled();
-                   stream.Spent(executable.Value.WorkUnits);
+                   stream.Spent(pass.GetType().Name, executable.Value.WorkUnits);
                    CommandResources resources = stream.Resources;
                    MPSGraphTensorData[] inputs = [.. bound.Feeds.Map(image =>
                        resources.Hold(MPSGraphTensorData.Create(resources.Hold(new MPSImage(image.Texture, image.FeatureChannels)))))];

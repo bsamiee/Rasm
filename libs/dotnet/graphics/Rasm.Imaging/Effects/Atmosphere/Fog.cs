@@ -92,7 +92,7 @@ public closed record Fog : IEffect<Fog> {
                 let extinction = new Extinction((float)depth.Start.Meters, (float)depth.AttenuationLength, depth.Cutoff.Map(static cutoff => (float)cutoff.Meters))
                 select Some(context.Field(new ProceduralField.Fog(
                     camera.Lens, guide, colors, context.Encoding, noise, depth.Variation, depth.Clock.At(context).Held.TotalSeconds,
-                    FieldPlacement.Default.Frame(context.Extent), HashSeed.Of(NoiseSequence.Fog, depth.Seed), extinction, density,
+                    FieldPlacement.Default.Frame(context.Extent), HashSeed.Of<Depth>(depth.Seed), extinction, density,
                     depth.ScaleHeight.Map(static value => 1f / (float)value.Meters).IfNone(0f), Vector3.TransformNormal(Vector3.UnitZ, view),
                     depth.SunGlow is 0f ? Vector3.Zero : Vector3.Normalize(Vector3.TransformNormal(depth.Sun, view)), depth.SunGlow, depth.Forward))),
         }).Map(layer => layer.Map(EffectResult (held) => new EffectResult.Layer(context.Diffused(held, input, Diffusion))));

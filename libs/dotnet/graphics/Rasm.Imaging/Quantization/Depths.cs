@@ -64,11 +64,7 @@ public sealed partial class OutputDepth {
     [UseDelegateFromConstructor]
     internal partial Memory<byte> Predicted(Memory<byte> row, int channels, Memory<byte> scratch);
 
-    internal void ToBigEndian(Span<byte> words) => Reversed(BitConverter.IsLittleEndian ? words : []);
-
-    internal void ToLittleEndian(Span<byte> words) => Reversed(BitConverter.IsLittleEndian ? [] : words);
-
-    private void Reversed(Span<byte> words) {
+    internal void ToBigEndian(Span<byte> words) {
         Span<ushort> shorts = MemoryMarshal.Cast<byte, ushort>(Bits is 16 ? words : []);
         Span<uint> longs = MemoryMarshal.Cast<byte, uint>(Bits is 32 ? words : []);
         BinaryPrimitives.ReverseEndianness(shorts, shorts);
@@ -103,7 +99,7 @@ public sealed partial class OutputDepth {
             (row, channels, scratch) => {
                 int count = row.Length / size;
                 _ = Range(0, size).Iter(at => row.Span.AsSpan2D(count, size).GetColumn(at)
-                    .CopyTo(scratch.Span.Slice((BitConverter.IsLittleEndian ? size - 1 - at : at) * count, count)));
+                    .CopyTo(scratch.Span.Slice((size - 1 - at) * count, count)));
                 return Differences<byte>(scratch[..row.Length], channels, row);
             });
     }

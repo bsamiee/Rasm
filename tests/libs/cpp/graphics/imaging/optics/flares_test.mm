@@ -44,7 +44,7 @@ TEST_CASE("Flare spectra honor unequal color ranges and midpoint samples", "[gpu
             layer.ring_band = 1;
             return layer;
         }();
-        const auto pixels = image.pass("flare_layer", {image.plane(table, table.size()), image.solid({})}, {image.uniform(settings), image.uniform(metal_grid_origin{})});
+        const auto pixels = image.pass("flare_layer", {image.plane(table, table.size()), image.solid({})}, {image.uniform(settings)});
         constexpr float gain = 0.75F * 0.75F;
         CHECK_THAT(pixels.front(), Catch::Matchers::RangeEquals(std::array{0.0F, gain * green, gain * blue, 1.0F}, test::Tolerance{2e-6}));
     });

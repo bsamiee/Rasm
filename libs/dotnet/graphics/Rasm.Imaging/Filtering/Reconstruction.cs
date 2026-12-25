@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Pixels;
+using UnitsNet;
 
 namespace Rasm.Imaging.Filtering;
 
@@ -48,8 +50,52 @@ public sealed record TemporalDenoiseGuides(
     PixelPass DiffuseAlbedo, PixelPass SpecularAlbedo, PixelPass Normal, PixelPass Roughness, Matrix4x4 WorldToView, Matrix4x4 ViewToClip,
     Option<PixelPass> SpecularHitDistance = default, Option<PixelPass> DenoiseStrength = default, Option<PixelPass> TransparencyOverlay = default);
 
+public sealed record Accumulation {
+    public static Accumulation Default { get; } = new();
+
+    [Description("Time in which the weight of a frame halves")]
+    public NodaTime.Duration HalfLife { get; init; } = NodaTime.Duration.FromSeconds(0.5d);
+
+    [Description("Time in which the short memory halves that tells a change of light from noise")]
+    public NodaTime.Duration Response { get; init; } = NodaTime.Duration.FromSeconds(0.05d);
+
+    [Description("Deviations history may lie from its neighborhood, infinite for no limit")]
+    public float Clip { get; init; } = 1.25f;
+
+    [Description("Standard errors that count as a change of light, infinite to keep history through any")]
+    public float Certainty { get; init; } = 3f;
+
+    [Description("Share of its distance a surface may be off and still be the same one")]
+    public float Separation { get; init; } = 0.02f;
+
+    [Description("Angle a surface may turn and still be the same one")]
+    public Angle Turn { get; init; } = Angle.FromDegrees(25);
+
+    public bool IsValid => Clip > 0f && Certainty > 0f && Separation > 0f && Turn > Angle.Zero;
+}
+
 public closed record UpscaleMethod {
     public sealed record Spatial(UpscaleColorMode ColorMode) : UpscaleMethod;
     public sealed record Temporal(TemporalInputs Inputs) : UpscaleMethod;
     public sealed record TemporalDenoised(TemporalInputs Inputs, TemporalDenoiseGuides Guides) : UpscaleMethod;
+
+    [Description("Frame between the picture and the one before it, both at the size of the result")]
+    public sealed record Interpolated(
+        TemporalInputs Frame, PixelPass Previous, [property: Description("Time between the two pictures")] NodaTime.Duration Interval,
+        float Near, float Far, Angle VerticalFieldOfView) : UpscaleMethod {
+        [Description("Overlay the new frame carries, and whether it already holds the picture beneath it")]
+        public Option<(PixelPass Picture, bool Composited)> Overlay { get; init; }
+    }
+
+    [Description("Running mean of a sampled layer MetalFX takes no part in, like occlusion, shadow, fog or cloud")]
+    public sealed record Accumulated(
+        TemporalHistory History,
+        [property: Description("Meters to the surface of each pixel")] PixelPass Depth,
+        [property: Description("Pixels to the previous place, trust from 0 to 1, and the change of distance in meters")] PixelPass Motion,
+        [property: Description("Time since the previous frame")] NodaTime.Duration Interval) : UpscaleMethod {
+        [Description("Unit normal in world space, the sign of the tangent in the fourth channel")]
+        public Option<PixelPass> Normal { get; init; }
+        public Accumulation Settings { get; init; } = Accumulation.Default;
+        public bool Reset { get; init; }
+    }
 }

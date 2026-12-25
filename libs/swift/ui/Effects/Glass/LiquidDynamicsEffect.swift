@@ -1,5 +1,6 @@
 public import CoreGraphics
 internal import EffectsLayout
+internal import Foundation
 internal import Interface
 public import ShadingLayout
 public import SwiftUI
@@ -30,18 +31,20 @@ public enum LiquidDynamicsEffect: DrawnEffect {
     case volumetricJelly(
         thickness: CGFloat = 16, squash: CGFloat = 0.08, absorptionDensity: CGFloat = 0.0036, tint: Color? = nil, tintOpacity: CGFloat = 0.25, specularColor: Color? = nil, wavelength: CGFloat = 78.54,
         swell: CGFloat = 0.06, drift: CGVector = CGVector(dx: 3, dy: -2.4), edge: CGFloat = 2, footprint: CGFloat = 0.72, lighting: MaterialLighting = MaterialLighting(roughness: 0.28),
-        material: OpticalMaterial = .crown, refractiveIndex: CGFloat? = nil, dispersion: CGFloat = 0)
+        glass: LensGlass = LensGlass(curve: dielectric_soda_lime_clear.index, index: 0, spread: 0))
     case waterCaustics(
         scale: CGFloat = 6, amplitude: CGFloat = 6, causticGain: CGFloat = 0.35, speed: CGFloat = 0.8, tint: Color? = nil, direction: Angle = .degrees(23),
         frequencyRatios: SIMD4<Float> = SIMD4(1, 1.4, 1.96, 2.744), seed: UInt32 = 1, turbulence: Float = 0.42, dispersion: Float = 0.055,
         directions: SIMD4<Double> = SIMD4(0, .pi * 0.43, .pi * 0.83, .pi * 1.48), weights: SIMD4<Float> = SIMD4(repeating: 1), rates: SIMD4<Double> = SIMD4(1, 1.27, 0.74, 1.52))
+
+    private static let water = LensGlass(curve: dielectric_water.index, index: 0, spread: 0)
 
     public var drivers: EffectDriver {
         switch self {
         case .organicLiquidGlass(_, _, _, _, _, _, let drift, let travel, _, _, _): drift != .zero && travel != 0 ? [.clock, .hover] : .hover
         case .orbitingDrops(_, _, _, _, _, let drift, let rate, let density, _, _): (density.follows?.drivers ?? []).union(drift != 0 || rate != 0 ? .clock : [])
         case .droplets(let drops, _, _, _, _, _, _): drops.drivers
-        case .volumetricJelly(_, _, _, _, _, _, _, let swell, let drift, _, _, _, _, _, _): swell != 0 && drift != .zero ? .clock : []
+        case .volumetricJelly(_, _, _, _, _, _, _, let swell, let drift, _, _, _, _): swell != 0 && drift != .zero ? .clock : []
         case .waterCaustics(_, let amplitude, _, let speed, _, _, _, _, _, _, _, let weights, let rates): amplitude != 0 && speed != 0 && weights != .zero && rates != .zero ? .clock : []
         }
     }
@@ -52,7 +55,7 @@ public enum LiquidDynamicsEffect: DrawnEffect {
             case .organicLiquidGlass(_, _, _, _, let tint, _, _, _, _, _, let lighting), .orbitingDrops(_, _, _, _, let tint, _, _, _, _, let lighting),
                 .droplets(_, _, _, _, _, let tint, let lighting):
                 [tint] + lighting.glassLightColors.map(Optional.some)
-            case .volumetricJelly(_, _, _, let tint, _, let specular, _, _, _, _, _, let lighting, _, _, _): [tint] + (specular.map { [$0] } ?? lighting.glassLightColors).map(Optional.some)
+            case .volumetricJelly(_, _, _, let tint, _, let specular, _, _, _, _, _, let lighting, _): [tint] + (specular.map { [$0] } ?? lighting.glassLightColors).map(Optional.some)
             case .waterCaustics(_, _, _, _, let tint, _, _, _, _, _, _, _, _): [tint]
             }
         return Set(colors.compactMap(\.self))
@@ -75,41 +78,53 @@ public enum LiquidDynamicsEffect: DrawnEffect {
             let location = context.interaction.normalizedLocation
             let center =
                 context.interaction.isActive ? (SIMD2(Float(location.x), Float(location.y)) - 0.5) * extent : SIMD2(cos(phase(drift.dx)), sin(phase(drift.dy))) * (0.5 * side * Float(max(travel, 0)))
-            let reflection = lighting.glassLighting(in: context)
+            let depth = Float(max(refraction, 0)) * quality
+            let body = lighting.glass(
+                in: context, lens: LensGlass(curve: dielectric_n_bk7.index, index: 1.42, spread: 0), reflectance: SIMD2(0.2, 0.8), transmission: .init(recessOpacity: 0), thickness: depth,
+                lift: depth, shadow: Float(max(0, shadow)))
             let record = OrganicGlassRecord(
-                lighting: reflection.record, center: center, footprint: Float(min(max(footprint, 0), 1)), corner: Float(min(max(corner, 0), 1)), smoothness: Float(max(0, smoothness)),
-                droplet: Float(max(droplet, 0)) * 0.5 * side, shadow: Float(max(0, shadow)), refraction: Float(max(refraction, 0)) * quality)
-            let colors = [context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), context.theme.shadow]
-            return EffectDraw(LiquidFunction.organicGlass, record, payload: reflection.lights, colors: colors, reach: GlassEffect.reach(record.refraction))
+                glass: body.record, center: center, footprint: Float(min(max(footprint, 0), 1)), corner: Float(min(max(corner, 0), 1)), smoothness: Float(max(0, smoothness)),
+                droplet: Float(max(droplet, 0)) * 0.5 * side)
+            let inks = [context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), .zero, .zero, context.theme.shadow]
+            return EffectDraw(LiquidFunction.organicGlass, record, payload: body.lamps, colors: inks, reach: body.reach())
         case .orbitingDrops(let count, let radius, let orbit, let smoothness, let rimColor, let drift, let rate, let density, let seed, let lighting):
-            let reflection = lighting.glassLighting(in: context)
+            let radius = min(Float(max(radius, 0)), side * 0.25)
+            let body = lighting.glass(in: context, lens: Self.water, thickness: radius * quality, rim: Float(context.pixelLength))
             let record = LiquidDropsRecord(
-                lighting: reflection.record, density: density.record(at: context.time), phase: SIMD2(phase(drift), phase(rate)), count: UInt32(min(max(count, 1), 32)), seed: seed,
-                radius: min(Float(max(radius, 0)), side * 0.25), orbit: min(Float(max(orbit, 0)), side * 0.425), smoothness: Float(max(smoothness, 0)), refraction: quality)
+                density: density.record(at: context.time), glass: body.record, phase: SIMD2(phase(drift), phase(rate)),
+                count: UInt32(min(max(count, 1), Int(shader_most_glass_drops))), seed: seed, radius: radius, orbit: min(Float(max(orbit, 0)), side * 0.425), smoothness: Float(max(smoothness, 0)))
+            let siteReach = CGFloat(record.radius + record.smoothness) + context.pixelLength
+            let reach = body.reach()
             return EffectDraw(
-                LiquidFunction.drops, record, payload: reflection.lights, colors: [context.resolveColor(rimColor, fallback: \.border)], images: [density.follows?.picture?.image],
-                reach: GlassEffect.reach(max(record.radius * quality, record.radius + record.smoothness + Float(context.pixelLength))))
+                LiquidFunction.drops, record, payload: body.lamps, colors: [.zero, context.resolveColor(rimColor, fallback: \.border), .zero, .zero], images: [density.follows?.picture?.image],
+                reach: CGSize(width: max(reach.width, siteReach), height: max(reach.height, siteReach)))
         case .droplets(let drops, let depth, let index, let softness, let rim, let tint, let lighting):
-            let reflection = lighting.glassLighting(in: context)
-            let record = GlassDropsRecord(
-                drops: drops.record(at: context.time), lighting: reflection.record, depth: max(depth, 0) * quality, index: max(index, 1), softness: min(max(softness, 0), 1), rim: max(rim, 0))
-            let scatter = record.drops.elements
+            let population = drops.record(at: context.time)
+            let scatter = population.elements
             let radius = max(Float(context.pixelLength), scatter.size.value * exp2(max(scatter.growth, 0) * Float(scatter.levels)) * side)
+            let deep = max(depth, 0) * quality
+            let body = lighting.glass(
+                in: context, lens: LensGlass(curve: dielectric_water.index, index: max(index, 1), spread: 0), thickness: deep, lift: deep * scatter.size.value * side,
+                rim: max(rim, 0) * Float(context.pixelLength))
+            let record = GlassDropsRecord(drops: population, glass: body.record, softness: min(max(softness, 0), 1))
             let siteReach = drops.needsLight ? (radius + (1 - scatter.evenness) * scatter.spacing * exp2(Float(scatter.levels - 1)) * side) * Float(2).squareRoot() : 0
             return EffectDraw(
-                LiquidFunction.droplets, record, payload: reflection.lights, colors: [context.resolveColor(tint, fallback: \.border)], images: drops.pictures,
-                reach: GlassEffect.reach(max(record.depth * radius, siteReach)))
+                LiquidFunction.droplets, record, payload: body.lamps, colors: [.zero, context.resolveColor(tint, fallback: \.border), .zero, .zero], images: drops.pictures,
+                reach: GlassEffect.reach(max(deep * (radius + 4 * scatter.size.value * side), siteReach)))
         case .volumetricJelly(
-            let thickness, let squash, let absorption, let tint, let tintOpacity, let specular, let wavelength, let swell, let drift, let edge, let footprint, let lighting, let material, let index,
-            let dispersion):
-            let reflection = lighting.glassLighting(in: context, overriding: specular)
-            let record = JellyRecord(
-                lighting: reflection.record, phase: SIMD2(phase(drift.dx), phase(drift.dy)), frequency: Float(2 * .pi / max(wavelength, 2 * context.pixelLength)), swell: Float(min(max(swell, 0), 1)),
-                thickness: Float(max(thickness, 0)) * quality, squash: Float(min(max(squash, -0.95), 0.95)), absorption: Float(max(0, absorption)), edge: Float(max(edge, context.pixelLength)),
-                footprint: Float(min(max(footprint, 0), 1)), index: GlassEffect.indexOverride(index), dispersion: Float(max(dispersion, 0)), material: material)
+            let thickness, let squash, let absorption, let tint, let tintOpacity, let specular, let wavelength, let swell, let drift, let edge, let footprint, let lighting, let glass):
             let tint = context.resolveColor(tint, fallback: \.accent, opacity: min(max(tintOpacity, 0), 1))
-            let reach = record.thickness * (1 + record.swell)
-            return EffectDraw(LiquidFunction.jelly, record, payload: reflection.lights, colors: [tint], reach: GlassEffect.reach(reach))
+            let depth = Float(max(thickness, 0)) * quality
+            let density = Float(max(0, absorption)) * tint.w
+            let clear = SIMD3(exp(-(1 - min(max(tint.x, 0), 1)) * density * depth), exp(-(1 - min(max(tint.y, 0), 1)) * density * depth), exp(-(1 - min(max(tint.z, 0), 1)) * density * depth))
+            let edge = Float(max(edge, context.pixelLength))
+            let body = lighting.glass(
+                in: context, lens: glass.bent(by: 1), transmission: .init(transmittance: clear, recessOpacity: 0), scattering: density, thickness: depth,
+                shadow: max(1.4 * edge, 6 * Float(context.pixelLength)), overriding: specular)
+            let record = JellyRecord(
+                glass: body.record, phase: SIMD2(phase(drift.dx), phase(drift.dy)), frequency: Float(2 * .pi / max(wavelength, 2 * context.pixelLength)), swell: Float(min(max(swell, 0), 1)),
+                squash: Float(min(max(squash, -0.95), 0.95)), edge: edge, footprint: Float(min(max(footprint, 0), 1)))
+            return EffectDraw(LiquidFunction.jelly, record, payload: body.lamps, colors: [.zero, .zero, .zero, SIMD4(0, 0, 0, 0.22)], reach: body.reach(rising: depth * record.swell))
         case .waterCaustics(let waveScale, let amplitude, let gain, let speed, let tint, let angle, let ratios, let seed, let turbulence, let dispersion, let directions, let weights, let rates):
             let distance = Float(max(amplitude, 0)) * quality
             let fundamental = Float(max(waveScale, 0)) * 2 / side

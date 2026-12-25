@@ -11,7 +11,7 @@ import msgspec
 
 from rasm.datablocks.rna.values import Value
 from rasm.materials.surfaces.inputs import product, unit_factor
-from rasm.nodes.expressions.terms import Expr, Term, typed_mix
+from rasm.nodes.expressions.terms import broadcast_term, Expr, Term, typed_mix
 from rasm.nodes.interfaces.stock import resolve_stocks, StockInput
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -90,6 +90,16 @@ def ports(terms: Iterable[tuple[str | None, Term]], /) -> dict[str, Term]:
     return {name: term for name, term in terms if name is not None and term is not None}
 
 
+def openpbr_role(term: str, /) -> str:
+    """Names the input role of a term in the OpenPBR specification, as `specular_ior` names `Specular IOR`."""
+    return " ".join(word.upper() if word == "ior" else word.capitalize() for word in term.split("_"))
+
+
+def openpbr_term(role: str, /) -> str:
+    """Names the specification term of an input role."""
+    return role.lower().replace(" ", "_")
+
+
 def bsdf_socket(kind: Bsdf, openpbr_name: str, /) -> str | None:
     """Returns the native input name for an OpenPBR input role, when supported."""
     return PRINCIPLED_INPUTS.get(openpbr_name, openpbr_name) if kind is bpy.types.ShaderNodeBsdfPrincipled else openpbr_name
@@ -114,6 +124,8 @@ def bsdf_inputs(kind: Bsdf, roles: Iterable[tuple[str | None, Term]], /) -> dict
     if (weight := supplied.get("Base Weight")) is not None:
         color = option.of_optional(supplied.get("Base Color")).default_with(lambda: stock_default(kind, "Base Color"))
         supplied = supplied | {"Base Color": typed_mix(bpy.types.NodeSocketColor, 1.0, color, weight, blend="MULTIPLY")}
+    if (radius := supplied.get("Subsurface Radius Scale")) is not None:
+        supplied = supplied | {"Subsurface Radius Scale": broadcast_term(radius, bpy.types.NodeSocketVector)}
     scale = {FILM_THICKNESS: 1000.0, "Specular Weight": 0.5}
     return ports((bsdf_socket(kind, role), product(term, scale.get(role, 1.0))) for role, term in supplied.items())
 

@@ -31,9 +31,6 @@ internal sealed record Target(CommandScope Scope, MPSImage Source, MPSImage Dest
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Filtering {
-    private const float SliceSpacing = 12f / 31f;
-
-    private static readonly int s_slices = 2 * ((int)float.Ceiling((float.Log2((float)Half.MaxValue) - float.Log2(FrameStatistic.Floor)) / SliceSpacing / 2f) + 1);
     private static readonly ImageFilter.Correlation s_scharr = EdgeOperator.Scharr.Kernels[0];
     private static readonly Convolution s_structureWindow = Window(s_scharr);
     private static readonly float[] s_structure = [
@@ -91,6 +88,7 @@ internal static class Filtering {
             ImageFilter.CumulativeSum sum => Pass(target => Sorting.Accumulate(target.Scope, sum, target.Extent, target.Source, target.Destination)),
             ImageFilter.RowMinimum => Pass(static target => target.Scope.Encode(MPSImageEdgeMode.Zero, static device => new MPSImageReduceRowMin(device), target.Source, target.Destination),
                 static source => PixelExtent.Validated(2, source.Height)),
+            ImageFilter.Film film => Pass(target => Films.Photographed(target, film)),
             ImageFilter.NormalScores scores => Pass(target => Sorting.Score(target.Scope, scores, target.Extent, target.Source, target.Destination)),
             ImageFilter.Bloom bloom => Pass(target => {
                 return IO.lift(Fault.Unless(
@@ -137,50 +135,14 @@ internal static class Filtering {
                 new Ghost_copies { count = ghosts.Count, first = ghosts.First, last = ghosts.Last, modulation = ghosts.Modulation, shift = ghosts.Shift },
                 target.Destination, [target.Source, wide], ghosts.Count))),
             ImageFilter.BokehGather gather => Pass(target => Defocus.Gather(target, gather)),
-            ImageFilter.LocalTone tone => Pass(target =>
-                (from _ in IO.lift(Fault.Unless(tone.Cell is > 0d and <= int.MaxValue && double.IsFinite(tone.Surround) && tone.BaseMix is >= 0f and <= 1f,
-                    ImagingReason.Range, (tone.Cell, tone.Surround, tone.BaseMix)))
-                 let pitch = (int)double.Ceiling(tone.Cell)
-                 from grid in IO.lift(PixelExtent.Validated((target.Extent.Width - 1) / pitch + 1, (target.Extent.Height - 1) / pitch + 1))
-                 from levels in target.Scratch
-                 from stops in target.Scratch
-                 from slabs in target.Scope.Scratch(grid, 2 * s_slices)
-                 from rawCells in target.Scope.Scratch(grid)
-                 from cells in target.Scope.Scratch(grid)
-                 from logged in target.Scope.Dispatch(Statistics.Luminance(Statistics.Region(target.Extent), tone.Working) with {
-                     logarithmic = true.Flag,
-                     stored = true.Flag,
-                     uncovered = float.PositiveInfinity,
-                 }, levels, [target.Source])
-                 from range in Statistics.Extrema(target.Scope, levels)
-                 from placed in target.Scope.Dispatch(new Tone_stops { density = 1f / SliceSpacing, slices = s_slices }, stops, [target.Source, levels, range])
-                 from splatted in target.Scope.Dispatch(
-                     Parameters.Of(new Tone_splat { pitch = pitch, slices = s_slices }).Called("tone_splat") with {
-                         GroupLimit = Some(new MTLSize(pitch, pitch, 1)),
-                         WorkUnits = (long)pitch * pitch,
-                     }, slabs, [stops], additionalDestinations: [rawCells])
-                 from taps in IO.lift(Gaussian.Kernel(Spread(tone.Cell, pitch)))
-                 let weights = taps.Select(static tap => (float)tap).ToArray()
-                 from layered in weights.Length <= 1
-                     ? IO.pure(unit)
-                     : from scratch in target.Scope.Scratch(grid, 2 * s_slices)
-                       from blurred in Seq((Read: slabs, Write: scratch, Vertical: false), (Read: scratch, Write: slabs, Vertical: true))
-                           .MapM(sweep => target.Scope.Dispatch(
-                               Parameters.Of(new Tone_blur { taps = (uint)weights.Length, vertical = sweep.Vertical.Flag }).Called("tone_blur") with {
-                                   GroupLimit = Some(new MTLSize(s_slices / 2, 1, 1)),
-                                   WorkUnits = (long)weights.Length * (s_slices / 2),
-                               }, sweep.Write, [sweep.Read], inlineWeights: weights))
-                       from released in IO.lift(scratch.Free)
-                       select unit
-                 let surround = Spread(tone.Surround, pitch)
-                 from surrounded in Blur(new Target(target.Scope, rawCells, cells, grid), surround, surround, WrapMode.Black)
-                 from graded in target.Dispatch(
-                     Parameters.Of(new Local_tone_parameters {
-                         highlights = tone.Highlights, shadows = tone.Shadows, detail = tone.Detail,
-                         scale = 1f / pitch, pivot = float.Log2(Metering.MiddleGray), base_mix = tone.BaseMix,
-                     }).Called(KernelPrograms.Named(tone)),
-                     [target.Source, stops, slabs, cells])
-                 select graded).Bracket()),
+            ImageFilter.LocalTone tone => Pass(target => LocalContrast.Toned(target, tone)),
+            ImageFilter.Equalized equalized => Pass(target => LocalContrast.Equalized(target, equalized)),
+            ImageFilter.Extremum extremum => Pass(target => Restoration.Extreme(target, extremum)),
+            ImageFilter.NoiseReduction noise => Pass(target => Restoration.Quieted(target, noise)),
+            ImageFilter.DefectRepair defects => Pass(target => Restoration.Repaired(target, defects)),
+            ImageFilter.FringeRemoval fringes => Pass(target => Restoration.Defringed(target, fringes)),
+            ImageFilter.FlickerRemoval flicker => Pass(target => Restoration.Steadied(target, flicker)),
+            ImageFilter.Foreground foreground => Pass(target => Restoration.Parted(target, foreground)),
             ImageFilter.KuwaharaQuadrants quadrants => Pass(target =>
                 from valid in IO.lift(Fault.Unless(
                     quadrants.Radius.Value >= 0f && (double)quadrants.Radius.Magnitude + int.Max(target.Extent.Width, target.Extent.Height) < int.MaxValue,

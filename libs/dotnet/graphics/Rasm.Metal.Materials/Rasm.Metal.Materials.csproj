@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Version>0.1.0</Version>
+        <Description>Procedural materials formed on Metal from composable stages, baked to textures or sampled at points</Description>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <_NativeLibrary>rasm-material-shaders</_NativeLibrary>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Packages">
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="Meziantou.Polyfill" />
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../Rasm.Metal/Rasm.Metal.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Native Library">
+        <NativeLibrary Include="$(_NativeLibrary)" />
+        <InterfaceHeader Include="$(NativeIncludeRoot)graphics/materials/*.h" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/scheduling/pace.h;$(NativeIncludeRoot)graphics/materials/materials.h" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)"
+            Access="Public" Using="Rasm.Imaging.Materials;Rasm.Imaging.Shading" />
+        <EmbeddedResource Include="$(NativeOutputRoot)xcode/$(_NativeLibrary)/$(_NativeLibrary).metallib" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
+    </ItemGroup>
+</Project>

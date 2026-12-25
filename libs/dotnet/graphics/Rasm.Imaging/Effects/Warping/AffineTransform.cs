@@ -96,7 +96,7 @@ public sealed record ShutterMotion(float Position = 0.5f) {
             true => Fin.Succ(CoordinateMap (float share) => new CoordinateMap.Planar(motion.Partial(share).Inverse * placed, resampling.Sampling, resampling.Edges)),
             false =>
                 from shake in PoseShake.Validated(
-                    Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, HashSeed.Of(NoiseSequence.CameraShake, Shake.Seed),
+                    Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, HashSeed.Of<ShutterMotion>(Shake.Seed),
                     Shake.Sway, Shake.Tremor, Shake.Coupling)
                 let start = (float)Shake.Clock.At(context).Held.TotalSeconds
                 let shutter = (float)Shutter.TotalSeconds

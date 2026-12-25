@@ -114,7 +114,7 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
 
     public PixelPass Drawn(DistanceField field, EffectContext context, int seed) {
         Matrix3x2 frame = FieldPlacement.Default.Frame(context.Extent);
-        return Drawn(context.Field(new ProceduralField.Distance(field, frame)), frame, context, HashSeed.Of(NoiseSequence.Shapes, seed));
+        return Drawn(context.Field(new ProceduralField.Distance(field, frame)), frame, context, HashSeed.Of<ShapeStyle>(seed));
     }
 
     public PixelPass Drawn(PixelPass distances, Matrix3x2 frame, EffectContext context, HashSeed seed)
@@ -192,7 +192,7 @@ public sealed record ColorField(Seq<ColorPoint> Points,
            })])
            let encoding = new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()).To(context.Encoding)
            select Some(context.Layer(
-               new ProceduralField.ColorFieldLayer(points, Falloff, Grain, (float)double.DegreesToRadians(hue), HashSeed.Of(NoiseSequence.Shapes, Seed)),
+               new ProceduralField.ColorFieldLayer(points, Falloff, Grain, (float)double.DegreesToRadians(hue), HashSeed.Of<ColorField>(Seed)),
                layer => new PixelPass.Point(layer, encoding)));
 }
 
@@ -281,7 +281,7 @@ public sealed record Grid(
                 Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide)
             .Fitted(frame, context.Extent)
             .Map(lattice => Some(context.Layer(new ProceduralField.Grid(
-                Pattern, lattice, frame, LineColor, CellColor, AlternateColor, context.Encoding, HashSeed.Of(NoiseSequence.Grid, Seed), (float)ColorSpread))));
+                Pattern, lattice, frame, LineColor, CellColor, AlternateColor, context.Encoding, HashSeed.Of<Grid>(Seed), (float)ColorSpread))));
     }
 }
 
@@ -334,7 +334,7 @@ public sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, ShapeSt
     public static Shapes Confetti { get; } = Default with {
         First = Default.First with { Kind = ShapeKind.Box, Height = ShortSideLength.Create(0.13f), Roundness = 0.12f },
         Style = Default.Style with { Fill = new Unicolour(ColourSpace.Rgb, 0.97d, 0.72d, 0.33d, 0.58d), OutlineWidth = None },
-        Copies = new Scatter(ShortSideLength.Create(0.11f), ShortSideLength.Create(0.012f)) { Density = 0.6f, Levels = 3, Growth = 0.65f, Rise = -0.36f, Evenness = 0.2f },
+        Copies = new Scatter(ShortSideLength.Create(0.11f), ShortSideLength.Create(0.012f)) { Density = 0.6f, Levels = 3, Sizes = Distribution.PerLevel(0.65f, 3), Lights = Distribution.PerLevel(-0.36f, 3), LightByRank = -1f, Evenness = 0.2f },
         CopyTurn = Angle.FromDegrees(60d),
         CopySpread = Fraction.Clamped(0.45f),
     };
@@ -347,6 +347,9 @@ public sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, ShapeSt
 
     [Description("Share by which a draw can shrink each copy")]
     public Fraction CopySpread { get; init; }
+
+    [Description("Thickness of a copy over its width, the least a tilted one narrows to")]
+    public Fraction CopyThinness { get; init; } = Fraction.Clamped(0.04f);
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
@@ -365,16 +368,13 @@ public sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, ShapeSt
         float band = Style.Band(context.Extent);
         float rim = float.Abs(Style.OutlineOffset.Share) + Style.OutlineWidth.Share + Style.Roughness.Share + band * 0.5f;
         return from valid in Fault.Unless(float.IsFinite(radius) && radius > 0f && float.IsFinite((float)CopyTurn.Radians), ImagingReason.Range, (radius, CopyTurn))
-               from elements in context.Scattered(input, copies, NoiseSequence.Shapes, Clock.At(context).Held)
+               from elements in context.Scattered<Shapes>(input, copies, Clock.At(context).Held)
                let pixel = 1d / context.Extent.ShortSide
-               from limit in Fault.Unless(
-                   double.Max(elements.Largest(0), pixel) + rim <= 2d * elements.Spacing
-                       && double.Max(elements.Largest(elements.Levels - 1), pixel) + rim <= double.ScaleB(elements.Spacing, elements.Levels),
-                   ImagingReason.Range, (copies.Size.Value, rim, copies.Spacing, copies.Levels))
+               from limit in Fault.Unless(elements.Fits(size => double.Max(size, pixel) + rim), ImagingReason.Range, (copies.Size.Value, rim, copies.Spacing, copies.Levels))
                select context.Field(new ProceduralField.ShapeCopies(
-                   new DistanceField.Placed(field, -center, Angle.Zero), elements, radius, (float)CopyTurn.Radians, (float)CopySpread,
+                   new DistanceField.Placed(field, -center, Angle.Zero), elements, radius, (float)CopyTurn.Radians, (float)CopySpread, (float)CopyThinness,
                    Style.Outline, Style.Fill, context.Encoding, band, Style.OutlineOffset.Share, Style.OutlineWidth.Share, Style.Roughness.Share, Style.Inverted,
-                   HashSeed.Of(NoiseSequence.Shapes, Seed), Style.RoughnessFrequency, Style.EdgeNoise));
+                   HashSeed.Of<Shapes>(Seed), Style.RoughnessFrequency, Style.EdgeNoise));
     }
 }
 

@@ -4,41 +4,7 @@
 
 #include <metal_stdlib>
 
-#include "graphics/shading/primitives.h"
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Quadratic_hit {
-    float2 offset;
-    float2 tangent;
-    float parameter;
-    int winding_step;
-    bool linear;
-
-    auto endpoint() const -> bool { return parameter <= 0.0F || parameter >= 1.0F; }
-};
-
-struct Quadratic_sample {
-    float2 offset;
-    float2 tangent;
-};
-
-struct Quadratic_curve {
-    float2 start;
-    float2 control;
-    float2 end;
-    float2 first;
-    float2 last;
-
-    auto bend() const -> float2 { return last - first; }
-};
-
-struct Quadratic_crossings {
-    float2 positions;
-    float divisor;
-
-    auto winding() const -> int { return int(positions.x > 0.0F) - int(positions.y > 0.0F); }
-};
+#include "../shading/primitives.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -57,115 +23,146 @@ static inline auto quadratic_roots(const float quadratic, const float half_linea
     return metal::copysign(1.0F, half_linear) > 0.0F ? float2(root, conjugate) : float2(conjugate, root);
 }
 
-static inline auto sample_quadratic(const float2 t, const float2 start, const float2 end, const float2 first, const float2 last) -> Quadratic_sample {
-#pragma METAL fp math_mode(safe)
-    const bool2 near_start = t <= 0.5F;
-    const float2 delta = metal::select(t - 1.0F, t, near_start);
-    const float2 endpoint = metal::select(end, start, near_start);
-    const float2 direction = metal::select(last, first, near_start);
-    const float2 tangent = metal::fma(last - first, delta, direction);
-    return {metal::fma(direction + tangent, delta, endpoint), tangent};
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
-static inline auto quadratic_ray(const Quadratic_curve curve) -> Quadratic_crossings {
+template <typename T>
+struct Quadratic_sample {
+    T position;
+    T tangent;
+};
+
+struct Quadratic_nearest {
+    float2 offset;
+    float parameter;
+};
+
+struct Quadratic_arc {
+    float2 start;
+    float2 control;
+    float2 end;
+
+    template <typename T>
+    static auto sampled(const T t, const T start, const T control, const T end, const T origin = T(0.0F)) -> Quadratic_sample<T> {
 #pragma METAL fp math_mode(safe)
-    const bool first_above = curve.start.y > 0.0F;
-    const bool control_above = curve.control.y > 0.0F;
-    const bool last_above = curve.end.y > 0.0F;
-    const bool2 directions((first_above && !control_above) || (control_above && !last_above), (!first_above && control_above) || (!control_above && last_above));
-    const float2 missing(-INFINITY);
-    const auto crossings = [&] {
+        const T first = control - start;
+        const T last = end - control;
+        const auto near_start = t <= 0.5F;
+        const T delta = metal::select(t - 1.0F, t, near_start);
+        const T direction = metal::select(last, first, near_start);
+        const T tangent = metal::fma(last - first, delta, direction);
+        return {metal::fma(direction + tangent, delta, metal::select(end, start, near_start) - origin), tangent};
+    }
+
+    static auto parameters(const float4 first, const float4 middle, const float4 last, const float4 target) -> float4 {
+#pragma METAL fp math_mode(safe)
+        const float4 travel = target - first;
+        const float4 rise = middle - first;
+        const float4 heading = metal::sign(last - first);
+        const float4 reach = rise + heading * metal::precise::sqrt(metal::max(rise * rise + ((last - middle) - rise) * travel, 0.0F));
+        const float4 inner = travel / metal::select(reach, float4(1.0F), reach == 0.0F);
+        const float4 ended = metal::select(metal::saturate(inner), float4(1.0F), heading * (target - last) >= 0.0F);
+        return metal::select(metal::select(ended, float4(0.0F), heading * travel <= 0.0F), float4(target > first), heading == 0.0F);
+    }
+
+    auto parameters(const uint axis, const float4 target) const -> float4 { return parameters(float4(start[axis]), float4(control[axis]), float4(end[axis]), target); }
+
+    auto at(const float t) const -> float2 { return sampled(float2(t), start, control, end).position; }
+
+    auto velocity(const float t) const -> float2 { return 2.0F * sampled(float2(t), start, control, end).tangent; }
+
+    auto between(const float2 range) const -> Quadratic_arc { return {at(range.x), metal::mix(metal::mix(start, control, range.x), metal::mix(control, end, range.x), range.y), at(range.y)}; }
+
+    auto winding(const float2 point) const -> int {
+#pragma METAL fp math_mode(safe)
+        const float2 from = start - point;
+        const float2 to = end - point;
+        const float2 first = control - start;
+        const float2 last = end - control;
+        const bool3 above(from.y > 0.0F, control.y - point.y > 0.0F, to.y > 0.0F);
+        const bool2 crossed(metal::any(above.xy && !above.yz), metal::any(!above.xy && above.yz));
         const auto chord = [&] {
-            const float direction = first_above ? -1.0F : 1.0F;
-            const float numerator = direction * determinant(curve.start, curve.end);
-            const bool2 active(first_above && !last_above, !first_above && last_above);
-            return Quadratic_crossings{metal::select(missing, float2(numerator), active), first_above != last_above ? metal::abs(curve.end.y - curve.start.y) : 1.0F};
+            const int step = int(above.x) - int(above.z);
+            return float(step) * determinant(from, to) < 0.0F ? step : 0;
         };
         const auto curved = [&] {
-            const float bend = curve.bend().y;
-            const float discriminant = determinant(float2(curve.first.y, bend), float2(curve.start.y, curve.first.y));
-            const float2 parameters = bend == 0.0F ? float2(-0.5F * (curve.start.y / curve.first.y)) : quadratic_roots(bend, curve.first.y, curve.start.y, discriminant);
-            const auto at = sample_quadratic(metal::saturate(parameters), float2(curve.start.x), float2(curve.end.x), float2(curve.first.x), float2(curve.last.x));
-            return Quadratic_crossings{discriminant >= 0.0F ? metal::select(missing, at.offset, directions) : missing, 1.0F};
+            const float bend = last.y - first.y;
+            const float discriminant = determinant(float2(first.y, bend), float2(from.y, first.y));
+            const float2 t = bend == 0.0F ? float2(-0.5F * (from.y / first.y)) : quadratic_roots(bend, first.y, from.y, discriminant);
+            const bool2 right = sampled(metal::saturate(t), float2(start.x), float2(control.x), float2(end.x), float2(point.x)).position > 0.0F && crossed;
+            return discriminant >= 0.0F ? int(right.x) - int(right.y) : 0;
         };
-        return determinant(curve.first, curve.last) == 0.0F ? chord() : curved();
-    };
-    return metal::any(directions) ? crossings() : Quadratic_crossings{missing, 1.0F};
-}
+        return metal::any(crossed) ? (determinant(first, last) == 0.0F ? chord() : curved()) : 0;
+    }
 
-[[gnu::always_inline]] static inline auto quadratic_closest(const Quadratic_curve curve) -> Quadratic_hit {
+    [[gnu::always_inline]] auto closest(const float2 point) const -> Quadratic_nearest {
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
-    const float2 bend = curve.bend();
-    const float squared = metal::length_squared(bend);
-    const float mixed = metal::dot(curve.first, bend);
-    const auto sample = [&](const float t) { return sample_quadratic(float2(t), curve.start, curve.end, curve.first, curve.last); };
-    const auto linear = [&] {
-        const float turn = squared > 0.0F ? -mixed / squared : 0.0F;
-        const bool reverses = turn > 0.0F && turn < 1.0F;
-        const float2 apex = reverses ? sample(turn).offset : float2(0.0F);
-        const bool starts_farther = reverses && metal::length_squared(curve.start - apex) >= metal::length_squared(curve.end - apex);
-        const float2 start = reverses && !starts_farther ? apex : curve.start;
-        const float2 end = reverses && starts_farther ? apex : curve.end;
-        const float2 tangent = end - start;
-        const float length = metal::length_squared(tangent);
-        const float t = length > 0.0F ? -metal::dot(start, tangent) / length : 0.0F;
-        const bool first = t <= 0.5F;
-        const float shift = first ? metal::max(t, 0.0F) : metal::clamp(-metal::dot(end, tangent) / length, -0.5F, 0.0F);
-        const float2 offset = metal::fma(tangent, float2(shift), first ? start : end);
-        const float2 overlap = starts_farther ? curve.end : curve.start;
-        const float2 outer = starts_farther ? curve.start : curve.end;
-        const bool retraced = reverses && metal::dot(offset - overlap, overlap - outer) >= 0.0F;
-        return Quadratic_hit{offset, tangent, first ? shift : 1.0F + shift, int(length > 0.0F && !retraced), true};
-    };
-    const auto curved = [&] {
-        const auto distance = [&](const float t) { return float2(t, metal::length_squared(sample(t).offset)); };
-        const auto nearer = [](const float2 a, const float2 b) { return a.y <= b.y ? a : b; };
-        const float constant_term = (2.0F * metal::length_squared(curve.first) + metal::dot(curve.start, bend)) / 3.0F;
-        const float scale = metal::max3(squared, metal::abs(mixed), metal::abs(constant_term));
-        const float3 coefficients = float3(squared, mixed, constant_term) / scale;
-        const float discriminant = determinant(float2(coefficients.y, coefficients.x), float2(coefficients.z, coefficients.y));
-        const auto split = [&] {
-            const float2 roots = metal::saturate(quadratic_roots(coefficients.x, coefficients.y, coefficients.z, discriminant));
-            return float2(metal::min(roots.x, roots.y), metal::max(roots.x, roots.y));
-        };
-        const float2 turns = discriminant > 0.0F && coefficients.x > 0.0F ? split() : float2(0.0F);
-        const auto slope = [&](const float t) {
-            const auto at = sample(t);
-            return metal::dot(at.offset, at.tangent);
-        };
-        const auto minimum = [&](const float2 range, const float2 held) {
-            const auto solve = [&] {
-                const uint2 span = as_type<uint2>(metal::select(float2(0.0F), range, range > 0.0F));
-                const float center = metal::mix(range.x, range.y, 0.5F);
-                const auto at = sample(center);
-                const float rate = metal::fma(2.0F, metal::length_squared(at.tangent), metal::dot(at.offset, bend));
-                const float guess = rate > 0.0F ? metal::clamp(center - metal::dot(at.offset, at.tangent) / rate, range.x, range.y) : center;
-                const uint pivot = as_type<uint>(guess > 0.0F ? guess : 0.0F);
-                const float trial = slope(guess);
-                const uint2 bracket = trial < 0.0F ? uint2(pivot, span.y) : uint2(span.x, pivot);
-                const uint root = trial == 0.0F ? pivot : partition_point(bracket.x, bracket.y, [&](const uint t) { return slope(as_type<float>(t)) < 0.0F; });
-                return nearer(held, nearer(distance(as_type<float>(metal::max(bracket.x, root - uint(root > 0U)))), distance(as_type<float>(root))));
+        constexpr float rounding = 4.0F * FLT_EPSILON;
+        const float2 from = start - point;
+        const float2 first = control - start;
+        const float2 bend = (end - control) - first;
+        const float2 chord = end - start;
+        const float squared = metal::length_squared(bend);
+        const float length = metal::length_squared(chord);
+        const auto sample = [&](const float t) { return sampled(float2(t), start, control, end, point); };
+        const auto curved = [&] {
+            const auto slope = [&](const float t) {
+                const auto held = sample(t);
+                return metal::dot(held.position, held.tangent);
             };
-            return range.x < range.y && slope(range.x) < 0.0F && slope(range.y) > 0.0F ? solve() : held;
+            const auto nearer = [&](const float2 held, const float t) {
+                const float distance = metal::length_squared(sample(t).position);
+                return distance < held.y ? float2(t, distance) : held;
+            };
+            const float mixed = metal::dot(first, bend);
+            const float constant_term = (2.0F * metal::length_squared(first) + metal::dot(from, bend)) / 3.0F;
+            const float3 coefficients = float3(squared, mixed, constant_term) / metal::max3(squared, metal::abs(mixed), metal::abs(constant_term));
+            const float discriminant = determinant(coefficients.yx, coefficients.zy);
+            const auto inflections = [&] {
+                const float2 roots = metal::saturate(quadratic_roots(coefficients.x, coefficients.y, coefficients.z, discriminant));
+                return float2(metal::min(roots.x, roots.y), metal::max(roots.x, roots.y));
+            };
+            const float2 turns = discriminant > 0.0F && coefficients.x > 0.0F ? inflections() : float2(0.0F);
+            const auto minimum = [&](const float2 held, const float2 range) {
+                const auto solved = [&] {
+                    const uint2 span = as_type<uint2>(metal::select(float2(0.0F), range, range > 0.0F));
+                    const float center = metal::mix(range.x, range.y, 0.5F);
+                    const auto middle = sample(center);
+                    const float rate = metal::fma(2.0F, metal::length_squared(middle.tangent), metal::dot(middle.position, bend));
+                    const float guess = rate > 0.0F ? metal::clamp(center - metal::dot(middle.position, middle.tangent) / rate, range.x, range.y) : center;
+                    const uint pivot = as_type<uint>(guess > 0.0F ? guess : 0.0F);
+                    const float trial = slope(guess);
+                    const uint2 bracket = trial < 0.0F ? uint2(pivot, span.y) : uint2(span.x, pivot);
+                    const uint root = trial == 0.0F ? pivot : partition_point(bracket.x, bracket.y, [&](const uint t) { return slope(as_type<float>(t)) < 0.0F; });
+                    return nearer(nearer(held, as_type<float>(metal::max(bracket.x, root - uint(root > 0U)))), as_type<float>(root));
+                };
+                return range.x < range.y && slope(range.x) < 0.0F && slope(range.y) > 0.0F ? solved() : held;
+            };
+            const float2 ends = nearer(float2(0.0F, metal::length_squared(from)), 1.0F);
+            const float2 candidates = turns.x < turns.y ? nearer(nearer(ends, turns.x), turns.y) : ends;
+            return minimum(minimum(candidates, float2(0.0F, turns.x)), float2(turns.y, 1.0F)).x;
         };
-        const float2 endpoints = nearer(float2(0.0F, metal::length_squared(curve.start)), float2(1.0F, metal::length_squared(curve.end)));
-        const float2 candidates = turns.x < turns.y ? nearer(endpoints, nearer(distance(turns.x), distance(turns.y))) : endpoints;
-        const float parameter = minimum(float2(turns.y, 1.0F), minimum(float2(0.0F, turns.x), candidates)).x;
-        const auto closest = sample(parameter);
-        return Quadratic_hit{closest.offset, closest.tangent, parameter, 1, false};
-    };
-    return determinant(curve.first, curve.last) == 0.0F || squared == 0.0F ? linear() : curved();
-}
+        const float parameter = squared > rounding * rounding * length ? curved() : length > 0.0F ? metal::saturate(-metal::dot(from, chord) / length) : 0.0F;
+        return {sample(parameter).position, parameter};
+    }
 
-[[gnu::always_inline]] static inline auto quadratic_closest(const metal::float3x2 curve, const float2 point) -> Quadratic_hit {
-    return quadratic_closest(Quadratic_curve{curve[0] - point, curve[1] - point, curve[2] - point, curve[1] - curve[0], curve[2] - curve[1]});
-}
+    template <uint Most, typename Arc>
+    [[gnu::always_inline]] static auto signed_distance(const Steps<Most> arcs, const float2 point, const float reach, const Arc arc_at) -> float {
+        struct Nearest {
+            float squared;
+            int winding;
+        };
 
-static inline auto sq_bezier_winding(const metal::float3x2 curve, const float2 point) -> int {
-    return quadratic_ray(Quadratic_curve{curve[0] - point, curve[1] - point, curve[2] - point, curve[1] - curve[0], curve[2] - curve[1]}).winding();
-}
-
-[[gnu::always_inline]] static inline auto sq_bezier_distance_sq(const metal::float3x2 curve, const float2 point) -> float { return metal::length_squared(quadratic_closest(curve, point).offset); }
+        const auto nearest = fold(arcs, Nearest{reach * reach, 0}, [&](const uint index, const Nearest held) __attribute__((always_inline)) {
+            const Quadratic_arc arc = arc_at(index);
+            const float2 low = metal::min3(arc.start, arc.control, arc.end) - point;
+            const float2 high = metal::max3(arc.start, arc.control, arc.end) - point;
+            const bool crossed = high.x > 0.0F && low.y <= 0.0F && high.y > 0.0F;
+            const bool within = metal::length_squared(metal::max(metal::max(low, -high), 0.0F)) < held.squared;
+            return Nearest{within ? metal::min(held.squared, metal::length_squared(arc.closest(point).offset)) : held.squared, held.winding + (crossed ? arc.winding(point) : 0)};
+        });
+        return metal::copysign(metal::sqrt(nearest.squared), nearest.winding == 0 ? 1.0F : -1.0F);
+    }
+};
 
 #endif

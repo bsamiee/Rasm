@@ -73,7 +73,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
             ScaleY = ShortSideLength.Create(1f / 0.7f),
             Evolution = 0.5f,
         },
-        Leaks = new Scatter(ShortSideLength.Create(0.34f), ShortSideLength.Create(0.26f)) { Density = 0.55f, Brightness = 0.6f, Growth = 0.75f },
+        Leaks = new Scatter(ShortSideLength.Create(0.34f), ShortSideLength.Create(0.26f)) { Density = 0.55f, Brightness = 0.6f, Sizes = Distribution.PerLevel(0.75f, 1) },
         Drift = 0.1f,
         Colors = Ramps.Stops(
             (0f, new Unicolour(ColourSpace.RgbLinear, 1d, 0.72d, 0.26d)),
@@ -123,7 +123,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
         Colors = Ramps.Threshold(new Unicolour(ColourSpace.RgbLinear, 1d), Fraction.Clamped(0.075f), Fraction.MaxValue),
         Flame = new FieldEnvelope(ShortSideLength.Create(0.42f), ShortSideLength.Create(0.68f)),
         Sparks = new Scatter(ShortSideLength.Create(0.032f), ShortSideLength.Create(0.0018f)) {
-            Density = 0.16f, Brightness = 1.5f, Growth = 0.75f, Life = NodaTime.Duration.FromSeconds(1.1d), Onset = 0.08f,
+            Density = 0.16f, Brightness = 1.5f, Sizes = Distribution.PerLevel(0.75f, 1), Life = NodaTime.Duration.FromSeconds(1.1d), Onset = 0.08f,
         },
         Lean = 0.06f,
         Flicker = 0.55f,
@@ -208,13 +208,13 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
                ImagingReason.Range, (Flame, Contrast, Extinction, Cooling, Warp, Lean, Flicker, Shadow))
            from colors in context.Ramp(Colors)
            let time = Clock.At(context).Held
-           from sparks in Sparks.Traverse(scatter => context.Scattered(input, scatter, NoiseSequence.NoiseTexture, time, period: 1u)).As()
-           from leaks in Leaks.Traverse(scatter => context.Scattered(input, scatter, NoiseSequence.NoiseTexture, time, period: 2u)).As()
+           from sparks in Sparks.Traverse(scatter => context.Scattered<NoiseTexture>(input, scatter, time, period: 1u)).As()
+           from leaks in Leaks.Traverse(scatter => context.Scattered<NoiseTexture>(input, scatter, time, period: 2u)).As()
            from incandescence in Incandescence.Traverse(emission => emission.Glow(context.Working, radiance: 4f * Cooling)).As()
            let frame = Placement.Frame(context.Extent)
            let lighting = double.SinCos(Lighting.Radians)
            let field = new ProceduralField.NoiseLayer(
-               noise, WarpBasis, Warp, time.TotalSeconds, frame, HashSeed.Of(NoiseSequence.NoiseTexture, Seed), colors,
+               noise, WarpBasis, Warp, time.TotalSeconds, frame, HashSeed.Of<NoiseTexture>(Seed), colors,
                incandescence, context.Encoding,
                VortexShape, Envelope, Extinction, Contrast, Flame, Lean, Flicker,
                new Vector2((float)lighting.Cos * noise.ScaleX, (float)lighting.Sin * noise.ScaleY), Shadow, SourceHeight.Share, Placement.Shares(context.Extent),
@@ -229,7 +229,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
                let heat = context.Field(new ProceduralField.Focus(plume, frame, feather, Power: 2, Cap: 1f))
                let air = new NoiseSource(s_shimmer, scaleX, scaleY, noise.DriftX, noise.DriftY + 0.45f, noise.Evolution + 0.55f)
                select new PixelPass.Warped(input, [new WarpSample(new CoordinateMap.Displacement(
-                   new Displacement.Turbulence(air, new Vector2(0.006f, 0.0026f), time.TotalSeconds, HashSeed.Of(NoiseSequence.Turbulence, Seed)),
+                   new Displacement.Turbulence(air, new Vector2(0.006f, 0.0026f), time.TotalSeconds, HashSeed.Of<Turbulence>(Seed)),
                    UnitPoint.Center.Vector, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)), Vector4.One)]) { Share = new VaryingNumber(1f, Coverage: Some(heat)) }).As()
            select Some(shimmer.Match(
                Some: backdrop => new EffectResult.Layer(context.Field(field)) { Backdrop = Some<PixelPass>(backdrop) },

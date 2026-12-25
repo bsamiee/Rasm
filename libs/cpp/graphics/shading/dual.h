@@ -100,7 +100,7 @@ static inline auto coverage(const Dual<N> distance, const float blend = 0.0F) ->
 
 static inline auto along(const Dual<3> field, const float3 dx, const float3 dy) -> Dual<2> {
     const metal::float2x3 steps(dx, dy);
-    return {field.value, field.slope * steps, metal::transpose(steps) * field.curvature * steps, field.variance, field.slope_variance};
+    return {field.value, field.slope * steps, metal::transpose(steps) * field.curvature * steps, field.variance, field.slope_variance * 0.5F * (metal::length_squared(dx) + metal::length_squared(dy))};
 }
 
 #endif

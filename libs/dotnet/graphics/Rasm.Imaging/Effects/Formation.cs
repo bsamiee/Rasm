@@ -52,12 +52,13 @@ public closed record ToneMapping {
         public static FilmicView Default { get; } = new(FilmicLook.MediumContrast);
     }
 
-    public sealed record FilmPrint(FilmStock Stock) : ToneMapping, IDomains<FilmPrint> {
+    public sealed record FilmPrint(FilmProcess Process) : ToneMapping, IDomains<FilmPrint> {
         public static Seq<DomainRule<FilmPrint>> Domains { get; } = [
-            DomainRule.Of(static (FilmPrint state) => state.Stock, static state => Seq(FilmStock.Default, FilmStock.Nostalgia, FilmStock.Silver, state.Stock).Distinct()),
+            DomainRule.Of(static (FilmPrint state) => state.Process, static state => Seq(FilmProcess.Default, FilmProcess.Nostalgia, FilmProcess.Silver, FilmProcess.Slide,
+                FilmProcess.Tungsten, FilmProcess.RemovedBacking, FilmProcess.BleachBypass, state.Process).Distinct()),
         ];
 
-        public static FilmPrint Default { get; } = new(FilmStock.Default);
+        public static FilmPrint Default { get; } = new(FilmProcess.Default);
     }
 
     [Display(Name = "Tony McMapface")]
@@ -69,6 +70,13 @@ public closed record ToneMapping {
         [property: Description("Scene light that maps to black")][property: Range(0f, 0.01f)] float Black,
         CurveControls Controls) : ToneMapping {
         public static Sigmoid Default { get; } = new(1.5f, 0f, 0.000152f, new CurveControls());
+    }
+
+    [Display(Name = "Display Peak")]
+    public sealed record DisplayPeak(
+        [property: Description("Stops shown for each stop of scene light at middle gray")][property: Range(0.1f, 4f)] float Contrast,
+        CurveControls Controls) : ToneMapping {
+        public static DisplayPeak Default { get; } = new(1.2f, new CurveControls(PreserveHue: 0.4f));
     }
 
     public sealed record HablePiecewise(
@@ -120,9 +128,11 @@ public closed record ToneMapping {
             AcesOutput => ViewTransform.Aces(display),
             AcesFitted => ViewTransform.AcesFitted,
             FilmicView { Look: var look } => look.View(),
-            FilmPrint { Stock: var stock } => stock.Developed(),
+            FilmPrint { Process: var process } => process.Developed(),
             TonyMcMapface => ViewTransform.TonyMcMapface(),
             Sigmoid curve => ToneCurveShape.Fitted(curve.Contrast, curve.Skew, curve.Black, display.Peak).Bind(shape => curve.Controls.Applied(working, shape)),
+            DisplayPeak curve => curve.Controls.Applied(working, new ToneCurveShape.Peak(curve.Contrast, Metering.MiddleGray,
+                (float)(display.Peak.Nits.ToDouble() / DisplayDevice.Srgb.Peak.Nits.ToDouble()))),
             HablePiecewise curve => curve.Controls.Applied(
                 working, ToneCurveShape.Piecewise(curve.ToeStrength, curve.ToeLength, curve.ShoulderAngle, curve.Gamma, curve.ShoulderStrength, curve.ShoulderLength)),
             Logarithmic curve => ToneCurveShape.Biased(curve.Bias, Whitened(curve.White, working), display.Peak).Bind(shape => curve.Controls.Applied(working, shape)),
@@ -137,7 +147,7 @@ public closed record ToneMapping {
         => new(this switch {
             AgXView { Look: var look } => look,
             AgXFalseColor { Look: var look } => look,
-            AcesOutput or AcesFitted or FilmicView or FilmPrint or TonyMcMapface or Sigmoid or HablePiecewise
+            AcesOutput or AcesFitted or FilmicView or FilmPrint or TonyMcMapface or Sigmoid or DisplayPeak or HablePiecewise
                 or Logarithmic or Photoreceptor or Reinhard or ReinhardExtended or Hable or PbrNeutral
                 => Option<AgXLook>.None,
         });
@@ -155,8 +165,10 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
     public static Seq<EffectLook<ImageFormation>> Looks { get; } = [
         .. AgXLook.Items.Select(static look => new EffectLook<ImageFormation>($"AgX {look.Key}", new ImageFormation(new ToneMapping.AgXView(look)))),
         .. FilmicLook.Items.Select(static look => new EffectLook<ImageFormation>($"Filmic {look.Key}", new ImageFormation(new ToneMapping.FilmicView(look)))),
-        new("Film Print Nostalgia", new ImageFormation(new ToneMapping.FilmPrint(FilmStock.Nostalgia))),
-        new("Film Print Silver", new ImageFormation(new ToneMapping.FilmPrint(FilmStock.Silver))),
+        new("Film Print Nostalgia", new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Nostalgia))),
+        new("Film Slide", new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Slide))),
+        new("Film Bleach Bypass", new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.BleachBypass))),
+        new("Film Print Silver", new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Silver))),
     ];
 
     public DisplayDevice Shown(DisplayDevice display) => Device.IfNone(display);
@@ -178,6 +190,9 @@ public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)] float
 
     public static OutputDither Default { get; } = new(Dither.BlueNoise);
 
+    [Description("0 keeps the mean light of every level, 1 gives every level noise of equal strength")]
+    public float Evenness { get; init; }
+
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     private bool Refreshed => Amount is not 0f && Method.Pattern.Match(Left: static map => map is not ThresholdMap.Rounding, Right: static _ => false);
@@ -186,5 +201,5 @@ public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)] float
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => context.Depth.Bind(static depth => depth.Levels).Map(EffectResult (levels) => new PixelPass.Quantized(input, new QuantizationScheme.Uniform(
-            levels, Method, Amount, Refreshed ? Clock.At(context).Period : 0u)));
+            levels, Method, Amount, Refreshed ? Clock.At(context).Period : 0u) { Encoding = context.Signal, Evenness = Evenness }));
 }

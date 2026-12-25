@@ -1,25 +1,13 @@
 using System.Buffers.Binary;
+using System.ComponentModel;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Tone;
 
 namespace Rasm.Imaging.Pixels;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum AlphaComposition {
-    SrcOver = 0,
-    Src = 1,
-    SrcAtop = 2,
-    SrcIn = 3,
-    SrcOut = 4,
-    Dest = 5,
-    DestAtop = 6,
-    DestOver = 7,
-    DestIn = 8,
-    DestOut = 9,
-    Clear = 10,
-    Xor = 11,
-    Plus = 12,
-}
+public enum AlphaComposition { SrcOver, Src, SrcAtop, SrcIn, SrcOut, Dest, DestAtop, DestOver, DestIn, DestOut, Clear, Xor, Plus, Light }
 
 [SmartEnum<string>]
 public sealed partial class MaskOperation {
@@ -36,6 +24,26 @@ public closed record MaskKey {
 }
 
 public sealed record Mask(MaskOperation Operation, MaskKey Key, Option<PixelPass> Matte, bool Inverted);
+
+public closed record BlendingSpace(Gamut Working) {
+    public sealed record SceneLinear(Gamut Working) : BlendingSpace(Working) {
+        [Description("Share of the reference white a source reflects when it leaves the backdrop unchanged")] public float Grey { get; init; } = Metering.MiddleGray;
+    }
+
+    public sealed record Logarithmic(Gamut Working) : BlendingSpace(Working) {
+        [Description("Share of the reference white at half the signal")] public float Grey { get; init; } = Metering.MiddleGray;
+        [Description("Stops from grey to the full signal")] public float Latitude { get; init; } = 10f;
+    }
+
+    public sealed record Display(Gamut Working) : BlendingSpace(Working);
+
+    public sealed record Signal(Gamut Working) : BlendingSpace(Working);
+
+    public static BlendingSpace Scene { get; } = new SceneLinear(Gamut.StandardRgb);
+    public static BlendingSpace Stored { get; } = new Signal(Gamut.StandardRgb);
+
+    [Description("Pixel value of the reference white, 1 for relative light and 203 for candelas per square meter")] public float White { get; init; } = 1f;
+}
 
 [SmartEnum<string>]
 public sealed partial class BlendingMode {
@@ -71,35 +79,21 @@ public sealed partial class BlendingMode {
 
     private BlendingMode(string key, ReadOnlySpan<byte> blendModeKey) : this(key, BinaryPrimitives.ReadUInt32BigEndian(blendModeKey)) { }
 
-    public PixelPass.Composited Composite(PixelPass backdrop, PixelPass layer, float opacity, Seq<Mask> masks, AlphaComposition alpha = AlphaComposition.SrcOver)
-        => new(backdrop, layer, this, opacity, masks, alpha);
+    public PixelPass.Composited Composite(
+        PixelPass backdrop, PixelPass layer, float opacity, Seq<Mask> masks, AlphaComposition alpha = AlphaComposition.SrcOver, Option<BlendingSpace> space = default,
+        Option<PixelPass> transmission = default, uint seed = 0u)
+        => new(backdrop, layer, this, opacity, masks, alpha, space.IfNone(BlendingSpace.Scene)) { Transmission = transmission, Seed = seed };
 
-    public PixelPass Layered(PixelPass input, PixelPass layer, float opacity, Seq<Mask> masks)
-        => (opacity, this == Normal) switch {
-            (0f, _) => input,
-            (_, true) => Composite(input, layer, opacity, masks),
-            _ => Mixed(input, layer, opacity, masks.Add(new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(layer), Inverted: false))).IfNone(input),
-        };
+    public PixelPass Layered(PixelPass input, PixelPass layer, float opacity, Seq<Mask> masks, Option<BlendingSpace> space = default)
+        => opacity is 0f ? input : Composite(input, layer, opacity, masks, this == Add ? AlphaComposition.Light : AlphaComposition.SrcOver, space);
 
-    public PixelPass Radiated(PixelPass input, PixelPass layer, float opacity, Seq<Mask> masks) {
-        Seq<Mask> keyed = opacity is not 0f && this == Normal ? Keyed(input, masks) : masks;
-        return (opacity, this == Normal, this == Add) switch {
-            (0f, _, _) => input,
-            (_, true, _) => Composite(Composite(input, layer, opacity, keyed, AlphaComposition.DestOut), layer, opacity, keyed, AlphaComposition.Plus),
-            (_, _, true) => Composite(input, layer.Opaque, opacity, masks, AlphaComposition.Plus).WithAlpha(input),
-            _ => Layered(input, layer, opacity, masks),
-        };
-    }
-
-    public Option<PixelPass> Mixed(PixelPass input, PixelPass stage, float mix, Seq<Mask> masks)
-        => (mix, this == Normal, masks.IsEmpty) switch {
+    public Option<PixelPass> Mixed(PixelPass input, PixelPass stage, float mix, Seq<Mask> masks, Option<BlendingSpace> space = default) {
+        Seq<Mask> keyed = masks.Map(mask => mask.Matte.IsSome ? mask : mask with { Matte = Some(input) }).Strict();
+        return (mix, this == Normal, masks.IsEmpty) switch {
             (0f, _, _) => None,
             (1f, true, true) => stage,
-            var (_, normal, _) => Keyed(input, masks) switch {
-                var keyed when normal => Composite(Composite(input, input.Opaque, mix, keyed, AlphaComposition.DestOut), stage, mix, keyed, AlphaComposition.Plus),
-                var keyed => input.Recolored(Composite(input.Straight, stage.Straight, mix, keyed)),
-            },
+            (_, true, _) => Composite(Composite(input, input.Opaque, mix, keyed, AlphaComposition.DestOut), stage, mix, keyed, AlphaComposition.Plus),
+            _ => input.Recolored(Composite(input.Straight, stage.Straight, mix, keyed, space: space)),
         };
-
-    private static Seq<Mask> Keyed(PixelPass input, Seq<Mask> masks) => masks.Map(mask => mask.Matte.IsSome ? mask : mask with { Matte = Some(input) }).Strict();
+    }
 }

@@ -6,6 +6,7 @@ internal import EffectsLayout
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 internal import VectorLayout
 internal import simd
@@ -47,13 +48,13 @@ private func blurScale(_ blur: BlurEffect) -> String {
 }
 
 private let glasses: KeyValuePairs<String, GlassEffect> = [
-    "clearGlass": .clearGlass(frost: 0, material: .flint), "clearGlass": .clearGlass(frost: 12, material: .flint), "liquidLens": .liquidLens(thickness: 28, material: .crown),
-    "enclosureBevel": .enclosureBevel(), "reliefSurface": .reliefSurface()
+    "clearGlass": .clearGlass(frost: 0, glass: LensGlass(curve: dielectric_n_sf11.index, index: 0, spread: 2.5)), "clearGlass": .clearGlass(frost: 12, glass: LensGlass(curve: dielectric_n_sf11.index, index: 0, spread: 2.5)),
+    "liquidLens": .liquidLens(thickness: 28), "enclosureBevel": .enclosureBevel(), "reliefSurface": .reliefSurface()
 ]
 
 private func glassWork(_ glass: GlassEffect) -> [String: String] {
     switch glass {
-    case .clearGlass(_, _, _, _, _, _, _, _, _, let frost, _, _, _, _, _, _, _): ["frost": "\(Int(frost))"]
+    case .clearGlass(_, _, _, _, _, _, _, _, let frost, _, _, _, _, _, _): ["frost": "\(Int(frost))"]
     case .liquidLens, .enclosureBevel, .reliefSurface: [:]
     }
 }
@@ -120,7 +121,7 @@ internal enum CoreEffectsSuite {
             Benchmark("VectorGeometry.buildScene", configuration: measurement.configuration(tags: ["paths": "\(count)"])) { (benchmark: Benchmark, input: [VectorPath]) in
                 let scene = VectorGeometry.buildScene(paths: input, viewportWidth: 1_920, viewportHeight: 1_080)
                 benchmark.stopMeasurement()
-                try requireWorkload(scene.primitives.count == count && !scene.points.isEmpty, or: .pixelsInvalid("VectorGeometry.buildScene"))
+                try requireWorkload(scene.pathIndices.count == count && !scene.curves.isEmpty, or: .pixelsInvalid("VectorGeometry.buildScene"))
             } setup: {
                 vectorPaths(count, width: 1_920, height: 1_080)
             }

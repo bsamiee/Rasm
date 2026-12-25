@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/imaging/optics/kuwahara.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
@@ -140,9 +140,8 @@ inline auto reduce_sectors(const Sector_state& state, const float center, const 
     metal::texture2d<float, metal::access::write> square [[texture(1)]],
     metal::texture2d<float, metal::access::sample> values [[texture(2)]],
     metal::texture2d<float, metal::access::sample> squares [[texture(3)]],
-    constant Box_moments_parameters& window [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 position = grid_position(origin);
+    constant Box_moments_parameters& window [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const bool raw = window.square_values != 0U;
     const uint count = uint(window.reach) + 1U;
     const float2 axis = float2(window.across, window.down);
@@ -218,9 +217,8 @@ INSTANTIATE_KERNEL("kuwahara_quadrants_fractional", kuwahara_quadrants_varied, t
 [[kernel]] void kuwahara_sectors(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> structure [[texture(2)]],
-    constant Kuwahara_sectors_parameters& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 position = grid_position(origin);
+    constant Kuwahara_sectors_parameters& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float4 pixel = source.read(position);
     const float3 straight = unpremultiply(pixel).rgb;
     const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(output));
@@ -275,10 +273,9 @@ INSTANTIATE_KERNEL("kuwahara_quadrants_fractional", kuwahara_quadrants_varied, t
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> paint [[texture(2)]],
     metal::texture2d<float> structure [[texture(3)]],
-    constant Brush_resolve_parameters& brush [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]]) {
+    constant Brush_resolve_parameters& brush [[buffer(0)]]) {
     constexpr metal::sampler flow_sampler(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
-    const uint2 position = grid_position(origin);
+    const uint2 position = grid_position();
     const float2 extent = float2(texture_extent(output));
     const float4 pixel = source.read(position);
     const float2 cells = float2(texture_extent(paint));

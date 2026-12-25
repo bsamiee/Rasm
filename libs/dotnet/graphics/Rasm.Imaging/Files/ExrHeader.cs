@@ -20,26 +20,21 @@ internal static class ExrHeader {
     internal static Header Describe(
         Seq<Channel> channels, Compression compression, Box2i data, Box2i display, Option<string> partName,
         Option<ColorEncoding> encoding, bool colored, FileMetadata metadata) {
-        Option<Chromaticities> gamut = encoding.Map(static held => held.Gamut.Configuration.Rgb).Map(static rgb => new Chromaticities(
-            (float)rgb.ChromaticityR.X, (float)rgb.ChromaticityR.Y, (float)rgb.ChromaticityG.X, (float)rgb.ChromaticityG.Y,
-            (float)rgb.ChromaticityB.X, (float)rgb.ChromaticityB.Y, (float)rgb.WhitePoint.Chromaticity.X, (float)rgb.WhitePoint.Chromaticity.Y));
-        Header header = new(PartType.Scanline, data, channels, compression, displayWindow: display,
-            name: partName.ValueUnsafe(), chromaticities: gamut.ToNullable());
-        Seq<HeaderAttribute> attributes = [
-            .. metadata.Stamp.Map(static stamp => Attribute(CapDate, stamp)).ToSeq(),
-            .. metadata.Software.Map(static software => Attribute(Software, software)).ToSeq(),
-            .. (colored ? encoding.Bind(static held => held.Gamut.InteropId) : Some(InteropData)).Map(static id => Attribute(InteropId, id)).ToSeq(),
-            .. metadata.Fields.ToSeq().Map(field => {
-                _ = header.WithIntAttribute(field.Key, default);
-                return field.Key is CapDate or Software or InteropId or UtcOffset or XDensity
-                    ? throw new ArgumentException(field.Key, nameof(metadata)) : Attribute(field.Key, field.Value);
-            }),
-        ];
-        Header described = new(PartType.Scanline, data, channels, compression, displayWindow: display,
-            name: header.Name, chromaticities: header.Chromaticities, attributes: attributes);
+        Header header = new(PartType.Scanline, data, channels, compression, displayWindow: display, name: partName.ValueUnsafe(),
+            chromaticities: encoding.Map(static held => held.Gamut.Configuration.Rgb).Map(static rgb => new Chromaticities(
+                (float)rgb.ChromaticityR.X, (float)rgb.ChromaticityR.Y, (float)rgb.ChromaticityG.X, (float)rgb.ChromaticityG.Y,
+                (float)rgb.ChromaticityB.X, (float)rgb.ChromaticityB.Y, (float)rgb.WhitePoint.Chromaticity.X, (float)rgb.WhitePoint.Chromaticity.Y)).ToNullable(),
+            attributes: [
+                .. metadata.Stamp.Map(static stamp => Attribute(CapDate, stamp)).ToSeq(),
+                .. metadata.Software.Map(static software => Attribute(Software, software)).ToSeq(),
+                .. (colored ? encoding.Bind(static held => held.Gamut.InteropId) : Some(InteropData)).Map(static id => Attribute(InteropId, id)).ToSeq(),
+                .. metadata.Fields.ToSeq().Map(static field => field.Key is CapDate or Software or InteropId or UtcOffset or XDensity
+                    ? throw new ArgumentException(field.Key, nameof(metadata)) : Attribute(field.Key, field.Value)),
+            ]);
+        metadata.Fields.ToSeq().Iter(field => ignore(header.WithIntAttribute(field.Key, default)));
         return (metadata.Created.Map(static created => (Name: UtcOffset, Value: (float)-created.Offset.TotalSeconds)).ToSeq()
                 + metadata.Density.Map(static density => (Name: XDensity, Value: (float)density)).ToSeq())
-            .Fold(described, static (held, attribute) => held.WithFloatAttribute(attribute.Name, attribute.Value));
+            .Fold(header, static (held, attribute) => held.WithFloatAttribute(attribute.Name, attribute.Value));
     }
 
     internal static FileMetadata Metadata(Header header)

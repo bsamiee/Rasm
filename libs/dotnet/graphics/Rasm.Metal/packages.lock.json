@@ -62,6 +62,12 @@
         "resolved": "18.13.4",
         "contentHash": "R/EkzNp9FRxDC5m81PVtytvlXgy04CKEv6YL4gvcooK1/UcfFfMyN6dec27O4kcmRc7dhooZZ2jkRsE2Ajv9uw=="
       },
+      "NodaTime": {
+        "type": "Direct",
+        "requested": "[3.3.7, )",
+        "resolved": "3.3.7",
+        "contentHash": "4Rc3zup1sZqtlcgkWZOsjoVbhm\u002BRkDvxrFDJfIxi7nr32ZgzVW\u002BzCTBr827\u002BKG/4r5owpchUjqx8tO4K2ZtpOw=="
+      },
       "Riok.Mapperly": {
         "type": "Direct",
         "requested": "[5.0.0-next.15, )",
@@ -488,12 +494,6 @@
         "requested": "[2.6.0, )",
         "resolved": "2.6.0",
         "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
-      },
-      "NodaTime": {
-        "type": "CentralTransitive",
-        "requested": "[3.3.7, )",
-        "resolved": "3.3.7",
-        "contentHash": "4Rc3zup1sZqtlcgkWZOsjoVbhm\u002BRkDvxrFDJfIxi7nr32ZgzVW\u002BzCTBr827\u002BKG/4r5owpchUjqx8tO4K2ZtpOw=="
       },
       "NodaTime.Serialization.SystemTextJson": {
         "type": "CentralTransitive",

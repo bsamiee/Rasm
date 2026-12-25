@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/imaging/optics/flares.h"
 #include "graphics/shading/sampling.h"
 
@@ -20,9 +20,8 @@ static inline auto occluded(const metal::texture2d<float, metal::access::read> d
 [[kernel]] void flare_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal_table_texture table [[texture(1)]],
     metal::texture2d<float, metal::access::read> visibility [[texture(2)]],
-    constant Flare_layer& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 position = grid_position(origin);
+    constant Flare_layer& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float4 seen = visibility.read(uint2(0U));
     const float visible = seen.a > 0.0F ? metal::saturate(safe_div(seen.r, seen.g, seen.r)) : 1.0F;
     const float side = float(metal::min(output.get_width(), output.get_height()));
@@ -64,9 +63,8 @@ static inline auto occluded(const metal::texture2d<float, metal::access::read> d
 [[kernel]] void ray_march(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> light [[texture(1)]],
     metal_table_texture tint [[texture(2)]],
-    constant Ray_march& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 position = grid_position(origin);
+    constant Ray_march& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const auto tap = [&](const float2 at) __attribute__((always_inline)) { return light.sample(linear_zero, at).rgb; };
     const float4 rays = ray_light(parameters, float2(position) + 0.5F, tap);
     output.write(float4(tint.read(uint2(0U)).rgb * rays.rgb, rays.a), position);

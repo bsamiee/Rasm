@@ -125,7 +125,7 @@ internal enum PipelineSuite {
             }
         }
 
-        let function = "image_clear_glass"
+        let function = "image_glass_panel"
         Benchmark("Pipeline.compileCold", configuration: measurement.configuration(tags: ["function": function])) { (benchmark: Benchmark, cold: ColdCompiler) in
             let descriptor = cold.descriptor(specializing: function, iteration: benchmark.currentIteration)
             benchmark.startMeasurement()

@@ -36,10 +36,7 @@ static inline auto exposed(const float4 light, const shader_light_source source,
     return coverage * bright_light(light.rgb, source.threshold * light.a, source.knee * light.a);
 }
 
-static inline auto emitted(const float4 base, const float3 light) -> float4 {
-    const float opacity = metal::saturate(metal::max3(light.r, light.g, light.b));
-    return float4(base.rgb + light, metal::fma(1.0F - base.a, opacity, base.a));
-}
+static inline auto emitted(const float4 base, const float3 light) -> float4 { return light_layer(light).over(packed_layer(base)).packed(); }
 
 static inline auto spread_source(const Layer_site at, const shader_light_source source, const float2 position) -> float3 {
     const half4 tap = at.clamped(position);
@@ -54,7 +51,7 @@ static inline auto shaft_light(const shader_god_rays record, const float4 viewpo
     const float2 origin = metal::mix(start, record.origin * viewport.zw, record.density);
     const Ray_march ray{
         {{}, {}, packed_float2(origin), 0U},
-        {0, 0U, metal_seed_stream_light_rays},
+        {},
         metal::fast::length(origin - start),
         0.0F,
         record.weight,
@@ -76,7 +73,7 @@ struct Bloom {
             return float4(tap, 1.0F) * metal::fast::exp(-record.falloff * unit_r);
         };
         const auto glow = [&] {
-            const float4 bloom = radial_sum(float4(0.0F), dithered_bearing(at.site.position), math_golden_angle, taps, gather);
+            const float4 bloom = radial_sum(float4(0.0F), pixel_bearing(at.site.position, at.site.pixel), math_golden_angle, taps, gather);
             const float3 local = spread_source(at, record.source, at.site.position);
             const float3 color = at.site.linear(at.site.colors[0U]).rgb;
             const float4 base = at.site.linear(at.center());
@@ -95,7 +92,7 @@ struct Halation {
             const float share = record.layers[channel];
             const float radius = record.radius * share;
             const auto tap = [&](const float2 point, const float weight) { return metal::float2x4(float4(spread_source(at, record.source, point)[channel] * weight), float4(weight)); };
-            return radius > 0.0F ? blur_spiral(tap, Blur_footprint{at.site.position, radius, record.taps, 1.0F / 3.0F}, at.site.pixel).x * share : 0.0F;
+            return radius > 0.0F ? blur_disc(tap, Blur_footprint{at.site.position, radius, record.taps, 1.0F / 3.0F}, at.site.pixel).x * share : 0.0F;
         };
         const auto illuminated = [&] {
             const float3 color = at.site.linear(at.site.colors[0U]).rgb;
@@ -118,8 +115,8 @@ struct Lens_flare {
             {{}, {}, packed_float2(record.origin * extent), 0U},
             streaks,
             record.iris,
-            {as_type<int>(record.seed), 0U, metal_seed_stream_lens_flare},
-            {as_type<int>(record.seed), 1U, metal_seed_stream_lens_flare},
+            {as_type<int>(record.seed), 0U, 0U},
+            {as_type<int>(record.seed), 0U, 1U},
             {{packed_float2(unit, 0.0F), packed_float2(0.0F, -unit), packed_float2(-0.5F * extent.x * unit, 0.5F * extent.y * unit)}},
             record.spectra,
             record.hotspot_gain,
@@ -199,7 +196,7 @@ struct Rim_light {
             const float edge = metal::saturate(metal::fast::length(grad));
             const float facing = metal::saturate(metal::dot(safe_normalize(grad), record.facing));
             const float rim = metal::saturate(0.5F + 0.5F * erfinv(metal::clamp(metal::fma(edge, 1.9F, -0.95F), -0.98F, 0.98F))) * facing;
-            return screen_surface(center, half3(at.site.straight(0U).rgb) * half(rim * record.intensity));
+            return lit_surface(at.site.encoding, center, at.site.light(0U) * (rim * record.intensity));
         };
         return center.a < 1e-4H ? center : rimmed();
     }
@@ -216,7 +213,7 @@ struct Layer_styles {
         const auto alpha = [&](const float2 offset) { return at.tap(offset).a; };
         const auto coverage = [&](const float2 offset, const float radius) {
             const auto tap = [&](const float2 point, const float weight) { return metal::float2x4(float4(float(at.sample(point).a) * weight), float4(weight)); };
-            return radius > 0.0F ? half(blur_spiral(tap, Blur_footprint{at.site.position + offset, radius, record.taps, 1.0F / 3.0F}, at.site.pixel).x) : alpha(offset);
+            return radius > 0.0F ? half(blur_disc(tap, Blur_footprint{at.site.position + offset, radius, record.taps, 1.0F / 3.0F}, at.site.pixel).x) : alpha(offset);
         };
         const auto layer = [&](const shader_layer_effect_flags flag, const half4 color, const float falloff, const auto amount) {
             return enabled(flag) ? color * half(coverage_falloff(float(amount()), falloff)) : half4(0.0H);
@@ -270,7 +267,7 @@ struct Backlit_tile {
         const float glow = metal::fast::exp(-0.5F * proximity * proximity) * record.strength;
         const float bevel = metal::saturate(0.5F + 0.5F * metal::dot(safe_normalize(central_difference(shape, point, at.pixel)), record.facing));
         const half4 tile = at.colors[1] * half(sdf_aa_fill(d, at.pixel));
-        const half4 lit = screen_emission(tile, at.colors[0].rgb * half(glow + sdf_aa_stroke(d, at.pixel, at.pixel) * bevel));
+        const half4 lit = lit_space(at.encoding, tile, at.light(0U) * (float(at.colors[0].a) * (glow + sdf_aa_stroke(d, at.pixel, at.pixel) * bevel)));
         return blend_normal_premul(lit, at.color);
     }
 };
@@ -313,8 +310,8 @@ struct Radiance {
                 [](const float3 light) { return metal::all(light == 0.0F); });
         };
         const float count = float(record.rays);
-        const float3 gathered = radial_sum(float3(0.0F), dithered_bearing(at.site.position), math_tau / count, count, traced) / count;
-        return screen_emission(at.center(), half3(gathered * record.intensity));
+        const float3 gathered = radial_sum(float3(0.0F), pixel_bearing(at.site.position, at.site.pixel), math_tau / count, count, traced) / count;
+        return lit_space(at.site.encoding, at.center(), display_decoded(gathered * record.intensity, at.site.encoding));
     }
 };
 
@@ -324,7 +321,7 @@ struct Indirect_light {
     auto operator()(const Layer_site at) const -> half4 {
         const half4 base = at.center();
         const float base_luma = float(rec709_luma(base.rgb));
-        const float2 heading = dithered_bearing(at.site.position) * record.radius;
+        const float2 heading = pixel_bearing(at.site.position, at.site.pixel) * record.radius;
         const float falloff = metal::fast::exp(-record.falloff * record.radius);
         const auto traced = [&](const float2 ray) {
             const half4 tap = at.tap(ray);
@@ -335,7 +332,7 @@ struct Indirect_light {
         const float2 tilted = eighth_turn * heading;
         const float4 light = gathered(heading, tilted, float2(-heading.y, heading.x), float2(-tilted.y, tilted.x));
         const half4 occluded = half4(base.rgb * half(metal::saturate(1.0F - light.a * record.occlusion)), base.a);
-        return screen_surface(occluded, half3(light.rgb * record.bounce));
+        return lit_surface(at.site.encoding, occluded, display_decoded(light.rgb * record.bounce, at.site.encoding));
     }
 };
 
@@ -371,7 +368,7 @@ struct Indirect_light {
     const float3 light = redistributes ? layers - join.core * core.read(pixel).rgb : metal::max(layers, 0.0F);
     const float occlusion = metal::saturate(1.0F - spread.a * join.occlusion);
     const float3 response = light * tint.rgb * (tint.a * join.intensity);
-    const float4 lit = redistributes ? float4(base.rgb + response, base.a) : emitted(float4(base.rgb * occlusion, base.a), response);
+    const float4 lit = emitted(float4(base.rgb * (redistributes ? 1.0F : occlusion), base.a), response);
     output.write(display_encoded_premultiplied(lit, join.destination), pixel);
 }
 

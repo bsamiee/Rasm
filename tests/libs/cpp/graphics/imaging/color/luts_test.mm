@@ -63,11 +63,10 @@ TEST_CASE("A lattice interpolates by trilinear weights or by walking the fractio
             matches(image.color_program("cube", planar, input, {lattice}, linkage));
             matches(image.color_program("cube3d", cube(interpolation), input, {volume}, linkage));
         });
-        const auto origin = image.uniform(metal_grid_origin{});
         const bool tetrahedral = interpolation == lut_interpolation_code_tetrahedral;
         const auto opposite = tetrahedral ? lut_interpolation_code_trilinear : lut_interpolation_code_tetrahedral;
-        matches(image.pass("color_cube3d", {input}, {image.uniform(cube(interpolation)), origin}, {volume}));
-        matches(image.pass("color_cube3d", {input}, {image.uniform(cube(opposite)), origin}, {volume}, {}, {{.index = 0, .value = tetrahedral}}));
+        matches(image.pass("color_cube3d", {input}, {image.uniform(cube(interpolation))}, {volume}));
+        matches(image.pass("color_cube3d", {input}, {image.uniform(cube(opposite))}, {volume}, {}, {{.index = 0, .value = tetrahedral}}));
     });
 }
 

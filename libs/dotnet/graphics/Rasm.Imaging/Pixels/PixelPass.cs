@@ -64,13 +64,16 @@ public closed class PixelPass {
         public WrapMode Border { get; } = border;
     }
 
-    public sealed class Composited(PixelPass backdrop, PixelPass layer, BlendingMode mode, float opacity, Seq<Mask> masks, AlphaComposition alpha) : PixelPass {
+    public sealed class Composited(PixelPass backdrop, PixelPass layer, BlendingMode mode, float opacity, Seq<Mask> masks, AlphaComposition alpha, BlendingSpace space) : PixelPass {
         public PixelPass Backdrop { get; } = backdrop;
         public PixelPass Layer { get; } = layer;
         public BlendingMode Mode { get; } = mode;
         public float Opacity { get; } = opacity;
         public Seq<Mask> Masks { get; } = masks;
         public AlphaComposition Alpha { get; } = alpha;
+        public BlendingSpace Space { get; } = space;
+        public Option<PixelPass> Transmission { get; init; }
+        public uint Seed { get; init; }
     }
 
     public sealed class Measured(PixelPass input, Measurement measurement) : InputPass(input) {
@@ -121,7 +124,7 @@ public closed class PixelPass {
         => this switch {
             Frame or Kernel or Measured { Measurement: Measurement.Scope } => s_colors,
             Measured => s_values,
-            Guide guide => PlaneRole.FromGuide(guide.Role).IsColor ? s_colors : s_values,
+            Guide guide => guide.Role.IsColor ? s_colors : s_values,
             Image image => image.Source switch {
                 ImageSource.Frame { Data: var frame } when frame.Origin.IsEmpty && frame.Size == frame.Extent => Uploaded(frame.Content),
                 ImageSource.Frame { Data.Content: var content } => content.WithAlpha(AlphaConvention.Associated),
@@ -131,9 +134,9 @@ public closed class PixelPass {
             Composited pass => pass.Backdrop.Content.WithAlpha(AlphaConvention.Associated),
             Positional pass => pass.Operation switch {
                 PositionalOperation.Difference or PositionalOperation.Contours or PositionalOperation.Isolation or PositionalOperation.Pull
-                    or PositionalOperation.PhotonNoise or PositionalOperation.Grain or PositionalOperation.BrightPass
-                    or PositionalOperation.DamageMarks or PositionalOperation.FlickerGain or PositionalOperation.VideoNoise or PositionalOperation.Raster
-                    or PositionalOperation.Snow or PositionalOperation.CrossColor or PositionalOperation.Premultiply
+                    or PositionalOperation.PhotonNoise or PositionalOperation.PictureGrain or PositionalOperation.BrightPass
+                    or PositionalOperation.PictureDamage or PositionalOperation.FlickerGain
+                    or PositionalOperation.Premultiply
                     => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
                 PositionalOperation.Matte or PositionalOperation.EdgeSource or PositionalOperation.WorldPosition or PositionalOperation.BokehDepth
                     or PositionalOperation.Reciprocal => s_values,
@@ -146,7 +149,7 @@ public closed class PixelPass {
             },
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap
                 or ProceduralField.Normals or ProceduralField.GlitchOffsets or ProceduralField.Surface
-                or Effects.Finishing.EncodeGain ? s_values : s_colors,
+                or ProceduralField.FilmTable or Effects.Finishing.EncodeGain or Effects.Reprojection.Flow or Effects.Reprojection.Velocity ? s_values : s_colors,
             InputPass pass when pass is Filtered or Warped or Convolved or Upscaled => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
             InputPass pass => pass.Input.Content,
         };

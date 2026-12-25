@@ -1,4 +1,5 @@
 internal import EffectsLayout
+public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
@@ -160,7 +161,7 @@ public struct FinishingMotionBlur: ComputeEffect {
 
     private func motionPasses(source: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, graph: borrowing PassGraph) throws(RenderingError) -> [Pass] {
         let (width, height) = (destination.width, destination.height)
-        let side = min(tile, max(width, height))
+        let side = min(tile, max(width, height), Int(metal_motion_most_tile))
         let tiles = MTLSize(width: tilesCovering(width, side: side), height: tilesCovering(height, side: side), depth: 1)
         let motion = try session.resources(of: Self.self, for: (width, height, side), in: graph) { allocator throws(RenderingError) in
             (
@@ -168,8 +169,10 @@ public struct FinishingMotionBlur: ComputeEffect {
                 maxima: try allocator.texture(width: tiles.width, height: tiles.height, pixelFormat: .rgba32Float, label: "Finishing.CameraVelocityMaxima")
             )
         }
+        let exposure = ShutterParameters(exposure: shutter, interval: 1, opening: 0, closing: 0, phase: 0, readout: .init(x: 0, y: 0))
         let record = CameraBlurRecord(
-            previous: previous.clipFromWorld, depth: depth.range, shutter: shutter, reach: min(maximumRadius, Float(max(width, height))) * 2, taps: UInt32(taps), tile: UInt32(side))
+            previous: previous.clipFromWorld, depth: depth.range,
+            motion: MotionBlurParameters(shutter: exposure, reach: min(maximumRadius, Float(max(width, height))), taps: UInt32(taps), tile: UInt32(side), frame: 0))
         let maximum = try EffectLibrary.computePipeline(depth.kernel("camera_motion_maximum"), device: graph.commandQueue.device)
         let group = MTLSize(width: maximum.threadExecutionWidth, height: 1, depth: 1)
         return [
@@ -183,11 +186,6 @@ public struct FinishingMotionBlur: ComputeEffect {
 // --- [IMAGE_FILTERS]
 
 public struct FinishingGuidedFilter: ComputeEffect {
-    internal enum Channels: UInt32, Sendable {
-        case scalar = 1
-        case color = 4
-    }
-
     public let guide: (any MTLTexture)?
     public let radius: UInt16
     public let edgeTolerance: Float
@@ -195,142 +193,67 @@ public struct FinishingGuidedFilter: ComputeEffect {
 
     public init(radius: UInt16, edgeTolerance: Float, guide: (any MTLTexture)? = nil, downsample: Int = 4) throws(RenderingError) {
         try RenderingError.require(edgeTolerance > 0 && edgeTolerance * edgeTolerance > 0 && (edgeTolerance * edgeTolerance).isFinite && downsample > 0, .parameters)
-        self.guide = guide
-        self.radius = radius
-        self.edgeTolerance = edgeTolerance
-        self.downsample = downsample
+        (self.guide, self.radius, self.edgeTolerance, self.downsample) = (guide, radius, edgeTolerance, downsample)
     }
 
     public func encode(
-        source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let guide = guide ?? source
-        try destination.validateWrite(inputs: [source, guide], device: graph.commandQueue.device)
-        try EffectLibrary.encode(passes(source, guide: guide, channels: .color, output: destination, session: session, in: graph), into: &graph)
+        try destination.validateWrite(inputs: [source, guide].compactMap(\.self), device: graph.commandQueue.device)
+        try EffectLibrary.encode(passes(source, guide: guide, channels: 4, output: destination), into: &graph)
     }
 
-    internal func passes(
-        _ source: any MTLTexture, guide: any MTLTexture, channels: Channels, output: any MTLTexture, session: ComputeEffectSession, in graph: borrowing PassGraph
-    ) throws(RenderingError) -> [Pass] {
-        switch radius {
-        case 0: return [EffectLibrary.pass("field_copy", textures: [output, source])]
-        default:
-            let width = tilesCovering(source.width, side: downsample)
-            let rows = tilesCovering(source.height, side: downsample)
-            let fields = try session.resources(of: Self.self, for: (width, rows, channels), in: graph) { allocator throws(RenderingError) in
-                let height = rows * Int(channels.rawValue)
-                return (
-                    first: try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.GuideA"),
-                    second: try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.GuideB")
-                )
-            }
-            let reach = UInt32(tilesCovering(min(max(source.width, source.height), Int(radius)), side: downsample))
-            let record = Pass.Argument.value(GuidedFilterRecord(reach: reach, channels: channels.rawValue, tolerance: edgeTolerance * edgeTolerance))
-            return [
-                EffectLibrary.pass(
-                    "guided_moments", textures: [fields.first, source, guide === source ? nil : guide], buffers: [record], grid: .threads(MTLSize(width: width, height: rows, depth: 1))),
-                EffectLibrary.pass("guided_box_rows", textures: [fields.second, fields.first], buffers: [record]),
-                EffectLibrary.pass("guided_fit_columns", textures: [fields.first, fields.second], buffers: [record]),
-                EffectLibrary.pass("guided_box_rows", textures: [fields.second, fields.first], buffers: [record]),
-                EffectLibrary.pass("guided_box_columns", textures: [fields.first, fields.second], buffers: [record]),
-                EffectLibrary.pass("guided_filter", textures: [output, guide, fields.first], buffers: [record])
-            ]
-        }
+    fileprivate func passes(_ source: any MTLTexture, guide: (any MTLTexture)?, channels: UInt32, output: any MTLTexture) throws(RenderingError) -> [Pass] {
+        radius == 0
+            ? [EffectLibrary.pass("field_copy", textures: [output, source])]
+            : try ImageGuidedFilter(radius: Int(radius), tolerance: edgeTolerance, downsample: downsample, channels: channels).passes(from: source, guide: guide, into: output)
     }
 }
 
-public struct FinishingDetail: ComputeEffect {
-    public let gains: [Float]
-    private let edgeThreshold: Float
-    private let shadows: Float
-    private let highlights: Float
+public struct FinishingLocalTone: ComputeEffect {
+    public let settings: ImageLocalTone
 
-    public init(gains: [Float], edgeThreshold: Float, shadows: Float, highlights: Float) throws(RenderingError) {
-        try RenderingError.require(
-            !gains.isEmpty && gains.allSatisfy { gain in gain.isFinite && gain >= 0 } && [edgeThreshold, shadows, highlights].allSatisfy(\.isFinite) && edgeThreshold > 0, .parameters)
-        self.gains = gains
-        self.edgeThreshold = edgeThreshold
-        self.shadows = simd_clamp(shadows, 0, 1)
-        self.highlights = simd_clamp(highlights, 0, 1)
-    }
+    public init(_ settings: ImageLocalTone) { self.settings = settings }
 
     public func encode(
-        source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
-        let pyramid = try PlatformImagePass.imagePyramid(source: source, levels: gains.count + 1, session: session, into: &graph, pixelFormat: .rgba32Float)
-        let record = DetailToneRecord(edge: edgeThreshold, shadows: shadows, highlights: highlights, levels: UInt32(pyramid.mipmapLevelCount - 1))
-        try EffectLibrary.encode([EffectLibrary.pass("detail_pyramid", textures: [destination, source, pyramid], buffers: [.value(record), .array(gains)])], into: &graph)
+        try EffectLibrary.encode(settings.passes(from: source, into: destination), into: &graph)
     }
 }
 
-public struct FinishingDehaze: ComputeEffect {
-    public enum Haze: Sendable {
-        case darkChannel(radius: UInt8)
-        case depth(any MTLTexture, density: Float)
-    }
-
-    private struct Fields: Sendable {
-        let haze: any MTLTexture
-        let reduced: any MTLTexture
-        let refined: any MTLTexture
-    }
-
-    public let haze: Haze
-    public let air: SIMD3<Float>
+public struct FinishingDepthHaze: ComputeEffect {
+    public let depth: any MTLTexture
+    public let density: Float
+    public let haze: HazeParameters
     public let refinement: FinishingGuidedFilter
-    private let strength: Float
-    private let minimumTransmission: Float
 
-    public init(haze: Haze, air: SIMD3<Float>, strength: Float, minimumTransmission: Float, refinement: FinishingGuidedFilter) throws(RenderingError) {
-        let estimated =
-            switch haze {
-            case .darkChannel: true
-            case .depth(_, let density): density.isFinite && density >= 0
-            }
-        try RenderingError.require(estimated && air.isFinite && air.min() > 0 && strength.isFinite && minimumTransmission > 0 && minimumTransmission <= 1, .parameters)
-        self.haze = haze
-        self.air = air
-        self.refinement = refinement
-        self.strength = simd_clamp(strength, 0, 1)
-        self.minimumTransmission = minimumTransmission
+    public init(depth: any MTLTexture, density: Float, air: SIMD3<Float>, strength: Float, minimumTransmission: Float, airTolerance: Float = 0.25, refinement: FinishingGuidedFilter) throws(RenderingError) {
+        try RenderingError.require(
+            density.isFinite && density >= 0 && air.isFinite && air.min() > 0 && strength.isFinite && minimumTransmission > 0 && minimumTransmission <= 1 && airTolerance >= 0, .parameters)
+        (self.depth, self.density, self.refinement) = (depth, density, refinement)
+        haze = HazeParameters(air: .init(x: air.x, y: air.y, z: air.z), strength: strength, minimumTransmission: minimumTransmission, airTolerance: airTolerance)
     }
 
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let (width, height) = (destination.width, destination.height)
-        let fields = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
-            Fields(
-                haze: try allocator.texture(width: width, height: height, pixelFormat: .r16Float, label: "Finishing.Haze"),
-                reduced: try allocator.texture(width: width, height: height, pixelFormat: .r16Float, label: "Finishing.DarkReduced"),
-                refined: try allocator.texture(width: width, height: height, pixelFormat: .r16Float, label: "Finishing.HazeRefined"))
-        }
-        let record = Pass.Argument.value(DehazeRecord(air: air, strength: strength, minimumTransmission: minimumTransmission))
-        let estimate = try estimate(source, destination: destination, fields: fields, record: record, in: graph)
         let guide = refinement.guide ?? source
-        try destination.validateWrite(inputs: [guide], device: graph.commandQueue.device)
-        let refine = try refinement.passes(fields.haze, guide: guide, channels: .scalar, output: fields.refined, session: session, in: graph)
-        try EffectLibrary.encode(estimate + refine + [EffectLibrary.pass("dehaze", textures: [destination, source, fields.refined], buffers: [record])], into: &graph)
-    }
-
-    private func estimate(_ source: any MTLTexture, destination: any MTLTexture, fields: Fields, record: Pass.Argument, in graph: borrowing PassGraph) throws(RenderingError) -> [Pass] {
-        switch haze {
-        case .depth(let depth, let density):
-            try destination.validateWrite(inputs: [source, depth], device: graph.commandQueue.device)
-            return [EffectLibrary.pass("depth_haze", textures: [fields.haze, depth], buffers: [.value(density)])]
-        case .darkChannel(let radius):
-            try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
-            let reach = Int32(radius)
-            let strides = Array(
-                sequence(first: (reach: Int32(0), stride: min(reach, 1))) { window in
-                    let covered = window.reach + window.stride
-                    return covered < reach ? (covered, min(2 * covered + 1, reach - covered)) : nil
-                }.map(\.stride))
-            let targets = strides.indices.map { index in (strides.count - index).isMultiple(of: 2) ? fields.reduced : fields.haze }
-            let first = EffectLibrary.pass("dark_channel", textures: [targets[0], source], buffers: [record, .value(strides[0])])
-            return [first] + strides.indices.dropFirst().map { index in EffectLibrary.pass("dark_minimum", textures: [targets[index], targets[index - 1]], buffers: [.value(strides[index])]) }
+        try destination.validateWrite(inputs: [source, depth, guide], device: graph.commandQueue.device)
+        let veils = try session.resources(of: Self.self, for: (destination.width, destination.height), in: graph) { allocator throws(RenderingError) in
+            (
+                measured: try allocator.texture(width: destination.width, height: destination.height, pixelFormat: .r16Float, label: "Finishing.Haze"),
+                refined: try allocator.texture(width: destination.width, height: destination.height, pixelFormat: .r16Float, label: "Finishing.HazeRefined")
+            )
         }
+        func imaging(_ kernel: String, _ textures: [any MTLTexture], _ record: Pass.Argument) -> Pass {
+            Pass(kernel, bindings: Pass.bindings(textures, buffers: [record, .value(GridOrigin())]), library: .rendering)
+        }
+        let refined = try refinement.passes(veils.measured, guide: guide, channels: 1, output: veils.refined)
+        try EffectLibrary.encode(
+            [imaging("depth_haze", [veils.measured, depth, source], .value(DepthHazeParameters(air: haze.air, density: density)))] + refined
+                + [imaging("remove_haze", [destination, source, veils.refined], .value(haze))], into: &graph)
     }
 }
 

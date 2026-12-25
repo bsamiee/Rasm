@@ -1,5 +1,5 @@
 #include "graphics/imaging/finish/glitch.h"
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

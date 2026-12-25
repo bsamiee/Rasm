@@ -92,6 +92,8 @@ Each case group names the production change that turns it red:
 - `handles/{add,take_add,entries}`: `Slot_map` allocating per insert, leaving freed slots unused, or visiting free slots (`cpu_ns`, `alloc_count`)
 - `denoising/*`: denoiser staging a plane copy, adding an OIDN command buffer, or allocating per request (`gpu_ns`, `gpu_passes`)
 - `imaging/*`: kernel doing more work per pixel, spilling registers, or growing its pipeline archive (`gpu_ns`, `pipeline_archive_bytes`)
+- `materials/bake/*`: stage evaluating more noise, neighbors or fractures per texel (`gpu_ns`), a bake holding more scratch textures (`gpu_peak_bytes`), or a picture moving away from its measured reference (`look_distance`)
+- `materials/build/*`: stage or stitched chain compiling into more code (`wall_ns`)
 - `vector/*`: tiled coverage binning more segments per tile, adding a pass, or enlarging threadgroup memory (`gpu_ns`, `threadgroup_bytes`)
 - `events/deliver_to`: Rhino event delivery copying, retaining, or allocating per selection change (`cpu_ns`, `alloc_count`, `objc_retain`)
 - `interactive/display_list_*`: display list edits revalidating, copying, or resolving rows the edit leaves alone (`cpu_ns`)

@@ -1,0 +1,11 @@
+module ViewportLayout {
+    use ShadingLayout
+
+    // --- [HEADERS] ---------------------------------------------------------------------
+
+    header "reconstruction/history.h"
+
+    // --- [EXPORTS] ---------------------------------------------------------------------
+
+    export *
+}

@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/imaging/optics/diffraction.h"
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/sampling.h"
@@ -61,9 +61,8 @@ inline auto diffracted(const metal::texture2d<float, metal::access::read> spectr
 
 [[kernel]] void diffraction_lines(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> spectrum [[texture(1)]],
-    constant Diffraction_lines& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 position = grid_position(origin);
+    constant Diffraction_lines& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const int2 size = spread_extent(parameters.block);
     const int2 center = spread_center(size);
     const float scale = parameters.matching.read(uint2(position.x, 0)).w;
@@ -85,9 +84,8 @@ inline auto diffracted(const metal::texture2d<float, metal::access::read> spectr
 [[kernel]] void diffraction(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> spectrum [[texture(1)]],
     metal::texture2d<float, metal::access::read> sums [[texture(2)]],
-    constant Diffraction_lines& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 position = grid_position(origin);
+    constant Diffraction_lines& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const int2 at = spread_position(parameters.block, position);
     const int2 size = spread_extent(parameters.block);
     const int2 offset = at - spread_center(size);

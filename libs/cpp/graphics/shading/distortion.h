@@ -20,12 +20,6 @@ static_assert(sizeof(metal_lens_distortion_parameters) == 24U && alignof(metal_l
 
 #ifdef __METAL_VERSION__
 
-struct Lens_mapping {
-    float2 point;
-    float2 diagonal;
-    float mixed;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FIELDS]
@@ -73,44 +67,40 @@ template <typename Sample>
 }
 
 static inline auto brushed(const float2 point, const float2 center, const float2 travel, const float radius, const float pressure, const float turn, const float falloff) -> float2 {
+    constexpr float most_stops = 16.0F;
     const float2 radial = point - center;
+    const float inside = radius > 0.0F ? metal::max(1.0F - metal::length_squared(radial / radius), 0.0F) : 0.0F;
     const auto warped = [&] {
-        const float inside = metal::max(1.0F - metal::length_squared(radial / radius), 0.0F);
-        const float weight = inside > 0.0F ? metal::powr(inside, falloff) : 0.0F;
-        const float2 transformed = rotation(-turn * weight) * radial * metal::exp2(metal::clamp(pressure * weight, -16.0F, 16.0F));
-        return weight > 0.0F ? metal::fma(-travel, float2(weight), point + (transformed - radial)) : point;
+        const float weight = metal::powr(inside, falloff);
+        const float2 moved = rotation(-turn * weight) * radial * metal::exp2(metal::clamp(pressure * weight, -most_stops, most_stops));
+        return metal::fma(-travel, float2(weight), point + (moved - radial));
     };
-    return radius > 0.0F ? warped() : point;
+    return inside > 0.0F ? warped() : point;
 }
 
 // --- [LENSES]
 
-static inline auto lens_mapping(const metal_lens_distortion_parameters lens, const float2 point, const float squared) -> Lens_mapping {
-    const float2 tangential(lens.p2, lens.p1);
-    const float2 cubic(lens.k3, 3.0F * lens.k3);
-    const float2 quadratic(lens.k2, 2.0F * lens.k2);
-    const float2 radial = metal::fma(metal::fma(cubic, float2(squared), quadratic), float2(squared), float2(lens.k1));
-    const float scale = metal::fma(radial.x, squared, 1.0F + 2.0F * metal::dot(point, tangential));
-    return {
-        metal::fma(point, float2(scale), squared * tangential), scale + point * (2.0F * radial.y * point + 4.0F * tangential), 2.0F * (radial.y * point.x * point.y + metal::dot(point, tangential.yx))
-    };
+template <typename Number>
+static inline auto lens_mapped(const metal_lens_distortion_parameters lens, const Number x, const Number y) -> metal::array<Number, 2> {
+    const Number squared = x * x + y * y;
+    const Number scale = 1.0F + squared * (lens.k1 + squared * (lens.k2 + squared * lens.k3)) + 2.0F * (x * lens.p2 + y * lens.p1);
+    return {{x * scale + squared * lens.p2, y * scale + squared * lens.p1}};
 }
 
 static inline auto distorted(const metal_lens_distortion_parameters lens, const float2 point) -> float2 {
 #pragma METAL fp math_mode(safe)
-    const float squared = metal::length_squared(point);
-    const float2 mapped = lens_mapping(lens, point, squared).point;
-    return present(mapped, squared <= lens.fold && present(mapped));
+    const auto mapped = lens_mapped(lens, point.x, point.y);
+    const float2 onto(mapped[0], mapped[1]);
+    return present(onto, metal::length_squared(point) <= lens.fold && present(onto));
 }
 
 static inline auto undistorted(const metal_lens_distortion_parameters lens, const float2 point) -> float2 {
 #pragma METAL fp math_mode(safe)
+    constexpr uint halvings = uint(FLT_MANT_DIG);
     const float reach = metal::precise::length(point);
     const float tolerance = 2.0F * FLT_EPSILON * metal::max(1.0F, reach);
-    const auto reachable = [&] {
-        const float radius = metal::sqrt(lens.fold);
-        return reach <= lens_mapping(lens, float2(radius, 0.0F), lens.fold).point.x + tolerance;
-    };
+    const bool radial = lens.p1 == 0.0F && lens.p2 == 0.0F && metal::isfinite(lens.fold);
+    const auto reachable = [&] { return reach <= lens_mapped(lens, metal::sqrt(lens.fold), 0.0F)[0] + tolerance; };
 
     struct Inverse {
         float2 guess;
@@ -119,32 +109,29 @@ static inline auto undistorted(const metal_lens_distortion_parameters lens, cons
     };
 
     const auto evaluate = [&](const float2 guess) {
-        const float squared = metal::length_squared(guess);
-        const Lens_mapping mapping = lens_mapping(lens, guess, squared);
-        const float2 residual = mapping.point - point;
-        const float determinant = metal::fma(mapping.diagonal.x, mapping.diagonal.y, -mapping.mixed * mapping.mixed);
-        const auto regular = [&] {
-            const float2 step = (mapping.diagonal.yx * residual - mapping.mixed * residual.yx) / determinant;
-            return Inverse{guess, step, metal::precise::length(residual)};
-        };
-        return squared <= lens.fold && mapping.diagonal.x > 0.0F && determinant > 0.0F ? regular() : Inverse{guess, float2(0.0F), INFINITY};
+        const auto at = placed(guess).at;
+        const auto mapped = lens_mapped(lens, at[0], at[1]);
+        const float2 across = mapped[0].slope;
+        const float2 down = mapped[1].slope;
+        const float2 residual = float2(mapped[0].value, mapped[1].value) - point;
+        const float determinant = across.x * down.y - across.y * down.x;
+        const bool regular = metal::length_squared(guess) <= lens.fold && across.x > 0.0F && determinant > 0.0F;
+        const float2 step = float2(down.y * residual.x - across.y * residual.y, across.x * residual.y - down.x * residual.x) / determinant;
+        return regular ? Inverse{guess, step, metal::precise::length(residual)} : Inverse{guess, float2(0.0F), INFINITY};
     };
-    const auto solve = [&] {
-        const Inverse origin{float2(0.0F), -point, reach};
+    const auto descended = [&](const uint, const Inverse held) {
+        const auto trial = [&](const uint index, const Inverse) { return evaluate(metal::fma(-held.step, float2(metal::ldexp(1.0F, -int(index))), held.guess)); };
+        const Inverse found = fold(Steps<halvings>(), held, trial, [&](const Inverse next) { return !(next.error < held.error); });
+        return found.error < held.error ? found : Inverse{held.guess, float2(0.0F), held.error};
+    };
+    const auto solved = [&] {
         const float squared = metal::length_squared(point);
-        const float ratio = squared > lens.fold ? metal::sqrt(lens.fold / squared) * (1.0F - FLT_EPSILON) : 1.0F;
-        const Inverse initial = evaluate(point * ratio);
-        const auto descend = [&](const uint, const Inverse held) {
-            const auto trial = [&](const uint index, const Inverse) { return evaluate(metal::fma(-held.step, float2(metal::ldexp(1.0F, -int(index))), held.guess)); };
-            const Inverse candidate = fold(0U, uint(FLT_MANT_DIG), 1U, held, trial, [&](const Inverse next) { return !(next.error < held.error); });
-            return candidate.error < held.error ? candidate : Inverse{held.guess, float2(0.0F), held.error};
-        };
-        const Inverse solved = fold(0U, 2U * FLT_MANT_DIG, 1U, initial.error < origin.error ? initial : origin, descend, [&](const Inverse held) {
-            return held.error > tolerance && metal::any(held.step != 0.0F) && present(held.step);
-        });
-        return present(solved.guess, solved.error <= tolerance);
+        const Inverse origin{float2(0.0F), -point, reach};
+        const Inverse nearest = evaluate(squared > lens.fold ? point * (metal::sqrt(lens.fold / squared) * (1.0F - FLT_EPSILON)) : point);
+        const auto unsettled = [&](const Inverse held) { return held.error > tolerance && metal::any(held.step != 0.0F) && present(held.step); };
+        const Inverse found = fold(Steps<2U * halvings>(), nearest.error < origin.error ? nearest : origin, descended, unsettled);
+        return present(found.guess, found.error <= tolerance);
     };
-    const bool radial_limit = lens.p1 == 0.0F && lens.p2 == 0.0F && metal::isfinite(lens.fold);
-    return metal::isfinite(reach) && (!radial_limit || reachable()) ? solve() : float2(NAN);
+    return metal::isfinite(reach) && (!radial || reachable()) ? solved() : float2(NAN);
 }
 #endif

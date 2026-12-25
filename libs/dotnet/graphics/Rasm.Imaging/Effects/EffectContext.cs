@@ -17,35 +17,6 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum NoiseSequence {
-    FilmGrain = (int)metal_seed_stream.film_grain,
-    SensorNoise = (int)metal_seed_stream.sensor_noise,
-    VideoSync = (int)metal_seed_stream.video_sync,
-    Glitch = (int)metal_seed_stream.glitch,
-    Mosaic = (int)metal_seed_stream.mosaic,
-    GlyphCells = (int)metal_seed_stream.glyph_cells,
-    FilmMarks = (int)metal_seed_stream.film_marks,
-    FilmFlicker = (int)metal_seed_stream.film_flicker,
-    WaveWarp = (int)metal_seed_stream.wave_warp,
-    Turbulence = (int)metal_seed_stream.turbulence,
-    Glass = (int)metal_seed_stream.glass,
-    CameraShake = (int)metal_seed_stream.camera_shake,
-    NoiseTexture = (int)metal_seed_stream.noise_texture,
-    Fog = (int)metal_seed_stream.fog,
-    Starfield = (int)metal_seed_stream.starfield,
-    ParticleField = (int)metal_seed_stream.particle_field,
-    Shapes = (int)metal_seed_stream.shapes,
-    Lightning = (int)metal_seed_stream.lightning,
-    Grid = (int)metal_seed_stream.grid,
-    LensFlare = (int)metal_seed_stream.lens_flare,
-    LightRays = (int)metal_seed_stream.light_rays,
-    StarGlare = (int)metal_seed_stream.star_glare,
-    FilmWeave = (int)metal_seed_stream.film_weave,
-    VideoNoise = (int)metal_seed_stream.video_noise,
-    VideoSnow = (int)metal_seed_stream.video_snow,
-    Coverage = (int)metal_seed_stream.coverage,
-}
-
 public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDevice Display) {
     private static readonly Func<int, GaussLegendreRule> s_rules = memoUnsafe(static (int count) => new GaussLegendreRule(0d, 1d, count));
 
@@ -69,6 +40,13 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public bool DisplayReferred { get; init; }
     public bool Formed => DisplayReferred;
     public ColorEncoding Encoding => new(Working, Signal);
+    public float ReferenceWhite { get; init; } = 1f;
+    public BlendingSpace Blending
+        => (DisplayReferred, Signal is Transfer.Linear) switch {
+            (false, true) => new BlendingSpace.SceneLinear(Working) { White = ReferenceWhite },
+            (true, true) => new BlendingSpace.Display(Working) { White = ReferenceWhite },
+            (_, false) => new BlendingSpace.Signal(Working),
+        };
     public GaussLegendreRule Integration => s_rules(Samples);
 
     // --- [READS]
@@ -78,6 +56,10 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     internal Fin<PixelPass> Required(GuideRole role) => Guide(role).ToFin(Fault.Of(ImagingReason.Missing, role));
 
     internal Fin<Camera> View => Camera.ToFin(Fault.Of(ImagingReason.Missing, nameof(Camera)));
+
+    internal Fin<(Camera Camera, PixelPass Positions)> Surface
+        => (View, Required(GuideRole.Depth)).Apply(static (Camera Camera, PixelPass Positions) (camera, depth) =>
+            (camera, new PixelPass.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)))).As();
 
     public Fin<PixelFrame> Image(string path) => Images.Find(path).ToFin(Fault.Of(ImagingReason.Missing, path));
 
@@ -92,26 +74,27 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     internal Fin<VaryingNumber> Varied(PixelPass input, Varying<ShortSideLength> length) => Varied(input, length.Map(size => (float)size.Pixels(Extent)));
 
-    public Fin<PointScatter> Scattered(PixelPass input, Scatter scatter, NoiseSequence sequence, NodaTime.Duration time, float reach = 1f, uint period = 0u)
-        => from count in Fault.Unless(scatter.Levels is >= 1 and <= 32 && scatter.Spacing > 0f && reach is >= 0f and < float.PositiveInfinity,
-               ImagingReason.Range, (scatter.Levels, scatter.Spacing, reach))
-           from distribution in Fault.Unless(scatter.Evenness is >= 0f and <= 1f && scatter.Density.Value is >= 0f and <= 1f,
-               ImagingReason.Range, (scatter.Evenness, scatter.Density.Value))
-           from lifetime in Fault.Unless(scatter.Life.ForAll(life => life >= NodaTime.Duration.Zero && scatter.Onset is >= 0f and <= 1f),
-               ImagingReason.Range, (scatter.Life, scatter.Onset))
-           from size in Varied(input, scatter.Size.Map(static side => (float)side))
-           from density in Varied(input, scatter.DensityAt(Extent))
-           from gain in Varied(input, scatter.Brightness.Map(float.Exp2))
-           let placed = new PointScatter(
-               density, size, gain, scatter.Spacing, scatter.Evenness, scatter.Growth, scatter.Rise, scatter.Levels,
-                   scatter.Life.Map(static life => life.TotalSeconds).IfNone(0d), time.TotalSeconds,
-               scatter.Density.Needs.Time ? 0.1f : 0f, HashSeed.Of(sequence, scatter.Seed, period)) { Onset = scatter.Onset }
-           from fit in Fault.Unless(
-               placed.Largest(0) * reach <= 2d * placed.Spacing && placed.Largest(placed.Levels - 1) * reach <= double.ScaleB(placed.Spacing, placed.Levels),
-               ImagingReason.Range, (scatter.Size.Value, scatter.Spacing, scatter.Levels, reach))
-           from light in Fault.Unless(float.IsFinite(placed.Rise) && float.IsFinite(gain.Value * float.Exp2(float.Max(0f, placed.Rise) * placed.Levels)),
-               ImagingReason.Range, (scatter.Brightness.Value, scatter.Rise, scatter.Levels))
+    public Fin<PointScatter> Scattered<TEffect>(PixelPass input, Scatter scatter, NodaTime.Duration time, float reach = 1f, uint period = 0u)
+        => from valid in Fault.Unless(scatter.IsValid && reach is >= 0f and < float.PositiveInfinity, ImagingReason.Range, (scatter, reach))
+           let places = scatter.Fitted(Extent)
+           from size in Varied(input, places.Size.Map(static side => (float)side))
+           from density in Varied(input, places.Density)
+           from gain in Varied(input, places.Brightness.Map(float.Exp2))
+           from attractor in places.Attraction is 0f ? new VaryingNumber(0f) : Varied(input, new Varying<float>(1f) { Follows = places.Attractor })
+           from stream in places.Alignment > 0f ? places.Stream.Traverse(Required).As() : Option<PixelPass>.None
+           from sites in places.Relaxation.Traverse(rounds => PixelExtent.Validated(rounds.Tile, rounds.Tile)
+               .Map(PixelPass (tile) => new PixelPass.Generated(tile, new ProceduralField.ScatterSites((uint)places.Seed, rounds)))).As()
+           let placed = new PointScatter(places, density, size, gain, time.TotalSeconds, HashSeed.Of<TEffect>(places.Seed, period)) { Attractor = attractor, Stream = stream, Sites = sites }
+           from fit in Fault.Unless(placed.Fits(radius => radius * reach), ImagingReason.Range, (scatter.Size.Value, scatter.Spacing, scatter.Levels, reach))
            select placed;
+
+    public Fin<PointPopulation> Populated<TEffect>(PixelPass input, Scatter scatter, Option<Clustering> clustering, NodaTime.Duration time, float reach = 1f)
+        => from elements in Scattered<TEffect>(input, scatter, time, reach)
+           from clusters in clustering.Traverse(given =>
+               from valid in Fault.Unless(given.Members is >= 1f and < float.PositiveInfinity && given.Shape.KnotCount is >= 0 and <= 16, ImagingReason.Range, given)
+               from places in Scattered<Clustering>(input, given.Places, time)
+               select new PointClusters(places with { Gain = places.Gain with { Value = places.Gain.Value * given.Members } }, given.Shape)).As()
+           select new PointPopulation(elements, clusters);
 
     // --- [LAYERS]
 

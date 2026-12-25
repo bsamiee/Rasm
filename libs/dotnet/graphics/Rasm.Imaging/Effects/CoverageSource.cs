@@ -41,7 +41,7 @@ public closed record CoverageSource {
     public sealed record Scattered(
         Scatter Elements, [property: Description("0 draws sharp discs, 1 discs that fade from their center")][property: Range(0d, 1d)] float Softness = 1f)
         : CoverageSource {
-        public static Scattered Default { get; } = new(new Scatter(ShortSideLength.Create(0.34f), ShortSideLength.Create(0.075f)) { Density = 0.6f, Growth = 1f });
+        public static Scattered Default { get; } = new(new Scatter(ShortSideLength.Create(0.34f), ShortSideLength.Create(0.075f)) { Density = 0.6f, Sizes = Distribution.PerLevel(1f, 1) });
 
         public EffectClock Clock { get; init; } = EffectClock.Default;
     }
@@ -141,10 +141,10 @@ public closed record CoverageSource {
             Clouds clouds =>
                 from noise in clouds.Noise.Validated()
                 from plane in Coarse(context, frame => new ProceduralField.Noise(
-                    noise, frame, clouds.Clock.At(context).Held.TotalSeconds, HashSeed.Of(NoiseSequence.Coverage, clouds.Seed), clouds.FourthCoordinate))
+                    noise, frame, clouds.Clock.At(context).Held.TotalSeconds, HashSeed.Of<CoverageSource>(clouds.Seed), clouds.FourthCoordinate))
                 select Some(plane),
             Scattered { Elements: var elements, Softness: var softness, Clock: var clock } =>
-                from placed in context.Scattered(input, elements, NoiseSequence.Coverage, clock.At(context).Held)
+                from placed in context.Scattered<CoverageSource>(input, elements, clock.At(context).Held)
                 from plane in Coarse(context, _ => new ProceduralField.ScatterCoverage(placed, softness))
                 select Some(plane),
             Image { Path: var path } => path.Traverse(context.Image).As().Map(found => found.Map(frame => Leveled(

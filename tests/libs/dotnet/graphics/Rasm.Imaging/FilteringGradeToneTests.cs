@@ -209,7 +209,7 @@ public sealed class FilteringGradeToneTests {
         => Expect.FailedReason(ViewTransform.Aces(DisplayDevice.Srgb with { Peak = Luminance.FromNits(nits) }), ImagingReason.Range);
 
     [Fact]
-    public void AFilmStockWithNoLogLatitudeCannotBeDeveloped() => Expect.FailedReason((FilmStock.Default with { LogRange = new(1f, 1f) }).Developed(), ImagingReason.Degenerate);
+    public void AFilmFlashedPastItsWholeRangeCannotBeDeveloped() => Expect.FailedReason((FilmProcess.Default with { Flash = 2f }).Developed(), ImagingReason.Range);
 
     [Fact]
     public void SplittingALightIntoExposuresPreservesItsTotalShareAndRank()

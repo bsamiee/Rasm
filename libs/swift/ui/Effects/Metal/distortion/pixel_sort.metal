@@ -1,7 +1,7 @@
 #include "effect.h"
 #include "graphics/effects/warp.h"
 #include "graphics/imaging/color/grading.h"
-#include "simulation/packs.h"
+#include "graphics/shading/numerics/iteration.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -166,8 +166,8 @@ struct Pixel_sort {
     auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
 };
 
-[[gnu::always_inline]] inline auto drawn(const Pixel_sort sort, const Layer_site at, const Blending_mode_code mode, const float share) -> half4 {
-    return joined(at, share == 0.0F ? at.center() : sort.moved(at, share), mode, 1.0F);
+[[gnu::always_inline]] inline auto drawn(const Pixel_sort sort, const Layer_site at, const Blending_parameters blending, const float share) -> half4 {
+    return joined(at, share == 0.0F ? at.center() : sort.moved(at, share), blending, 1.0F);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

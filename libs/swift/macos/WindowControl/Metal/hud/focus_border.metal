@@ -183,7 +183,7 @@ static inline auto focus_glow_extent(const float radius, constant overlay_focus_
 
     const half hdr = half(1.0F + uniforms.hdr_boost);
     const half fade = half(metal::saturate(inst.progress));
-    const half3 stroke_rgb = metal::max(metal::mix(style.rgb, secondary, rail_mask) * hdr + dither_8bit_offset(in.position.xy), half3(0.0H));
+    const half3 stroke_rgb = metal::max(metal::mix(style.rgb, secondary, rail_mask) * hdr + overlay_dither(in.position.xy), half3(0.0H));
 
     const half base_alpha = overlay_effective_alpha(half(inst.primary_color.a), reduce_transparency);
     const half4 stroke_premul = premultiply(half4(stroke_rgb, base_alpha), metal::saturate(stroke * style.a + rail_mask));

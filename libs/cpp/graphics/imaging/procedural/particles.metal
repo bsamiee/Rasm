@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/imaging/procedural/particles.h"
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/fields.h"
@@ -68,8 +68,8 @@ inline auto mote_at(constant Particle_layer& particles, const float2 extent, con
     const float4 slice = lattice[2];
     const bool emitted = emitter.z > 0.0F;
     const auto occupied = [=](const float2 site) __attribute__((always_inline)) { return !emitted || metal::distance_squared(site, emitter.xy) <= emitter.z * emitter.z; };
-    const Scatter_lattice grid{travel.zw, int2(travel.xy), lattice[0].x, 0.0F, 0.0F, 1.0F, int(level)};
-    const Scattered element = scatter_element_when(particles.elements, grid, cell, 0.0F, varied_across(extent), occupied, scatter_population(particles.elements));
+    const Scatter_lattice grid{travel.zw, int2(travel.xy), lattice[0].x, 0.0F, 1.0F, int(level)};
+    const Scattered element = scatter_element(particles.elements, grid, cell, 0.0F, varied_across(extent), occupied);
     const auto placed = [&]() -> Mote {
         const float depth = metal::fma(slice.z, element.draw.y, slice.y);
         const float scale = metal::fast::powr(particles.depth, -depth);
@@ -313,9 +313,8 @@ inline auto mote_masked(const Texel texel, const Compose compose, const metal::s
 
 [[kernel]] void dust_field(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> lattices [[texture(1)]],
-    constant Dust_field& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 position = grid_position(origin);
+    constant Dust_field& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     constant Particle_layer& particles = parameters.particles;
     const float2 extent = float2(parameters.width, parameters.height);
     const uint bands = (parameters.height - 1U) / particles.band + 1U;
@@ -338,9 +337,8 @@ inline auto mote_masked(const Texel texel, const Compose compose, const metal::s
     metal::texture2d<float, metal::access::read> rule [[texture(4)]],
     metal::texture2d<float, metal::access::read> quadrature [[texture(5)]],
     constant Particle_layer& particles [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
     const uint width [[threads_per_simdgroup]]) {
-    const uint2 position = grid_position(origin);
+    const uint2 position = grid_position();
     const float2 extent = float2(texture_extent(output));
     const float2 pixel = shading::sample_position(position);
     const auto depth = [&] {

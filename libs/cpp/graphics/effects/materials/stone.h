@@ -2,7 +2,7 @@
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/effects/materials/aggregate.h"
+#include "graphics/effects/materials/grains.h"
 #include "graphics/effects/materials/profiles.h"
 #include "graphics/shading/voronoi.h"
 
@@ -101,7 +101,7 @@ struct Stone {
                 const float spread = (8.0F / 3.0F) * metal::rsqrt(3.0F) * metal::length(transverse);
                 const float bound = 0.5F * offset + footprint + radius * (1.0F + variation) * (halo_width + 1.0F - halo_shift + spread);
                 const float first = metal::ceil(center - bound);
-                const uint count = uint(metal::floor(center + bound) - first + 1.0F);
+                const uint count = uint(metal::clamp(metal::floor(center + bound) - first + 1.0F, 0.0F, 64.0F));
                 return fold(0U, count, 1U, Fracture{}, [&](const uint i, const Fracture held) { return sheet(first + float(i), held); }, [](const Fracture held) { return held.coverage < 1.0F; });
             };
             const float2 reach = 0.5F * (shortest + longest);
@@ -171,7 +171,7 @@ struct Stone {
         };
         const auto sampled = [&] {
             const float first = metal::floor(local - reach);
-            const uint count = uint(metal::ceil(local + reach) - first);
+            const uint count = uint(metal::clamp(metal::ceil(local + reach) - first, 0.0F, 64.0F));
             const Chart_footprint phase{float2(local, 0.0F), footprint.dx, footprint.dy};
             const auto sample = [&](const uint index, const metal::float3x4 sum) {
                 const float lower = first + float(index);
@@ -224,24 +224,24 @@ struct Terrazzo {
         const float fine = 1.0F - grade;
         const float ratio = metal::clamp(0.5F * record.smallest_chip / largest, FLT_MIN, 1.0F);
         const float3 shares = metal::select(float3(grade * grade, 2.0F * grade * fine, fine * fine), float3(1.0F, 0.0F, 0.0F), ratio == 1.0F);
-        const float intensity = Aggregate_stock::intensity(density);
         const float angularity = metal::saturate(record.angularity);
         const float4 radii = largest * float4(1.0F, metal::powr(float2(ratio), float2(1.0F, 2.0F) / 3.0F), ratio);
-        const auto stock = [&](const uint index) {
-            return Aggregate_stock::graded(float2(radii[index + 1U], radii[index]), intensity * shares[index], FLT_MAX, angularity, -INFINITY, float2(0.0F), branch(field.finish.seed, index + 5U), 0U);
+        const material_packing stock{
+            .grading = {.openings = 2.0F * radii, .passing = float4(1.0F, shares.y + shares.z, shares.z, 0.0F), .finest = radii.w},
+            .shape = angular_shape(angularity),
+            .volume = metal::min(density, particle_crowding),
+            .seed = branch(field.finish.seed, 5U)
         };
-        const metal::array<Aggregate_stock, 3> stocks{stock(0U), stock(1U), stock(2U)};
-        const auto average = [&] {
-            const float4 mean = fold(0U, record.chips, 1U, float4(0.0F), [&](const uint index, const float4 sum) { return sum + premultiply(palette[index]); }) / float(record.chips);
-            return metal::array<float4, 3>{mean, mean, mean};
-        };
-        const auto color = [&](const uint index, const float4 mark, const float3 point, const float width, const float) {
-            const uint chip = metal::min(uint(mark.x * float(record.chips)), record.chips - 1U);
-            const float mineral = filtered_gradient(point * 6.0F + 13.0F * mark.yzw, 6.0F * width, branch(stocks[index].seed, 13U));
+        const auto color = [&](const uint index, const float4 mark, const float3 point, const float width) {
+            constexpr uint largest_palette = 256U;
+            const uint count = metal::min(record.chips, largest_palette);
+            const auto mean = [&] { return fold(0U, count, 1U, float4(0.0F), [&](const uint chip, const float4 sum) { return sum + premultiply(palette[chip]) / float(count); }); };
+            const uint chip = metal::min(uint(mark.x * float(count)), count - 1U);
+            const float mineral = filtered_gradient(point * 6.0F + 13.0F * mark.yzw, 6.0F * width, branch(stock.seed, 13U + index));
             const float tint = 1.0F + 0.16F * (2.0F * mark.z - 1.0F) + 0.17F * wear * mineral;
-            return premultiply(palette[chip] * float4(float3(tint), 1.0F));
+            return metal::isinf(width) ? mean() : premultiply(palette[chip] * float4(float3(tint), 1.0F));
         };
-        const auto chips = aggregate_section(stocks, at, float2(0.0F), record.chip_relief * wear * wear, color, average);
+        const auto chips = stone_moments(stock, at, material_exposure{.cut = 4.0F * largest}, record.chip_relief * wear * wear, color);
         const float coverage = metal::saturate(chips.coverage.x + chips.coverage.y);
         const float4 pigment = chips.pigment + premultiply(record.binder, 1.0F - coverage);
         const float variance = 0.5F * chips.variance();

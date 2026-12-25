@@ -120,7 +120,8 @@
             <_BindingArgument Include="@(_BindingRemap->'--exclude=%(Declaration)');@(_BindingRemap->'--remap=%(Declaration)=%(Identity)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingArgument Include="@(_BindingNumericRemap->'--exclude=%(Declaration)');@(_BindingNumericRemap->'--remap=%(Declaration)=%(Identity)')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingRemap->HasMetadata('Namespace')->'--with-using=*=%(Namespace)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
-            <_BindingArgument Include="@(_BindingSet->HasMetadata('Using')->'--with-using=*=%(Using)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
+            <_BindingUsing Include="%(_BindingSet.Using)" MethodClassName="%(_BindingSet.Identity)" />
+            <_BindingArgument Include="@(_BindingUsing->'--with-using=*=%(Identity)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingInputs Include="@(_BindingSet->'$(_BindingOutputDir)%(Identity).inputs')" KeepMetadata="MethodClassName" />
             <_BuiltDigestFile Include="@(NativeAsset->WithMetadataValue('Filename', '$(_BoundLibrary)')->WithMetadataValue('Preset', '')->'%(FullPath).digest'->Exists())" />
         </ItemGroup>

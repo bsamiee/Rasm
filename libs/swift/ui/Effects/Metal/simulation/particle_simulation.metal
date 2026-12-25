@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/particles.h"
+#include "graphics/effects/simulation/neighbor_grid.h"
 #include "graphics/shading/hash.h"
-#include "graphics/shading/optics.h"
-#include "simulation/cells.h"
+#include "graphics/shading/primitives.h"
 #include "simulation/particle_flow.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -33,23 +33,14 @@ static inline auto particle_spawn_offset(const float2 draw, const shader_particl
 }
 
 static inline auto particle_flocking(const float4 motion, const device float4* const neighbors, const device uint* const offsets, const constant shader_particle_flock& flock) -> float2 {
-    const int2 cell = int2(cell_at(motion.xy, flock.cell_size, flock.grid));
-    const int2 last = int2(flock.grid) - 1;
+    const Cells cells{{.reach = flock.cell_size, .cells = {flock.grid.x, flock.grid.y, 1U}}};
     const auto pull = [&](const float4 other) {
         const float2 delta = other.xy - motion.xy;
         const float squared = metal::length_squared(delta);
         return squared < flock.radius * flock.radius ? float4(flock.alignment * (other.zw - motion.zw) + (flock.cohesion - flock.separation / metal::max(squared, 1.0F)) * delta, 1.0F, 0.0F)
                                                      : float4(0.0F);
     };
-    const auto row = [&](const int step) __attribute__((always_inline)) {
-        const int line = cell.y + step;
-        const int2 low = metal::clamp(int2(cell.x - 1, line), int2(0), last);
-        const uint base = uint(low.y) * flock.grid.x;
-        const uint first = offsets[base + uint(low.x)];
-        const uint end = line == low.y ? offsets[base + uint(metal::min(cell.x + 1, last.x)) + 1U] : first;
-        return fold(first, end, 1U, float4(0.0F), [&](const uint index, const float4 sum) { return sum + pull(neighbors[index]); });
-    };
-    const float4 total = row(-1) + row(0) + row(1);
+    const float4 total = cells.around(offsets, float3(motion.xy, 0.0F), float4(0.0F), [&](const uint index, const float4 sum) { return sum + pull(neighbors[index]); });
     return total.xy / metal::max(total.z - 1.0F, 1.0F);
 }
 

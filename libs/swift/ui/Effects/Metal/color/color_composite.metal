@@ -6,11 +6,11 @@
 #include "graphics/imaging/color/grading.h"
 #include "graphics/imaging/color/luts.h"
 #include "graphics/imaging/color/tone.h"
+#include "graphics/imaging/media/emulsions.h"
 #include "graphics/imaging/optics/vignette.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
-#include "graphics/shading/optics.h"
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/primitives.h"
 
@@ -171,11 +171,11 @@ struct Tone_map {
     }
 };
 
-struct Film_stock {
-    Film_parameters record;
+struct Film_print {
+    uint reserved;
 
     auto operator()(const Site at) const -> half4 {
-        return graded(at, [&](const float3 light) { return film_applied(light, record); });
+        return graded(at, Film_table{Film_texels{at.items<packed_float4>()}});
     }
 };
 
@@ -249,9 +249,9 @@ struct Color_blend {
     shader_color_blend record;
 
     auto operator()(const Site at) const -> half4 {
-        const half4 source = at.colors[0];
-        const auto dissolved = [&] { return cell_draws(at.position, record.seed).x < float(source.a) ? half4(unpremultiply(source).rgb, 1.0H) : half4(0.0H); };
-        return blend_premultiplied(at.color, record.mode == blending_mode_code_dissolve ? dissolved() : source, record.mode);
+        return blended_as_stored(at.encoding, record.blending, at.color, at.colors[0], [&](const Blending_parameters stated, const float4 backdrop, const float4 source) {
+            return composite(stated, pixel_alpha_composition_mode_code_src_over, backdrop, packed_layer(source), 1.0F, [&] { return dissolve_at(at, record.seed); });
+        });
     }
 };
 
@@ -304,7 +304,7 @@ struct Threshold_matte {
 
     auto operator()(const Site at) const -> half4 {
         const half coverage = half(smooth_edge(record.threshold - record.softness, record.threshold + record.softness, float(straight_luma(at.color))));
-        return metal::mix(clamp_premultiplied(at.colors[1]), clamp_premultiplied(at.colors[0]), coverage) * at.color.a;
+        return metal::mix(at.colors[1], at.colors[0], coverage) * at.color.a;
     }
 };
 
@@ -326,8 +326,8 @@ struct Contour_matte {
         };
         const float edge = record.contour_radius > 0.0F ? scharr() : 0.0F;
         const half coverage = half(smooth_edge(record.threshold - record.softness, record.threshold + record.softness, edge));
-        const half4 ink = clamp_premultiplied(at.site.colors[0]);
-        return record.has_background != 0U ? metal::mix(clamp_premultiplied(at.site.colors[1]), ink, coverage) * at.center().a : ink * coverage;
+        const half4 ink = at.site.colors[0];
+        return record.has_background != 0U ? metal::mix(at.site.colors[1], ink, coverage) * at.center().a : ink * coverage;
     }
 };
 
@@ -348,7 +348,7 @@ INSTANTIATE_IMAGE_EFFECT("color_mixer", half4, Color_mixer);
 INSTANTIATE_IMAGE_EFFECT("tone_shape", half4, Tone_shape);
 INSTANTIATE_IMAGE_EFFECT("rgb_curves", half4, Rgb_curves);
 INSTANTIATE_IMAGE_EFFECT("tone_map", half4, Tone_map);
-INSTANTIATE_IMAGE_EFFECT("film_stock", half4, Film_stock);
+INSTANTIATE_IMAGE_EFFECT("film_stock", half4, Film_print);
 INSTANTIATE_IMAGE_EFFECT("clarity", SwiftUI::Layer, Clarity);
 INSTANTIATE_IMAGE_EFFECT("solid_color", half4, Color_blend);
 INSTANTIATE_IMAGE_EFFECT("gradient_grade", half4, Gradient_grade);

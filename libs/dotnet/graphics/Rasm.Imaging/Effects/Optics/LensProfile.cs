@@ -2,12 +2,12 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Text.Json;
+using Rasm.Imaging.Effects.Warping;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 
-using Rasm.Imaging.Effects.Warping;
 namespace Rasm.Imaging.Effects.Optics;
 
 // --- [TYPES] ---------------------------------------------------------------------------

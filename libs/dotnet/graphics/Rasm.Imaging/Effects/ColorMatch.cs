@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
+using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;
 
@@ -13,10 +15,10 @@ namespace Rasm.Imaging.Effects;
 public sealed record ColorMatch(
     Option<string> Reference,
     [property: Range(0f, 1f)] float Strength = 0.65f,
-    [property: Description("Share of luminance and contrast matched from the reference")][property: Range(0f, 1f)] float Tone = 1f,
+    [property: Description("Share of light and contrast matched from the reference")][property: Range(0f, 1f)] float Tone = 1f,
     [property: Description("Share of color cast and palette matched from the reference")][property: Range(0f, 1f)] float Color = 1f,
     [property: Description("How strongly whites, grays, and blacks resist taking on a tint")][property: Range(0f, 1f)] float NeutralProtection = 0.75f,
-    [property: Description("How strongly natural skin tones resist shifting toward the reference")][property: Range(0f, 1f)] float SkinProtection = 0.75f)
+    [property: Description("How strongly the protected color resists shifting toward the reference")][property: Range(0f, 1f)] float Protection = 0.75f)
     : IEffect<ColorMatch>, IDomains<ColorMatch> {
     public static ColorMatch Default { get; } = new(None);
 
@@ -26,37 +28,63 @@ public sealed record ColorMatch(
         DomainRule.Of(static (ColorMatch state) => state.Tone, static _ => Scale.Percent),
         DomainRule.Of(static (ColorMatch state) => state.Color, static _ => Scale.Percent),
         DomainRule.Of(static (ColorMatch state) => state.NeutralProtection, static _ => Scale.Percent),
-        DomainRule.Of(static (ColorMatch state) => state.SkinProtection, static _ => Scale.Percent),
+        DomainRule.Of(static (ColorMatch state) => state.Protection, static _ => Scale.Percent),
     ];
 
-    public EffectNeeds Needs => new() { Images = Inactive ? [] : Reference.ToSeq() };
+    [Description("More pictures of the same look. The match follows all of them")]
+    public Seq<string> References { get; init; }
+    [Description("Greatest change of any color as an Oklab distance")]
+    [Range(0.01f, 2f)] public float Limit { get; init; } = 0.25f;
+    [Description("Color to leave alone, such as skin")]
+    public Unicolour ProtectedColor { get; init; } = new(ColourSpace.Oklab, 0.7d, 0.05d, 0.06d);
+    [Description("Oklab distance over which the protected color is left alone")]
+    [Range(0.01f, 1f)] public float ProtectedReach { get; init; } = 0.1f;
+    [Description("Parts of the picture to leave alone")]
+    public Option<Coverage> Kept { get; init; }
+
+    private Seq<string> Pictures => Reference.ToSeq() + References;
+
+    public EffectNeeds Needs => Inactive ? EffectNeeds.None : new EffectNeeds { Images = Pictures } + Kept.Map(static coverage => coverage.Needs).IfNone(EffectNeeds.None);
 
     private bool Inactive => Strength is 0f || (Tone is 0f && Color is 0f);
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Inactive
-            ? Option<EffectResult>.None
-            : Reference.Traverse(path => Matched(input, context, path)).As();
-
-    private Fin<EffectResult> Matched(PixelPass input, EffectContext context, string path)
-        => (from reference in context.Image(path)
-            let linear = ColorMetadata.LinearSrgb.Encoding
-            let source = input.Converted(context.Encoding, linear)
-            let stats = new PixelPass.Generated(Matching.Statistics.Extent, new Matching.Statistics(source, PixelPass.Of(reference, linear)))
-            let model = new PixelPass.Generated(Matching.Model.Extent, new Matching.Model(stats))
-            let matched = context.Field(new Matching.Apply(source, model, Strength, Tone, Color, NeutralProtection, SkinProtection))
-            select matched.Converted(linear, context.Encoding))
-            .Map<EffectResult>(static pass => pass);
+        => Inactive || Pictures.IsEmpty ? Option<EffectResult>.None
+            : from frames in Pictures.Traverse(context.Image).As()
+              from kept in Kept.Traverse(coverage => coverage.Plane(input, context)).As()
+              let linear = ColorMetadata.LinearSrgb.Encoding
+              let source = input.Converted(context.Encoding, linear)
+              let lattice = new PixelPass.Generated(Matching.Lattice.Extent, new Matching.Lattice(source, frames.Map(frame => PixelPass.Of(frame, linear))))
+              let matched = context.Field(new Matching.Apply(source, lattice, kept.Flatten()) {
+                  Strength = Strength, Tone = Tone, Color = Color, Limit = Limit, NeutralProtection = NeutralProtection, Protection = Protection,
+                  ProtectedColor = new Vector3((float)ProtectedColor.Oklab.L, (float)ProtectedColor.Oklab.A, (float)ProtectedColor.Oklab.B), ProtectedReach = ProtectedReach,
+              })
+              select Some<EffectResult>(matched.Converted(linear, context.Encoding));
 }
 
 public closed record Matching : ProceduralField {
-    public sealed record Statistics(PixelPass Source, PixelPass Reference) : Matching {
-        public static PixelExtent Extent { get; } = PixelExtent.Validated(64, 4).ThrowIfFail();
+    public sealed record Lattice(PixelPass Source, Seq<PixelPass> References) : Matching {
+        private const int Side = 25;
+
+        public static PixelExtent Extent { get; } = PixelExtent.Validated(Side * Side, Side).ThrowIfFail();
+
+        public int Rounds { get; init; } = 12;
+        public int Smoothing { get; init; } = 2;
+        public uint Seed { get; init; }
+        public float Adaptation { get; init; } = 0.75f;
+        public float Span { get; init; } = 1.25f;
+        public float Clipping { get; init; } = 0.98f;
     }
 
-    public sealed record Model(PixelPass Observations) : Matching {
-        public static PixelExtent Extent { get; } = PixelExtent.Validated(Statistics.Extent.Width, 3).ThrowIfFail();
+    public sealed record Apply(PixelPass Source, PixelPass.Generated Transfer, Option<PixelPass> Kept) : Matching {
+        public float Strength { get; init; } = 1f;
+        public float Tone { get; init; } = 1f;
+        public float Color { get; init; } = 1f;
+        public float Limit { get; init; } = 0.25f;
+        public float NeutralProtection { get; init; }
+        public float NeutralReach { get; init; } = 0.03f;
+        public Vector3 ProtectedColor { get; init; }
+        public float ProtectedReach { get; init; } = 0.1f;
+        public float Protection { get; init; }
     }
-
-    public sealed record Apply(PixelPass Source, PixelPass.Generated Transfer, float Strength, float Tone, float Color, float NeutralProtection, float SkinProtection) : Matching;
 }

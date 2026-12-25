@@ -42,7 +42,7 @@ internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
         }
 
         Unit Encode(nint width, nint height) {
-            buffer.Spent(long.CreateSaturating((Int128)width * height * taps));
+            buffer.Spent(kernel.GetType().Name, long.CreateSaturating((Int128)width * height * taps));
             kernel.EncodeToCommandBuffer(buffer, source, destination);
             return unit;
         }

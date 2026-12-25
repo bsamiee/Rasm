@@ -6,6 +6,7 @@
 #include "../../shading/scatter.h"
 
 #ifdef __METAL_VERSION__
+#include "../../shading/blend.h"
 #include "../../shading/color.h"
 #include "../../shading/fields.h"
 #endif
@@ -40,10 +41,10 @@ typedef struct Noise_layer {
     metal_scatter_parameters leaks;
 } Noise_layer;
 
-static_assert(sizeof(Noise_layer) == 592U && alignof(Noise_layer) == 8U);
+static_assert(sizeof(Noise_layer) == 960U && alignof(Noise_layer) == 8U);
 static_assert(__builtin_offsetof(Noise_layer, warp_basis) == 104U && __builtin_offsetof(Noise_layer, frame) == 208U);
 static_assert(__builtin_offsetof(Noise_layer, colors) == 244U && __builtin_offsetof(Noise_layer, envelope_reciprocal) == 276U);
-static_assert(__builtin_offsetof(Noise_layer, sparks) == 352U && __builtin_offsetof(Noise_layer, leaks) == 472U);
+static_assert(__builtin_offsetof(Noise_layer, sparks) == 352U && __builtin_offsetof(Noise_layer, leaks) == 656U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -54,11 +55,9 @@ template <typename Read, typename Tint>
     constexpr float2 stretch_range(0.32F, 0.68F);
     constexpr float inset_scale = 0.7F;
     const auto reach = [=](const float size, const float, const Scatter_lattice) { return bloom_edge * size / metal::min(stretch_range.x, inset_scale); };
-    const int first = scatter_start(leaks);
-    const int last = scatter_end(leaks);
-    const int largest = leaks.growth >= 0.0F ? last : first;
-    const auto bound = [&] { return bloom_edge * metal::max(pixel, scatter_attribute_bound(leaks, scatter_lattice(leaks, largest)).x); };
-    const float limit = first <= last ? bound() : 0.0F;
+    const uint strata = scatter_strata(leaks).count;
+    const auto widest = [&](const uint stratum) { return scatter_attribute_bound(leaks, scatter_lattice(leaks, scatter_start(leaks) + int(stratum))).x; };
+    const float limit = strata > 0U ? bloom_edge * metal::max3(pixel, widest(0U), widest(strata - 1U)) : 0.0F;
     const auto edge = [&](const float2 axis) __attribute__((always_inline)) {
         const float2 rim = axis * half_frame;
         const float distance = metal::dot(axis, rim - point);
@@ -231,7 +230,7 @@ template <typename Color, typename Glow, typename Read>
         const float glow_r2 = metal::dot(glow_delta, glow_delta);
         const float glow_mask = metal::smoothstep(-0.35F, 0.04F, rise);
         const float halo = glow_mask * (0.24F * metal::fast::exp(-1.6F * glow_r2) + 0.08F * metal::fast::exp(-0.38F * glow_r2)) * (1.0F - 0.70F * flame_alpha);
-        return metal::fma(premultiply(float4(smoke_albedo, smoke_alpha)), float4(1.0F - flame_alpha), float4(flame_rgb + glow(float4(1.0F, 1.0F, 1.0F, 0.42F)) * halo, flame_alpha));
+        return blend_normal_premul(premultiply(float4(smoke_albedo, smoke_alpha)), float4(flame_rgb + glow(float4(1.0F, 1.0F, 1.0F, 0.42F)) * halo, flame_alpha));
     };
     const auto volume = [&] {
         const float4 ink = color(level - rim);
@@ -243,7 +242,7 @@ template <typename Color, typename Glow, typename Read>
     const bool leaking = parameters.leaks.levels > 0U;
     const float4 body = burning ? fire() : leaking ? float4(0.0F) : volume();
     const float4 sparks = parameters.sparks.levels > 0U ? embers() : float4(0.0F);
-    const float4 lit = metal::fma(body, float4(1.0F - sparks.a), sparks);
+    const float4 lit = blend_normal_premul(body, sparks);
     const float4 exposure = leaking ? leak() : float4(0.0F);
     return float4(lit.rgb + exposure.rgb, metal::fma(1.0F - lit.a, exposure.a, lit.a));
 }

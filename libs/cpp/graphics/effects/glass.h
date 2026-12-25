@@ -9,6 +9,7 @@
 
 #include "../shading/optics.h"
 #include "coverage.h"
+#include "illumination.h"
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
@@ -16,140 +17,105 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_liquid_mass_units = 1U << 9U };
+enum { shader_liquid_mass_units = 1U << 9U, shader_most_glass_drops = 32 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct __attribute__((aligned(16))) shader_glass_lighting {
-    simd_float2 edge;
-    float roughness;
-    uint32_t count;
-} shader_glass_lighting;
+// --- [BODY]
 
-// --- [SURFACES]
+typedef struct shader_glass {
+    shader_illumination room;
+    metal_lens_glass lens;
+    packed_float3 transmittance MEANING("Color of light that crossed the thickness once");
+    float scattering PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Share of light a point of cloudy glass scatters");
+    float thickness MEANING("Points of glass over which light takes that color");
+    float lift MEANING("Points of air between the glass and the content under it");
+    float frost MEANING("Radius in points over which a rough back spreads the content");
+    float rim MEANING("Width in points of the line inside the edge");
+    float recess PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the dark side of that line");
+    float shadow MEANING("Points over which the shadow around the glass fades, 0 for none");
+    float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the glass over the content");
+} shader_glass;
 
-typedef struct shader_clear_glass {
-    simd_float4 radii;
-    shader_glass_lighting lighting;
-    simd_float4 transmission;
-    metal_optical_material material;
+typedef enum shader_glass_ink : uint32_t { shader_glass_ink_tint, shader_glass_ink_rim, shader_glass_ink_recess, shader_glass_ink_shadow } shader_glass_ink;
+
+// --- [PANELS]
+
+typedef struct shader_glass_panel {
+    shader_glass glass;
+    packed_float4 radii;
+    packed_float2 center MEANING("Share of the bounds the middle of the panel sits at");
+    packed_float2 footprint MEANING("Share of the bounds the panel spans");
+    float bezel MEANING("Points over which the edge rises to the thickness, 0 to follow the corner");
+    float dome MEANING("Points the middle rises above the bezel");
+    float feather MEANING("Points over which the silhouette fades, a pixel at least");
+    packed_float2 band MEANING("Angle and width of a streak of light, a width of 0 for none");
     uint32_t continuous;
-    float feather;
-    float bend;
-    float dispersion;
-    float frost;
-    float rim;
-    float index;
-    float specular;
-    float dome;
-} shader_clear_glass;
-
-typedef struct shader_liquid_lens {
-    shader_glass_lighting lighting;
-    simd_float4 transmission;
-    simd_float2 center;
-    simd_float2 band;
-    metal_optical_material material;
-    uint32_t continuous;
-    float radius;
-    float thickness;
-    float index;
-    float dispersion;
-    float fresnel;
-    float dome;
-} shader_liquid_lens;
-
-typedef struct shader_glass_bevel {
-    simd_float4 direction;
-    simd_float2 strength;
-    float radius;
-    float width;
-} shader_glass_bevel;
+} shader_glass_panel;
 
 typedef struct shader_glass_relief {
     shader_coverage field;
-    float depth;
+    shader_glass glass;
     float smoothness;
-    float bearing;
-    float index;
-    float dispersion;
     uint32_t from_alpha;
 } shader_glass_relief;
 
 typedef enum shader_rib_profile : uint32_t { shader_rib_profile_round = 0U, shader_rib_profile_parabolic = 1U, shader_rib_profile_flat = 2U } shader_rib_profile;
 
 typedef struct shader_fluted_glass {
-    shader_glass_lighting lighting;
-    simd_float2 across;
-    simd_float2 contrast;
-    simd_float2 reflectance;
+    shader_glass glass;
+    packed_float2 across;
+    packed_float2 contrast;
     shader_rib_profile profile;
     float pitch;
-    float depth;
-    float diffusion;
     float phase;
-    float rim;
-    float index;
     float legibility;
-    float opacity;
     float cross_blur;
     float valley;
     float shoulder;
 } shader_fluted_glass;
 
-static_assert(sizeof(shader_clear_glass) == 96U && alignof(shader_clear_glass) == 16U);
-static_assert(sizeof(shader_liquid_lens) == 80U && alignof(shader_liquid_lens) == 16U);
-static_assert(sizeof(shader_glass_bevel) == 32U && alignof(shader_glass_bevel) == 16U);
-static_assert(sizeof(shader_glass_relief) == 80U && alignof(shader_glass_relief) == 16U);
-static_assert(sizeof(shader_fluted_glass) == 96U && alignof(shader_fluted_glass) == 16U);
+static_assert(sizeof(shader_glass) == 176U && alignof(shader_glass) == 4U);
+static_assert(sizeof(shader_glass_panel) == 232U && alignof(shader_glass_panel) == 4U);
+static_assert(sizeof(shader_glass_relief) == 240U && alignof(shader_glass_relief) == 16U);
+static_assert(sizeof(shader_fluted_glass) == 220U && alignof(shader_fluted_glass) == 4U);
 
 // --- [LIQUIDS]
 
 typedef struct shader_organic_glass {
-    shader_glass_lighting lighting;
-    simd_float2 center;
+    shader_glass glass;
+    packed_float2 center;
     float footprint;
     float corner;
     float smoothness;
     float droplet;
-    float shadow;
-    float refraction;
 } shader_organic_glass;
 
 typedef struct shader_liquid_drops {
-    shader_glass_lighting lighting;
     shader_varying density;
-    simd_float2 phase;
-    uint32_t count;
+    shader_glass glass;
+    packed_float2 phase;
+    uint32_t count PARAMETER(parameter_unit_one, 1.0F, shader_most_glass_drops, "Drops around the orbit");
     uint32_t seed;
     float radius;
     float orbit;
     float smoothness;
-    float refraction;
 } shader_liquid_drops;
 
 typedef struct shader_glass_drops {
     shader_scatter drops;
-    shader_glass_lighting lighting;
-    float depth;
-    float index;
+    shader_glass glass;
     float softness;
-    float rim;
 } shader_glass_drops;
 
 typedef struct shader_jelly {
-    shader_glass_lighting lighting;
-    simd_float2 phase;
+    shader_glass glass;
+    packed_float2 phase;
     float frequency;
     float swell;
-    float thickness;
     float squash;
-    float absorption;
     float edge;
     float footprint;
-    float index;
-    float dispersion;
-    metal_optical_material material;
 } shader_jelly;
 
 typedef struct shader_caustics {
@@ -163,19 +129,97 @@ typedef struct shader_caustics {
     uint32_t seed;
 } shader_caustics;
 
-static_assert(sizeof(shader_organic_glass) == 48U && alignof(shader_organic_glass) == 16U);
-static_assert(sizeof(shader_liquid_drops) == 112U && alignof(shader_liquid_drops) == 16U);
-static_assert(sizeof(shader_glass_drops) == 304U && alignof(shader_glass_drops) == 16U);
-static_assert(sizeof(shader_jelly) == 64U && alignof(shader_jelly) == 16U);
+static_assert(sizeof(shader_organic_glass) == 200U && alignof(shader_organic_glass) == 4U);
+static_assert(sizeof(shader_liquid_drops) == 272U && alignof(shader_liquid_drops) == 16U);
+static_assert(sizeof(shader_glass_drops) == 688U && alignof(shader_glass_drops) == 16U);
+static_assert(sizeof(shader_jelly) == 204U && alignof(shader_jelly) == 4U);
 static_assert(sizeof(shader_caustics) == 80U && alignof(shader_caustics) == 16U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
 #endif
 
+#ifdef __METAL_VERSION__
+#include "../shading/blend.h"
+
+struct Lit_matter {
+    float4 matter;
+    float3 light;
+};
+
+struct Glass_form {
+    float distance;
+    float2 slope;
+    Lens_surface surface;
+    float slope_variance;
+    float coverage;
+
+    auto joined(const Lens_surface other) const -> Glass_form {
+        const float2 rise = surface.normal.xy / surface.normal.z + other.normal.xy / other.normal.z;
+        return {distance, slope, {safe_normalize(float3(rise, 1.0F)), surface.height + other.height}, slope_variance, coverage};
+    }
+};
+
+struct Glass {
+    shader_glass held;
+    Illumination illumination;
+    metal::array<float4, 4> inks;
+
+    auto bent(const Lens_surface surface, const float index) const -> float2 {
+        const float3 inside = metal::refract(float3(0.0F, 0.0F, -1.0F), surface.normal, 1.0F / index);
+        const float2 leaving = index * inside.xy;
+        const float2 outside = leaving * metal::rsqrt(metal::max(1.0F - metal::length_squared(leaving), FLT_EPSILON));
+        return surface.height * inside.xy / -inside.z + held.lift * outside;
+    }
+
+    template <typename Content>
+    auto operator()(const Glass_form form, const float2 position, const float pixel, const Content content) const -> Lit_matter {
+        const float3 normal = form.surface.normal;
+        const float index = held.lens.reference();
+        const float falling = -metal::refract(float3(0.0F, 0.0F, -1.0F), normal, 1.0F / index).z;
+        const float path = form.surface.height / falling;
+        const float3 tint = float3(held.transmittance);
+        const float3 absorbed = metal::powr(metal::max(tint, FLT_MIN), float3(safe_div(path, held.thickness)));
+        const float passed = (1.0F - illumination.mirrored(normal.z, index)) * (1.0F - metal::saturate(held.room.reflectance.y * dielectric_fresnel(falling, 1.0F, index)));
+        const float4 behind = lens_light(content, [&](const float at) { return position + bent(form.surface, at); }, held.lens, pixel);
+        const float3 ambient = shading::studio_radiance(held.room.studio, float3(normal.x, normal.z, -normal.y), 1.0F);
+        const float cloud = optical_coverage(held.scattering * path);
+        const float4 body = blend_normal_premul(behind * float4(absorbed * passed, 1.0F), premultiply(float4(tint * ambient, 1.0F), cloud));
+        const float line = sdf_aa_stroke(form.distance + 0.5F * held.rim, held.rim, pixel);
+        const float away = metal::saturate(-metal::dot(form.slope, float2(held.room.bearing)));
+        const float4 tinted = blend_normal_premul(body, inks[shader_glass_ink_tint]);
+        const float4 recessed = blend_normal_premul(tinted, inks[shader_glass_ink_recess] * (held.recess * line * away));
+        return {blend_normal_premul(recessed, inks[shader_glass_ink_rim] * (line * illumination.edge(form.slope))), illumination.reflected(normal, index, form.slope_variance)};
+    }
+};
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+
+// --- [SURFACES]
+
+static inline auto domed(const float2 local, const float2 half_size, const float height) -> Lens_surface {
+    const float2 reach = metal::max(half_size, float2(FLT_MIN));
+    const float2 at = local / reach;
+    return {safe_normalize(float3(2.0F * height * at / reach, 1.0F)), height * metal::saturate(1.0F - metal::length_squared(at))};
+}
+
+static inline auto beveled(const Field_contour contour, const float bezel, const float thickness, const float pixel, const float feather = 0.0F) -> Glass_form {
+    const auto across = [&](const float step) {
+        return convex_lens_surface({float2(0.0F), bezel, thickness, true}, {metal::min(contour.distance + step * pixel, -FLT_EPSILON), contour.slope}, pixel);
+    };
+    const Lens_surface inner = across(-0.5F);
+    const Lens_surface outer = across(0.5F);
+    const float2 low = inner.normal.xy / inner.normal.z;
+    const float2 high = outer.normal.xy / outer.normal.z;
+    const Lens_surface mean{safe_normalize(float3(0.5F * (low + high), 1.0F)), 0.5F * (inner.height + outer.height)};
+    return {contour.distance, contour.slope, mean, metal::length_squared(high - low) / 12.0F, sdf_aa_fill(contour.distance, metal::max(feather, pixel))};
+}
+
+// --- [RIBS]
+
 static inline auto rib_mean(const shader_rib_profile profile, const float shoulder) -> float {
     switch (profile) {
     case shader_rib_profile_round:

@@ -369,8 +369,8 @@ public actor PipelineLibrary {
         }
     }
 
-    public func vectorComputePipeline(coverage: VectorCoverage = .init(), reflection: MTL4ShaderReflection = []) async throws(RenderingError) -> any MTLComputePipelineState {
-        try await computePipeline(functionName: "vector_resolve_compute", constantValues: coverage.functionConstants, reflection: reflection)
+    public func vectorComputePipeline(reflection: MTL4ShaderReflection = []) async throws(RenderingError) -> any MTLComputePipelineState {
+        try await computePipeline(functionName: "vector_resolve_compute", reflection: reflection)
     }
 
     public func stitchedComputePipeline(
@@ -519,11 +519,11 @@ public actor PipelineLibrary {
     }
 
     public func vectorRenderPipeline(
-        colorPixelFormats: [MTLPixelFormat], rasterSampleCount: Int = 1, coverage: VectorCoverage = .init(), unspecialized: Bool = false, reflection: MTL4ShaderReflection = []
+        colorPixelFormats: [MTLPixelFormat], rasterSampleCount: Int = 1, unspecialized: Bool = false, reflection: MTL4ShaderReflection = []
     ) async throws(RenderingError) -> any MTLRenderPipelineState {
         try await renderPipeline(
             vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: colorPixelFormats, rasterSampleCount: rasterSampleCount,
-            functionConstants: coverage.functionConstants, vertexConstants: [:], unspecialized: unspecialized, reflection: reflection)
+            functionConstants: [:], vertexConstants: [:], unspecialized: unspecialized, reflection: reflection)
     }
 
     public func specializeRenderPipeline(_ basePipeline: any MTLRenderPipelineState, descriptor: sending MTL4RenderPipelineDescriptor) async throws(RenderingError) -> any MTLRenderPipelineState {

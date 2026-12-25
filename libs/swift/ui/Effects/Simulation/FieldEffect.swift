@@ -148,7 +148,7 @@ public enum FieldEffect: DrawnEffect {
             let glow = canvas + Float(min(max(accent, 0), 1)) * (context.theme.accent - canvas)
             let record = NoiseFieldRecord(
                 coverage: Coverage.whole.record(at: context.time), source: .field(octaves: 3, scale: cloudSize, evolution: context.time * speed),
-                seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: SeedStream.noiseTexture.rawValue), axis: SIMD2(1, 0), center: SIMD2(Float(center.x), Float(center.y)), contrast: 1,
+                seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: NoiseFieldRecord.self), axis: SIMD2(1, 0), center: SIMD2(Float(center.x), Float(center.y)), contrast: 1,
                 opacity: Float(min(max(opacity, 0), 1)), depth: 0, falloff: Float(max(falloff, 0)), colors: 2)
             return EffectDraw(ProceduralFunction.noiseField, record, colors: [canvas, glow])
         case .starfield(let sky): return sky.draw(in: size, context: context)
@@ -157,14 +157,14 @@ public enum FieldEffect: DrawnEffect {
             let noise = WarpEffect.Noise(octaves: .init(detail: Float(octaves - 1), roughness: 0.52, lacunarity: 2.05), distortion: 0.15, drift: CGSize(width: width / 24, height: 0), evolution: speed)
             let record = NoiseFieldRecord(
                 coverage: bank.record(at: context.time), source: noise.layout(cell: CGSize(width: width, height: width * 19 / 60), rise: 0, evolution: 0, time: context.time),
-                seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: SeedStream.noiseTexture.rawValue), axis: SIMD2(1, 0), center: SIMD2(0.5, 1), contrast: 1.2, opacity: density > 0 ? 1 : 0,
+                seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: NoiseFieldRecord.self), axis: SIMD2(1, 0), center: SIMD2(0.5, 1), contrast: 1.2, opacity: density > 0 ? 1 : 0,
                 depth: Float(max(density, 0)), falloff: 0, colors: 1)
             return EffectDraw(ProceduralFunction.noiseField, record, colors: [context.resolveRGBA(tint)], images: [bank.picture?.image])
         case .noiseField(let noise, let cell, let opacity, let colors, let contrast, let angle, let seed):
             let palette = colors.isEmpty ? [.zero, context.theme.primaryInk] : colors.map(context.resolveRGBA)
             let record = NoiseFieldRecord(
                 coverage: Coverage.whole.record(at: context.time), source: noise.layout(cell: cell, rise: 0, evolution: 0, time: context.time),
-                seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: SeedStream.noiseTexture.rawValue), axis: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))),
+                seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: NoiseFieldRecord.self), axis: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))),
                 center: SIMD2(repeating: 0.5), contrast: Float(max(0, contrast)), opacity: Float(min(max(opacity, 0), 1)), depth: 0, falloff: 0, colors: UInt32(clamping: palette.count))
             return EffectDraw(ProceduralFunction.noiseField, record, colors: palette)
         case .plasma(let frequency, let speed, let intensity, let primaryColor, let secondaryColor, let rates, let interference):
@@ -182,14 +182,14 @@ public enum FieldEffect: DrawnEffect {
             let record = PatternGridRecord(
                 spacing: Float(max(.ulpOfOne, spacing)), stroke: Float(max(0, stroke)), radius: Float(max(0, radius)), aspect: Float(max(.ulpOfOne, width)), offset: Float(offset),
                 squash: Float(max(.ulpOfOne, squash)), offsetFrequency: max(0, offsetPeriod), squashFrequency: max(0, squashPeriod), colorSpread: Float(min(max(spread, 0), 1)),
-                seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: SeedStream.grid.rawValue), pattern: pattern.record)
+                seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: PatternGridRecord.self), pattern: pattern.record)
             return EffectDraw(ProceduralFunction.patternGrid, record, colors: [ink, first, second])
         case .sdfComposer(
             let corner, let smoothing, let rim, let secondaryCenter, let radius, let first, let second, let panel, let fill, let copies, let turn, let spread, let roughness, let frequency,
             let octaves, let seed):
             let center = context.interaction.isActive ? context.interaction.normalizedLocation : CGPoint(x: secondaryCenter.x, y: secondaryCenter.y)
             let record = ShapeComposerRecord(
-                copies: copies?.record(at: context.time, stream: .shapes) ?? .init(), grain: .field(octaves: octaves), center: SIMD2(Float(center.x), Float(center.y)),
+                copies: copies?.record(at: context.time, stream: ShapeComposerRecord.self) ?? .init(), grain: .field(octaves: octaves), center: SIMD2(Float(center.x), Float(center.y)),
                 panel: SIMD2(Float(min(max(panel.width, 0), 1)), Float(min(max(panel.height, 0), 1))), corner: Float(max(0, corner)), smoothing: Float(max(.ulpOfOne, smoothing)),
                 rim: Float(max(0, rim)), radius: Float(max(0, radius)), fill: Float(min(max(fill, 0), 1)), roughness: Float(max(0, roughness)), frequency: max(0, frequency), turn: Float(turn.radians),
                 spread: Float(min(max(spread, 0), 1)), edgeSeed: seed)
@@ -383,7 +383,7 @@ extension FieldEffect {
             let pulse = Float(1 - (stroke - floor(stroke)))
             let path = BoltPath(
                 length: length * unit * 0.5, thickness: max(0, thickness), displacement: max(0, jitter), reach: max(0, branchReach), spread: Float(spread.radians), taper: min(max(taper, 0), 1),
-                clock: 0, depth: Int32(min(max(depth, 0), levels)), seed: .init(seed: Int32(bitPattern: seed), period: Float(event).bitPattern, stream: SeedStream.lightning.rawValue),
+                clock: 0, depth: Int32(min(max(depth, 0), levels)), seed: .init(seed: Int32(bitPattern: seed), period: Float(event).bitPattern, stream: BoltPath.self),
                 roughness: min(max(roughness, 0), 1), chance: min(max(branchChance, 0), 1))
             let halo = glowStops == nil ? 0 : max(0, glowReach)
             let gain = glowStops.map { exp2(min(max($0, -24), 24)) } ?? 0
@@ -455,7 +455,7 @@ extension ImageAtmosphere {
             depth: depth, colors: colors,
             settings: .init(
                 density: .init(coverage: .init(), value: density, least: least), lens: lens, noise: noise ?? .field(octaves: 4, roughness: 0.2), frame: frame,
-                seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: SeedStream.fog.rawValue), start: startsAtMeters, extinction: log(20) / visibilityMeters, cutoff: endsAtMeters,
+                seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: FogLayer.self), start: startsAtMeters, extinction: log(20) / visibilityMeters, cutoff: endsAtMeters,
                 variation: variation, falloff: 1 / height, up: .init(x: normal.x, y: normal.y, z: normal.z), sun: .init(x: light.x, y: light.y, z: light.z), glow: sunGlow, forward: forward),
             densityCoverage: coverage)
     }

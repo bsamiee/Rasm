@@ -80,18 +80,18 @@ private:
     auto plane() const -> id<MTLTexture> { return test::metal::checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite)); }
 };
 
-auto finish(float scale, shader_finish_film film = {}) noexcept -> shader_surface_finish {
-    shader_surface_finish surface{};
-    surface.film = film;
-    surface.opacity = 1.0F;
-    surface.roughness = 0.25F;
-    surface.metalness = 0.125F;
-    surface.clear_coat = 1.0F;
-    surface.coat_roughness = 0.5F;
-    surface.dielectric_f0 = 0.0625F;
-    surface.projected_scale = scale;
-    surface.projection = simd_float4{0.0F, 0.0F, 0.0F, 1.0F};
-    return surface;
+auto finish(float scale) noexcept -> shader_surface_finish {
+    shader_surface_finish made{};
+    made.surface.base = simd_float4{1.0F, 1.0F, 1.0F, 1.0F};
+    made.surface.conductor = simd_float4{1.0F, 1.0F, 1.0F, 0.125F};
+    made.surface.opacity = 1.0F;
+    made.surface.roughness = 0.25F;
+    made.surface.coat = simd_float4{1.0F, 1.0F, 1.0F, 1.0F};
+    made.surface.coat_roughness = 0.5F;
+    made.surface.coat_ior = 1.5F;
+    made.projected_scale = scale;
+    made.projection = simd_float4{0.0F, 0.0F, 0.0F, 1.0F};
+    return made;
 }
 
 auto flakes(float scale) noexcept -> shader_metal_flake {
@@ -102,7 +102,7 @@ auto flakes(float scale) noexcept -> shader_metal_flake {
     flake.pitch = 1.0F;
     flake.density = 1.0F;
     flake.flake_radius = 0.25F;
-    flake.flake_roughness = flake.finish.roughness;
+    flake.flake_roughness = flake.finish.surface.roughness;
     flake.embed_depth = 0.125F;
     return flake;
 }
@@ -127,7 +127,11 @@ TEST_CASE("Projected relief preserves world slopes at chart seams and leaves opt
         const auto normals = image.solid({0.0F, 0.0F, 1.0F, 1.0F}, image.extent.width, image.extent.height);
         const auto tangents = image.solid({1.0F, 0.0F, 0.0F, 1.0F}, image.extent.width, image.extent.height);
         const auto relief = image.pass("height_normals_projected", {projection.properties, projection.positions, projection.charts, normals, tangents});
-        const auto optical = finish(scale, {.thickness = 0.5F, .refractive_index = 1.5F, .substrate_index = 1.25F, .strength = 0.875F});
+        auto optical = finish(scale);
+        optical.surface.film_thickness = 0.5F;
+        optical.surface.film_ior = 1.5F;
+        optical.surface.ior = 1.25F;
+        optical.surface.film_weight = 0.875F;
         const shader_thin_film film{.finish = optical, .base = {}, .cosine = 1.0F, .variation = 0.25F, .sourced = 1U};
         const auto [tint, features] = projection.bake<&Projection::features>("bake_thin_film", film);
         const float length = std::sqrt(scale * scale + 0.125F);
@@ -140,7 +144,7 @@ TEST_CASE("Projected relief preserves world slopes at chart seams and leaves opt
             CHECK_THAT(film_tint, matches({gray, gray, gray, 0.75F}));
             CHECK_THAT(interference, matches({0.5F + 0.25F * gray, 1.5F, 1.25F, 0.875F}));
             CHECK_THAT(material, matches({height, 0.25F, 0.125F, 0.5F}));
-            CHECK_THAT(coat, matches({1.0F, 0.5F, height, 0.0625F}));
+            CHECK_THAT(coat, matches({1.0F, 0.5F, height, 1.5F}));
             CHECK_THAT(normal, matches({-0.25F / length, -0.25F / length, scale / length, 0.5F}));
         });
     });
@@ -287,7 +291,7 @@ TEST_CASE("Filtered masonry and ceramic rows retain joint area, mortar crown and
             CHECK_THAT(tile_pixel, matches({face, face, face, 1.0F}));
             CHECK_THAT(height[0], Catch::Matchers::WithinAbs((0.25 * double(face) + 0.0625 * double(crown)) / double(scale), 1.0e-6));
             CHECK_THAT(material, matches({0.25F * face / scale, 0.0F, 0.125F, 1.0F}));
-            CHECK_THAT(coat, matches({face, 0.25F, 0.3125F * face / scale, 0.0625F}));
+            CHECK_THAT(coat, matches({face, 0.25F, 0.3125F * face / scale, 1.5F}));
             CHECK_THAT(transmission, matches({1.0F, 1.0F, 1.0F, 0.0625F / scale}));
         });
     });

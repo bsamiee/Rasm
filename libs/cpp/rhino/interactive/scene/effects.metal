@@ -5,7 +5,7 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
-#include "graphics/vector/vector.h"
+#include "graphics/vector/bezier.h"
 #include "rhino/interactive/scene/effects.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -187,10 +187,12 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     const float diameter = 2.0F * uniforms.radius;
     const float rim_width = uniforms.width + 2.0F * uniforms.spread;
     const auto inset_distance = [&] {
-        const vector_clip clip = {
-            .bounds = float4(float2(-uniforms.radius), float2(diameter)), .point_offset = 0U, .quad_count = uniforms.clip_count, .opacity = 1.0F, .fill_rule = vector_fill_rule_non_zero
-        };
-        return vector_signed_distance(vector_field(clip, outline, sample.plane, rim_width + 1.0F), clip.fill_rule);
+        constexpr uint most_arcs = metal::numeric_limits<ushort>::max();
+        const float2 step = float2(diameter) / float(metal::numeric_limits<short>::max());
+        return Quadratic_arc::signed_distance(Steps<most_arcs>{uniforms.clip_count}, sample.plane + uniforms.radius, rim_width + 1.0F, [&](const uint index) {
+            const auto point = [&](const uint corner) { return float2(as_type<ushort2>(outline[3U * index + corner])) * step; };
+            return Quadratic_arc{point(0U), point(1U), point(2U)};
+        });
     };
     const float distance = uniforms.clip_count != 0U ? inset_distance() : metal::length(sample.plane) - uniforms.radius;
     const float edge = distance + 0.5F * rim_width;

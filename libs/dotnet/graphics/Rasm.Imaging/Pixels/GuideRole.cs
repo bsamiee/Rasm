@@ -7,13 +7,17 @@ namespace Rasm.Imaging.Pixels;
 
 [SmartEnum<string>]
 public sealed partial class GuideRole {
-    public static readonly GuideRole Depth = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Depth)), static (plane, extent, meters) =>
+    public static readonly GuideRole Depth = new(nameof(Depth), static (plane, extent, meters) =>
         meters.Fold(plane, (distances, scale) => new PixelPass.Generated(extent, new ProceduralField.DepthMeters(distances, scale))));
-    public static readonly GuideRole Normal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Normal)),
-        static (plane, extent, _) => new PixelPass.Generated(extent, new ProceduralField.UnitNormals(plane)));
-    public static readonly GuideRole Albedo = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Albedo)), Unchanged);
-    public static readonly GuideRole ObjectId = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(ObjectId)), Unchanged);
-    public static readonly GuideRole MaterialId = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(MaterialId)), Unchanged);
+    public static readonly GuideRole Normal = new(nameof(Normal), static (plane, extent, _) => new PixelPass.Generated(extent, new ProceduralField.UnitNormals(plane)));
+    public static readonly GuideRole Albedo = new(nameof(Albedo), Unchanged, isColor: true);
+    public static readonly GuideRole ObjectId = new(nameof(ObjectId), Unchanged);
+    public static readonly GuideRole MaterialId = new(nameof(MaterialId), Unchanged);
+
+    public bool IsColor { get; }
+
+    private GuideRole(string name, Func<PixelPass, PixelExtent, Option<float>, PixelPass> measured, bool isColor = false)
+        : this(JsonNamingPolicy.KebabCaseLower.ConvertName(name), isColor, measured) { }
 
     private static PixelPass Unchanged(PixelPass plane, PixelExtent extent, Option<float> meters) => plane;
 

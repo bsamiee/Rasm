@@ -3,10 +3,10 @@
 #include "coverage.h"
 #include "effect.h"
 #include "graphics/effects/light.h"
-#include "graphics/shading/brdf.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/surface_layers.h"
 #include "materials/surface_words.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -138,15 +138,18 @@ struct Coat {
             const float3 specular_tint = unpremultiply(at.linear(at.colors[1])).rgb;
             const float3 view = float3(0.0F, 0.0F, 1.0F);
             const float brushed_roughness = metal::saturate(record.roughness + 0.08F * metal::abs(grooves.x));
-            const auto lobes = shading::make_brdf_lobes(normal,
-                tangent,
-                view,
-                {.base_color = packed_float3(tint), .roughness = brushed_roughness, .metalness = record.metalness, .anisotropy = record.brush, .coat_roughness = brushed_roughness});
-            const float3 direct = shading::evaluate_brdf_lobe(lobes, record.light) * specular_tint;
+            const auto polished = [&] {
+                auto surface = dielectric_surface(tint, brushed_roughness);
+                surface.conductor = float4(tint, record.metalness);
+                surface.anisotropy = slope_moment(metal::saturate(record.brush), 0.0F);
+                return surface;
+            };
+            const auto surface = polished();
+            const float3 direct = shading::viewed(shading::Base{surface, shading::basis(normal, tangent)}, view, normal)(record.light) * specular_tint;
             const float3 reflected = metal::reflect(-view, normal);
             const float3 env = studio_environment(reflected, float2(brushed_roughness, 1.15F));
             const float facing = metal::saturate(normal.z);
-            const float3 fresnel_tint = metal::mix(float3(fresnel_schlick(facing, 0.04F)), tint, record.metalness);
+            const float3 fresnel_tint = metal::mix(float3(dielectric_fresnel(facing, surface.ior)), tint, record.metalness);
             const float3 metallic = (env * fresnel_tint + tint * ((1.0F - record.metalness) * 0.25F) + direct * 1.15F) * (1.0F + 0.14F * grooves.x);
             const float4 original = at.linear(at.color);
             const float blend = metal::saturate(record.intensity * (0.42F + 0.48F * record.metalness));

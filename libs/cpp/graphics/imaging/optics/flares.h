@@ -8,6 +8,7 @@
 
 #ifdef __METAL_VERSION__
 #include "../../shading/fields.h"
+#include "../../shading/random/sequences.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -242,7 +243,7 @@ static inline auto ray_light(const Ray_march parameters, const float2 point, con
         const auto marched = [&] {
             const float interval = 1.0F / float(count);
             const float2 step = delta * (interval * span / distance);
-            const float offset = count == 1U || parameters.jitter == 0.0F ? 0.5F : metal::fma(parameters.jitter, unit_draws(int4(int2(point), 0, 0), seeded(parameters.seed)).x - 0.5F, 0.5F);
+            const float offset = count == 1U || parameters.jitter == 0.0F ? 0.5F : metal::fma(parameters.jitter, sample_sequence(uint2(point), parameters.seed.period, seeded({parameters.seed.seed, 0U, parameters.seed.stream}))(0U).square.x - 0.5F, 0.5F);
             return fold(0U, count, 1U, float4(0.0F, 0.0F, 0.0F, 1.0F), [&](const uint index, const float4 held) {
                 const float sample = float(index) + offset;
                 const float remaining = optical_falloff(float(count - 1U - index) * interval, parameters.falloff + 1.0F);

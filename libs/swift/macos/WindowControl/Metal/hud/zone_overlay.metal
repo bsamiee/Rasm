@@ -72,7 +72,7 @@ static inline auto zone_surface(const Zone_sample sampled, const Overlay_vertex_
     const half4 fill_base = activity > 0.0F || active_mode == overlay_zone_appearance_custom ? dual_fill() : half4(zone.fill_color);
     const float lit = overlay_rim_light(uniforms.lighting, d);
     const half rim = active_mode == overlay_zone_appearance_glass && zone.border_width > 0.0F ? half(metal::smoothstep(-zone.border_width * 4.0F, 0.0F, d) * lit * uniforms.glass_rim_intensity) : 0.0H;
-    const half3 fill_rgb = metal::max(fill_base.rgb * hdr + half3(zone.border_color.rgb) * rim + dither_8bit_offset(in.position.xy), half3(0.0H));
+    const half3 fill_rgb = metal::max(fill_base.rgb * hdr + half3(zone.border_color.rgb) * rim + overlay_dither(in.position.xy), half3(0.0H));
     const half4 fill_premul = premultiply(half4(fill_rgb, overlay_effective_alpha(fill_base.a, reduce_transparency)), fill_mask);
     const half4 border_premul = premultiply(half4(zone.border_color), metal::saturate(hairline_mask + halo_mask * 0.5H));
     const half4 glow_premul = premultiply(half4(half3(uniforms.glow_color.rgb) * hdr, half(uniforms.glow_color.a)), glow_mask * (1.0H - fill_mask));

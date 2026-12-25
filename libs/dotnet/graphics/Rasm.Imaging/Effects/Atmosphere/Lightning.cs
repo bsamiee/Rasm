@@ -55,7 +55,7 @@ public sealed record Lightning(
             let flash = double.Floor(time)
             let phase = (float)((time - flash) * Strokes)
             let pulse = float.Max(1f - (phase - float.Floor(phase)), 1e-4f)
-            let seed = HashSeed.Of(NoiseSequence.Lightning, Seed, BitConverter.SingleToUInt32Bits((float)flash))
+            let seed = HashSeed.Of<Lightning>(Seed, BitConverter.SingleToUInt32Bits((float)flash))
             let field = context.Field(new ProceduralField.Bolt(
                 frame, Length, Thickness, Displacement, Reach, Spread, Taper, 0f, Depth, Branches, seed, Roughness, BranchChance, GlowReach, Glow))
             let channel = Style.Drawn(field, frame, context, seed)
@@ -63,7 +63,7 @@ public sealed record Lightning(
                 new PositionalOperation.Channels(field, ChannelSource.InputAlpha, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.InputAlpha))
             let corona = new PixelPass.Point(emission, new ColorTransform.Affine(Matrix4x4.Create(
                 Style.Fill.Map(context.Working.Linear).IfNone(Vector4.Zero) with { W = 0f }, Vector4.Zero, context.Working.Linear(Corona) with { W = 0f }, Vector4.UnitW)))
-            let lit = Glow.IsNone || GlowReach <= 0f ? channel : BlendingMode.Normal.Radiated(corona, channel, 1f, [])
+            let lit = Glow.IsNone || GlowReach <= 0f ? channel : BlendingMode.Normal.Layered(corona, channel, 1f, [])
             let light = lit.Exposed(Radiance + float.Log2(pulse))
             select Some<EffectResult>(new EffectResult.Layer(light) { Backdrop = SceneFlash is 0f ? None : Some(input.Exposed(SceneFlash * pulse)) });
 }

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Metal;
 using ObjCRuntime;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal.Commands;
@@ -36,8 +37,8 @@ internal sealed class CommandResources(TexturePool textures, Action finished) {
     internal IMTLTexture Made(TextureKey key, IMTLTexture texture, Seq<TextureKey> ancestors = default, HashMap<UInt128, UInt128> stamps = default)
         => (_made[key] = new CachedTexture(texture, ancestors, stamps)).Texture;
 
-    internal Fin<IMTLTexture> Texture(PixelExtent extent, int channels)
-        => TexturePool.WithImage(extent, channels, MTLStorageMode.Private, Texture);
+    internal Fin<IMTLTexture> Texture(PixelExtent extent, int channels, TargetKind kind)
+        => TexturePool.WithImage(extent, channels, MTLStorageMode.Private, Texture, kind);
 
     internal Fin<IMTLTexture> Texture(MTLTextureDescriptor descriptor) => Rented(SpareShape.Of(descriptor), () => textures.Allocated(descriptor));
 

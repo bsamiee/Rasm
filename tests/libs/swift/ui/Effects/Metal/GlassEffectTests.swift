@@ -1,5 +1,6 @@
 @unsafe @preconcurrency import Metal
 import Rendering
+import ShadingLayout
 import TestSupport
 import Testing
 
@@ -11,8 +12,10 @@ import Testing
     private static let clearTransmission = GlassEffect.Transmission(transmittance: SIMD3(repeating: 1), recessOpacity: 0)
 
     @Test(arguments: [
-        GlassEffect.clearGlass(cornerRadii: SIMD4(repeating: 24), tintOpacity: 0, rimOpacity: 0, bend: 0.18, dispersion: 4, frost: 0, specularStrength: 0, transmission: Self.clearTransmission),
-        .liquidLens(cornerRadius: 24, thickness: 10, refractiveIndex: 1.52, dispersion: 1.8, fresnelStrength: 0, tintOpacity: 0, rimOpacity: 0, transmission: Self.clearTransmission)
+        GlassEffect.clearGlass(cornerRadii: SIMD4(repeating: 24), tintOpacity: 0, rimOpacity: 0, bend: 0.18, frost: 0, specularStrength: 0, glass: LensGlass(curve: dielectric_n_bk7.index, index: 0, spread: 4),
+            transmission: Self.clearTransmission),
+        .liquidLens(cornerRadius: 24, thickness: 10, fresnelStrength: 0, tintOpacity: 0, rimOpacity: 0, glass: LensGlass(curve: dielectric_n_bk7.index, index: 1.52, spread: 1.8),
+            transmission: Self.clearTransmission)
     ]) func refractsInteriorWhilePreservingCornersAndPremultipliedAlpha(_ effect: GlassEffect) async throws {
         let device = try MetalDevice.current
         let ring = try FrameRing(device: device, depth: .double)

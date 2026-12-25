@@ -1,0 +1,318 @@
+---
+Name: MaterialsLayout
+
+# --- [TAGS] -----------------------------------------------------------------------------
+
+Tags:
+
+    # --- [ENUMERATIONS]
+
+    - { Name: material_property, SwiftName: MaterialProperty, EnumKind: CFClosedEnum }
+    - { Name: material_scalar, SwiftName: MaterialScalar, EnumKind: CFClosedEnum }
+    - { Name: material_field_kind, SwiftName: MaterialFieldKind, EnumKind: CFClosedEnum }
+    - { Name: material_status, SwiftName: MaterialStatus, EnumKind: CFClosedEnum }
+
+    # --- [STRUCTURES]
+
+    - Name: material_texel
+      SwiftName: MaterialTexel
+      Fields:
+          - { Name: slope_variance, SwiftName: slopeVariance }
+          - { Name: coat_height, SwiftName: coatHeight }
+          - { Name: coat_slope, SwiftName: coatSlope }
+          - { Name: coat_slope_variance, SwiftName: coatSlopeVariance }
+          - { Name: edge_distance, SwiftName: edgeDistance }
+    - { Name: material_field, SwiftName: MaterialFieldRecord }
+    - { Name: material_varying, SwiftName: MaterialVaryingRecord }
+    - { Name: material_placement, SwiftName: MaterialPlacementRecord }
+    - { Name: material_case, SwiftName: MaterialCaseRecord }
+    - Name: material_parameter
+      SwiftName: MaterialParameterRecord
+      Fields:
+          - { Name: usual_least, SwiftName: usualLeast }
+          - { Name: usual_most, SwiftName: usualMost }
+          - { Name: case_count, SwiftName: caseCount }
+    - { Name: material_preset, SwiftName: MaterialPresetRecord }
+    - Name: material_stage
+      SwiftName: MaterialStageRecord
+      Fields:
+          - { Name: parameter_count, SwiftName: parameterCount }
+          - { Name: preset_count, SwiftName: presetCount }
+    - { Name: material_channel, SwiftName: MaterialChannelRecord }
+    - Name: material_shaders
+      SwiftName: MaterialShadersRecord
+      Fields:
+          - { Name: listing_size, SwiftName: listingSize }
+    - Name: material_node
+      SwiftName: MaterialNodeRecord
+      Fields:
+          - { Name: varying_count, SwiftName: varyingCount }
+    - { Name: material_graph, SwiftName: MaterialGraphRecord }
+    - { Name: material_domain, SwiftName: MaterialDomainRecord }
+    - Name: material_environment
+      SwiftName: MaterialEnvironmentRecord
+      Fields:
+          - { Name: weathering_steps, SwiftName: weatheringSteps }
+          - { Name: sky_radius, SwiftName: skyRadius }
+          - { Name: curvature_radius, SwiftName: curvatureRadius }
+          - { Name: sky_slices, SwiftName: skySlices }
+          - { Name: sky_steps, SwiftName: skySteps }
+    - { Name: material_plane, SwiftName: MaterialPlaneRecord }
+    - Name: material_bake
+      SwiftName: MaterialBakeRecord
+      Fields:
+          - { Name: plane_count, SwiftName: planeCount }
+          - { Name: row_mask, SwiftName: rowMask }
+    - { Name: material_mixture, SwiftName: Mixture }
+    - { Name: material_layer, SwiftName: Layer }
+    - { Name: material_dye, SwiftName: Dye }
+    - Name: material_strands
+      SwiftName: Strands
+      Fields:
+          - { Name: length_spread, SwiftName: lengthSpread }
+          - { Name: width_spread, SwiftName: widthSpread }
+          - { Name: depth_spread, SwiftName: depthSpread }
+          - { Name: curvature_spread, SwiftName: curvatureSpread }
+          - { Name: orientation_spread, SwiftName: orientationSpread }
+          - { Name: density_spread, SwiftName: densitySpread }
+    - { Name: material_fiber, SwiftName: Fiber }
+    - Name: material_yarn
+      SwiftName: Yarn
+      Fields:
+          - { Name: ply_twist, SwiftName: plyTwist }
+          - { Name: slub_length, SwiftName: slubLength }
+          - { Name: slub_swell, SwiftName: slubSwell }
+    - { Name: material_hairs, SwiftName: Hairs }
+    - { Name: material_fading, SwiftName: Fading }
+    - { Name: material_pilling, SwiftName: Pilling }
+    - { Name: material_folds, SwiftName: Folds }
+    - { Name: material_stain, SwiftName: Stain }
+    - { Name: material_chart, SwiftName: Chart }
+    - { Name: material_loop, SwiftName: Loop }
+    - { Name: material_cable, SwiftName: Cable }
+    - { Name: material_knit, SwiftName: Knit }
+    - Name: material_nap
+      SwiftName: Nap
+      Fields:
+          - { Name: stroke_length, SwiftName: strokeLength }
+          - { Name: stroke_width, SwiftName: strokeWidth }
+    - Name: material_tufts
+      SwiftName: Tufts
+      Fields:
+          - { Name: height_spread, SwiftName: heightSpread }
+    - { Name: material_wales, SwiftName: Wales }
+    - { Name: material_pile, SwiftName: Pile }
+    - Name: material_draft
+      SwiftName: Draft
+      Fields:
+          - { Name: figure_ties, SwiftName: figureTies }
+          - { Name: figure_extent, SwiftName: figureExtent }
+    - { Name: material_sett, SwiftName: Sett }
+    - { Name: material_yarns, SwiftName: Yarns }
+    - Name: material_weave
+      SwiftName: Weave
+      Fields:
+          - { Name: distortion_reach, SwiftName: distortionReach }
+    - { Name: material_crystal_phase, SwiftName: CrystalPhase }
+    - { Name: material_crystals, SwiftName: Crystals }
+    - Name: material_dendrite
+      SwiftName: Dendrite
+      Fields:
+          - { Name: groove_width, SwiftName: grooveWidth }
+    - { Name: material_undulation, SwiftName: Undulation }
+    - { Name: material_blows, SwiftName: Blows }
+    - Name: material_cut
+      SwiftName: Cut
+      Fields:
+          - { Name: chatter_wavelength, SwiftName: chatterWavelength }
+          - { Name: chatter_shift, SwiftName: chatterShift }
+          - { Name: burr_width, SwiftName: burrWidth }
+    - { Name: material_lay, SwiftName: Lay }
+    - Name: material_finish
+      SwiftName: Finish
+      Fields:
+          - { Name: band_stretch, SwiftName: bandStretch }
+          - { Name: mottle_size, SwiftName: mottleSize }
+          - { Name: haze_spread, SwiftName: hazeSpread }
+    - { Name: material_grains, SwiftName: Grains }
+    - { Name: material_tarnish, SwiftName: Tarnish }
+    - { Name: material_alloy, SwiftName: Alloy }
+    - { Name: material_metal, SwiftName: Metal }
+    - { Name: material_preference, SwiftName: Preference }
+    - { Name: material_sites, SwiftName: Sites }
+    - Name: material_fronts
+      SwiftName: Fronts
+      Fields:
+          - { Name: speed_spread, SwiftName: speedSpread }
+    - { Name: material_matter, SwiftName: Matter }
+    - { Name: material_crust, SwiftName: Crust }
+    - { Name: material_growth, SwiftName: Growth }
+    - { Name: material_climate, SwiftName: Climate }
+    - Name: material_corrodibility
+      SwiftName: Corrodibility
+      Fields:
+          - { Name: marine_warming, SwiftName: marineWarming }
+    - { Name: material_corrosion_product, SwiftName: CorrosionProduct }
+    - { Name: material_pitting, SwiftName: Pitting }
+    - { Name: material_scaling, SwiftName: Scaling }
+    - { Name: material_streaking, SwiftName: Streaking }
+    - { Name: material_corrosion_system, SwiftName: CorrosionSystem }
+    - { Name: material_corrosion, SwiftName: Corrosion }
+    - Name: material_spangle
+      SwiftName: Spangle
+      Fields:
+          - { Name: ripple_pitch, SwiftName: ripplePitch }
+
+# --- [ENUMERATORS] ----------------------------------------------------------------------
+
+Enumerators:
+
+    - { Name: material_property_edge_tint, SwiftName: edgeTint }
+    - { Name: material_property_diffuse_roughness, SwiftName: diffuseRoughness }
+    - { Name: material_property_haze_spread, SwiftName: hazeSpread }
+    - { Name: material_property_transmission_depth, SwiftName: transmissionDepth }
+    - { Name: material_property_thin_wall, SwiftName: thinWall }
+    - { Name: material_property_subsurface_radius, SwiftName: subsurfaceRadius }
+    - { Name: material_property_coat_roughness, SwiftName: coatRoughness }
+    - { Name: material_property_coat_ior, SwiftName: coatIor }
+    - { Name: material_property_coat_anisotropy, SwiftName: coatAnisotropy }
+    - { Name: material_property_coat_darkening, SwiftName: coatDarkening }
+    - { Name: material_property_coat_thickness, SwiftName: coatThickness }
+    - { Name: material_property_fuzz_roughness, SwiftName: fuzzRoughness }
+    - { Name: material_property_film_weight, SwiftName: filmWeight }
+    - { Name: material_property_film_thickness, SwiftName: filmThickness }
+    - { Name: material_property_film_ior, SwiftName: filmIor }
+    - { Name: material_property_conductor_weight, SwiftName: conductorWeight }
+    - { Name: material_property_slope_variance, SwiftName: slopeVariance }
+    - { Name: material_property_coat_height, SwiftName: coatHeight }
+    - { Name: material_property_coat_slope, SwiftName: coatSlope }
+    - { Name: material_property_coat_slope_variance, SwiftName: coatSlopeVariance }
+    - { Name: material_property_edge_distance, SwiftName: edgeDistance }
+    - { Name: material_property_coat_normal, SwiftName: coatNormal }
+    - { Name: material_property_resolved_roughness, SwiftName: resolvedRoughness }
+    - { Name: material_property_coat_resolved_roughness, SwiftName: coatResolvedRoughness }
+    - { Name: material_status_out_of_memory, SwiftName: outOfMemory }
+
+# --- [PRESETS] --------------------------------------------------------------------------
+
+Globals:
+
+    - { Name: material_mixture_even, SwiftName: Mixture.even }
+    - { Name: material_mixture_patches, SwiftName: Mixture.patches }
+    - { Name: material_layer_film, SwiftName: Layer.film }
+    - { Name: material_layer_fill, SwiftName: Layer.fill }
+    - { Name: material_dye_indigo, SwiftName: Dye.indigo }
+    - { Name: material_dye_madder, SwiftName: Dye.madder }
+    - { Name: material_dye_weld, SwiftName: Dye.weld }
+    - { Name: material_dye_walnut, SwiftName: Dye.walnut }
+    - { Name: material_hairs_lint, SwiftName: Hairs.lint }
+    - { Name: material_fading_washed, SwiftName: Fading.washed }
+    - { Name: material_fading_sunlit, SwiftName: Fading.sunlit }
+    - { Name: material_pilling_worn, SwiftName: Pilling.worn }
+    - { Name: material_folds_crumpled, SwiftName: Folds.crumpled }
+    - { Name: material_folds_curtain, SwiftName: Folds.curtain }
+    - { Name: material_stain_coffee, SwiftName: Stain.coffee }
+    - { Name: material_knit_jersey, SwiftName: Knit.jersey }
+    - { Name: material_knit_jersey_back, SwiftName: Knit.jerseyBack }
+    - { Name: material_knit_rib, SwiftName: Knit.rib }
+    - { Name: material_knit_purl, SwiftName: Knit.purl }
+    - { Name: material_knit_cable, SwiftName: Knit.cable }
+    - { Name: material_knit_fair_isle, SwiftName: Knit.fairIsle }
+    - { Name: material_knit_lace, SwiftName: Knit.lace }
+    - { Name: material_knit_net, SwiftName: Knit.net }
+    - { Name: material_nap_suede, SwiftName: Nap.suede }
+    - { Name: material_nap_flannel, SwiftName: Nap.flannel }
+    - { Name: material_pile_velvet, SwiftName: Pile.velvet }
+    - { Name: material_pile_crushed_velvet, SwiftName: Pile.crushedVelvet }
+    - { Name: material_pile_corduroy, SwiftName: Pile.corduroy }
+    - { Name: material_pile_terry, SwiftName: Pile.terry }
+    - { Name: material_pile_boucle, SwiftName: Pile.boucle }
+    - { Name: material_pile_carpet_loop, SwiftName: Pile.carpetLoop }
+    - { Name: material_pile_carpet_cut, SwiftName: Pile.carpetCut }
+    - { Name: material_pile_felt, SwiftName: Pile.felt }
+    - { Name: material_weave_hessian, SwiftName: Weave.hessian }
+    - { Name: material_weave_linen, SwiftName: Weave.linen }
+    - { Name: material_weave_organza, SwiftName: Weave.organza }
+    - { Name: material_weave_denim, SwiftName: Weave.denim }
+    - { Name: material_weave_denim_washed, SwiftName: Weave.denimWashed }
+    - { Name: material_weave_denim_back, SwiftName: Weave.denimBack }
+    - { Name: material_weave_herringbone, SwiftName: Weave.herringbone }
+    - { Name: material_weave_houndstooth, SwiftName: Weave.houndstooth }
+    - { Name: material_weave_tartan, SwiftName: Weave.tartan }
+    - { Name: material_weave_satin, SwiftName: Weave.satin }
+    - { Name: material_weave_damask, SwiftName: Weave.damask }
+    - { Name: material_weave_waffle, SwiftName: Weave.waffle }
+    - { Name: material_weave_basket, SwiftName: Weave.basket }
+    - { Name: material_finish_mirror, SwiftName: Finish.mirror }
+    - { Name: material_finish_rolled, SwiftName: Finish.rolled }
+    - { Name: material_finish_satin, SwiftName: Finish.satin }
+    - { Name: material_finish_hairline, SwiftName: Finish.hairline }
+    - { Name: material_finish_radial, SwiftName: Finish.radial }
+    - { Name: material_finish_crosshatched, SwiftName: Finish.crosshatched }
+    - { Name: material_finish_angel_hair, SwiftName: Finish.angelHair }
+    - { Name: material_finish_blasted, SwiftName: Finish.blasted }
+    - { Name: material_finish_cast, SwiftName: Finish.cast }
+    - { Name: material_finish_hammered, SwiftName: Finish.hammered }
+    - { Name: material_finish_milled, SwiftName: Finish.milled }
+    - { Name: material_finish_knurled, SwiftName: Finish.knurled }
+    - { Name: material_finish_engine_turned, SwiftName: Finish.engineTurned }
+    - { Name: material_alloy_aluminum, SwiftName: Alloy.aluminum }
+    - { Name: material_alloy_brass, SwiftName: Alloy.brass }
+    - { Name: material_alloy_bronze, SwiftName: Alloy.bronze }
+    - { Name: material_alloy_carbon_steel, SwiftName: Alloy.carbonSteel }
+    - { Name: material_alloy_chromium, SwiftName: Alloy.chromium }
+    - { Name: material_alloy_copper, SwiftName: Alloy.copper }
+    - { Name: material_alloy_gold, SwiftName: Alloy.gold }
+    - { Name: material_alloy_iron, SwiftName: Alloy.iron }
+    - { Name: material_alloy_nickel, SwiftName: Alloy.nickel }
+    - { Name: material_alloy_silver, SwiftName: Alloy.silver }
+    - { Name: material_alloy_stainless_steel, SwiftName: Alloy.stainlessSteel }
+    - { Name: material_alloy_titanium, SwiftName: Alloy.titanium }
+    - { Name: material_alloy_zinc, SwiftName: Alloy.zinc }
+    - { Name: material_growth_moss, SwiftName: Growth.moss }
+    - { Name: material_growth_lichen, SwiftName: Growth.lichen }
+    - { Name: material_growth_mold, SwiftName: Growth.mold }
+    - { Name: material_growth_algae, SwiftName: Growth.algae }
+    - { Name: material_growth_damp, SwiftName: Growth.damp }
+    - { Name: material_growth_efflorescence, SwiftName: Growth.efflorescence }
+    - { Name: material_growth_lime_runs, SwiftName: Growth.limeRuns }
+    - { Name: material_growth_copper_runs, SwiftName: Growth.copperRuns }
+    - { Name: material_growth_soot, SwiftName: Growth.soot }
+    - { Name: material_growth_bleaching, SwiftName: Growth.bleaching }
+    - { Name: material_climate_indoor, SwiftName: Climate.indoor }
+    - { Name: material_climate_rural, SwiftName: Climate.rural }
+    - { Name: material_climate_urban, SwiftName: Climate.urban }
+    - { Name: material_climate_industrial, SwiftName: Climate.industrial }
+    - { Name: material_climate_marine, SwiftName: Climate.marine }
+    - { Name: material_corrodibility_steel, SwiftName: Corrodibility.steel }
+    - { Name: material_corrodibility_weathering_steel, SwiftName: Corrodibility.weatheringSteel }
+    - { Name: material_corrodibility_zinc, SwiftName: Corrodibility.zinc }
+    - { Name: material_corrodibility_copper, SwiftName: Corrodibility.copper }
+    - { Name: material_corrosion_product_magnetite, SwiftName: CorrosionProduct.magnetite }
+    - { Name: material_corrosion_product_zincite, SwiftName: CorrosionProduct.zincite }
+    - { Name: material_corrosion_product_rust, SwiftName: CorrosionProduct.rust }
+    - { Name: material_corrosion_product_cuprite, SwiftName: CorrosionProduct.cuprite }
+    - { Name: material_corrosion_product_tenorite, SwiftName: CorrosionProduct.tenorite }
+    - { Name: material_corrosion_product_chalcocite, SwiftName: CorrosionProduct.chalcocite }
+    - { Name: material_corrosion_product_brochantite, SwiftName: CorrosionProduct.brochantite }
+    - { Name: material_corrosion_product_hydrozincite, SwiftName: CorrosionProduct.hydrozincite }
+    - { Name: material_corrosion_system_steel, SwiftName: CorrosionSystem.steel }
+    - { Name: material_corrosion_system_weathering_steel, SwiftName: CorrosionSystem.weatheringSteel }
+    - { Name: material_corrosion_system_copper, SwiftName: CorrosionSystem.copper }
+    - { Name: material_corrosion_system_bronze, SwiftName: CorrosionSystem.bronze }
+    - { Name: material_corrosion_system_sulfide, SwiftName: CorrosionSystem.sulfide }
+    - { Name: material_corrosion_system_zinc, SwiftName: CorrosionSystem.zinc }
+    - { Name: material_corrosion_flash_rust, SwiftName: Corrosion.flashRust }
+    - { Name: material_corrosion_layered_rust, SwiftName: Corrosion.layeredRust }
+    - { Name: material_corrosion_pitted_rust, SwiftName: Corrosion.pittedRust }
+    - { Name: material_corrosion_weathering_steel, SwiftName: Corrosion.weatheringSteel }
+    - { Name: material_corrosion_weathering_steel_3_months, SwiftName: Corrosion.weatheringSteelThreeMonths }
+    - { Name: material_corrosion_weathering_steel_10_years, SwiftName: Corrosion.weatheringSteelTenYears }
+    - { Name: material_corrosion_brown_copper, SwiftName: Corrosion.brownCopper }
+    - { Name: material_corrosion_green_copper, SwiftName: Corrosion.greenCopper }
+    - { Name: material_corrosion_bronze_streaks, SwiftName: Corrosion.bronzeStreaks }
+    - { Name: material_corrosion_black_sulfide, SwiftName: Corrosion.blackSulfide }
+    - { Name: material_corrosion_white_rust, SwiftName: Corrosion.whiteRust }
+    - { Name: material_spangle_large, SwiftName: Spangle.large }
+    - { Name: material_spangle_regular, SwiftName: Spangle.regular }
+    - { Name: material_spangle_minimized, SwiftName: Spangle.minimized }

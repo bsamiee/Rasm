@@ -4,7 +4,7 @@
 #include "graphics/imaging/color/luts.h"
 #include "graphics/imaging/color/tone.h"
 #include "graphics/imaging/color/transfers.h"
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/sampling.h"
@@ -14,7 +14,23 @@
 constant bool cube3d_tetrahedral [[function_constant(0)]];
 constant bool aces_inverted [[function_constant(1)]];
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef metal::visible_function_table<float4(float4, uint2, uint2, const device uchar*)> Color_steps;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto tabled(
+    const Color_steps table, const uint count, constant uint* const indices, const float4 color, const uint2 position, const uint2 extent, const device uchar* const steps) -> float4 {
+    struct Stage {
+        float4 color;
+        const device uchar* record;
+    };
+
+    return fold(0U, count, 1U, Stage{color, steps}, [&](const uint index, const Stage prior) {
+        return Stage{table[indices[index]](prior.color, position, extent, prior.record), next_record(prior.record)};
+    }).color;
+}
 
 template <auto& Applied, typename... Parameters>
 inline auto stepped(const float4 color, const device uchar* const step, float3 (&)(float3, Parameters...)) -> float4 {
@@ -70,6 +86,7 @@ INSTANTIATE_RGB(rgb_curve);
 INSTANTIATE_RGB(hue_curve);
 INSTANTIATE_RGB(hue_range);
 INSTANTIATE_RGB(hue_weight);
+INSTANTIATE_RGB(selective_color);
 INSTANTIATE_RGB(wheels);
 INSTANTIATE_RGB(ramp);
 INSTANTIATE_RGB(tone_curve_sigmoid);
@@ -78,17 +95,21 @@ INSTANTIATE_RGB(tone_curve_drago);
 INSTANTIATE_RGB(tone_curve_reinhard);
 INSTANTIATE_RGB(tone_curve_reinhard_extended);
 INSTANTIATE_RGB(tone_curve_hable);
+INSTANTIATE_RGB(tone_curve_peak);
 INSTANTIATE_RGB(eetf);
 INSTANTIATE_RGB(negative_desaturation);
 INSTANTIATE_RGB(pbr_neutral);
 INSTANTIATE_RGB(photoreceptor);
 INSTANTIATE_RGB(aces_fitted);
+INSTANTIATE_STITCHABLE("tone_curve_peak_inverse", color_step, tone_curve_peak_restored);
+INSTANTIATE_STITCHABLE("tone_curve_sigmoid_inverse", color_step, tone_curve_sigmoid_restored);
+INSTANTIATE_STITCHABLE("tone_curve_reinhard_inverse", color_step, tone_curve_reinhard_restored);
+INSTANTIATE_STITCHABLE("tone_curve_reinhard_extended_inverse", color_step, tone_curve_reinhard_extended_restored);
+INSTANTIATE_STITCHABLE("tone_curve_hable_inverse", color_step, tone_curve_hable_restored);
+INSTANTIATE_STITCHABLE("pbr_neutral_inverse", color_step, pbr_neutral_restored);
+INSTANTIATE_STITCHABLE("aces_fitted_inverse", color_step, aces_fitted_restored);
 INSTANTIATE_STITCHABLE("aces_forward", color_step, aces_applied<false>);
 INSTANTIATE_STITCHABLE("aces_inverse", color_step, aces_applied<true>);
-
-[[stitchable]] auto film(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return metal::all(color == 0.0F) ? color : float4(film_applied(color.rgb, parameters_of<Film_parameters>(step)), color.a);
-}
 
 [[stitchable]] auto unpremultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return unpremultiply_translucent(color); }
 
@@ -98,39 +119,43 @@ INSTANTIATE_STITCHABLE("aces_inverse", color_step, aces_applied<true>);
 
 [[kernel]] void color_program(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    const device uchar* steps [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 position = grid_position(origin);
+    const device uchar* steps [[buffer(0)]]) {
+    const uint2 position = grid_position();
     output.write(color_run(input.read(position), position, texture_extent(output), steps), position);
+}
+
+[[fragment]] auto color_program_fragment(
+    const float4 at [[position]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uchar* steps [[buffer(0)]], constant uint2& extent [[buffer(1)]]) -> float4 {
+    const uint2 position = uint2(at.xy);
+    return color_run(input.read(position), position, extent, steps);
 }
 
 [[kernel]] void color_program_table(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     const device uchar* steps [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
-    metal::visible_function_table<float4(float4, uint2, uint2, const device uchar*)> table [[buffer(2)]],
+    Color_steps table [[buffer(2)]],
     constant uint& step_count [[buffer(3)]],
     constant uint* step_indices [[buffer(4)]]) {
-    const uint2 position = grid_position(origin);
-    const uint2 extent = texture_extent(output);
+    const uint2 position = grid_position();
+    output.write(tabled(table, step_count, step_indices, input.read(position), position, texture_extent(output), steps), position);
+}
 
-    struct Stage {
-        float4 color;
-        const device uchar* record;
-    };
-
-    const auto executed = fold(0U, step_count, 1U, Stage{input.read(position), steps}, [&](const uint index, const Stage prior) {
-        return Stage{table[step_indices[index]](prior.color, position, extent, prior.record), next_record(prior.record)};
-    });
-    output.write(executed.color, position);
+[[fragment]] auto color_program_table_fragment(const float4 at [[position]],
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    const device uchar* steps [[buffer(0)]],
+    constant uint2& extent [[buffer(1)]],
+    Color_steps table [[buffer(2)]],
+    constant uint& step_count [[buffer(3)]],
+    constant uint* step_indices [[buffer(4)]]) -> float4 {
+    const uint2 position = uint2(at.xy);
+    return tabled(table, step_count, step_indices, input.read(position), position, extent, steps);
 }
 
 template <typename Parameters>
 [[kernel]] void color_transform(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    constant Parameters& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 position = grid_position(origin);
+    constant Parameters& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float4 color = input.read(position);
     output.write(float4(specialized(color.rgb, parameters), color.a), position);
 }
@@ -138,8 +163,8 @@ template <typename Parameters>
 INSTANTIATE_KERNEL("color_cube3d", color_transform, Cube3d_parameters);
 INSTANTIATE_KERNEL("color_aces", color_transform, Aces_parameters);
 
-[[kernel]] void signal_color(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Signal_color& parameters [[buffer(0)]], constant metal_grid_origin& origin [[buffer(1)]]) {
-    output.write(float4(parameters.color), grid_position(origin));
+[[kernel]] void signal_color(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Signal_color& parameters [[buffer(0)]]) {
+    output.write(float4(parameters.color), grid_position());
 }
 
 [[kernel]] void aces_rendering(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Aces_rendering& rendering [[buffer(0)]]) {

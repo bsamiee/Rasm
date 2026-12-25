@@ -25,7 +25,7 @@ public sealed partial class FrameQuad {
         Vector4 turns = new(Turn(bottomLeft, topLeft, topRight), Turn(topLeft, topRight, bottomRight),
             Turn(topRight, bottomRight, bottomLeft), Turn(bottomRight, bottomLeft, topLeft));
         return from valid in Fault.Unless(
-                Vector4.AllWhereAllBitsSet(Vector4.IsFinite(turns)) && (Vector4.AllWhereAllBitsSet(Vector4.GreaterThan(turns, Vector4.Zero)) || Vector4.AllWhereAllBitsSet(Vector4.LessThan(turns, Vector4.Zero))),
+                Vector4.AllWhereAllBitsSet(Vector4.IsFinite(turns)) && (Vector4.GreaterThanAll(turns, Vector4.Zero) || Vector4.LessThanAll(turns, Vector4.Zero)),
                 ImagingReason.Degenerate, corners)
                from relative in Try.lift(() => new ProjectiveTransformBuilder()
                        .AppendQuadDistortion(Vector2.Zero, topRight - topLeft, bottomRight - topLeft, bottomLeft - topLeft)
@@ -104,7 +104,9 @@ public closed record Projection {
             (float sine, float cosine) = float.SinCos(half);
             bool horizontal = distance + cosine > 0f && float.FusedMultiplyAdd(distance, cosine, 1f) > 0f;
             bool vertical = compression is 0f || (cosine > 0f && float.FusedMultiplyAdd(compression * sine, sine / (1f + cosine), cosine) > 0f);
-            return Fault.Unless(half is > 0f and < float.Pi && float.IsNormal(half) && distance is >= 0f and < float.PositiveInfinity && float.IsFinite(compression) && horizontal && vertical, ImagingReason.Range, (field, distance, compression))
+            return Fault.Unless(
+                    half is > 0f and < float.Pi && float.IsNormal(half) && distance is >= 0f and < float.PositiveInfinity && float.IsFinite(compression) && horizontal && vertical,
+                    ImagingReason.Range, (field, distance, compression))
                 .Map(_ => new Panini(extent, field, distance, compression));
         }
     }

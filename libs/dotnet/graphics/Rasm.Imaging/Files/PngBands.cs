@@ -81,7 +81,7 @@ internal static class PngBands {
             from opened in ImageFile.Sent(stream, [
                 .. template.Span[..s_detector.HeaderSize],
                 .. chunks.AsEnumerable().TakeWhile(static chunk => chunk.Name != s_data)
-                    .SelectMany(chunk => chunk.Name == s_header ? Chunk(s_header, [.. Words((uint)width, (uint)height), .. chunk.Whole.Span[16..21]]) : chunk.Whole.ToArray()),
+                    .SelectMany(chunk => chunk.Name == s_header ? Chunk(s_header, [.. ColorEncoding.BigEndian([(uint)width, (uint)height]), .. chunk.Whole.Span[16..21]]) : chunk.Whole.ToArray()),
                 .. Chunk(s_data, [0x78, 0x9C]),
             ])
             from written in Kernels.Ordered(
@@ -93,19 +93,13 @@ internal static class PngBands {
                     return unit;
                 })
             from closed in ImageFile.Sent(stream, [
-                .. Chunk(s_data, [0x03, 0x00, .. Words(Range(0, bands).Fold(1u, (sum, band) => Joined(sum, checksums[band], (long)int.Min(rows, height - band * rows) * (line + 1))))]),
+                .. Chunk(s_data, [0x03, 0x00, .. ColorEncoding.BigEndian([
+                    Range(0, bands).Fold(1u, (sum, band) => Joined(sum, checksums[band], (long)int.Min(rows, height - band * rows) * (line + 1))),
+                ])]),
                 .. chunks.AsEnumerable().SkipWhile(static chunk => chunk.Name != s_data).Where(static chunk => chunk.Name != s_data).SelectMany(static chunk => chunk.Whole.ToArray()),
                 .. Chunk(s_end, []),
             ])
             select closed;
-    }
-
-    private static byte[] Words(params ReadOnlySpan<uint> values) {
-        byte[] words = new byte[sizeof(uint) * values.Length];
-        values.CopyTo(MemoryMarshal.Cast<byte, uint>(words.AsSpan()));
-        Span<uint> reversed = MemoryMarshal.Cast<byte, uint>(BitConverter.IsLittleEndian ? words.AsSpan() : []);
-        BinaryPrimitives.ReverseEndianness(reversed, reversed);
-        return words;
     }
 
     private static byte[] Chunk(uint name, ReadOnlySpan<byte> data) {

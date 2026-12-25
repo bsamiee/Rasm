@@ -1,5 +1,5 @@
 #include "graphics/imaging/finish/jpeg.h"
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/sampling.h"
 
@@ -62,14 +62,13 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
 [[kernel]] void jpeg(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     constant Jpeg_parameters& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 pixels[jpeg_samples];
     threadgroup float planes[jpeg_coded_samples];
     threadgroup float spectra[jpeg_coded_samples];
     threadgroup metal::atomic_uint coverage_sum[4];
-    const uint2 position = grid_position(origin);
+    const uint2 position = grid_position();
     const uint2 group = position - local;
     const uint2 frame = texture_extent(output);
     const uint2 coded = metal::select(frame, uint2(parameters.width, parameters.height), bool2(parameters.has_coded));

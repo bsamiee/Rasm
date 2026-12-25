@@ -141,7 +141,7 @@ extension BlurEffect {
         let targetLevel = Int(min(ceil(log2(max(1, cell))), Float(Self.levelCount(width: crop.width, height: crop.height) - 1)))
         let importsSource = !(recipe.isCopy && aligned) && !(uncropped && filterable && encoding == working && targetLevel <= availableLevel)
         let pyramid = importsSource ? try session.pyramid(of: PreparedSource.self, width: crop.width, height: crop.height, pixelFormat: format, levels: targetLevel + 1, in: &graph) : nil
-        let preparation = pyramid.map { pyramid in Self.sourcePasses(source: texture, origin: crop.origin, encoding: encoding, levels: pyramid.levels) } ?? []
+        let preparation = try pyramid.map { pyramid throws(RenderingError) in try Self.sourcePasses(source: texture, origin: crop.origin, encoding: encoding, levels: pyramid.levels) } ?? []
         let input = pyramid?.texture ?? texture
 
         let (stages, intermediates) = try Self.filterStages(recipe, format: format, destination: destination, pixelLength: pixelLength, session: session, into: &graph)
@@ -172,10 +172,9 @@ extension BlurEffect {
 
     internal static func levelCount(width: Int, height: Int) -> Int { Int.bitWidth - max(width, height).leadingZeroBitCount }
 
-    internal static func sourcePasses(source: any MTLTexture, origin: SIMD2<UInt32>, encoding: DisplayEncoding, levels: [any MTLTexture]) -> [Pass] {
+    internal static func sourcePasses(source: any MTLTexture, origin: SIMD2<UInt32>, encoding: DisplayEncoding, levels: [any MTLTexture]) throws(RenderingError) -> [Pass] {
         let prepare = EffectLibrary.pass("blur_import_source", textures: [levels[0], source], buffers: [.value(BlurImportRecord(origin: origin, encoding: encoding))])
-        let reduce = PlatformImagePass.PyramidReduction.average.rawValue
-        return [prepare] + levels.adjacentPairs().map { upper, lower in EffectLibrary.pass("image_pyramid", textures: [lower, upper], buffers: [.value(reduce)]) }
+        return levels.count > 1 ? try [prepare] + PlatformImagePass.pyramidPasses(source: levels[0], levels: [nil] + levels.dropFirst(), reduction: .average) : [prepare]
     }
 
     private static func filterStages(

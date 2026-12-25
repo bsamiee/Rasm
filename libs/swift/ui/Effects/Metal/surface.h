@@ -4,9 +4,8 @@
 
 #include <metal_stdlib>
 
+#include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/hash.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,15 +33,28 @@ static inline auto swiftui_sample_inside(const SwiftUI::Layer layer, const float
     return swiftui_contains(position, bounds) ? layer.sample(position) : half4(0.0H);
 }
 
-static inline auto cell_draws(const float2 cell, const uint field) -> float3 { return unit_draws(pcg(uint3(as_type<uint2>(int2(metal::floor(cell))), field))); }
+template <typename Join>
+static inline auto blended_as_stored(const metal_display_encoding encoding, const Blending_parameters blending, const half4 under, const half4 over, const Join join) -> half4 {
+    const bool stored = blending.space == blending_space_code_signal || (blending.space == blending_space_code_display && blending.white == 1.0F && transferred(encoding));
+    const auto entered = [&](const half4 color) { return stored ? float4(color) : display_decoded_premultiplied(float4(color), encoding); };
+    const float4 joined = join(stored ? signal_blending(blending.mode, blending.white) : blending, entered(under), entered(over));
+    return half4(stored ? joined : display_encoded_premultiplied(joined, encoding));
+}
 
-static inline auto clamp_premultiplied(const half4 color) -> half4 { return half4(metal::clamp(color.rgb, 0.0H, color.a), color.a); }
+static inline auto lit(const metal_display_encoding encoding, const float4 matter, const float3 light) -> float4 {
+    return display_encoded_premultiplied(float4(matter.rgb + transmitted(light, float3(matter.a)), matter.a), encoding);
+}
 
-static inline auto screen_surface(const half4 base, const half3 light) -> half4 { return half4(metal::fma(metal::max(base.a - base.rgb, 0.0H), metal::saturate(light), base.rgb), base.a); }
+static inline auto lit_matter(const metal_display_encoding encoding, const float4 matter, const float3 light) -> half4 {
+    return half4(lit(encoding, matter, light) + float4(transmitted(display_encoded(light, encoding), float3(1.0F - matter.a)), 0.0F));
+}
 
-static inline auto screen_emission(const half4 base, const half3 light) -> half4 {
-    const half3 glow = metal::saturate(light);
-    return metal::fma(metal::max(1.0H - base, 0.0H), half4(glow, metal::max3(glow.r, glow.g, glow.b)), base);
+static inline auto lit_surface(const metal_display_encoding encoding, const half4 base, const float3 light) -> half4 {
+    return half4(lit(encoding, display_decoded_premultiplied(float4(base), encoding), light));
+}
+
+static inline auto lit_space(const metal_display_encoding encoding, const half4 base, const float3 light) -> half4 {
+    return lit_matter(encoding, display_decoded_premultiplied(float4(base), encoding), light);
 }
 
 template <typename Map>

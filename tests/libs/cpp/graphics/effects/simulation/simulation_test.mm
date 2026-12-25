@@ -1,0 +1,320 @@
+#if !__has_feature(objc_arc)
+#error "Objective-C++ sources compile with -fobjc-arc"
+#endif
+
+#import <Metal/Metal.h>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <ranges>
+#include <span>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "graphics/effects/simulation/simulation.h"
+#include "metal/compute_harness.hpp"
+
+namespace {
+
+using Catch::Matchers::WithinAbs;
+using Catch::Matchers::WithinRel;
+using test::metal::buffer_span;
+using test::metal::checked;
+using test::metal::default_device;
+using test::metal::supporting;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto kelvin_lift = 9.81F / 293.0F;
+constexpr combustion_fuel gas{
+    .heat = 5e7F, .heat_capacity = 1200.0F, .oxygen = 4.0F, .ignition = 700.0F, .activation = 9000.0F, .rate = 200.0F, .soot_yield = 0.0F, .soot_growth = 0.0F, .soot_burning = 0.0F, .gas_absorption = 0.0F
+};
+constexpr simulation_air air{.temperature = 293.0F, .density = 1.2F, .oxygen = 0.232F};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+template <auto Destroy>
+struct Destroyed {
+    auto operator()(auto* held) const -> void { Destroy(held); }
+};
+
+template <typename Element>
+auto elements(id<MTLBuffer> buffer [[clang::lifetimebound]]) -> std::span<const Element> {
+    const auto stored = buffer_span<const std::byte>(buffer);
+    return {reinterpret_cast<const Element*>(stored.data()), stored.size() / sizeof(Element)};
+}
+
+auto done(auto call) -> void {
+    const simulation_error* error = nullptr;
+    const auto status = call(&error);
+    const std::string message = simulation_error_message_read(error);
+    simulation_error_destroy(error);
+    INFO(message);
+    REQUIRE(status == simulation_status_done);
+}
+
+struct Library {
+    id<MTLDevice> device = checked(default_device().and_then([](id<MTLDevice> found) {
+        return supporting(found, "Metal 4 command queues", [found supportsFamily:MTLGPUFamilyMetal4]).transform([found] { return found; });
+    }));
+    id<MTL4CommandQueue> queue = [device newMTL4CommandQueue];
+    std::unique_ptr<simulation_library, Destroyed<simulation_library_destroy>> held = [this] {
+        simulation_library* opened = nullptr;
+        const std::array paths{SIMULATION_SHADERS};
+        done([&](const simulation_error** error) { return simulation_library_open((__bridge void*)device, &scheduling_pace_shared, paths.data(), paths.size(), &opened, error); });
+        return decltype(held){opened};
+    }();
+
+    auto metal4() const -> void* { return (__bridge void*)queue; }
+
+    auto read(void* texture) const -> std::vector<std::array<float, 4>> {
+        const auto source = (__bridge id<MTLTexture>)texture;
+        const MTLSize size{source.width, source.height, source.depth};
+        const auto lanes = source.pixelFormat == MTLPixelFormatRGBA16Float ? 4UZ : source.pixelFormat == MTLPixelFormatRG16Float ? 2UZ : 0UZ;
+        REQUIRE(lanes > 0U);
+        const auto row = size.width * lanes * sizeof(_Float16);
+        const id<MTLBuffer> buffer = [device newBufferWithLength:row * size.height * size.depth options:MTLResourceStorageModeShared];
+        const id<MTLCommandBuffer> commands = [[device newCommandQueue] commandBuffer];
+        const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
+        [encoder copyFromTexture:source sourceSlice:0U sourceLevel:0U sourceOrigin:MTLOriginMake(0U, 0U, 0U) sourceSize:size toBuffer:buffer destinationOffset:0U destinationBytesPerRow:row destinationBytesPerImage:row * size.height];
+        [encoder endEncoding];
+        [commands commit];
+        [commands waitUntilCompleted];
+        REQUIRE(commands.error == nil);
+        const auto stored = elements<_Float16>(buffer);
+        return std::views::indices(size.width * size.height * size.depth) | std::views::transform([&](std::size_t cell) {
+            const auto lane = [&](std::size_t at) { return at < lanes ? static_cast<float>(stored[cell * lanes + at]) : 0.0F; };
+            return std::array{lane(0U), lane(1U), lane(2U), lane(3U)};
+        }) | std::ranges::to<std::vector>();
+    }
+};
+
+struct Fluid {
+    const Library& library;
+    std::unique_ptr<simulation_fluid, Destroyed<simulation_fluid_destroy>> held;
+
+    Fluid(const Library& owner, const simulation_domain& domain, const simulation_resolution& resolution, const simulation_scene& scene)
+        : library{owner} {
+        simulation_fluid* made = nullptr;
+        done([&](const simulation_error** error) { return simulation_fluid_create(owner.held.get(), &domain, &resolution, &scene, &made, error); });
+        held.reset(made);
+    }
+
+    auto at(double time, simulation_field field) const -> std::vector<std::array<float, 4>> {
+        done([&](const simulation_error** error) { return simulation_fluid_advance(held.get(), library.metal4(), time, error); });
+        return library.read(simulation_fluid_field_read(held.get(), field));
+    }
+};
+
+auto ball(packed_float3 center, float radius) -> simulation_shape {
+    simulation_shape shape{};
+    shape.kind = simulation_shape_kind_solid;
+    shape.radius = radius;
+    shape.center = center;
+    shape.extent = {radius, radius, radius};
+    return shape;
+}
+
+// --- [FLUIDS] --------------------------------------------------------------------------
+
+struct Plume {
+    static constexpr auto cells = 32UZ;
+    static constexpr auto side = 0.64F;
+    static constexpr auto cell = side / float{cells};
+    static constexpr packed_float3 burner{0.32F, 0.08F, 0.32F};
+    static constexpr packed_float3 body{0.32F, 0.4F, 0.32F};
+
+    std::array<fluid_source, 1> sources{};
+    std::array<fluid_obstacle, 1> bodies{};
+    simulation_domain domain{.size = {side, side, side}, .lower = {simulation_side_open, simulation_side_closed, simulation_side_open}, .upper = {simulation_side_open, simulation_side_open, simulation_side_open}};
+    simulation_resolution resolution{.cell = cell, .refinement = 1U, .frame = 1.0F / 60.0F, .courant = 2.0F, .steps = 8U, .cycles = 4U, .solver = simulation_solver_automatic, .history = 1ULL << 30U};
+    simulation_scene scene{};
+
+    Plume(simulation_solver solver, bool blocked) {
+        sources[0].shape = ball(burner, 0.06F);
+        sources[0].quantity = {300.0F, 0.0F, 1e-3F, 0.0F};
+        sources[0].rate = 50.0F;
+        sources[0].active = {0.0F, 100.0F};
+        bodies[0].shape = ball(body, 0.09F);
+        bodies[0].velocity = {0.3F, 0.0F, 0.0F};
+        resolution.solver = solver;
+        scene.fluid.lift = {kelvin_lift, 0.0F, 0.0F, 0.0F};
+        scene.fluid.up = {0.0F, 1.0F, 0.0F};
+        scene.fluid.density = air.density;
+        scene.fluid.sharpness = 1.0F;
+        scene.air = air;
+        scene.sources = sources.data();
+        scene.source_count = sources.size();
+        scene.obstacles = bodies.data();
+        scene.obstacle_count = blocked ? bodies.size() : 0U;
+    }
+
+    static auto near(std::array<std::size_t, 3> at, packed_float3 center, float radius) -> bool {
+        const std::array offset{(float(at[0]) + 0.5F) * cell - center.x, (float(at[1]) + 0.5F) * cell - center.y, (float(at[2]) + 0.5F) * cell - center.z};
+        return std::hypot(offset[0], offset[1], offset[2]) < radius;
+    }
+};
+
+TEST_CASE_METHOD(Library, "a projected flow carries as much into every free cell as out of it", "[simulation]") {
+    const auto [solver, blocked] = GENERATE(table<simulation_solver, bool>({{simulation_solver_transform, false}, {simulation_solver_multigrid, false}, {simulation_solver_automatic, true}}));
+    const Plume plume{solver, blocked};
+    const auto velocity = Fluid{*this, plume.domain, plume.resolution, plume.scene}.at(0.4, simulation_field_velocity);
+    constexpr auto n = Plume::cells;
+    const auto flow = [&](std::array<std::size_t, 3> at, std::size_t axis) { return velocity[at[0] + n * (at[1] + n * at[2])][axis]; };
+    const auto fastest = std::ranges::max(velocity | std::views::transform([](const auto& held) static { return std::max({std::abs(held[0]), std::abs(held[1]), std::abs(held[2])}); }));
+    const auto inner = std::views::iota(1UZ, n - 1U);
+    const auto worst = std::ranges::max(std::views::cartesian_product(inner, inner, inner) | std::views::transform([&](const auto& found) {
+        const auto [x, y, z] = found;
+        const std::array at{x, y, z};
+        const auto gained = flow({x + 1U, y, z}, 0U) - flow(at, 0U) + flow({x, y + 1U, z}, 1U) - flow(at, 1U) + flow({x, y, z + 1U}, 2U) - flow(at, 2U);
+        return blocked && Plume::near(at, Plume::body, 0.09F + 2.0F * Plume::cell) ? 0.0F : std::abs(gained);
+    }));
+    REQUIRE(fastest > 0.2F);
+    CHECK_THAT(worst / fastest, WithinAbs(0.0, 0.02));
+}
+
+TEST_CASE_METHOD(Library, "an earlier time replays the same matter it showed at first", "[simulation]") {
+    const Plume plume{simulation_solver_automatic, GENERATE(false, true)};
+    const Fluid fluid{*this, plume.domain, plume.resolution, plume.scene};
+    const auto first = fluid.at(0.2, simulation_field_quantity);
+    const auto later = fluid.at(0.4, simulation_field_quantity);
+    CHECK(later != first);
+    CHECK(fluid.at(0.2, simulation_field_quantity) == first);
+    CHECK(fluid.at(0.4, simulation_field_quantity) == later);
+}
+
+TEST_CASE_METHOD(Library, "a sealed box of mixed fuel burns to the heat it holds", "[simulation]") {
+    constexpr auto preheat = 800.0F;
+    constexpr auto share = 0.05F;
+    fluid_source filled{};
+    filled.shape = {.kind = simulation_shape_kind_solid, .center = {0.1F, 0.1F, 0.1F}, .extent = {1.0F, 1.0F, 1.0F}};
+    filled.quantity = {preheat, share, 0.0F, 0.0F};
+    filled.rate = 1e4F;
+    filled.active = {0.0F, 1.0F / 120.0F};
+    simulation_scene scene{};
+    scene.fluid.up = {0.0F, 1.0F, 0.0F};
+    scene.fluid.density = air.density;
+    scene.air = air;
+    scene.sources = &filled;
+    scene.source_count = 1U;
+    scene.fuel = &gas;
+    const simulation_domain sealed{.size = {0.2F, 0.2F, 0.2F}, .lower = {}, .upper = {}};
+    const simulation_resolution resolution{.cell = 0.025F, .refinement = 1U, .frame = 1.0F / 60.0F, .courant = 2.0F, .steps = 1U, .cycles = 1U, .solver = simulation_solver_transform};
+    const auto burned = Fluid{*this, sealed, resolution, scene}.at(0.5, simulation_field_quantity);
+    const auto [coolest, hottest] = std::ranges::minmax(burned | std::views::transform([](const auto& held) static { return held[0]; }));
+    CHECK_THAT(hottest, WithinRel(preheat + gas.heat / gas.heat_capacity * share, 0.02F));
+    CHECK_THAT(coolest, WithinRel(hottest, 0.02F));
+}
+
+// --- [WAVES] ---------------------------------------------------------------------------
+
+TEST_CASE_METHOD(Library, "ripples leave through open sides and stay between closed ones", "[simulation]") {
+    const auto side = GENERATE(simulation_side_open, simulation_side_closed);
+    constexpr auto cells = 64UZ;
+    const simulation_domain pond{.size = {1.0F, 1.0F, 1.0F / float{cells}}, .lower = {side, side, simulation_side_closed}, .upper = {side, side, simulation_side_closed}};
+    simulation_waves* made = nullptr;
+    done([&](const simulation_error** error) { return simulation_waves_create(held.get(), &pond, 1.0F / float{cells}, &made, error); });
+    const std::unique_ptr<simulation_waves, Destroyed<simulation_waves_destroy>> waves{made};
+    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor new];
+    descriptor.textureType = MTLTextureType3D;
+    descriptor.pixelFormat = MTLPixelFormatR32Float;
+    descriptor.width = cells;
+    descriptor.height = cells;
+    const id<MTLTexture> push = [device newTextureWithDescriptor:descriptor];
+    const auto drop = std::views::indices(cells * cells) | std::views::transform([](std::size_t cell) static {
+                          const auto x = (float(cell % cells) + 0.5F) / float{cells} - 0.5F;
+                          const auto y = (float(cell / cells) + 0.5F) / float{cells} - 0.5F;
+                          return 200.0F * std::exp(-(x * x + y * y) / 0.004F);
+                      })
+                      | std::ranges::to<std::vector>();
+    [push replaceRegion:MTLRegionMake3D(0U, 0U, 0U, cells, cells, 1U) mipmapLevel:0U slice:0U withBytes:drop.data() bytesPerRow:cells * sizeof(float) bytesPerImage:std::span{drop}.size_bytes()];
+    const auto steepness_after = [&](std::size_t frames, bool pushed) {
+        const wave_step step{.domain = pond, .speed = 1.0F, .damping = 0.0F, .shore = 0.1F, .interval = 1.0F / 60.0F};
+        std::ranges::for_each(std::views::indices(frames), [&](std::size_t) {
+            done([&](const simulation_error** error) { return simulation_waves_advance(waves.get(), metal4(), &step, pushed ? (__bridge void*)push : nullptr, nullptr, nullptr, 0U, error); });
+        });
+        return std::ranges::fold_left(read(simulation_waves_surface_read(waves.get())), 0.0, [](double held, const auto& surface) static { return held + double{surface[1]} * surface[1] + double{surface[2]} * surface[2]; });
+    };
+    const auto thrown = steepness_after(4U, true);
+    const auto left = steepness_after(90U, false);
+    REQUIRE(thrown > 0.0);
+    CHECK((left / thrown < 0.01) == (side == simulation_side_open));
+}
+
+// --- [PARTICLES] -----------------------------------------------------------------------
+
+TEST_CASE_METHOD(Library, "sand falls at the speed its drag balances", "[simulation]") {
+    constexpr auto grains = 256U;
+    constexpr particle_step step{
+        .domain = {.size = {2.0F, 20.0F, 2.0F}, .lower = {}, .upper = {}},
+        .material = {.density = 2650.0F, .heat_capacity = 800.0F, .emissivity = 0.0F, .bounce = 0.0F, .grip = 0.0F},
+        .birth = {.life = 100.0F, .life_spread = 0.0F, .diameter = 2e-4F, .diameter_spread = 0.0F, .temperature = 293.0F, .scatter = 0.0F},
+        .gravity = {0.0F, -9.81F, 0.0F},
+        .wind = {},
+        .air_density = 1.2F,
+        .air_viscosity = 1.81e-5F,
+        .air_temperature = 293.0F,
+        .time = 0.0F,
+        .interval = 0.01F,
+        .seed = 4U,
+    };
+    const auto balance = std::ranges::fold_left(std::views::indices(64), 1.0F, [&](float speed, int) {
+        const auto reynolds = step.air_density * speed * step.birth.diameter / step.air_viscosity;
+        const auto free = (step.material.density) * step.birth.diameter * step.birth.diameter * 9.81F / (18.0F * step.air_viscosity);
+        return std::midpoint(speed, free / (1.0F + 0.15F * std::pow(reynolds, 0.687F)));
+    });
+    fluid_source hopper{};
+    hopper.shape = ball({1.0F, 19.0F, 1.0F}, 0.2F);
+    simulation_particles* made = nullptr;
+    done([&](const simulation_error** error) { return simulation_particles_create(held.get(), grains, &made, error); });
+    const std::unique_ptr<simulation_particles, Destroyed<simulation_particles_destroy>> particles{made};
+    std::ranges::for_each(std::views::indices(200U), [&](std::uint32_t at) {
+        particle_step placed = step;
+        placed.time = float(at) * step.interval;
+        done([&](const simulation_error** error) { return simulation_particles_advance(particles.get(), metal4(), &placed, &hopper, at == 0U ? float{grains} : 0.0F, nullptr, error); });
+    });
+    REQUIRE(simulation_particles_count_read(particles.get()) == grains);
+    const auto falling = elements<particle>((__bridge id<MTLBuffer>)simulation_particles_buffer_read(particles.get()));
+    CHECK_THAT(-falling.front().velocity.y, WithinRel(balance, 0.03F));
+}
+
+// --- [NEIGHBORS] -----------------------------------------------------------------------
+
+TEST_CASE_METHOD(Library, "every point stands once in the span of its own cell", "[simulation]") {
+    const auto [deep, count] = GENERATE(table<std::uint32_t, std::uint32_t>({{1U, 1U}, {1U, 3000U}, {7U, 3000U}}));
+    const neighbor_grid grid{.lower = {}, .reach = 0.1F, .cells = {9U, 5U, deep}, .stride = 3U};
+    const auto draw = [](std::uint32_t at) { return std::fmod(float(at) * 0.754877666F, 1.0F); };
+    const auto points = std::views::indices(3U * count) | std::views::transform([&](std::uint32_t at) { return draw(at + 1U) * grid.reach * float(grid.cells[at % 3U]); }) | std::ranges::to<std::vector>();
+    const id<MTLBuffer> placed = [device newBufferWithBytes:points.data() length:std::span{points}.size_bytes() options:MTLResourceStorageModeShared];
+    const id<MTLBuffer> offsets = [device newBufferWithLength:simulation_neighbors_size_read(&grid) options:MTLResourceStorageModeShared];
+    const id<MTLBuffer> ordered = [device newBufferWithLength:count * sizeof(std::uint32_t) options:MTLResourceStorageModeShared];
+    done([&](const simulation_error** error) {
+        return simulation_neighbors_index(held.get(), metal4(), (__bridge void*)placed, count, &grid, (__bridge void*)offsets, (__bridge void*)ordered, error);
+    });
+    const auto cell_of = [&](std::uint32_t point) {
+        const auto axis = [&](std::uint32_t at) { return static_cast<std::uint32_t>(points[3U * point + at] / grid.reach); };
+        return std::array{axis(0U), axis(1U), axis(2U)};
+    };
+    const auto starts = elements<std::uint32_t>(offsets);
+    const auto order = elements<std::uint32_t>(ordered);
+    const auto spans = starts | std::views::adjacent<2> | std::views::filter([&](const auto& span) { return std::get<0>(span) < std::get<1>(span) && std::get<1>(span) <= count; });
+    CHECK(std::ranges::all_of(spans, [&](const auto& span) {
+        const auto held_points = order.subspan(std::get<0>(span), std::get<1>(span) - std::get<0>(span));
+        return std::ranges::all_of(held_points, [&](std::uint32_t point) { return cell_of(point) == cell_of(held_points.front()); });
+    }));
+    auto sorted = order | std::ranges::to<std::vector>();
+    std::ranges::sort(sorted);
+    CHECK(std::ranges::equal(sorted, std::views::indices(count)));
+}
+
+}

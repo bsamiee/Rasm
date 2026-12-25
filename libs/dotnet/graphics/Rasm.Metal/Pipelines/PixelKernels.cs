@@ -1,9 +1,11 @@
 using System.Drawing;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Metal.Passes;
 
 namespace Rasm.Metal.Pipelines;
 
@@ -90,32 +92,15 @@ internal static class PixelKernels {
                         defect_crosstalk = (float)profile.Crosstalk,
                         defect_softness = (float)profile.Softness,
                     })).Called(noise),
-            PositionalOperation.Grain grain => Parameters.Of(bind => new Grain_parameters {
-                draws = grain.Draws.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), sizes = grain.Sizes, seed = grain.Seed.Parameters(),
-                mix = grain.Mix, luminance = grain.Working.Luminance, shadows = grain.Weights.Shadows, midtones = grain.Weights.Midtones,
-                highlights = grain.Weights.Highlights, slopes = grain.Slopes, onset = grain.Onset,
-                window = NoiseWindow(grain.Window),
+            PositionalOperation.PictureGrain grain => Parameters.Of(bind => new Picture_grain {
+                scan = grain.Scan.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), stock = grain.Stock.Code(), chroma = grain.Chroma,
+                grain = Films.Grain(Films.Format(grain.Pixel, film_stage_code.camera), grain.Origin, grain.Seed, new Vector3(grain.Amount)),
             }).Called(grain),
             PositionalOperation.BrightPass bright => Parameters.Of(bright.Parameters()).Called(bright),
-            PositionalOperation.DamageMarks damage => Parameters.Of(bind => {
-                metal_table_texture Plane(PixelPass plane) => bind(plane);
-                return damage.Parameters(Spotted(damage.Specks, Plane), Spotted(damage.Dirt, Plane), Spotted(damage.Blotches, Plane),
-                    damage.Window.Map(static window => new Vector4(window.Origin.X, window.Origin.Y, window.Extent.Width, window.Extent.Height)).IfNone(Vector4.Zero));
-            }).Called(damage),
+            PositionalOperation.PictureDamage damage => Films.Damaged(damage).Called(damage),
             PositionalOperation.FlickerGain flicker => Parameters.Of(new Flicker_gain {
                 depth = flicker.Depth, position = flicker.Position, octaves = flicker.Flutter.Parameters(), seed = flicker.Seed.Parameters(),
             }).Called(flicker),
-            PositionalOperation.VideoNoise tape => Parameters.Of(new Video_noise_parameters {
-                level = new Vector2(tape.Luma, tape.Chroma), length = tape.Length, link = tape.Link, lines = tape.Lines, seed = tape.Seed.Parameters(),
-            }).Called(tape),
-            PositionalOperation.Raster raster => Parameters.Of(raster.Parameters(raster.Interlaced.Flag)).Called(raster),
-            PositionalOperation.Snow snow => Parameters.Of(bind => snow.Parameters(snow.Density.Parameters(plane => bind(plane)))).Called(snow),
-            PositionalOperation.CrossColor cross => Parameters.Of(bind => new Cross_color_parameters {
-                lowpass = bind(cross.Lowpass), subcarrier = (float)cross.Standard.Subcarrier,
-                phase = (float)double.Ieee754Remainder(cross.Standard.Cycles * cross.Count * cross.Standard.Lines, 1d),
-                advance = (float)double.Ieee754Remainder(cross.Standard.Cycles, 1d),
-                lines = cross.Lines, alternates = cross.Standard.Alternates.Flag, odd = long.IsOddInteger(cross.Count * cross.Standard.Lines).Flag, amount = cross.Amount,
-            }).Called(cross),
             PositionalOperation.Channels channels => Parameters.Of(bind => new Channels_parameters {
                 source = bind(channels.Source), red = channels.Red.Code(), green = channels.Green.Code(), blue = channels.Blue.Code(), alpha = channels.Alpha.Code(),
             }).Called(channels),
@@ -135,9 +120,12 @@ internal static class PixelKernels {
             PositionalOperation.Reciprocal reciprocal => Parameters.NoArguments.Called(reciprocal),
         };
 
+    internal static int GroundOffset { get; } = (int)Marshal.OffsetOf<Composited_parameters>(nameof(Composited_parameters.ground));
+
     internal static KernelDispatch Composited(PixelPass.Composited composited)
-        => Parameters.Of(new Composited_parameters {
-            mode = composited.Mode.Code(), opacity = composited.Opacity, alpha = composited.Alpha.Code(), masks = (uint)composited.Masks.Count,
+        => Parameters.Of(bind => new Composited_parameters {
+            transmission = composited.Transmission.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), blending = composited.Space.Parameters(composited.Mode),
+            opacity = composited.Opacity, alpha = composited.Alpha.Code(), masks = (uint)composited.Masks.Count, seed = composited.Seed,
         }).Record(composited.Masks.Map(static mask => Parameters.Of(bind => (mask.Key switch {
             MaskKey.Alpha => new Mask_parameters { key = Mask_key_code.alpha },
             MaskKey.Lightness lightness => new Mask_parameters { key = Mask_key_code.lightness, luminance = lightness.Working.Luminance },
@@ -157,11 +145,8 @@ internal static class PixelKernels {
             short_side = region.Extent.ShortSide,
         }).IfNone(default(metal_noise_window));
 
-    private static Spot_parameters Spotted(SpotMarks spots, Func<PixelPass, metal_table_texture> bind)
-        => new() { elements = Scattering(spots.Elements, bind), mark = spots.Mark.Parameters(), softness = spots.Softness };
-
     internal static metal_scatter_parameters Scattering(PointScatter scatter, Func<PixelPass, metal_table_texture> bind)
-        => scatter.Parameters(scatter.Density.Parameters(bind), scatter.Size.Parameters(bind), scatter.Gain.Parameters(bind), scatter.Flying.Flag);
+        => scatter.Parameters(bind);
 
     private static Fin<Hatch_geometry> Hatching(HatchGeometry geometry, float pitch)
         => Fault.Unless(pitch is >= 0f and < float.PositiveInfinity && geometry.FilterWidth is >= 0f and < float.PositiveInfinity

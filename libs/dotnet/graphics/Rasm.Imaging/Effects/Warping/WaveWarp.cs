@@ -54,7 +54,7 @@ public sealed record WaveWarp([property: Range(1, int.MaxValue)] int Count = 5, 
                     (float)Spread.Radians,
                     (float)Phase.Revolutions - Rate * (float)Clock.At(context).Held.TotalSeconds,
                     Front.Ring.Map(turn => (turn, Radius)),
-                    HashSeed.Of(NoiseSequence.WaveWarp, Seed), Decay)
+                    HashSeed.Of<WaveWarp>(Seed), Decay)
                 .Map(waves => Some(Resampling.Displaced(waves, Center))),
         };
 }

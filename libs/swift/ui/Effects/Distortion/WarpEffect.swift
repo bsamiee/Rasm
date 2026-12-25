@@ -179,7 +179,7 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
             WaveParameters(
                 profile: profile, count: count, wavelength: SIMD2(wavelength.lowerBound, wavelength.upperBound), amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount * scale,
                 direction: Float(direction.radians), spread: Float(spread.radians), shift: phase - Float(elapsed * rate), decay: max(0, decay), turn: Float(turn.radians), radius: max(0, radius),
-                seed: SeedParameters(seed: seed, period: 0, stream: SeedStream.waveWarp.rawValue))
+                seed: SeedParameters(seed: seed, period: 0, stream: WaveParameters.self))
         }
     }
 
@@ -338,10 +338,10 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
                 return UInt32(min(max(1, texels), Float(Int32.max / 4)))
             } ?? 0
         return PixelSortRecord(
-            seed: Self.seed(seed, stream: 0), vertical: vertical ? 1 : 0, low: Float(low), high: Float(high), jitter: clampedJitter, span: span, descending: descending ? 1 : 0, metric: metric)
+            seed: Self.seed(seed, stream: PixelSortRecord.self), vertical: vertical ? 1 : 0, low: Float(low), high: Float(high), jitter: clampedJitter, span: span, descending: descending ? 1 : 0, metric: metric)
     }
 
-    private static func seed(_ value: Int32, stream: UInt32) -> SeedParameters { SeedParameters(seed: value, period: 0, stream: stream) }
+    private static func seed(_ value: Int32, stream: Any.Type) -> SeedParameters { SeedParameters(seed: value, period: 0, stream: stream) }
 
     // --- [DRAWING]
 
@@ -359,7 +359,7 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
         case .heatVibration(let amplitude, let cell, let vertical, let rise, let evolution, let noise, let seed):
             let field = (noise ?? Noise()).layout(cell: cell, rise: rise, evolution: evolution, time: context.time)
             let record = HeatHazeRecord(
-                amplitude: amplitude.record(at: context.time, scale: Double(scale)), source: field, seed: Self.seed(seed, stream: SeedStream.turbulence.rawValue), vertical: Float(vertical))
+                amplitude: amplitude.record(at: context.time, scale: Double(scale)), source: field, seed: Self.seed(seed, stream: HeatHazeRecord.self), vertical: Float(vertical))
             let reach = abs(record.amplitude.value) * side * SIMD2(1, abs(record.vertical))
             return Self.drawn(.heatHaze, record, reach: reach, image: amplitude.follows?.picture?.image)
         case .waveEquation(let waves, let rate, let center) where waves.count >= 1 && waves.wavelength.lowerBound > 0 && waves.wavelength.upperBound > 0:
@@ -402,7 +402,7 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
             let gain = Float(turn.radians) * scale
             let pose = PoseShakeParameters(
                 rate: tremor, sway: sway, tremor: min(max(0, tremorMix), 1), coupling: min(max(0, coupling), 1), amplitude: travel * scale, rotation: gain, zoom: max(zoom, 0.01),
-                octaves: octaves.layout, seed: Self.seed(seed, stream: SeedStream.cameraShake.rawValue))
+                octaves: octaves.layout, seed: Self.seed(seed, stream: PoseShakeParameters.self))
             let expansion = 0.5 * diagonal * (min(2, abs(gain)) + max(pose.zoom, 1 / pose.zoom) - 1)
             return Self.drawn(.shake, Float(context.time), reach: simd_abs(travel) * (scale * side) + expansion, payload: Data(elements: [pose]))
         case .parametricDisplacement(let strength, let map, let sampleRadius, let axes):

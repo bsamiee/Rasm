@@ -2,12 +2,9 @@
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <array>
-#include <bit>
+#include <cmath>
 #include <cstddef>
-#include <ranges>
 #include <span>
-#include <utility>
-#include <vector>
 
 #include "catch2/tolerance.hpp"
 #include "metal/image.hpp"
@@ -18,43 +15,68 @@ extern "C" {
 
 namespace imaging {
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+namespace {
+
+constexpr NSUInteger tone_side = 32;
+constexpr Local_tone neutral{
+    .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F},
+    .pivot = -2.473931F,
+    .contrast = {.x = 1, .y = 1},
+    .reach = 2,
+    .detail = {.x = 1, .y = 1},
+    .edge = 1,
+    .first_reference = -9,
+    .reference_spacing = 1,
+    .references = 16,
+    .veil_level = 1,
+    .veil_power = 1
+};
+
+auto toned(const Image& image, id<MTLTexture> source, Local_tone tone) -> std::vector<std::array<float, 4>> {
+    constexpr auto shared = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    const auto half = MTLSizeMake(tone_side / 2, tone_side / 2, 1);
+    const auto fields = checked(image.gpu.texture(half, MTLPixelFormatRGBA16Float, shared, {}, {.slices = 1 + (tone.references / 2)}));
+    const auto change = checked(image.gpu.texture(half, MTLPixelFormatR32Float, shared));
+    tone.coarsest = 1;
+    const auto settings = image.uniform(tone);
+    const test::metal::Dispatch measure{.entry = "local_tone_fields", .grid = half, .buffers = {{.buffer = settings}}, .textures = {{.texture = fields}, {.index = 1, .texture = source}, {.index = 2, .texture = source}}};
+    const test::metal::Dispatch collapse{.entry = "local_tone_collapse",
+        .grid = half,
+        .buffers = {{.buffer = settings}},
+        .textures = {{.texture = change}, {.index = 1, .texture = fields}, {.index = 2, .texture = fields}, {.index = 3, .texture = source}}};
+    return image.pass({.entry = "local_tone",
+                          .buffers = {{.buffer = settings}},
+                          .textures = {{.index = 1, .texture = source}, {.index = 2, .texture = fields}, {.index = 3, .texture = change}, {.index = 4, .texture = fields}, {.index = 5, .texture = source}}},
+        {measure, collapse});
+}
+
+auto step_edge(const Image& image, float stops) -> id<MTLTexture> {
+    return image.plane(tone_side, tone_side, [=](NSUInteger x, NSUInteger) { return std::array{0.18F * std::exp2(x < tone_side / 2 ? -stops : stops), 0.18F * std::exp2(x < tone_side / 2 ? -stops : stops), 0.09F, 0.5F}; });
+}
+
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("The detail pyramid adds each level's band at its own gain down the deepest pyramid", "[gpu][finish]") {
-    constexpr std::size_t depth = 14;
-    constexpr float input_gray = 0.8F;
-    constexpr float band = 0.05F;
+TEST_CASE("Local tone without a change returns every pixel exactly", "[gpu][finish]") {
+    with_image(tone_side, tone_side, [](const Image& image) static {
+        const auto source = step_edge(image, 3);
+        const auto expected = image.pass("present_copy", {source}, {});
+        CHECK(toned(image, source, neutral) == expected);
+    });
+}
 
-    struct Pyramid {
-        Detail_pyramid tone;
-        std::array<Instruction<Detail_level>, depth> levels;
-    };
-
-    static_assert(offsetof(Pyramid, levels) == 32);
-    with_image(4, 4, [](const Image& image) static {
-        const auto pictures = std::views::iota(1UZ, depth + 1) | std::views::transform([&](std::size_t level) {
-            const float gray = input_gray - (band * static_cast<float>(level));
-            return image.solid({gray, gray, gray, 1.0F});
-        }) | std::ranges::to<std::vector>();
-        const auto level = [&](std::size_t at) {
-            return Instruction<Detail_level>{
-                .parameters = {.picture = std::bit_cast<metal_table_texture>(pictures[at].gpuResourceID), .gain = 1 + (static_cast<float>(at + 1) / static_cast<float>(depth))}
-            };
-        };
-        const Pyramid pyramid{
-            .tone = {.luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F}, .edge = 1000, .shadows = 1, .highlights = 1, .levels = depth},
-            .levels = [&]<std::size_t... At>(std::index_sequence<At...>) { return std::array{level(At)...}; }(std::make_index_sequence<depth>{})
-        };
-        const auto actual = image.pass("detail_pyramid",
-            {image.solid({input_gray, input_gray, input_gray, 1.0F}, image.extent.width, image.extent.height)},
-            {image.uniform(pyramid), image.uniform(metal_grid_origin{})},
-            {pictures.begin(), pictures.end()});
-        image.each_pixel(actual, [](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) static {
-            CAPTURE(x, y);
-            constexpr float sharpened = input_gray + band * static_cast<float>(depth + 1) / 2;
-            CHECK_THAT(std::span{texel}.first<3>(), Catch::Matchers::RangeEquals(std::views::repeat(sharpened, 3), test::Tolerance{1e-5}));
-            CHECK(texel[3] == 1.0F);
-        });
+TEST_CASE("Lifted shadows leave no halo along an edge of six stops", "[gpu][finish]") {
+    with_image(tone_side, tone_side, [](const Image& image) static {
+        const auto source = step_edge(image, 3);
+        auto tone = neutral;
+        tone.lift = {.x = 2, .y = -2};
+        const auto actual = toned(image, source, tone);
+        const auto row = tone_side / 2 * tone_side;
+        CHECK_THAT(std::span{actual[row + (tone_side / 2) - 1]}, Catch::Matchers::RangeEquals(actual[row], test::Tolerance{1e-4, 0.02}));
+        CHECK_THAT(std::span{actual[row + (tone_side / 2)]}, Catch::Matchers::RangeEquals(actual[row + tone_side - 1], test::Tolerance{1e-4, 0.02}));
     });
 }
 

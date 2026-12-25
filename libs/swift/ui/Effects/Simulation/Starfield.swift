@@ -3,7 +3,7 @@ internal import EffectsLayout
 internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
+public import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -20,11 +20,26 @@ extension FieldEffect {
         public var shutter: Double
         public var twinkle: Double = 0
         public var rate: Double = 3
+        public var twinkleColor: Double = 0.3
         public var halo: Double = 0.02
+        public var haloRadius: Double = 0.0018
+        public var haloFalloff: Double = 1.5
         public var spikes: Double = 0
+        public var spikeLength: Double = 0.006
         public var points: Int = 4
         public var rotation: Angle = .zero
         public var rayWidth: Double = 1
+        public var sizes: DistributionParameters?
+        public var lights: DistributionParameters?
+        public var clusters: ScatterParameters?
+        public var clusterShape: ClusterParameters = ClusterParameters(core: 0.2, falloff: 2, flattening: 0, segregation: 0, knots: 0, knotRadius: 0.2, edge: 0.25, knotCount: 0)
+        public var layers: Int = 1
+        public var recession: Double = 1.6
+        public var view: Angle = .degrees(40)
+        public var zenith: Angle = .zero
+        public var airOpacity: SIMD3<Float> = .zero
+        public var floor: Double = 1e-4
+        public var crowding: Double = 4
         public var palette: [Color]
         public var warmShare: Double = 0.25
         public var nebula: Double?
@@ -69,17 +84,40 @@ extension FieldEffect {
             let glow = nebula.map { finite(exp2($0)) } ?? 0
             let dustBounds = SIMD2(unit(Double(dustRange.lowerBound)), unit(Double(dustRange.upperBound)))
             let placement = placement(in: size)
-            let field = placement.record(
-                at: time, travel: SIMD2(finite(travel.x), finite(travel.y)), zoom: flight.isFinite && flight != 0 ? flight * time : nil, stream: .starfield, masks: masks ?? (false, false, false))
-            let variation = SIMD2(abs(finite(radiusVariationStops)), abs(finite(brightnessVariationStops)))
+            var field = placement.record(
+                at: time, travel: SIMD2(finite(travel.x), finite(travel.y)), zoom: flight.isFinite && flight != 0 ? flight * time : nil, stream: Self.self, masks: masks ?? (false, false, false))
+            field.elements.variation = SIMD2(abs(finite(radiusVariationStops)), abs(finite(brightnessVariationStops)))
+            field.elements.separation = positionJitter.map { (1 - unit($0)) * field.elements.spacing } ?? field.elements.separation
+            field.elements.sizeSpread = sizes ?? field.elements.sizeSpread
+            field.elements.gainSpread = lights ?? field.elements.gainSpread
+            field.elements.layers = UInt32(min(max(layers, 1), 16))
+            field.elements.recession = max(1, finite(recession))
             let colors = (palette.isEmpty ? [.white] : palette).map { context.resolveRGBA($0) }
             let clouds = NoiseSourceParameters.field(octaves: max(1, Double(finite(cloudOctaves))), scale: CGFloat(finite(Double(cloudSize))))
             let rotation = finite(rotation.radians.truncatingRemainder(dividingBy: 2 * .pi))
             let spectrum = SIMD3(max(0, finite(Double(extinction.x))), max(0, finite(Double(extinction.y))), max(0, finite(Double(extinction.z))))
+            var light = StarParameters()
+            light.population = PopulationParameters(elements: field.elements, clusters: clusters ?? .init(), cluster: clusterShape)
+            light.streak = SIMD2(finite(streak.x), finite(streak.y))
+            light.flight = finite(flight * exposure)
+            light.zenith = PackedFloat3(x: 0, y: finite(view.radians), z: finite(zenith.radians))
+            light.extinction = PackedFloat3(x: max(0, airOpacity.x), y: max(0, airOpacity.y), z: max(0, airOpacity.z))
+            light.halo = unit(halo)
+            light.haloRadius = max(0, finite(haloRadius))
+            light.haloFalloff = max(1.01, finite(haloFalloff))
+            light.spikes = min(unit(spikes), 1 - light.halo)
+            light.spikeLength = max(0, finite(spikeLength))
+            light.spikeWidth = max(.ulpOfOne, finite(rayWidth))
+            light.spikeCount = Float(max(0, points))
+            light.spikeAngle = rotation
+            light.twinkle = abs(finite(twinkle))
+            light.twinkleRate = abs(finite(rate))
+            light.twinkleColor = unit(twinkleColor)
+            light.shutter = Float(exposure)
+            light.floor = max(.leastNormalMagnitude, finite(floor))
+            light.crowding = max(0, finite(crowding))
             let record = StarfieldRecord(
-                stars: field, clouds: clouds, streak: SIMD2(finite(streak.x), finite(streak.y)), flight: finite(flight * exposure), halo: max(0, finite(halo)), spikes: max(0, finite(spikes)),
-                points: Float(max(0, points)), twinkle: finite(twinkle), rate: finite(rate), nebula: glow, density: unit(cloudCover), dust: max(0, finite(dust)), warm: unit(warmShare),
-                variation: variation, jitter: unit(positionJitter ?? 1 - Double(field.elements.evenness)), rotation: rotation, rayWidth: max(0, finite(rayWidth)),
+                stars: field, light: light, clouds: clouds, nebula: glow, density: unit(cloudCover), dust: max(0, finite(dust)), warm: unit(warmShare),
                 margin: field.elements.spacing * exp2(Float(field.elements.levels) + Float(field.elements.flying)), extinction: spectrum, dustRange: dustBounds, paletteCount: UInt32(colors.count))
             return EffectDraw(
                 ProceduralFunction.starfield, record, colors: colors + [context.resolveColor(nebulaColor, fallback: \.accent)], images: masks == nil ? stars.pictures : [],
@@ -143,4 +181,20 @@ extension FieldEffect {
             try draw.encode(source: working, destination: destination, context: context, into: &graph, image: map ?? shared, constants: [0: .bool(map != nil)])
         }
     }
+}
+
+internal func identical<Value: BitwiseCopyable>(_ left: Value, _ right: Value) -> Bool {
+    withUnsafeBytes(of: left) { left in withUnsafeBytes(of: right) { right in unsafe left.elementsEqual(right) } }
+}
+
+extension DistributionParameters: @retroactive Equatable {
+    public static func == (left: Self, right: Self) -> Bool { identical(left, right) }
+}
+
+extension ScatterParameters: @retroactive Equatable {
+    public static func == (left: Self, right: Self) -> Bool { identical(left, right) }
+}
+
+extension ClusterParameters: @retroactive Equatable {
+    public static func == (left: Self, right: Self) -> Bool { identical(left, right) }
 }

@@ -7,7 +7,6 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/filter.h"
-#include "graphics/shading/optics.h"
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
@@ -25,7 +24,7 @@ struct Gaussian_blur {
             const auto tap = linear_taps(at, record.edge);
             const bool round = metal::all(record.direction == 0.0F);
             const Blur_footprint footprint{at.site.position, record.radius, record.taps, round ? record.sigma / record.radius : record.sigma};
-            return round ? blur_spiral(tap, footprint, at.site.pixel) : blur_gaussian(tap, footprint, Blur_axis{record.direction, at.site.pixel, transferred(at.site.encoding) ? 1.0F : 2.0F});
+            return round ? blur_disc(tap, footprint, at.site.pixel) : blur_gaussian(tap, footprint, Blur_axis{record.direction, at.site.pixel, transferred(at.site.encoding) ? 1.0F : 2.0F});
         };
         return record.radius >= 0.25F ? at.site.shown(filtered()) : at.center();
     }
@@ -52,7 +51,7 @@ struct Kawase_blur {
 };
 
 static inline auto spiralled(const Layer_site at, const float radius, const float taps, const shader_blur_edge edge) -> half4 {
-    const auto filtered = [&] { return at.site.shown(blur_spiral(linear_taps(at, edge), Blur_footprint{at.site.position, radius, taps, 0.5F}, at.site.pixel)); };
+    const auto filtered = [&] { return at.site.shown(blur_disc(linear_taps(at, edge), Blur_footprint{at.site.position, radius, taps, 0.5F}, at.site.pixel)); };
     return radius >= 0.25F ? filtered() : at.center();
 }
 
@@ -66,7 +65,8 @@ struct Field_blur {
 
 static inline auto dithered_sdr(const Layer_site at, const half4 color) -> half4 {
     const bool sdr = transferred(at.site.encoding) && metal::all(color.rgb >= 0.0H) && metal::all(color.rgb <= color.a);
-    return sdr ? dithered(color, at.site.position) : color;
+    const float3 lift = pixel_sequence(at.site.position, at.site.pixel).triple(0U) - 0.5F;
+    return sdr ? half4(quantized_associated(float4(color), float(UCHAR_MAX), lift, [](const float3 code) { return srgb_decoded(code); })) : color;
 }
 
 struct Backdrop_blur {
@@ -74,7 +74,7 @@ struct Backdrop_blur {
 
     auto operator()(const Layer_site at) const -> half4 {
         const float4 tint = unpremultiply(display_decoded_premultiplied(float4(at.site.colors[0]), at.site.encoding));
-        const auto filtered = [&] { return blur_spiral(linear_taps(at, shader_blur_edge_normalize), Blur_footprint{at.site.position, record.radius, record.taps, record.falloff}, at.site.pixel); };
+        const auto filtered = [&] { return blur_disc(linear_taps(at, shader_blur_edge_normalize), Blur_footprint{at.site.position, record.radius, record.taps, record.falloff}, at.site.pixel); };
         const float4 sampled = record.radius >= 0.25F ? filtered() : display_decoded_premultiplied(float4(at.center()), at.site.encoding);
         return dithered_sdr(at, at.site.shown(blur_tint(sampled, record, tint)));
     }

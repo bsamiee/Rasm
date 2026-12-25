@@ -6,6 +6,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.Metal.Passes;
 using Wacton.Unicolour;
+using static Rasm.Metal.Pipelines.KernelPrograms;
 
 namespace Rasm.Metal.Pipelines;
 
@@ -22,7 +23,7 @@ internal static class ColorKernels {
         return transform switch {
             ColorTransform.Cube cube => Call(Parameters.Of(bind => new Cube_parameters {
                 interpolation = cube.Interpolation.Code(), size = (uint)cube.Lattice.Size, domain_minimum = cube.Lattice.DomainMinimum, domain_maximum = cube.Lattice.DomainMaximum,
-                lattice = bind(cube.Lattice),
+                lattice = bind(cube.Lattice), kept_tone = cube.KeptTone, kept_color = cube.KeptColor, extended = cube.Extended.Flag,
             })),
             ColorTransform.ChannelCurve curve => Call(Parameters.Of(bind => new Channel_curve_parameters {
                 table = bind(curve.Table), domain_minimum = curve.Table.DomainMinimum, domain_maximum = curve.Table.DomainMaximum,
@@ -63,6 +64,11 @@ internal static class ColorKernels {
                 saturation = range.Saturation, gain = range.Gain, isolated = range.Isolated.Flag,
             })),
             ColorTransform.HueWeight weight => Call(Parameters.Of(Qualified(weight.Qualifier, weight.Style, weight.Working))),
+            ColorTransform.SelectiveColor selective => Call(Parameters.Of(bind => new Selective_color_parameters {
+                families = selective.Inks.Hues.IsEmpty ? default : bind(Families(selective.Inks.Hues)), count = (uint)selective.Inks.Hues.Count,
+                whites = Ink(selective.Inks.Whites), neutrals = Ink(selective.Inks.Neutrals), blacks = Ink(selective.Inks.Blacks),
+                luminance = selective.Working.Luminance, middle = Metering.MiddleGray, reach = selective.Inks.Reach, response = selective.Response, monochrome = selective.Monochrome,
+            })),
             ColorTransform.Wheels wheels => Call(Parameters.Of(new Wheels_parameters {
                 global = Wheel(wheels.Controls.Global), shadows = Wheel(wheels.Controls.Shadows),
                 midtones = Wheel(wheels.Controls.Midtones), highlights = Wheel(wheels.Controls.Highlights),
@@ -80,12 +86,14 @@ internal static class ColorKernels {
                     opacity = bind(opacity),
                 };
             })),
-            ColorTransform.ToneCurve curve => [Shaped(curve, input).Called(curve, curve.Shape)],
+            ColorTransform.ToneCurve curve => [Shaped(curve, input).Called(Directed(Named(curve, curve.Shape), curve.Inverted))],
             ColorTransform.Aces aces => [AcesTables.Encode(aces)],
             ColorTransform.Eetf eetf => Call(Parameters.Of(new Eetf_parameters {
                 source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, signal = eetf.Signal.Range.Parameters(),
             })),
-            ColorTransform.NegativeDesaturation or ColorTransform.PbrNeutral or ColorTransform.AcesFitted or ColorTransform.GamutCheck => Call(Parameters.NoArguments),
+            ColorTransform.PbrNeutral neutral => [Parameters.NoArguments.Called(Directed(Named(neutral), neutral.Inverted))],
+            ColorTransform.AcesFitted fitted => [Parameters.NoArguments.Called(Directed(Named(fitted), fitted.Inverted))],
+            ColorTransform.NegativeDesaturation or ColorTransform.GamutCheck => Call(Parameters.NoArguments),
             ColorTransform.Photoreceptor receptor => Call(Parameters.Of(bind => {
                 Seq<FrameStatistic> statistics = receptor.Statistics;
                 return new Photoreceptor_parameters {
@@ -98,7 +106,7 @@ internal static class ColorKernels {
                 metal_table_texture Read(FrameStatistic statistic) => statistics.Exists(stat => stat.Equals(statistic))
                     ? bind(Statistic(input, statistic, receptor.Working)) : default;
             })),
-            ColorTransform.Film film => Call(Parameters.Of(film.Parameters())),
+            ColorTransform.Film film => Call(Parameters.Of(bind => new Film_parameters { table = bind(film.Table) })),
             ColorTransform.Sequence sequence => sequence.Steps.Bind(step => Encode(step, input)),
         };
 
@@ -176,6 +184,15 @@ internal static class ColorKernels {
             start = span.Start, end = span.End,
         }).IfNone(new Monotonic_span_parameters());
 
+    private static string Directed(string entry, bool inverted) => inverted ? $"{entry}_inverse" : entry;
+
+    private static Ink_change Ink(InkChange change) => new() { ink = change.Ink, black = change.Black };
+
+    private static Fin<PixelTable> Families(Seq<(float Center, InkChange Change)> hues) {
+        Seq<(float Center, InkChange Change)> ordered = toSeq(hues.OrderBy(static hue => hue.Center)).Strict();
+        return PixelTable.Validated([.. ordered.Map(static hue => new Vector4(hue.Change.Ink, hue.Change.Black)), .. ordered.Map(static hue => new Vector4(hue.Center, 0f, 0f, 0f))], ordered.Count);
+    }
+
     private static Vector3 Directed(CdlStyle style, Vector3 factor) => style.Forward ? factor : Vector3.One / Vector3.MaxNumber(factor, new Vector3(0.01f));
 
     private static Hue_weight_parameters Qualified(HueRange range, GradingStyle style, Gamut working)
@@ -192,6 +209,9 @@ internal static class ColorKernels {
             (ToneCurveShape.Drago drago, var tone, var pass) => Parameters.Of(bind => {
                 (metal_table_texture statistic, float white) = Leveled(drago.White, pass, bind);
                 return new Tone_curve_drago_parameters { statistic = statistic, tone_curve = tone, white = white, bias = drago.Bias, scale = drago.Scale };
+            }),
+            (ToneCurveShape.Peak peak, var tone, _) => Parameters.Of(new Tone_curve_peak_parameters {
+                tone_curve = tone, middle_gray = Metering.MiddleGray, shown_gray = peak.ShownGray, contrast = peak.Contrast, peak = peak.White,
             }),
             (ToneCurveShape.Reinhard, var tone, _) => Parameters.Of(tone),
             (ToneCurveShape.ReinhardExtended extended, var tone, var pass) => Parameters.Of(bind => {

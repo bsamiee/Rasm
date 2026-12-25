@@ -1,8 +1,10 @@
-using System.Globalization;
+using System.IO.Hashing;
 using System.Numerics.Tensors;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using UnitsNet;
 
 namespace Rasm.Imaging.Procedural;
@@ -10,10 +12,10 @@ namespace Rasm.Imaging.Procedural;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct HashSeed(int Seed, uint Period, uint Stream) {
-    public static HashSeed Of<TStream>(TStream stream, int seed, uint period = 0u) where TStream : struct, Enum
-        => new(seed, period, stream.GetTypeCode() is TypeCode.UInt64
-            ? uint.CreateTruncating(Convert.ToUInt64(stream, CultureInfo.InvariantCulture))
-            : uint.CreateTruncating(Convert.ToInt64(stream, CultureInfo.InvariantCulture)));
+    public static HashSeed Of<TEffect>(int seed, uint period = 0u)
+        => new(seed, period, XxHash32.HashToUInt32(MemoryMarshal.AsBytes<char>(typeof(TEffect).ToString())));
+
+    public float Swing => 2f * XxHash32.HashToUInt32(MemoryMarshal.AsBytes<HashSeed>([this])) / uint.MaxValue - 1f;
 }
 
 [ComplexValueObject]
@@ -37,10 +39,10 @@ public sealed partial class Octaves {
 
 [SmartEnum<int>]
 public sealed partial class NoiseDimensions {
-    public static readonly NoiseDimensions One = new(1, ProceduralNative.metal_gradient_scale_one * ProceduralNative.metal_largest_slope_one);
-    public static readonly NoiseDimensions Two = new(2, ProceduralNative.metal_gradient_scale_two * ProceduralNative.metal_largest_slope_two);
-    public static readonly NoiseDimensions Three = new(3, ProceduralNative.metal_gradient_scale_three * ProceduralNative.metal_largest_slope_three);
-    public static readonly NoiseDimensions Four = new(4, ProceduralNative.metal_gradient_scale_four * ProceduralNative.metal_largest_slope_four);
+    public static readonly NoiseDimensions One = new(1, ShadingTypes.metal_gradient_scale_one * ShadingTypes.metal_largest_slope_one);
+    public static readonly NoiseDimensions Two = new(2, ShadingTypes.metal_gradient_scale_two * ShadingTypes.metal_largest_slope_two);
+    public static readonly NoiseDimensions Three = new(3, ShadingTypes.metal_gradient_scale_three * ShadingTypes.metal_largest_slope_three);
+    public static readonly NoiseDimensions Four = new(4, ShadingTypes.metal_gradient_scale_four * ShadingTypes.metal_largest_slope_four);
 
     internal double Peak { get; }
 }

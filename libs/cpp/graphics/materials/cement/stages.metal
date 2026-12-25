@@ -1,0 +1,14 @@
+#include "graphics/materials/program.h"
+#include "graphics/materials/cement/concrete.h"
+#include "graphics/materials/cement/terrazzo.h"
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+MATERIAL_STAGE(material_paste);
+MATERIAL_STAGE(material_lifts);
+MATERIAL_STAGE(material_form);
+MATERIAL_STAGE(material_ties);
+MATERIAL_STAGE(material_trowel);
+MATERIAL_STAGE(material_dressing);
+MATERIAL_STAGE(material_concrete);
+MATERIAL_STAGE(material_terrazzo);

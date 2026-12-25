@@ -19,7 +19,6 @@
 
 extern "C" {
 #include "graphics/imaging/analysis/statistics.h"
-#include "graphics/shading/primitives.h"
 }
 
 namespace bench::imaging {
@@ -35,22 +34,16 @@ auto histogram(const test::metal::Compute_harness& harness, const benchmark::Sta
     };
     constexpr Extent counts_extent{.width = parameters.bins, .height = 1U};
     return lift(
-        [&](id<MTLBuffer> settings, id<MTLBuffer> origin, id<MTLBuffer> bins, id<MTLTexture> counts) {
+        [&](id<MTLBuffer> settings, id<MTLBuffer> bins, id<MTLTexture> counts) {
             return sampled_workload(harness, extent, counts, 0U, {.alpha = parameters.alpha, .content = content}, [&](id<MTLTexture> source) {
                 return std::vector<test::metal::Step>{
                     test::metal::Fill{.buffer = bins},
-                    test::metal::Dispatch{
-                        .entry = "histogram_accumulate",
-                        .grid = extent.size(),
-                        .buffers = {{.buffer = settings}, {.index = 1, .buffer = origin}, {.index = 2, .buffer = bins}},
-                        .textures = {{.texture = source}}
-                    },
-                    kernel({.entry = "histogram_counts", .buffers = {{.index = 1, .buffer = origin}, {.index = 2, .buffer = bins}}}, counts_extent, counts)
+                    test::metal::Dispatch{.entry = "histogram_accumulate", .grid = extent.size(), .buffers = {{.buffer = settings}, {.index = 2, .buffer = bins}}, .textures = {{.texture = source}}},
+                    kernel({.entry = "histogram_counts", .buffers = {{.index = 2, .buffer = bins}}}, counts_extent, counts)
                 };
             });
         },
         harness.upload(std::views::single(parameters)),
-        harness.upload(std::views::single(metal_grid_origin{})),
         harness.buffer(counts_extent.pixels() * sizeof(std::array<std::uint32_t, 4>)),
         plane_of(harness, counts_extent, MTLPixelFormatRGBA32Float));
 }
@@ -68,12 +61,9 @@ auto texture_digest(const test::metal::Compute_harness& harness, const benchmark
 
 auto palette_labels(const test::metal::Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     const auto clusters = static_cast<std::uint32_t>(state.range(2));
-    return lift(
-        [&](id<MTLBuffer> origin, id<MTLTexture> means) {
-            return filter_of(harness, extent_of(state), {.entry = "palette_labels", .buffers = {{.index = 1, .buffer = origin}}, .textures = {{.index = 2, .texture = means}}});
-        },
-        harness.upload(std::views::single(metal_grid_origin{})),
-        ramp_of(harness, clusters, 0U));
+    return ramp_of(harness, clusters, 0U).and_then([&](id<MTLTexture> means) {
+        return filter_of(harness, extent_of(state), {.entry = "palette_labels", .textures = {{.index = 2, .texture = means}}});
+    });
 }
 
 auto minimum(const test::metal::Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, test::metal::Compute_error> {

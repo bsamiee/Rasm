@@ -53,8 +53,8 @@ struct Mapped {
 };
 
 template <typename Field, metal_wrap_mode_code Across, metal_wrap_mode_code Down>
-[[gnu::always_inline]] inline auto drawn(const Mapped<Field, Across, Down> warp, const Layer_site at, const Blending_mode_code mode, const float share) -> half4 {
-    return joined(at, warp.moved(at, share), mode, 1.0F);
+[[gnu::always_inline]] inline auto drawn(const Mapped<Field, Across, Down> warp, const Layer_site at, const Blending_parameters blending, const float share) -> half4 {
+    return joined(at, warp.moved(at, share), blending, 1.0F);
 }
 
 // --- [FIELDS]
@@ -188,14 +188,14 @@ struct Ripple {
         };
         const float3 ripple = fold(0U, count, 1U, float3(0.0F), [&](const uint index, const float3 sum) { return sum + waved(waves[index]); });
         const half4 color = reframed<metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp>(at, at.site.position - ripple.xy, share);
-        return screen_surface(color, half3(half(share * ripple.z)));
+        return lit_surface(at.site.encoding, color, float3(share * ripple.z));
     }
 
     auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
 };
 
-[[gnu::always_inline]] inline auto drawn(const Ripple ripple, const Layer_site at, const Blending_mode_code mode, const float share) -> half4 {
-    return joined(at, share == 0.0F ? at.center() : ripple.moved(at, share), mode, 1.0F);
+[[gnu::always_inline]] inline auto drawn(const Ripple ripple, const Layer_site at, const Blending_parameters blending, const float share) -> half4 {
+    return joined(at, share == 0.0F ? at.center() : ripple.moved(at, share), blending, 1.0F);
 }
 
 struct Emboss {

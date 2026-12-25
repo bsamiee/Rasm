@@ -112,11 +112,11 @@ file sealed class ChainConverter(EffectCatalog catalog) : JsonConverter<EffectCh
             static (rows, stored) => rows.Insert(int.Clamp(stored.At, 0, rows.Count), stored.Entry)), options);
 }
 
-file sealed class VaryingConverterFactory : JsonConverterFactory {
-    public override bool CanConvert(Type typeToConvert) => typeToConvert.IsGenericType && typeToConvert.GetGenericTypeDefinition() == typeof(Varying<>);
+file sealed class OpenConverter(Type definition, Type converter) : JsonConverterFactory {
+    public override bool CanConvert(Type typeToConvert) => typeToConvert.IsGenericType && typeToConvert.GetGenericTypeDefinition() == definition;
 
     public override JsonConverter? CreateConverter(Type typeToConvert, JsonSerializerOptions options)
-        => (JsonConverter?)Activator.CreateInstance(typeof(VaryingConverter<>).MakeGenericType(typeToConvert.GetGenericArguments()));
+        => (JsonConverter?)Activator.CreateInstance(converter.MakeGenericType(typeToConvert.GetGenericArguments()));
 }
 
 file sealed class VaryingConverter<T> : JsonConverter<Varying<T>> where T : notnull {
@@ -141,13 +141,6 @@ file sealed class VaryingConverter<T> : JsonConverter<Varying<T>> where T : notn
     private static TMember Member<TMember>(JsonObject held, string name, JsonSerializerOptions options) => Present(held[name].Deserialize<TMember>(options));
 
     private static TMember Present<TMember>(TMember? read) => read ?? throw new JsonException($"{nameof(Varying<>)} holds no {typeof(TMember).Name}");
-}
-
-file sealed class HashMapConverterFactory : JsonConverterFactory {
-    public override bool CanConvert(Type typeToConvert) => typeToConvert.IsGenericType && typeToConvert.GetGenericTypeDefinition() == typeof(HashMap<,>);
-
-    public override JsonConverter? CreateConverter(Type typeToConvert, JsonSerializerOptions options)
-        => (JsonConverter?)Activator.CreateInstance(typeof(HashMapConverter<,>).MakeGenericType(typeToConvert.GetGenericArguments()));
 }
 
 file sealed class HashMapConverter<TKey, TValue> : JsonConverter<HashMap<TKey, TValue>> where TKey : notnull {
@@ -190,9 +183,9 @@ internal static class EffectChainJson {
             AllowOutOfOrderMetadataProperties = true,
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
             Converters = {
-                new ChainConverter(catalog), new VaryingConverterFactory(), new JsonStringEnumConverter(),
-                    new ThinktectureJsonConverterFactory(), new OptionConverterFactory(), new SeqConverterFactory(),
-                new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()), new HashMapConverterFactory(), new UnicolourConverter(),
+                new ChainConverter(catalog), new OpenConverter(typeof(Varying<>), typeof(VaryingConverter<>)), new OpenConverter(typeof(HashMap<,>), typeof(HashMapConverter<,>)),
+                new UnicolourConverter(), new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new OptionConverterFactory(), new SeqConverterFactory(),
+                new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()),
             },
         }.ConfigureForNodaTime(NodaTime.DateTimeZoneProviders.Tzdb).GetTypeInfo(typeof(EffectChain));
 

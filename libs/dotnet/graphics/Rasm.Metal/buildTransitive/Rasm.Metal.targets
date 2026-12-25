@@ -5,7 +5,6 @@
     <PropertyGroup Label="Metal">
         <_NativeIncludeRoot>$([MSBuild]::NormalizeDirectory($([MSBuild]::ValueOrDefault('$(NativeIncludeRoot)', '$(MSBuildThisFileDirectory)../include'))))</_NativeIncludeRoot>
         <MetalConfigFile Condition="'$(MetalConfigFile)' == ''">$(MSBuildThisFileDirectory)metal.cfg</MetalConfigFile>
-        <MetalRegions Condition="'$(MetalRegions)' == ''">true</MetalRegions>
         <_MetalDriver>xcrun --sdk macosx</_MetalDriver>
         <_MetalLinker>$(_MetalDriver) metal -mmacosx-version-min=$(SupportedOSPlatformVersion)</_MetalLinker>
         <_MetalLinker Condition="'$(DebugSymbols)' == 'true'">$(_MetalLinker) -frecord-sources -fmetal-enable-logging</_MetalLinker>
@@ -25,7 +24,6 @@
         <Metal Remove="@(MetalSource)" />
         <MetalHeader Include="$(MSBuildThisFileDirectory)../include/**/*.h" Condition="'@(MetalSource)' != ''" />
         <MetalHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(MetalHeader)" Condition="'@(MetalSource)' != '' and '$(EnableDefaultItems)' == 'true'" />
-        <_MetalDefine Include="IMAGING_REGIONS" Condition="'$(MetalRegions)' == 'true'" />
         <_MetalDefine Include="$(MetalDefineConstants)" Condition="'$(MetalDefineConstants)' != ''" />
         <UpToDateCheckInput Include="@(MetalSource);@(MetalHeader);$(MetalConfigFile)" Condition="'@(MetalSource)' != ''" />
         <EmbeddedResource Include="$(_MetalLibrary)" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
@@ -41,7 +39,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Metal Types" Condition="'$(EmbedMetalLibrary)' == 'true' and '$(EnableDefaultItems)' == 'true' and '@(MetalSource)' != ''">
-        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(BindingHeader)" MethodClassName="MetalTypes" IncludeDirectory="$(_NativeIncludeRoot)" Using="Rasm.Metal.Pipelines" />
+        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(BindingHeader)" MethodClassName="MetalTypes" IncludeDirectory="$(_NativeIncludeRoot)" Using="Rasm.Metal.Pipelines;Rasm.Imaging.Shading" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

@@ -1,5 +1,5 @@
 #include "graphics/effects/materials/patterns.h"
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

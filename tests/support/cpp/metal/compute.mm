@@ -18,6 +18,7 @@
 #include <variant>
 
 #include "graphics/imaging/pixel_format.h"
+#include "graphics/shading/grid.h"
 
 namespace test::metal {
 
@@ -140,6 +141,7 @@ struct Compute_harness::State {
     id<MTL4ArgumentTable> _Nonnull fragment_table;
     std::array<Slot, ring_depth> slots;
     id<MTLSharedEvent> _Nonnull written;
+    id<MTLBuffer> _Nonnull origin;
     std::size_t submitted{};
     std::mutex encoding{};
     std::mutex compilation{};
@@ -201,6 +203,7 @@ auto with_allocations(const Compiled_command& command, auto consume) {
                 const auto& draw = compiled.draw;
                 return std::views::concat(bindings(draw.vertex_buffers, draw.vertex_textures),
                     bindings(draw.fragment_buffers, draw.fragment_textures),
+                    draw.indirect_resources,
                     std::views::single(static_cast<id<MTLAllocation>>(compiled.pipeline)));
             });
             const auto resident = attachments(render) | std::views::filter(std::not_fn(memoryless)) | std::views::transform([](id<MTLTexture> texture) -> id<MTLAllocation> { return texture; });
@@ -262,14 +265,18 @@ auto Compute_harness::open(const std::filesystem::path& library_path, id<MTLDevi
                 const auto fragment_table = vertex_table.and_then([&](id<MTL4ArgumentTable>) { return make_table(); });
                 const auto written = fragment_table.and_then(
                     [&](id<MTL4ArgumentTable>) { return present([device newSharedEvent], Compute_failure::queue, "Cannot create the shared event that orders counter resolves"); });
-                return written.and_then([&](id<MTLSharedEvent> event) {
+                constexpr std::array<std::uint32_t, 3> corner{};
+                const auto origin = written.and_then([&](id<MTLSharedEvent>) {
+                    return present([device newBufferWithBytes:corner.data() length:sizeof corner options:MTLResourceStorageModeShared], Compute_failure::buffer, "Cannot create the origin of whole grids");
+                });
+                return origin.and_then([&](id<MTLBuffer> first) {
                     std::array<State::Slot, ring_depth> slots{};
                     std::ranges::generate(slots, [device] { return State::Slot{.allocator = [device newCommandAllocator], .command = [device newCommandBuffer]}; });
                     return require(std::ranges::all_of(slots, [](const State::Slot& slot) static { return slot.allocator != nil && slot.command != nil; }),
                         Compute_failure::command,
                         "Cannot create Metal 4 command allocators and command buffers")
                         .transform(
-                            [&] { return Compute_harness{std::make_shared<State>(device, *queue, *library, *compiler, *compute_table, *vertex_table, *fragment_table, std::move(slots), event)}; });
+                            [&] { return Compute_harness{std::make_shared<State>(device, *queue, *library, *compiler, *compute_table, *vertex_table, *fragment_table, std::move(slots), *written, first)}; });
                 });
             });
     }
@@ -974,6 +981,9 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                     .and_then([&](id<MTLComputePipelineState> _Nonnull made) {
                         return present(made.reflection, Compute_failure::pipeline, "Missing compute binding reflection")
                             .and_then([&](MTLComputePipelineReflection* reflection) {
+                                const bool placed = std::ranges::contains(dispatch.buffers, NSUInteger{grid_origin_slot}, &Buffer_binding::index);
+                                const auto named = [reflection.bindings indexOfObjectPassingTest:^(id<MTLBinding> binding, NSUInteger, BOOL*) { return binding.type == MTLBindingTypeBuffer && binding.index == grid_origin_slot; }];
+                                named != NSNotFound && !placed ? dispatch.buffers.push_back({.index = grid_origin_slot, .buffer = held.origin}) : void();
                                 return required_bindings(reflection.bindings, dispatch.buffers, dispatch.textures, dispatch.threadgroup_memory, dispatch.function_tables, dispatch.entry);
                             })
                             .and_then([&] {

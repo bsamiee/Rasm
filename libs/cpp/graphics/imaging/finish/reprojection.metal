@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/finish/reprojection.h"
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 
 #pragma METAL fp math_mode(safe)
 
@@ -33,9 +33,8 @@ inline auto metric_depth(const metal::texture2d<float> texture, const float disc
     metal::texture2d<float, metal::access::read> normals [[texture(3)]],
     metal::texture2d<float, metal::access::read> albedo [[texture(4)]],
     metal::texture2d<float, metal::access::read> lights [[texture(5)]],
-    const constant Depth_relight& record [[buffer(0)]],
-    const constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 id = grid_position(origin);
+    const constant Depth_relight& record [[buffer(0)]]) {
+    const uint2 id = grid_position();
     const float4 original = source.read(id);
     const auto normal_at = [&](const auto derived, const float3) {
         const float3 unit = sampled_normal(normals, id, record.has_normals != 0U);
@@ -59,29 +58,27 @@ inline auto metric_depth(const metal::texture2d<float> texture, const float disc
 
 [[kernel]] void camera_velocity(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> depth [[texture(1)]],
-    const constant Camera_velocity& record [[buffer(0)]],
-    const constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 id = grid_position(origin);
-    const auto field = metric_depth(depth, record.blur.discontinuity);
+    const constant Camera_velocity& record [[buffer(0)]]) {
+    const uint2 id = grid_position();
+    const auto field = metric_depth(depth, 0.0F);
     const Metric_camera current = Metric_camera::from(record.current);
     const Metric_camera prior = Metric_camera::from(record.previous);
     const auto projected = [&](const uint2 size, const float2 at, const float center) {
         const auto surface = [&] {
             const Projected hit = prior.project(size, current.point(size, at, center));
-            return present(hit.point, prior.covers(hit.depth));
+            return present(float3(hit.point, hit.depth - center), prior.covers(hit.depth));
         };
-        return field.covers(center) ? surface() : prior.project_direction(current.ray(size, at));
+        return field.covers(center) ? surface() : float3(prior.project_direction(current.ray(size, at)), 0.0F);
     };
-    output.write(shading::flow_camera_velocity(field, record.blur, id, projected), id);
+    output.write(shading::flow_camera_velocity(field, id, projected), id);
 }
 
 [[kernel]] void camera_motion_maximum(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> velocity [[texture(1)]],
     metal::texture2d<float> depth [[texture(2)]],
-    const constant Camera_blur& blur [[buffer(0)]],
-    const constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 id = grid_position(origin);
-    output.write(shading::flow_camera_peak(metric_depth(depth, blur.discontinuity), id, blur.tile, shading::flow_camera_maximum(velocity, blur, id, 0U, 1U)), id);
+    const constant Camera_blur& blur [[buffer(0)]]) {
+    const uint2 id = grid_position();
+    output.write(shading::flow_camera_peak(metric_depth(depth, blur.discontinuity), id, blur.motion.tile, shading::flow_camera_maximum(velocity, blur.motion, id, 0U, 1U)), id);
 }
 
 [[kernel]] void camera_motion_blur(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -89,8 +86,7 @@ inline auto metric_depth(const metal::texture2d<float> texture, const float disc
     metal::texture2d<float, metal::access::read> velocity [[texture(2)]],
     metal::texture2d<float, metal::access::read> maximum [[texture(3)]],
     metal::texture2d<float> depth [[texture(4)]],
-    const constant Camera_blur& blur [[buffer(0)]],
-    const constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 id = grid_position(origin);
-    output.write(shading::flow_camera_blur(source, velocity, maximum, metric_depth(depth, blur.discontinuity), blur, id), id);
+    const constant Camera_blur& blur [[buffer(0)]]) {
+    const uint2 id = grid_position();
+    output.write(shading::flow_camera_blur(source, velocity, maximum, metric_depth(depth, blur.discontinuity), blur.motion, id), id);
 }

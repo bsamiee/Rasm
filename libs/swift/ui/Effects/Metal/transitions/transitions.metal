@@ -4,12 +4,10 @@
 
 #include "effect.h"
 #include "graphics/effects/image_pair.h"
-#include "graphics/effects/transition_folds.h"
-#include "graphics/effects/transition_motion.h"
-#include "graphics/effects/transition_wipes.h"
 #include "graphics/effects/transitions.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/noise.h"
+#include "graphics/effects/transitions/motion.h"
+#include "graphics/effects/transitions/orders.h"
+#include "graphics/effects/transitions/planes.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 #include "surface.h"
@@ -31,109 +29,87 @@ struct Value_grid {
     }
 };
 
-struct Cleared_image {
-    metal::texture2d<half> mask;
-
-    auto get_width() const -> uint { return 0U; }
-
-    auto get_height() const -> uint { return 0U; }
-
-    auto sample(const metal::sampler, const float2) const -> half4 { return half4(0.0H); }
-};
-
-static inline auto mask_of(const Cleared_image image) -> metal::texture2d<half> { return image.mask; }
-
-template <typename Image>
-static inline auto mask_of(const Image) -> metal::texture2d<half> {
-    return {};
-}
-
-template <typename Image = Cleared_image>
-struct Layer_sources {
-    float4 bounds;
+struct Layer_picture {
     SwiftUI::Layer layer;
-    Value_grid grid;
+    float4 bounds;
     metal_pixel_encoding pixels;
-    Image destination;
 
-    auto raw_from(const float2 uv) const -> half4 { return layer.sample(metal::fma(metal::saturate(uv), bounds.zw, bounds.xy)); }
+    auto stored(const float2 uv) const -> half4 { return layer.sample(metal::fma(metal::saturate(uv), bounds.zw, bounds.xy)); }
 
-    auto from(const float2 uv) const -> float4 { return display_decoded(float4(raw_from(uv)), pixels); }
-
-    auto coverage(const shader_coverage mask, const float2 uv) const -> float {
-        return covered(mask, {bounds, metal::fma(uv, bounds.zw, bounds.xy), 1.0F, pixels.encoding, mask_of(destination)}, [&] { return raw_from(uv); });
-    }
-
-    auto arriving(const float2 uv) const -> float4 {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        return float4(destination.sample(linear, uv));
-    }
-
-    auto to(const float2 uv) const -> float4 { return display_decoded(arriving(uv), pixels); }
-
-    auto field(const float2 uv) const -> float4 { return grid.count != 0U ? bilinear(grid, uv * float2(grid.extent), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp) : float4(0.0F); }
+    auto operator()(const float2 uv, const metal::float2x2 = metal::float2x2(0.0F)) const -> float4 { return display_decoded(float4(stored(uv)), pixels); }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+struct Image_picture {
+    metal::texture2d<half> image;
+    metal_pixel_encoding pixels;
 
-template <typename Transition, typename Image>
-static inline auto paired_layer(const float2 position, const Transition transition, const float progress, const Layer_sources<Image> sources) -> half4 {
-    const float4 bounds = sources.bounds;
-    const float2 extent = metal::max(bounds.zw, 1e-4F);
-    const float2 uv = (position - bounds.xy) / extent;
-    const auto applied = [&]() {
-        const Pair_location location{uv, extent, bounds.zw, float2(sources.destination.get_width(), sources.destination.get_height())};
-        return display_encoded(paired(transition, location, progress, sources), sources.pixels);
-    };
-    const auto endpoint = [&](const bool incoming) { return incoming ? sources.arriving(uv) : float4(sources.layer.sample(position)); };
-    return metal::all(uv == metal::saturate(uv)) ? half4(pair_transition(progress, endpoint, applied)) : half4(0.0H);
-}
+    auto stored(const float2 uv) const -> half4 {
+        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        return metal::is_null_texture(image) ? half4(0.0H) : image.sample(linear, uv);
+    }
+
+    auto operator()(const float2 uv, const metal::float2x2 = metal::float2x2(0.0F)) const -> float4 { return display_decoded(float4(stored(uv)), pixels); }
+};
+
+struct Layer_pair {
+    Layer_picture first;
+    Image_picture second;
+    Value_grid grid;
+    metal::texture2d<half> mask;
+    float pixel;
+
+    auto map(const float2 uv) const -> float4 { return grid.count != 0U ? bilinear(grid, uv * float2(grid.extent), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp) : float4(0.0F); }
+
+    auto coverage(const shader_coverage field, const float2 uv) const -> float {
+        return grid.count != 0U ? coverage_value(field, map(uv).x) : covered(field, {first.bounds, metal::fma(uv, first.bounds.zw, first.bounds.xy), pixel, first.pixels.encoding, mask}, [&] { return first.stored(uv); });
+    }
+};
+
+enum struct Layer_image : uint { none, second, mask };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-template <typename Transition, typename Target = Cleared_image, typename... Image>
+template <typename Transition, Layer_image Kind, typename... Image>
 [[stitchable]] half4 layer_transition(const float2 position,
     const SwiftUI::Layer layer,
     const float4 bounds,
-    const device void* const ptr,
+    const device void* const record,
     const int size,
-    const float progress,
     const device float* const values,
     const int count,
     const float2 grid,
     const half4 gray,
     const half4 red,
-    const Image... destination) {
+    const Image... images) {
+    const metal::array<metal::texture2d<half>, 2> image{{metal::texture2d<half>(), images...}};
+    const metal::texture2d<half> given = image[Kind == Layer_image::none ? 0U : 1U];
+    const metal::texture2d<half> none{};
     const metal_pixel_encoding pixels{swiftui_display_encoding(gray, red), metal_pixel_alpha_premultiplied};
-    const Layer_sources<Target> sources{bounds, layer, {values, uint(count), uint2(grid)}, pixels, {destination...}};
-    return load_record<Transition>(ptr, size, [&] { return layer.sample(position); }, [&](const Transition transition) { return paired_layer(position, transition, progress, sources); });
+    const float pixel = swiftui_pixel_width(position);
+    const Layer_pair pictures{{layer, bounds, pixels}, {Kind == Layer_image::second ? given : none, pixels}, {values, uint(count), uint2(grid)}, Kind == Layer_image::mask ? given : none, pixel};
+    const float2 extent = metal::max(bounds.zw, float2(pixel));
+    const float2 uv = (position - bounds.xy) / extent;
+    const device Transition& settings = *reinterpret_cast<const device Transition*>(record);
+    const auto endpoint = [&](const bool incoming) { return float4(incoming ? pictures.second.stored(uv) : layer.sample(position)); };
+    const auto shown = [&] {
+        return half4(pair_transition(settings.frame.progress, endpoint, [&] { return display_encoded(transitioned(settings.frame, settings, Transition_location{uv, extent, float2(pixel)}, pictures), pixels); }));
+    };
+    return record == nullptr || size < int(sizeof(Transition)) ? layer.sample(position) : metal::all(uv == metal::saturate(uv)) ? shown() : half4(0.0H);
 }
 
 #define INSTANTIATE_TRANSITION(name) \
-    INSTANTIATE_STITCHABLE("transition_" #name "_clear", layer_transition, shader_##name); \
-    INSTANTIATE_STITCHABLE("transition_" #name "_image", layer_transition, shader_##name, metal::texture2d<half>, metal::texture2d<half>)
+    INSTANTIATE_STITCHABLE("transition_" #name "_clear", layer_transition, shader_##name##_transition, Layer_image::none); \
+    INSTANTIATE_STITCHABLE("transition_" #name "_image", layer_transition, shader_##name##_transition, Layer_image::second, metal::texture2d<half>)
 
-INSTANTIATE_TRANSITION(linear_crossfade);
-INSTANTIATE_TRANSITION(map_wipe);
-INSTANTIATE_TRANSITION(container_morph);
-INSTANTIATE_TRANSITION(displace_crossfade);
-INSTANTIATE_TRANSITION(cross_zoom);
-INSTANTIATE_TRANSITION(whip_pan);
-INSTANTIATE_TRANSITION(page_curl);
-INSTANTIATE_TRANSITION(tile_flip);
-INSTANTIATE_TRANSITION(panel_fold);
-INSTANTIATE_TRANSITION(liquid_wipe);
-INSTANTIATE_TRANSITION(genie_warp);
-INSTANTIATE_TRANSITION(crosswarp);
-INSTANTIATE_TRANSITION(swirl);
-INSTANTIATE_TRANSITION(pixelate);
-INSTANTIATE_TRANSITION(radial_sweep);
-INSTANTIATE_TRANSITION(wind_dissolve);
-INSTANTIATE_TRANSITION(geometric_grid);
-INSTANTIATE_TRANSITION(fluid_dust);
+INSTANTIATE_TRANSITION(order);
+INSTANTIATE_TRANSITION(camera);
+INSTANTIATE_TRANSITION(container);
+INSTANTIATE_TRANSITION(genie);
+INSTANTIATE_TRANSITION(prism);
+INSTANTIATE_TRANSITION(panel);
+INSTANTIATE_TRANSITION(page);
 
-INSTANTIATE_STITCHABLE("transition_map_wipe_mask", layer_transition, shader_map_wipe, Cleared_image, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_tile_flip_mask", layer_transition, shader_tile_flip, Cleared_image, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_geometric_grid_mask", layer_transition, shader_geometric_grid, Cleared_image, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_order_mask", layer_transition, shader_order_transition, Layer_image::mask, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_prism_mask", layer_transition, shader_prism_transition, Layer_image::mask, metal::texture2d<half>);
 
 #undef INSTANTIATE_TRANSITION

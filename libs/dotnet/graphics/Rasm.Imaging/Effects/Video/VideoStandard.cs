@@ -20,8 +20,10 @@ public sealed partial class VideoStandard {
     public static Transfer Encoding(EffectContext context) => context.Formed ? new Transfer.Linear() : context.Display.Encoding.Transfer;
 
     public Fin<PixelPass> Decomposed(PixelPass input, EffectContext context, Func<PixelPass, Fin<PixelPass>> planes)
-        => VideoSignal.Decomposed(context.Formed ? input : context.Decoded(input), Ybr, Encoding(context), planes)
-            .Map(held => context.Formed ? held : context.Encoded(held));
+        => Transmitted(input, context, light => VideoSignal.Decomposed(light, Ybr, Encoding(context), planes));
+
+    internal static Fin<PixelPass> Transmitted(PixelPass input, EffectContext context, Func<PixelPass, Fin<PixelPass>> codec)
+        => context.Formed ? codec(input) : codec(context.Decoded(input)).Map(coded => context.Encoded(coded));
 }
 
 [ValueObject<int>(

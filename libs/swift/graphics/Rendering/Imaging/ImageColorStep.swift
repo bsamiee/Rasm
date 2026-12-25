@@ -147,23 +147,16 @@ public enum ImageColorStep: Sendable {
     case hable(HableToneCurveParameters, statistic: (any MTLTexture)? = nil)
     case eetf(EETFParameters)
     case photoreceptor(PhotoreceptorParameters, logMean: any MTLTexture, logMaximum: any MTLTexture, logMinimum: any MTLTexture, meanColor: any MTLTexture)
-    case film(FilmParameters)
+    case film(table: any MTLTexture)
     case roundValues(UniformQuantizationParameters)
     case orderedDither(UniformQuantizationParameters, thresholds: any MTLTexture)
     case whiteNoiseDither(UniformQuantizationParameters)
-    case blueNoiseDither(UniformQuantizationParameters, thresholds: any MTLTexture)
+    case blueNoiseDither(UniformQuantizationParameters, mask: (any MTLTexture)? = nil)
     case posterize(PosterizationParameters, thresholds: any MTLTexture)
     case photonNoise(PhotonNoiseParameters, density: (any MTLTexture)? = nil, size: (any MTLTexture)? = nil, gain: (any MTLTexture)? = nil)
-    case grain(GrainParameters, draws: (any MTLTexture)? = nil)
-    case damage(
-        FilmDamageMarks, specks: (density: (any MTLTexture)?, size: (any MTLTexture)?, gain: (any MTLTexture)?) = (nil, nil, nil),
-        dirt: (density: (any MTLTexture)?, size: (any MTLTexture)?, gain: (any MTLTexture)?) = (nil, nil, nil),
-        blotches: (density: (any MTLTexture)?, size: (any MTLTexture)?, gain: (any MTLTexture)?) = (nil, nil, nil))
+    case grain(PictureGrain, scan: (any MTLTexture)? = nil)
+    case damage(PictureDamage, marks: [FilmMarks])
     case flicker(FlickerGain)
-    case videoNoise(VideoNoiseParameters)
-    case raster(VideoRasterParameters)
-    case snow(VideoSnowParameters, densityCoverage: (any MTLTexture)? = nil)
-    case crossColor(CrossColorParameters, lowpass: any MTLTexture)
     case brightPass(BrightPassParameters)
     case bokehDepth(BokehDepthParameters, scaleCoverage: (any MTLTexture)? = nil)
     case edgeLuma(EdgeLumaParameters)
@@ -173,8 +166,6 @@ public enum ImageColorStep: Sendable {
     case difference(DifferenceParameters, reference: any MTLTexture, reach: (any MTLTexture)? = nil)
     case contours(ContoursParameters, light: any MTLTexture, above: ImageColorTable, below: ImageColorTable, burn: ImageColorTable)
     case isolation(IsolationParameters, mask: any MTLTexture, outline: ImageColorTable, hatch: ImageColorTable? = nil)
-
-    public static func film(_ stock: FilmStock) -> Self { .film(stock.parameters) }
 
     var stages: [Self] {
         switch self {
@@ -242,31 +233,17 @@ public enum ImageColorStep: Sendable {
         case .eetf(let layout): ("eetf", ImageRecord(layout))
         case .photoreceptor(let layout, let mean, let maximum, let minimum, let color):
             ("photoreceptor", ImageRecord(layout, attaching: [(\.logMean, mean), (\.logMaximum, maximum), (\.logMinimum, minimum), (\.meanColor, color)]))
-        case .film(let layout): ("film", ImageRecord(layout))
+        case .film(let table): ("film", ImageRecord(FilmParameters(), attaching: [(\.table, table)]))
         case .roundValues(let layout): ("uniform_rounding", ImageRecord(layout))
         case .orderedDither(let layout, let thresholds): ("uniform_ordered", ImageRecord(layout, attaching: [(\.dither.thresholds, thresholds)]))
         case .whiteNoiseDither(let layout): ("uniform_white_noise", ImageRecord(layout))
-        case .blueNoiseDither(let layout, let thresholds): ("uniform_blue_noise", ImageRecord(layout, attaching: [(\.dither.thresholds, thresholds)]))
+        case .blueNoiseDither(let layout, let mask): ("uniform_blue_noise", ImageRecord(layout, attaching: [(\.dither.thresholds, mask)]))
         case .posterize(let layout, let thresholds): ("posterized", ImageRecord(layout, attaching: [(\.thresholds, thresholds)]))
         case .photonNoise(let layout, let density, let size, let gain):
             ("photon_noise", ImageRecord(layout, attaching: [(\.hot.density.coverage, density), (\.hot.size.coverage, size), (\.hot.gain.coverage, gain)]))
-        case .grain(let layout, let draws): ("grain", ImageRecord(layout, attaching: [(\.draws, draws)]))
-        case .damage(let layout, let specks, let dirt, let blotches):
-            (
-                "damage_marks",
-                ImageRecord(
-                    layout,
-                    attaching: [
-                        (\.specks.elements.density.coverage, specks.density), (\.specks.elements.size.coverage, specks.size), (\.specks.elements.gain.coverage, specks.gain),
-                        (\.dirt.elements.density.coverage, dirt.density), (\.dirt.elements.size.coverage, dirt.size), (\.dirt.elements.gain.coverage, dirt.gain),
-                        (\.blotches.elements.density.coverage, blotches.density), (\.blotches.elements.size.coverage, blotches.size), (\.blotches.elements.gain.coverage, blotches.gain)
-                    ])
-            )
+        case .grain(let layout, let scan): ("picture_grain", ImageRecord(layout, attaching: [(\.scan, scan)]))
+        case .damage(let layout, let marks): ("picture_damage", ImageRecord(layout, followedBy: marks.map { ImageRecord($0, prefixed: false) }))
         case .flicker(let layout): ("flicker_gain", ImageRecord(layout))
-        case .videoNoise(let layout): ("video_noise", ImageRecord(layout))
-        case .raster(let layout): ("raster", ImageRecord(layout))
-        case .snow(let layout, let densityCoverage): ("snow", try Self.varying(layout, layout.density, \.density.coverage, densityCoverage))
-        case .crossColor(let layout, let lowpass): ("cross_color", ImageRecord(layout, attaching: [(\.lowpass, lowpass)]))
         case .brightPass(let layout): ("bright_pass", ImageRecord(layout))
         case .bokehDepth(let layout, let scaleCoverage): ("bokeh_depth", try Self.varying(layout, layout.radiusScale, \.radiusScale.coverage, scaleCoverage))
         case .edgeLuma(let layout): ("edge_source_luma", ImageRecord(layout))

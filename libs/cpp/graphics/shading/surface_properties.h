@@ -1,5 +1,6 @@
 #pragma once
 
+#include "parameter.h"
 #include "primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -45,6 +46,29 @@ static_assert(sizeof(metal_surface_properties) == 272U && alignof(metal_surface_
 static_assert(__builtin_offsetof(metal_surface_properties, anisotropy) == 72U && __builtin_offsetof(metal_surface_properties, transmission) == 96U);
 static_assert(__builtin_offsetof(metal_surface_properties, coat) == 176U && __builtin_offsetof(metal_surface_properties, emission) == 256U);
 
+// --- [PRESETS] -------------------------------------------------------------------------
+
+PRESET metal_surface_properties metal_surface_properties_dielectric = {
+    .base = {1.0F, 1.0F, 1.0F, 1.0F},
+    .conductor = {1.0F, 1.0F, 1.0F, 0.0F},
+    .edge = {1.0F, 1.0F, 1.0F},
+    .specular = {1.0F, 1.0F, 1.0F, 1.0F},
+    .roughness = 0.3F,
+    .ior = 1.5F,
+    .opacity = 1.0F,
+    .transmission = {1.0F, 1.0F, 1.0F, 0.0F},
+    .subsurface = {1.0F, 1.0F, 1.0F, 0.0F},
+    .subsurface_radius = {0.001F, 0.0005F, 0.00025F, 0.0F},
+    .coat = {1.0F, 1.0F, 1.0F, 0.0F},
+    .coat_ior = 1.6F,
+    .coat_darkening = 1.0F,
+    .fuzz_roughness = 0.5F,
+    .fuzz = {1.0F, 1.0F, 1.0F, 0.0F},
+    .film_ior = 1.4F,
+    .conductor_weight = 1.0F,
+    .emission = {1.0F, 1.0F, 1.0F, 0.0F},
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
@@ -57,6 +81,13 @@ static inline auto normal_reflectance(const float index) -> float {
 static inline auto slope_moment(const float anisotropy, const float angle) -> float2 {
     const float narrowing = (1.0F - anisotropy) * (1.0F - anisotropy);
     return (1.0F - narrowing) / (1.0F + narrowing) * bearing(2.0F * angle);
+}
+
+static inline auto dielectric_surface(const float3 color = metal_surface_properties_dielectric.base.rgb, const float roughness = metal_surface_properties_dielectric.roughness) -> metal_surface_properties {
+    metal_surface_properties surface = metal_surface_properties_dielectric;
+    surface.base.rgb = color;
+    surface.roughness = roughness;
+    return surface;
 }
 
 static inline auto phase_mixed(const metal_surface_properties first, const metal_surface_properties second, const float share) -> metal_surface_properties {
@@ -92,11 +123,13 @@ static inline auto phase_mixed(const metal_surface_properties first, const metal
     const float4 widths(first.roughness, second.roughness, hazed);
     const float2 haze(first.haze, second.haze);
     const float4 lobes(mirrored * (1.0F - haze), mirrored * haze);
-    const float level = metal::max(metal::dot(lobes, widths), metal::min(metal::min3(widths.x, widths.y, widths.z), widths.w));
+    const float4 lit = metal::select(float4(INFINITY), widths, lobes > 0.0F);
+    const float level = metal::max(metal::dot(lobes, widths), metal::min(metal::min3(lit.x, lit.y, lit.z), lit.w));
     const float4 core = metal::select(float4(0.0F), lobes, widths <= level);
     const float held = metal::dot(core, float4(1.0F));
     const float roughness = metal::sqrt(metal::sqrt(safe_div(metal::dot(core, fourth(widths)), held)));
-    const float beyond = metal::sqrt(metal::sqrt(safe_div(metal::dot(lobes - core, fourth(widths)), 1.0F - held, fourth(roughness))));
+    const float excluded = metal::dot(lobes - core, float4(1.0F));
+    const float beyond = metal::sqrt(metal::sqrt(safe_div(metal::dot(lobes - core, fourth(widths)), excluded, fourth(roughness))));
     const float2 turned = core.xy * fourth(widths.xy) + core.zw * fourth(widths.zw);
     const float2 coat_turned = coated * fourth(float2(first.coat_roughness, second.coat_roughness));
 
@@ -115,7 +148,7 @@ static inline auto phase_mixed(const metal_surface_properties first, const metal
         .roughness = roughness,
         .ior = (1.0F + normal) / (1.0F - normal),
         .anisotropy = safe_div(mean(turned, first.anisotropy, second.anisotropy), float2(turned.x + turned.y)),
-        .haze = 1.0F - held,
+        .haze = excluded,
         .haze_spread = safe_div(beyond - roughness, 1.0F - roughness),
         .retroreflection = mean(mirrored, first.retroreflection, second.retroreflection),
         .opacity = mean(split, first.opacity, second.opacity),

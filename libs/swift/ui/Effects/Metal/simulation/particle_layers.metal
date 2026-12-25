@@ -65,7 +65,7 @@ static inline auto particle_image_sample(const metal::texture2d<float> image, co
 
 static inline auto image_particle_uv(const uint slot, const uint2 lattice) -> float2 { return (float2(slot % lattice.x, slot / lattice.x) + 0.5F) / float2(lattice); }
 
-static inline auto image_position_key(const float2 position) -> uint { return 1U + morton_code(ushort2(metal::saturate(position) * float(metal::numeric_limits<ushort>::max() >> 1U))); }
+static inline auto image_position_key(const float2 position) -> uint { return 1U + metal::interleave(ushort2(metal::saturate(position) * float(metal::numeric_limits<ushort>::max() >> 1U))); }
 
 static inline auto image_luminance_key(const float4 color) -> uint {
     const float luminance = straight_luma(color);

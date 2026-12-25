@@ -8,6 +8,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
 using Rasm.Testing;
 using Xunit;
@@ -43,8 +44,10 @@ public sealed class PassEncoderTests(TestHost host) {
         Assert.Equal(expected, TextureSamples.Read(output));
     }
 
-    [Fact]
-    public async Task WritingBgra8ConvertsOnlyTheRequestedRegionAndPreservesAlpha() {
+    [Theory]
+    [InlineData(MTLTextureUsage.ShaderWrite)]
+    [InlineData(MTLTextureUsage.RenderTarget)]
+    public async Task WritingBgra8ConvertsOnlyTheRequestedRegionAndPreservesAlpha(MTLTextureUsage usage) {
         CancellationToken token = TestContext.Current.CancellationToken;
         PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
         Rectangle region = new(1, 0, 2, 2);
@@ -52,7 +55,7 @@ public sealed class PassEncoderTests(TestHost host) {
         Vector4[] source = [untouched, new(0.125f, 0.25f, 0f, 0.5f), new(0.75f, -0.5f, 0.375f, 1f),
             untouched, new(0.25f, 0.375f, 0.125f, 0.75f), new(0.625f, 0.125f, -0.25f, 0.5f)];
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
-        using IMTLTexture output = TextureSamples.Allocate(host.Device, extent, MTLPixelFormat.BGRA8Unorm, MTLTextureUsage.ShaderWrite);
+        using IMTLTexture output = TextureSamples.Allocate(host.Device, extent, MTLPixelFormat.BGRA8Unorm, usage);
         PassEncoder encoder = await PassEncoder.For(host.Device).RunAsync(token);
         FrameTextures frame = new(input, output, []) { Region = Some(region) };
         using (MPSCommandBuffer seeded = await encoder.Encode(new PixelPass.Frame(), frame with { Region = None }).RunAsync(token))
@@ -65,14 +68,16 @@ public sealed class PassEncoderTests(TestHost host) {
             TextureSamples.ReadBgra8(output));
     }
 
-    [Fact]
-    public void WritingHalfFloatPreservesHighlightsAndNegativeChannels() {
+    [Theory]
+    [InlineData(MTLTextureUsage.ShaderWrite)]
+    [InlineData(MTLTextureUsage.RenderTarget)]
+    public void WritingHalfFloatPreservesHighlightsAndNegativeChannels(MTLTextureUsage usage) {
         PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, [
             new(0.75f, -0.125f, 0.03125f, 0.5f), new(2f, 0.125f, -0.5f, 0.25f),
             new(-2f, 1f, 0.375f, 1f), new(0f, -0.25f, 4f, 0.125f),
         ]);
-        using IMTLTexture output = TextureSamples.Allocate(host.Device, extent, MTLPixelFormat.RGBA16Float, MTLTextureUsage.ShaderWrite);
+        using IMTLTexture output = TextureSamples.Allocate(host.Device, extent, MTLPixelFormat.RGBA16Float, usage);
         using MPSCommandBuffer command = PassEncoder.For(host.Device).Run().Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).Run();
 
         command.Commit();
@@ -207,6 +212,39 @@ public sealed class PassEncoderTests(TestHost host) {
         PixelPass pass = new PixelPass.Filtered(new PixelPass.Frame(), filter);
 
         PassEncoder.For(host.Device).Run().Encode(pass, new FrameTextures(input, output, [])).Run().Dispose();
+
+        Assert.Equal(sentinel, TextureSamples.Read(output));
+    }
+
+    [Theory]
+    [InlineData(MTLTextureUsage.ShaderWrite)]
+    [InlineData(MTLTextureUsage.RenderTarget)]
+    public void CuttingWorkIntoTheShortestCommandsKeepsEveryPixel(MTLTextureUsage usage) {
+        PixelExtent extent = PixelExtent.Validated(19, 7).ThrowIfFail();
+        PixelPass pass = new PixelPass.Point(new PixelPass.Filtered(new PixelPass.Frame().Exposed(1f), new ImageFilter.Gaussian(1.5d, WrapMode.Clamp)),
+            new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(1.25f), Vector3.Zero));
+        using IMTLTexture input = TextureSamples.Texture(host.Device, extent, Samples(extent, 1f));
+        PassEncoder encoder = PassEncoder.For(host.Device).Run();
+
+        Assert.Equal(Paced(GpuPace.Unrested), Paced(GpuPace.Validated(NodaTime.Duration.FromNanoseconds(1), 1d).ThrowIfFail()));
+
+        Vector4[] Paced(GpuPace pace) {
+            using IMTLTexture output = TextureSamples.Allocate(host.Device, extent, MTLPixelFormat.RGBA32Float, usage);
+            using MPSCommandBuffer command = encoder.Encode(pass, new FrameTextures(input, output, []) { Pace = pace }).Run();
+            command.Commit();
+            command.WaitUntilCompleted();
+            return TextureSamples.Read(output);
+        }
+    }
+
+    [Fact]
+    public void DisposingAnUncommittedColorChainLeavesTheCallerTargetUntouched() {
+        PixelExtent extent = PixelExtent.Validated(19, 7).ThrowIfFail();
+        Vector4[] sentinel = Samples(extent, -1f);
+        using IMTLTexture input = TextureSamples.Texture(host.Device, extent, Samples(extent, 1f));
+        using IMTLTexture output = TextureSamples.Texture(host.Device, extent, sentinel);
+
+        PassEncoder.For(host.Device).Run().Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).Run().Dispose();
 
         Assert.Equal(sentinel, TextureSamples.Read(output));
     }

@@ -22,13 +22,13 @@ namespace Rasm.Metal.Passes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-file sealed record LuminanceBand(float Low, float High, bool Placed, bool Lifted) {
-    internal static LuminanceBand Key { get; } = new(0.85f, 1f, Placed: false, Lifted: false);
-    internal static LuminanceBand Fill { get; } = new(0.35f, 0.6f, Placed: false, Lifted: false);
-    internal static LuminanceBand Ambient { get; } = new(0f, 0.15f, Placed: false, Lifted: false);
-    internal static LuminanceBand Bright { get; } = new(0.78f, 1f, Placed: true, Lifted: false);
-    internal static LuminanceBand Dark { get; } = new(0f, 0.22f, Placed: true, Lifted: false);
-    internal static LuminanceBand Upper { get; } = new(0.55f, 1f, Placed: true, Lifted: true);
+file sealed record LuminanceBand(float Low, float High, bool Centroid, bool Excess) {
+    internal static LuminanceBand Key { get; } = new(0.85f, 1f, Centroid: false, Excess: false);
+    internal static LuminanceBand Fill { get; } = new(0.35f, 0.6f, Centroid: false, Excess: false);
+    internal static LuminanceBand Ambient { get; } = new(0f, 0.15f, Centroid: false, Excess: false);
+    internal static LuminanceBand Bright { get; } = new(0.78f, 1f, Centroid: true, Excess: false);
+    internal static LuminanceBand Dark { get; } = new(0f, 0.22f, Centroid: true, Excess: false);
+    internal static LuminanceBand Upper { get; } = new(0.55f, 1f, Centroid: true, Excess: true);
 
     internal static ImmutableArray<LuminanceBand> Items { get; } = [Key, Fill, Ambient, Bright, Dark, Upper];
     internal static Seq<float> Ranks { get; } = (toSeq(Items).Bind(static band => Seq(band.Low, band.High)) + Seq(0.95f, 0.05f, 0.9f, 0.1f)).Distinct().Strict();
@@ -92,7 +92,7 @@ internal static class Statistics {
                 Rectangle frame = Whole(target.Extent);
                 return Tabulate(target, Seq((Level: clipping.Levels.Low, Above: false), (Level: clipping.Levels.High, Above: true),
                     (Level: float.NegativeInfinity, Above: true)).Map<Fin<(KernelDispatch, Rectangle)>>(limit => (
-                        Parameters.Of(new Clipping_samples { level = limit.Level, above = limit.Above.Flag }).Called("clipping_tallies"), frame)));
+                        Parameters.Of(new Clipping_samples { level = limit.Level, above = limit.Above.Flag, stored = true.Flag, tallied = true.Flag }).Called("clipping_samples"), frame)));
             }),
             Measurement.Palette palette => At(Strip(Clusters(palette.Size), 2), target =>
                 IO.lift(Fault.Unless(palette.Size > 0, ImagingReason.Range, palette.Size))
@@ -103,18 +103,12 @@ internal static class Statistics {
             Measurement.Reach reach => At(Bounds, target => Reach(target, reach, stored)),
             Measurement.ChromaticProfile profile => At(Strip(1 + profile.Bands.Count, 1), target => {
                 Rectangle frame = Whole(target.Extent);
-                Fin<(KernelDispatch, Rectangle)> chroma = (
-                    Parameters.Of(new Chromatic_chroma_samples { region = Region(frame) }).Called("chromatic_chroma"), frame);
-                return Tabulate(target, chroma.Cons(profile.Bands.Map(band => Window(band.Region, target.Extent).Map(window => {
-                    Chromatic_band_parameters parameters = band.Weight switch {
-                        ChromaticWeight.Uniform => new() { kind = Chromatic_weight_code.uniform },
-                        ChromaticWeight.Powered power => new() {
-                            kind = Chromatic_weight_code.powered, a = power.LumaPower, b = power.ChromaPower, c = power.Floor,
-                        },
-                        ChromaticWeight.LinearLuma linear => new() { kind = Chromatic_weight_code.linear_luma, a = linear.Offset, b = linear.Slope },
-                    };
-                    return (Parameters.Of(parameters with { luminance = profile.Working.Luminance, region = Region(window) }).Called("chromatic_band"), window);
-                }))));
+                Fin<(KernelDispatch, Rectangle)> chroma = (KernelPrograms.Kernel(new Color_samples { region = Region(frame), chroma = true.Flag }), frame);
+                return Tabulate(target, chroma.Cons(profile.Bands.Map(band => Window(band.Region, target.Extent).Map(window => (KernelPrograms.Kernel(band.Weight switch {
+                    ChromaticWeight.Uniform => new Chromatic_band { gain = 1f },
+                    ChromaticWeight.Powered power => new() { gain = 1f, luminance_power = power.LumaPower, chroma_power = power.ChromaPower, offset = power.Floor },
+                    ChromaticWeight.LinearLuma linear => new() { gain = linear.Slope, luminance_power = 1f, offset = linear.Offset },
+                } with { luminance = profile.Working.Luminance, region = Region(window) }), window)))));
             }),
             Measurement.Tones tones => At(tones.Grid, target =>
                 from ordered in IO.lift(Fault.Unless(tones.Low >= 0f && tones.Low <= tones.High && tones.High <= 1f, ImagingReason.Range, (tones.Low, tones.High)))
@@ -197,7 +191,7 @@ internal static class Statistics {
             from summary in reduction is Reduction.mean
                 ? Totaled(target.Scope, values, Whole(target.Extent))
                 : Extrema(target.Scope, values)
-            from written in target.Scope.Dispatch(new Statistic_texel { reduced = reduction }, target.Destination, [summary])
+            from written in target.Scope.Dispatch(new Reduced_value { reduced = reduction }, target.Destination, [summary])
             select written).Bracket();
 
     // --- [DIFFERENCE]
@@ -215,7 +209,7 @@ internal static class Statistics {
             from covered in IO.lift(Fault.Unless(area is { Width: > 0, Height: > 0 }, ImagingReason.NoSamples, area))
             from bounded in IO.lift(Fault.Unless(width <= TexturePool.MaximumExtent, MetalReason.Oversize, width))
             from values in target.Scratch
-            from sampled in target.Scope.Dispatch(new Reach_samples { region = Region(extent), stored = stored.Flag }, values, [target.Source, reference])
+            from sampled in target.Scope.Dispatch(Parameters.Of(new Color_samples { region = Region(extent), stored = stored.Flag }).Called("difference_samples"), values, [target.Source, reference])
             from quantile in target.Scope.Scratch(Texel)
             from ranked in Sorting.Ranked(target.Scope, [reach.Quantile], extent, values, quantile)
             from total in Totaled(target.Scope, values, Whole(extent))
@@ -261,7 +255,7 @@ internal static class Statistics {
                     },
                     weighted, [levels, bounds])
                 from total in Totaled(target.Scope, weighted, window)
-                from written in target.Scope.Dispatch(new Statistic_texel { reduced = Reduction.mean }, target.Destination, [total])
+                from written in target.Scope.Dispatch(new Reduced_value { reduced = Reduction.mean }, target.Destination, [total])
                 select written).Bracket(),
             var empty => IO.fail<Unit>(Fault.Of(ImagingReason.NoSamples, empty)),
         };
@@ -278,15 +272,16 @@ internal static class Statistics {
         };
 
     private static IO<Unit> ScopeCells(Target target, Scope.Grid grid, PixelExtent plot, MPSImage cells) {
-        Parameters placement = grid switch {
-            Scope.Waveform waveform => Parameters.Of(new Waveform_parameters { width = plot.Width, height = plot.Height, luminance = waveform.Working.Luminance }),
-            Scope.Vectorscope vectorscope => Parameters.Of(new Vectorscope_parameters {
-                width = plot.Width, height = plot.Height, to_ypbpr = vectorscope.ToYpbpr, reach = vectorscope.Reach,
-            }),
-            Scope.Chromaticity chromaticity => Parameters.Of(new Chromaticity_parameters { width = plot.Width, height = plot.Height, to_xyz = chromaticity.Signal.Gamut.ToXyz }),
+        KernelDispatch placement = grid switch {
+            Scope.Waveform waveform => Parameters.Of(new Waveform_parameters { width = plot.Width, height = plot.Height, luminance = waveform.Working.Luminance }).Called(waveform),
+            Scope.Vectorscope vectorscope => Plane(vectorscope.ToYpbpr * new Matrix4x4(
+                0f, 0f, 0f, 0f, vectorscope.Magnification, 0f, 0f, 0f, 0f, vectorscope.Magnification, 0f, 0f, 0.5f, 0.5f, 0f, 1f)),
+            Scope.Chromaticity chromaticity => Plane(chromaticity.Signal.Gamut.ToXyz * new Matrix4x4(1f, 0f, 0f, 1f, 0f, 1f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f)),
         };
         return IO.lift(Fault.Unless((long)plot.Width * plot.Height < 1 << 24, MetalReason.Oversize, (plot.Width, plot.Height)))
-            .Bind(_ => target.Scope.Dispatch(placement.Called(grid), cells, [target.Source]));
+            .Bind(_ => target.Scope.Dispatch(placement, cells, [target.Source]));
+
+        KernelDispatch Plane(Matrix4x4 place) => KernelPrograms.Kernel(new Plane_scope { width = plot.Width, height = plot.Height, to_plane = place });
     }
 
     private static IO<Unit> Binned(Target target, Scope.Histogram histogram, PixelContent content) {
@@ -357,7 +352,7 @@ internal static class Statistics {
             from bandTotals in LuminanceBand.Items.MapM(band =>
                 target.Scope.Dispatch(
                     new Lighting_band {
-                        floor = FrameStatistic.Floor, low = LuminanceBand.Places[band.Low], high = LuminanceBand.Places[band.High], placed = band.Placed.Flag, lifted = band.Lifted.Flag,
+                        floor = FrameStatistic.Floor, low = LuminanceBand.Places[band.Low], high = LuminanceBand.Places[band.High], centroid = band.Centroid.Flag, excess = band.Excess.Flag,
                     },
                     values, [sample, levels, ranks])
                     .Bind(_ => Totaled(target.Scope, values, subject)))
@@ -386,7 +381,7 @@ internal static class Statistics {
             let taps = Vector2.Max(Vector2.One, Vector2.Round(placement.Footprint * sides / new Vector2(chart.Columns, chart.Rows), MidpointRounding.ToEven))
             from sized in IO.lift(Fault.Unless((double)taps.X <= int.MaxValue && (double)taps.Y <= int.MaxValue, MetalReason.Oversize, taps))
             let parameters = new Chart_patches { homography = quad.Homography, columns = chart.Columns, taps_across = (int)taps.X, taps_down = (int)taps.Y, sides = sides }
-            let dispatch = KernelPrograms.Kernel(parameters, (long)parameters.taps_across * parameters.taps_down)
+            let dispatch = KernelPrograms.Kernel(parameters, long.Min(parameters.taps_across, InternalMetalTypes.chart_patch_taps) * long.Min(parameters.taps_down, InternalMetalTypes.chart_patch_taps))
             from sampled in placement switch {
                 ChartPlacement.Flat => target.Dispatch(dispatch, [target.Source]),
                 ChartPlacement.LatLong latLong => Viewed(target, latLong, dispatch),

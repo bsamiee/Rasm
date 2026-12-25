@@ -19,6 +19,7 @@
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
+        <PackageReference Include="NodaTime" />
         <PackageReference Include="Riok.Mapperly" />
         <PackageReference Include="System.IO.Hashing" />
         <PackageReference Include="System.Numerics.Tensors" />
@@ -35,12 +36,16 @@
         <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
+    <ItemGroup Label="Usings">
+        <Using Include="Rasm.Imaging.Shading" />
+    </ItemGroup>
+
     <ItemGroup Label="Metal">
-        <MetalSource Include="$(NativeIncludeRoot)graphics/effects/**/*.metal;$(NativeIncludeRoot)graphics/imaging/**/*.metal" />
-        <MetalHeader Include="$(NativeIncludeRoot)graphics/effects/**/*.h;$(NativeIncludeRoot)graphics/imaging/**/*.h;$(NativeIncludeRoot)graphics/shading/**/*.h" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/shading/*.h;$(NativeIncludeRoot)graphics/effects/material.h"
-            MethodClassName="MetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/**/*.h" MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" />
+        <MetalSource Include="$(NativeIncludeRoot)graphics/effects/**/*.metal;$(NativeIncludeRoot)graphics/imaging/**/*.metal;$(NativeIncludeRoot)graphics/viewport/**/*.metal" />
+        <MetalHeader Include="$(NativeIncludeRoot)graphics/effects/**/*.h;$(NativeIncludeRoot)graphics/imaging/**/*.h;$(NativeIncludeRoot)graphics/shading/**/*.h;$(NativeIncludeRoot)graphics/viewport/**/*.h" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/**/*.h;$(NativeIncludeRoot)graphics/viewport/**/*.h;$(NativeIncludeRoot)graphics/effects/environment/stars.h;$(NativeIncludeRoot)graphics/effects/particles/populations.h"
+            Exclude="$(NativeIncludeRoot)graphics/imaging/media/displays.h;$(NativeIncludeRoot)graphics/imaging/media/video_signals.h;$(NativeIncludeRoot)graphics/imaging/print/*.h;$(NativeIncludeRoot)graphics/imaging/relief/domain.h;$(NativeIncludeRoot)graphics/imaging/relief/weathering.h"
+            MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Using="Rasm.Imaging.Materials;Rasm.Imaging.Shading" />
     </ItemGroup>
 
     <ItemGroup Label="Native Library">

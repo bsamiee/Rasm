@@ -4,7 +4,6 @@
 
 #include "graphics/effects/lighting.h"
 #include "graphics/effects/materials/patterns.h"
-#include "graphics/shading/brdf.h"
 #include "graphics/shading/color.h"
 #include "materials/scattering.h"
 
@@ -53,7 +52,7 @@ static inline auto mixture_color(const float2 coverage, const First first, const
 template <typename Pattern>
 static inline auto pattern_color(const Pattern pattern, const Surface_material surface, const Surface_relief relief, const Illuminated_field field, const Surface_location at, const Surface_location)
     -> float3 {
-    return finish_color(surface, relief, field, material_orientation(pattern, surface.orientation, surface_chart(at)));
+    return finish_color(surface, relief, field, material_orientation(pattern, surface.surface.anisotropy, surface_chart(at)));
 }
 
 static inline auto pattern_color(
@@ -64,12 +63,12 @@ static inline auto pattern_color(
     const float4 binder_color = pattern.record.binder;
     const auto binder = [&] {
         const auto sample = field.material().built(binder_color, 0.0F, field.finish.surface.roughness).alloyed(0.0F);
-        return finish_color(sample, {relief.frame, relief.frame[2], relief.coat}, field, chart_moment(sample.orientation, axes));
+        return finish_color(sample, {relief.frame, relief.frame[2], relief.coat}, field, chart_moment(sample.surface.anisotropy, axes));
     };
     const auto flake = [&] {
         const float roughness = variance_roughness(pattern.record.flake_roughness, safe_div(surface.features.w, coverage));
         const auto sample = field.material().built(particle, surface.heights.x, roughness).marked(surface.features).oriented(surface.orientation).conducting(1.0F);
-        return finish_color(sample, relief, field, chart_moment(sample.orientation, axes));
+        return finish_color(sample, relief, field, chart_moment(sample.surface.anisotropy, axes));
     };
     return mixture_color(float2((1.0F - coverage) * binder_color.a, coverage * particle.a), binder, flake);
 }
@@ -96,7 +95,7 @@ static inline auto pattern_color(
             const float2 rise = field.finish.relief_strength * at.differential(float3(yarns.slope[yarn], 0.0F));
             const auto shape = surface_relief(geometry, relief.frame, metal::float2x2(rise, rise));
             const auto sample = field.material().built(tints[yarn] * float4(float3(yarns.dye[yarn]), 1.0F), yarns.surface.heights.x, yarns.roughness[yarn]);
-            return finish_color(sample, shape, field, chart_moment(yarns.orientation[yarn], axes));
+            return finish_color(sample, shape, field, metal::length(sample.surface.anisotropy) * chart_moment(yarns.orientation[yarn], axes));
         };
     };
     return mixture_color(yarns.areas * float2(tints[0].a, tints[1].a), fiber(0), fiber(1));

@@ -250,7 +250,7 @@ public closed record ImageFile {
         public static string Suffix => ".exr";
 
         public static IO<T> Open<T>(string path, Func<ExrSource, IO<T>> read)
-            => Opened(path, (stream, family) => family is ImageFamily.Exr ? ExrSource.Open(stream, read) : WrongFormat<T>(path));
+            => Opened(path, (stream, family) => family is ImageFamily.Exr ? ExrSource.Open(stream, read) : IO.fail<T>(Fault.Of(ImagingReason.UnknownFormat, path)));
 
         public override IO<Unit> Write(FileMetadata metadata, Stream stream)
             => ExrOutput.Write(this, metadata with { Fields = metadata.Fields.AddOrUpdateRange(Fields.ToSeq()) }, stream);
@@ -292,8 +292,6 @@ public closed record ImageFile {
     public static IO<PixelFrame> ReadPlane(string path, ExrPlane plane, Option<string> channel = default)
         => Exr.Open(path, file => file.Read(plane, channel));
 
-    internal static IO<T> WrongFormat<T>(string path) => IO.fail<T>(Fault.Of(ImagingReason.UnknownFormat, path));
-
     public static IO<Seq<string>> Layers(string path)
         => Opened(path, (stream, family) => family switch {
             ImageFamily.Exr => ExrSource.Open(stream, static file => IO.pure(file.Layers)),
@@ -305,9 +303,11 @@ public closed record ImageFile {
         => Opened(path, (stream, family) => family switch {
             ImageFamily.Exr => ExrSource.Open(stream, static file => IO.pure(file.Metadata)),
             ImageFamily.Tiff => Described(stream)
-                | @catch(static error => error.IsExceptional && !error.HasException<OperationCanceledException>(), _ => TiffFiles.Described(stream, path)),
+                | @catch(Thrown, _ => TiffFiles.Described(stream, path)),
             ImageFamily.Raster => Described(stream),
         });
+
+    internal static bool Thrown(Error error) => error.IsExceptional && !error.HasException<OperationCanceledException>();
 
     internal static IO<T> Opened<T>(string path, Func<FileStream, ImageFamily, IO<T>> read)
         => use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16, FileOptions.Asynchronous))
@@ -319,7 +319,7 @@ public closed record ImageFile {
                     : s_tiff.TryDetectFormat(header[..count], out _) ? ImageFamily.Tiff : ImageFamily.Raster;
             }).Bind(family => read(stream, family)))
             .Bracket()
-            | @catch(static error => error.IsExceptional && !error.HasException<OperationCanceledException>(), error => IO.fail<T>(Fault.Of(
+            | @catch(Thrown, error => IO.fail<T>(Fault.Of(
                 error.HasException<SixLabors.ImageSharp.UnknownImageFormatException>() || error.HasException<NotSupportedException>()
                     ? ImagingReason.UnknownFormat : ImagingReason.Unreadable, path, inner: error)));
 

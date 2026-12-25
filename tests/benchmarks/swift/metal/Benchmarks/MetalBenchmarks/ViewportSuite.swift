@@ -82,7 +82,7 @@ private enum VisibilityPass: Sendable {
                 tint: SIMD4(0.2, 0.75, 1, 0.85), to: target, into: &graph)
         case .resolveHistory:
             try view.visibility.resolveHistory(
-                color: view.color, positions: view.surface.worldPosition, camera: view.camera, history: view.history, disocclusionDistance: 0.25, to: target, into: &graph)
+                color: view.color, positions: view.surface.worldPosition, history: view.history, disocclusionDistance: 0.25, to: target, into: &graph)
         case .groundReflection(let steps):
             try view.visibility.groundReflection(
                 view.surface, camera: view.camera, ground: view.ground, depthPyramid: view.depthPyramid, colorPyramid: view.colorPyramid, maximumDistance: 12, thickness: 0.25, steps: steps,
@@ -278,7 +278,6 @@ internal enum ViewportSuite {
                     let normalsB = try worldNormalTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
                     let intermediate = try makeTexture(device: surfaces.device, width: resolution.width, height: resolution.height, usage: [.shaderRead, .shaderWrite])
                     let camera = try defaultViewportCamera(width: resolution.width, height: resolution.height)
-                    let previous = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0.03)
                     let ground = try defaultViewportPlane()
                     let session = ComputeEffectSession(device: surfaces.device)
                     let (depthA, depthB, colorPyramid) = try await prepareOnGPU(on: surfaces.device, label: "VisibilityPyramids") { graph throws(RenderingError) in
@@ -294,7 +293,7 @@ internal enum ViewportSuite {
                         let view = VisibilityFrame(
                             visibility: visibility, surface: ViewportSurfaces(worldPosition: frame == 0 ? positionsA : positionsB, worldNormal: frame == 0 ? normalsA : normalsB),
                             selected: frame == 0 ? positionsB : positionsA, color: frame == 0 ? surfaces.naturalA : surfaces.naturalB,
-                            history: .moving(color: frame == 0 ? surfaces.naturalB : surfaces.naturalA, positions: frame == 0 ? positionsB : positionsA, camera: previous, currentWeight: 0.25),
+                            history: .resting(color: frame == 0 ? positionsB : positionsA, positions: frame == 0 ? positionsB : positionsA, accumulatedSamples: 3),
                             camera: camera, ground: ground, depthPyramid: frame == 0 ? depthA : depthB, colorPyramid: colorPyramid, intermediate: intermediate, sequence: UInt32(frame))
                         try pass.encode(view, to: surfaces.output, into: &graph)
                     }

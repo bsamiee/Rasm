@@ -81,7 +81,7 @@ internal sealed class PassGraph {
             Option<Seq<UInt128>> bound = work switch {
                 Work.Supplied => Some(Seq(key)),
                 Work.Render { Stable: false } => None,
-                Work.Data or Work.Cached or Work.FusedChain or Work.Kernel or Work.Render =>
+                Work.Data or Work.Cached or Work.FusedChain or Work.Layers or Work.Kernel or Work.Render =>
                     inputs.Traverse(input => _lowered[input].Bound).As().Map(static dependencies => dependencies.Flatten().Distinct().Strict()),
             };
             _lowered.TryAdd(key, new Node(key, work, inputs, Readers: 0, bound, Key: None));
@@ -92,6 +92,9 @@ internal sealed class PassGraph {
         => work switch {
             Work.FusedChain chain => Digest(chain.Source).Bind(source =>
                 chain.Steps.FoldM((Digest: new XxHash128().Integer(1).Integer(source).Integer(chain.Steps.Count), Edges: Seq(source)), HashDispatch).As()),
+            Work.Layers layers => Digest(layers.Backdrop).Bind(backdrop =>
+                layers.Drawn.FoldM((Digest: new XxHash128().Integer(3).Integer(backdrop).Integer(layers.Drawn.Count), Edges: Seq(backdrop)),
+                    (held, drawn) => HashDispatch(held, drawn.Blend).Bind(written => HashPass(written, drawn.Layer))).As()),
             Work.Kernel kernel => HashKernel(kernel),
             Work.Render render => render.Digest(new StructuralHash(self, Digest, _content)),
             Work.Supplied or Work.Data or Work.Cached => new StructuralHash(self, Digest, _content).Appended((new XxHash128(), []), work),
@@ -171,18 +174,28 @@ internal sealed class PassGraph {
         return lowered.Choose(node => kept.Find(node.Digest)).Strict();
     }
 
-    private Option<Node> Fuse(Node inner, LanguageExt.HashSet<UInt128> readers, HashMap<UInt128, Node> kept)
-        => !_retained.Contains(inner.Digest) && (inner.Work, readers) is (Work.FusedChain before, { Count: 1 })
-            ? kept.Find(readers.First()).Bind(outer => outer.Work is Work.FusedChain after && outer.Constant == inner.Constant && _digests.TryGetValue(after.Source,
-                out UInt128 source) && source == inner.Digest
-                && !after.Steps.Bind(static step => step.Parameters.Bindings).Exists(binding => binding.Source is PixelPass held && _digests.TryGetValue(held,
-                    out UInt128 used) && used == inner.Digest)
-                    ? Some(outer with {
-                        Work = new Work.FusedChain(before.Source, Joined(before.Steps, after.Steps)),
-                        Inputs = (inner.Inputs + outer.Inputs.Filter(input => input != inner.Digest)).Distinct(),
-                    })
-                    : None)
-            : None;
+    private Option<Node> Fuse(Node inner, LanguageExt.HashSet<UInt128> readers, HashMap<UInt128, Node> kept) {
+        return _retained.Contains(inner.Digest) || readers.Count is not 1 ? None
+            : from outer in kept.Find(readers.First()).Filter(outer => outer.Constant == inner.Constant)
+              from work in Merged(outer.Work)
+              select outer with {
+                  Work = work,
+                  Inputs = (inner.Inputs + outer.Inputs.Filter(input => input != inner.Digest)).Distinct(),
+              };
+
+        Option<Work> Merged(Work outer)
+            => (inner.Work, outer) switch {
+                (Work.FusedChain before, Work.FusedChain after) when Reads(after.Source) && !after.Steps.Exists(Binds)
+                    => new Work.FusedChain(before.Source, Joined(before.Steps, after.Steps)),
+                (Work.Layers below, Work.Layers above) when Reads(above.Backdrop) && !above.Drawn.Exists(drawn => Reads(drawn.Layer) || Binds(drawn.Blend))
+                    => new Work.Layers(below.Backdrop, below.Drawn + above.Drawn),
+                _ => None,
+            };
+
+        bool Binds(KernelDispatch step) => step.Parameters.Bindings.Exists(binding => binding.Source is PixelPass pass && Reads(pass));
+
+        bool Reads(PixelPass pass) => _digests.TryGetValue(pass, out UInt128 digest) && digest == inner.Digest;
+    }
 
     private static Seq<KernelDispatch> Joined(Seq<KernelDispatch> inner, Seq<KernelDispatch> outer)
         => inner.Last == PixelKernels.Premultiply && outer.Head == PixelKernels.Unpremultiply ? inner.Init + outer.Tail : inner + outer;
@@ -234,7 +247,6 @@ internal sealed class PassGraph {
                 Sampled(generated, frame => layer with { Frame = frame * layer.Frame },
                     layer.Flame.IsSome ? 3 : layer.Leaks.IsSome || layer.Source.Basis is NoiseBasis.Voronoi ? 2 : 1,
                     double.Min(double.Abs(layer.Source.ScaleX), double.Abs(layer.Source.ScaleY))),
-            PixelPass.Generated { Field: ProceduralField.Starfield stars } generated => Sampled(generated, frame => stars with { Frame = frame * stars.Frame }, 2),
             PixelPass.Generated { Field: ProceduralField.Bolt bolt } generated => Sampled(generated, frame => bolt with { Frame = frame * bolt.Frame }),
             PixelPass.Generated { Field: ProceduralField.Surface { Glass: GlassSurface.Raindrops } drops } generated => Sampled(generated, _ => drops, 3),
             PixelPass.Generated { Field: ProceduralField.Particles motes } generated =>
@@ -244,7 +256,11 @@ internal sealed class PassGraph {
                 Some: optical => Scattered(optical).Bind(work => Lower(convolved, work)),
                 None: () => Lower(convolved, Work.Transform(convolved.Input, convolved, static (scope, pass, source, destination) =>
                     scope.Image(pass.Spread).Bind(spread => Fourier.Convolved(scope, source, spread, pass, destination))))),
-            PixelPass.Composited composited => Lower(composited, new Work.Kernel(PixelKernels.Composited(composited), [composited.Backdrop, composited.Layer])),
+            PixelPass.Composited composited => Fault.Unless(composited.Masks.Count <= (int)Composited_limit.masks
+                    && composited.Space is { White: > 0f and < float.PositiveInfinity } and (BlendingSpace.Display or BlendingSpace.Signal
+                        or BlendingSpace.SceneLinear { Grey: > 0f } or BlendingSpace.Logarithmic { Grey: > 0f, Latitude: > 1f }),
+                ImagingReason.Range, (composited.Masks.Count, composited.Space))
+                .Bind(_ => Lower(composited, new Work.Layers(composited.Backdrop, [(PixelKernels.Composited(composited), composited.Layer)]))),
             PixelPass.Measured measured => Lower(measured, Statistics.Plan(measured)),
             PixelPass.Quantized owner => owner.Scheme switch {
                 QuantizationScheme.Uniform uniform => Lower(owner, Uniform(owner.Input, uniform)),

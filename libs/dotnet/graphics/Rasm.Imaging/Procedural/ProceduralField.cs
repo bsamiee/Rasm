@@ -7,6 +7,7 @@ using MathNet.Numerics.Random;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
@@ -23,16 +24,6 @@ public sealed record VaryingNumber(float Value, float Least = 0f, Option<PixelPa
     public float Magnitude => float.Abs(IsVarying ? float.MaxMagnitude(Value, Value * Least) : Value);
 }
 
-public sealed record PointScatter(
-    VaryingNumber Density, VaryingNumber Size, VaryingNumber Gain, float Spacing, float Evenness, float Growth, float Rise, int Levels,
-    double Lifetime, double Time, float Fade, HashSeed Seed, Vector2 Travel = default, float Parallax = 0f, float Zoom = 0f, bool Flying = false, float Onset = 0.5f) {
-    public double Largest(int level) => Size.Magnitude * double.Exp2(Growth * (double)level + double.Max(0d, Growth));
-}
-
-public sealed record FilmMark(float Likelihood, float White, HashSeed Seed);
-
-public sealed record SpotMarks(FilmMark Mark, PointScatter Elements, float Softness);
-
 [SmartEnum<string>]
 public sealed partial class GradientKind {
     public static readonly GradientKind Linear = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Linear)));
@@ -40,6 +31,8 @@ public sealed partial class GradientKind {
     public static readonly GradientKind Angular = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Angular)));
     public static readonly GradientKind Box = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Box)));
 }
+
+public enum NoiseMaskDomain { Uniform, Triangular, Normal, Disc, Hemisphere, Sphere }
 
 public closed record LightAnchor {
     public sealed record Screen(Vector2 Position) : LightAnchor;
@@ -55,6 +48,11 @@ public closed record ProceduralField {
     public sealed record Tiled(PixelPass Tile, Matrix3x2 Frame, Option<HashSeed> Seed) : ProceduralField;
 
     public sealed record Spectral(double Exponent, double Scale, double Density, HashSeed Seed) : ProceduralField;
+
+    public sealed record NoiseMask(int Frames = 1, NoiseMaskDomain Domain = NoiseMaskDomain.Uniform, uint Seed = 0u) : ProceduralField {
+        public float Deviation { get; init; } = 1.9f;
+        public float Persistence { get; init; } = 1.9f;
+    }
 
     public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, double Time, HashSeed Seed, float FourthCoordinate = 0f) : ProceduralField;
 
@@ -96,8 +94,12 @@ public closed record ProceduralField {
         : ProceduralField;
 
     public sealed record Starfield(
-        Effects.Atmosphere.Starfield Settings, PointScatter Stars, RampTable StarColors, Vector2 Streak, float Flight, RampTable NebulaColors,
+        Effects.Atmosphere.Starfield Settings, PointPopulation Stars, RampTable StarColors, Option<PixelPass> Instrument, RampTable NebulaColors,
         Option<PixelPass> NebulaMask, Option<PixelPass> DustMask, ColorEncoding Encoding, Matrix3x2 Frame, Matrix3x2 Shares) : ProceduralField;
+
+    public sealed record InstrumentSpread(Effects.Atmosphere.StarInstrument Instrument) : ProceduralField;
+
+    public sealed record InstrumentReach(PixelPass Instrument) : ProceduralField;
 
     // --- [CELLS]
 
@@ -148,7 +150,11 @@ public closed record ProceduralField {
         PixelPass Input, HalftoneScreen Cyan, HalftoneScreen Magenta, HalftoneScreen Yellow, HalftoneScreen Key,
         double Pitch, float CrossOnset, SpotFunction Spot, Separation Separation,
         Unicolour Ink, Option<Unicolour> Paper, ColorEncoding Encoding, float DotGain = 0.06f, float BlackReplacement = 1f,
-        float InkLimit = 3f, float InkGamma = 1f, Vector2 CenterOffset = default) : ProceduralField;
+        float InkLimit = 3f, float InkGamma = 1f, Vector2 CenterOffset = default) : ProceduralField {
+        public Unicolour CyanInk { get; init; } = new(ColourSpace.RgbLinear, 0.0015d, 0.3535d, 0.772d);
+        public Unicolour MagentaInk { get; init; } = new(ColourSpace.RgbLinear, 0.7977d, 0.004d, 0.2162d);
+        public Unicolour YellowInk { get; init; } = new(ColourSpace.RgbLinear, 1d, 0.8512d, 0.0015d);
+    }
 
     public sealed record GlyphTiles(
         PixelPass Input, Glyphs Atlas, GlyphColoring Coloring, float Saturation, float Jitter, Unicolour Text,
@@ -187,6 +193,14 @@ public closed record ProceduralField {
 
     public sealed record ScatterCoverage(PointScatter Elements, float Softness) : ProceduralField;
 
+    public sealed record FilmTable(Tone.FilmProcess Process) : ProceduralField;
+
+    public sealed record ScatterSites(uint Seed, Relaxation Relaxation) : ProceduralField;
+
+    public sealed record PopulationLayer(
+        PointPopulation Points, Matrix3x2 Frame, Matrix3x2 Shares, RampTable Colors, ColorEncoding Encoding, Option<DistanceField> Outline = default, float Radius = 1f,
+        float Softness = 0f, float Thinness = 0f, float Additivity = 0f, float Crowding = 0f) : ProceduralField;
+
     public sealed record Particles(
         PointScatter Elements, float Softness, Vector2 Velocity, NoiseBasis Wind, float Eddy, float Evolution, float Depth, float DepthVariation, float FocusPlane,
         Iris Aperture, float Fringe, double Shutter, float Fade, bool Covering, RampTable Colors, RampTable Coating, RampTable Glow, float Incandescence,
@@ -199,15 +213,15 @@ public closed record ProceduralField {
         public Seq<Vector2> Nodes => Integration.On(0d, 1d).Samples;
 
         public Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattices(PixelExtent extent) {
-            double spread = DepthVariation / 2d / Elements.Levels;
+            double spread = DepthVariation / 2d / Elements.Places.Levels;
             int strata = Emitter.Z > 0f || (Velocity == Vector2.Zero && Gravity is 0f) || spread is 0d || Depth is 1f ? 1 : 4;
             double side = extent.ShortSide;
             double pixel = 1d / side;
             double radius = Elements.Largest(0) * double.Max(1d, DropRange);
             double focal = Focal;
-            return toSeq(Range(0, Elements.Levels)).Bind(layer => {
-                double middle = (layer + 0.5d) / Elements.Levels;
-                double cell = Elements.Spacing * double.Pow(Depth, -middle) * double.Sqrt(strata);
+            return toSeq(Range(0, Elements.Places.Levels)).Bind(layer => {
+                double middle = (layer + 0.5d) / Elements.Places.Levels;
+                double cell = Elements.Places.Spacing * double.Pow(Depth, -middle) * double.Sqrt(strata);
                 double low = middle - spread;
                 return strata switch {
                     1 when Emitter.Z > 0f => Seq(Emitted(cell, low)),
@@ -290,7 +304,7 @@ public closed record ProceduralField {
         HashSeed Seed, float RoughnessFrequency, NoiseBasis EdgeNoise) : ProceduralField;
 
     public sealed record ShapeCopies(
-        DistanceField Field, PointScatter Elements, float Radius, float Turn, float SizeSpread, Unicolour Outline, Option<Unicolour> Fill, ColorEncoding Encoding,
+        DistanceField Field, PointScatter Elements, float Radius, float Turn, float SizeSpread, float Thinness, Unicolour Outline, Option<Unicolour> Fill, ColorEncoding Encoding,
         float Band, float OutlineOffset, float OutlineWidth, float Roughness, bool Inverted, HashSeed Seed, float RoughnessFrequency, NoiseBasis EdgeNoise) : ProceduralField;
 
     public sealed record Bolt(
@@ -305,8 +319,9 @@ public closed record ProceduralField {
 
     public sealed record GlitchCorruption(PixelPass Planes, PointScatter Blocks, float Aspect, float Luma, float Chroma, float Stops) : ProceduralField;
 
-    public sealed record VideoSync(
-        int Lines, float Interlace, float Jitter, ImmutableArray<double> JitterTaps, float Wrinkle, float WrinkleBand, float Switching,
-        float SwitchBand, float Crest, float Bounce, HashSeed Seed, float HeadPeak)
-        : ProceduralField;
+    public sealed record VideoReception(PixelPass Picture, Video_path Path, int Copies) : ProceduralField;
+
+    public sealed record TubeFace(PixelPass Picture, Display_tube Tube) : ProceduralField;
+
+    public sealed record PanelFace(PixelPass Picture, Display_panel Panel) : ProceduralField;
 }

@@ -7,6 +7,7 @@
 
 #ifdef __METAL_VERSION__
 #include "../../shading/color.h"
+#include "../print/spot_colors.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,6 +29,12 @@ typedef struct Mosaic_sites {
     Mosaic_finish finish;
 } Mosaic_sites;
 
+typedef struct Halftone_inks {
+    packed_float3 cyan;
+    packed_float3 magenta;
+    packed_float3 yellow;
+} Halftone_inks;
+
 typedef struct Halftone_plates {
     metal_packed_float3x2 cyan;
     metal_packed_float3x2 magenta;
@@ -42,6 +49,7 @@ typedef struct Halftone_plates {
     float ink_limit;
     float ink_gamma;
     packed_float2 center_offset;
+    Halftone_inks inks;
 } Halftone_plates;
 
 typedef struct Glyph_alignment {
@@ -61,7 +69,8 @@ typedef struct Glyph_tiles {
 
 static_assert(sizeof(Mosaic_finish) == 16U && alignof(Mosaic_finish) == 4U);
 static_assert(sizeof(Mosaic_sites) == 136U && alignof(Mosaic_sites) == 4U);
-static_assert(sizeof(Halftone_plates) == 144U && alignof(Halftone_plates) == 4U);
+static_assert(sizeof(Halftone_inks) == 36U && alignof(Halftone_inks) == 4U);
+static_assert(sizeof(Halftone_plates) == 180U && alignof(Halftone_plates) == 4U);
 static_assert(sizeof(Glyph_alignment) == 16U && alignof(Glyph_alignment) == 4U);
 static_assert(sizeof(Glyph_tiles) == 48U && alignof(Glyph_tiles) == 8U);
 static_assert(__builtin_offsetof(Mosaic_sites, seed) == 108U && __builtin_offsetof(Glyph_tiles, seed) == 28U);
@@ -100,7 +109,7 @@ static inline auto halftone_applied(const float3 color, const float2 local, cons
     const float neutral = process ? (1.0F - maximum) * plates.black_replacement : 1.0F - metal::saturate(metal::dot(float3(plates.luminance), color));
     const auto respond = [&](const float level) {
         const float tone = level > 0.0F && level < 1.0F && plates.ink_gamma != 1.0F ? metal::fast::powr(level, plates.ink_gamma) : level;
-        return metal::saturate(metal::fma(4.0F * plates.dot_gain, tone * (1.0F - tone), tone));
+        return metal::saturate(metal::fma(plates.dot_gain, dot_perimeter(tone) / dot_perimeter(0.5F), tone));
     };
     const float black = process ? metal::min(respond(neutral), plates.ink_limit) : respond(neutral);
     const auto screened = [&](const float tone, const metal_packed_float3x2 screen) {
@@ -120,6 +129,13 @@ static inline auto halftone_applied(const float3 color, const float2 local, cons
         return float3(screened(limited.x, plates.cyan), screened(limited.y, plates.magenta), screened(limited.z, plates.yellow));
     };
     const float3 coverage = process ? chromatic_coverage() : float3(0.0F);
-    return paper * (1.0F - coverage) * metal::mix(float3(1.0F), key, screened(black, plates.key));
+    const auto inked = [](const Band_spectrum under, const float3 solid, const float share) {
+        return product(under, Band_spectrum::reflecting(solid).mapped([&](const float4 passed) { return metal::mix(float4(1.0F), passed, share); }));
+    };
+    const auto overprinted = [&] {
+        const Band_spectrum cyan = inked(Band_spectrum::reflecting(paper), float3(plates.inks.cyan), coverage.x);
+        return inked(inked(cyan, float3(plates.inks.magenta), coverage.y), float3(plates.inks.yellow), coverage.z).color();
+    };
+    return (metal::any(coverage > 0.0F) ? overprinted() : paper) * metal::mix(float3(1.0F), key, screened(black, plates.key));
 }
 #endif

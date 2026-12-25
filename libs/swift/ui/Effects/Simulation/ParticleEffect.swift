@@ -293,7 +293,7 @@ public enum ParticleEffect: DrawnEffect {
             let travel = SIMD2<Float>(Float(cos(direction.radians)), Float(sin(direction.radians))) * Float(context.time * speed)
             let color = context.resolveRGBA(tint)
             let record = BokehFieldRecord(
-                lights: motes.record(at: context.time, travel: travel, stream: .particleField), iris: Aperture(roundness: 1).record, rim: 0, softness: 1, clipping: 0, eddy: Float(max(0.001, eddy)),
+                lights: motes.record(at: context.time, travel: travel, stream: BokehFieldRecord.self), iris: Aperture(roundness: 1).record, rim: 0, softness: 1, clipping: 0, eddy: Float(max(0.001, eddy)),
                 turbulence: Float(min(max(turbulence, 0), motes.spacing)), evolution: Float(context.time * speed / max(0.001, eddy)), depth: 1, variation: 0, focus: 1, defocus: 0, fringe: 0, strata: 0
             )
             return EffectDraw(ProceduralFunction.bokehField, record, colors: [color, color], images: motes.pictures, reach: motes.needsLight ? size : .zero)
@@ -301,7 +301,7 @@ public enum ParticleEffect: DrawnEffect {
             let lights, let speed, let direction, let aperture, let rim, let softness, let catEye, let primary, let secondary, let depth, let variation, let focus, let defocus, let fringe):
             let travel = SIMD2<Float>(Float(cos(direction.radians)), Float(sin(direction.radians))) * Float(context.time * speed)
             let record = BokehFieldRecord(
-                lights: lights.record(at: context.time, travel: travel, stream: .particleField), iris: aperture.record, rim: Float(max(0, rim)), softness: Float(min(max(0, softness), 1)),
+                lights: lights.record(at: context.time, travel: travel, stream: BokehFieldRecord.self), iris: aperture.record, rim: Float(max(0, rim)), softness: Float(min(max(0, softness), 1)),
                 clipping: Float(min(max(catEye, 0), 1)), eddy: 0, turbulence: 0, evolution: 0, depth: Float(max(1, depth)), variation: Float(max(0, variation)),
                 focus: Float(pow(max(1, depth), -focus)), defocus: Float(max(0, defocus)), fringe: Float(fringe), strata: speed == 0 || variation <= 0 || depth <= 1 ? 1 : 4)
             return EffectDraw(

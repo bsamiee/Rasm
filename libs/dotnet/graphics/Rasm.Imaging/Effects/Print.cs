@@ -70,7 +70,7 @@ public closed record Mosaic : IEffect<Mosaic>, IDomains<Mosaic> {
                    NoiseDimensions.Two, NoiseBasis.Perlin.Plain.Noise.Octaves, VoronoiFeature.F1, cellular.Exponent,
                    cellular.Randomness, 0f, out VoronoiNoise? sites, out Fault<ImagingReason>? fault)
                    ? new ProceduralField.MosaicSites(
-                       input, (float)pitch, new NoiseBasis.Voronoi(sites), HashSeed.Of(NoiseSequence.Mosaic, cellular.Seed, cellular.Clock.At(context).Period),
+                       input, (float)pitch, new NoiseBasis.Voronoi(sites), HashSeed.Of<ProceduralField.MosaicSites>(cellular.Seed, cellular.Clock.At(context).Period),
                        grout, bevel, light, GroutColor, context.Encoding)
                    : fault,
            }
@@ -93,7 +93,7 @@ public sealed record Posterize(
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => from levels in Quantizer.Validated(Levels)
            from scheme in QuantizationScheme.Posterized.Validated(levels, DitherStrength, RetainHue, DitherCell.Map(cell => (float)cell.Pixels(context.Extent)).IfNone(1f))
-           select Some<EffectResult>(new PixelPass.Quantized(input, scheme));
+           select Some<EffectResult>(new PixelPass.Quantized(input, scheme with { Encoding = context.Signal }));
 }
 
 public sealed record PaletteReduction(
@@ -187,6 +187,15 @@ public sealed record Halftone(
     [Description("Exponent applied to the ink demand on each plate, with larger values opening the midtones")]
     public float InkGamma { get; init; } = 1f;
 
+    [Description("Color of a solid of the cyan plate over white paper")]
+    public Unicolour CyanInk { get; init; } = new(ColourSpace.RgbLinear, 0.0015d, 0.3535d, 0.772d);
+
+    [Description("Color of a solid of the magenta plate over white paper")]
+    public Unicolour MagentaInk { get; init; } = new(ColourSpace.RgbLinear, 0.7977d, 0.004d, 0.2162d);
+
+    [Description("Color of a solid of the yellow plate over white paper")]
+    public Unicolour YellowInk { get; init; } = new(ColourSpace.RgbLinear, 1d, 0.8512d, 0.0015d);
+
     public static Halftone Process { get; } = Default with { Separation = Separation.Process };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
@@ -201,6 +210,7 @@ public sealed record Halftone(
                linear, Cyan, Magenta, Yellow, Key, Size.Pixels(canvas), CrossOnset, Shape, Separation, KeyColor, Paper,
                new ColorEncoding(context.Working, new Transfer.Linear())) {
                DotGain = DotGain, BlackReplacement = BlackReplacement, InkLimit = InkLimit, InkGamma = InkGamma, CenterOffset = centerOffset,
+               CyanInk = CyanInk, MagentaInk = MagentaInk, YellowInk = YellowInk,
            })
            select Some<EffectResult>(context.Encoded(screened));
 }
@@ -252,7 +262,7 @@ public sealed record GlyphCells(
                ImagingReason.Range, (FollowEdges, Saturation, Jitter))
            from glyphs in ProceduralField.Glyphs.Validated(Characters, Size.Pixels(context.Extent), Font)
            select Some(context.Picture(new ProceduralField.GlyphTiles(
-               input, glyphs, Coloring, Saturation, Jitter, Text, Background, context.Encoding, HashSeed.Of(NoiseSequence.GlyphCells, Seed, Clock.At(context).Period)) {
+               input, glyphs, Coloring, Saturation, Jitter, Text, Background, context.Encoding, HashSeed.Of<GlyphCells>(Seed, Clock.At(context).Period)) {
                FollowEdges = FollowEdges, Aspect = Aspect.Map(static aspect => (float)aspect),
            }));
 }

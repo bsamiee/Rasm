@@ -18,25 +18,6 @@ public static class GrainNoise {
                 scaled == extent ? scan : new PixelPass.Filtered(scan, new ImageFilter.Scale(scaled, footprint < extent.Width ? Sampling.Lanczos : Sampling.Linear)),
                 new ImageFilter.NormalScores()));
 
-    public static Fin<PixelPass> Multiplied(
-        PixelPass input, Option<PixelPass> draws, Vector3 sizes, HashSeed seed, float deviation, float chroma,
-        (float Shadows, float Midtones, float Highlights) weights, (float ShadowEdge, float MidtoneSpan, float HighlightSpan) bands, Gamut working,
-        Option<(PixelExtent Extent, Point Origin)> window = default)
-        => from mix in Mix(chroma)
-           let peak = deviation * TensorPrimitives.Max([weights.Shadows, weights.Midtones, weights.Highlights])
-           from strength in Fault.Unless(deviation >= 0f && float.IsFinite(peak * peak), ImagingReason.Range, deviation)
-           from scale in Fault.Unless(Vector3.GreaterThanOrEqualAll(sizes, Vector3.Zero) && Vector3.LessThanAll(sizes, new Vector3(float.PositiveInfinity)),
-               ImagingReason.Range, sizes)
-           from zones in Fault.Unless(TensorPrimitives.Min([weights.Shadows, weights.Midtones, weights.Highlights]) >= 0f, ImagingReason.Range, weights)
-           let spans = new Vector2(bands.ShadowEdge, bands.HighlightSpan)
-           let slopes = Vector2.One / Vector2.Max(spans, new Vector2(float.BitIncrement(1f) - 1f))
-           let onset = bands.ShadowEdge + bands.MidtoneSpan
-           from curve in Fault.Unless(
-               bands.ShadowEdge >= 0f && bands.MidtoneSpan >= 0f
-               && bands.HighlightSpan is >= 0f and < float.PositiveInfinity && float.IsFinite(onset), ImagingReason.Range, bands)
-           select deviation is 0f ? input : new PixelPass.Positional(input,
-               new PositionalOperation.Grain(draws, sizes, seed, deviation * mix, working, weights, slopes, onset) { Window = window });
-
     public static Fin<PixelPass> Photon(PixelPass input, float shot, float read, float chroma, double exposure,
         Gamut working, HashSeed seed, float size, float row, PointScatter hot, Option<HotPixelResponse> response = default,
         Option<(PixelExtent Extent, Point Origin)> window = default)

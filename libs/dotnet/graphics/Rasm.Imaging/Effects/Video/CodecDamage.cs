@@ -27,14 +27,12 @@ public sealed record CodecDamage(
     public Option<ScanLines> Coded { get; init; }
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => (Coded.Traverse(lines => PixelExtent.Validated(
-                    int.CreateSaturating(double.Max(1d, double.Round(context.Extent.Width * (double)lines / context.Extent.Height, MidpointRounding.ToEven))), lines)).As(),
-                RasterCodec.Jpeg.Validated(Quality, ColorType),
-                Fault.Unless(Generations >= 0, ImagingReason.Range, Generations))
-            .Apply((size, codec, _) => {
-                PixelPass coded = new PixelPass.Quantized(
-                    context.Formed ? input : context.Decoded(input), new QuantizationScheme.Jpeg(codec, Generations, size, VideoStandard.Encoding(context)));
-                return Some<EffectResult>(context.Formed ? coded : context.Encoded(coded));
-            })
-            .As();
+        => VideoStandard.Transmitted(input, context, light =>
+                (Coded.Traverse(lines => PixelExtent.Validated(
+                        int.CreateSaturating(double.Max(1d, double.Round(context.Extent.Width * (double)lines / context.Extent.Height, MidpointRounding.ToEven))), lines)).As(),
+                    RasterCodec.Jpeg.Validated(Quality, ColorType),
+                    Fault.Unless(Generations >= 0, ImagingReason.Range, Generations))
+                .Apply(PixelPass (size, codec, _) => new PixelPass.Quantized(light, new QuantizationScheme.Jpeg(codec, Generations, size, VideoStandard.Encoding(context))))
+                .As())
+            .Map(static coded => Some<EffectResult>(coded));
 }

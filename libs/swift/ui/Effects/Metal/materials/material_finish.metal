@@ -196,7 +196,7 @@ INSTANTIATE_PATTERNS(INSTANTIATE_MATERIAL);
     const float variance = 0.5F * field.studio().roughness_from_slope * filtered.w;
     auto surface = field.material().built(color, stored.x, variance_roughness(field.finish.surface.roughness, variance));
     surface.surface.coat_roughness = metal::saturate(variance_roughness(surface.surface.coat_roughness, variance));
-    const float3 lit = metal::mix(color.rgb, finish_color(surface, relief, field, surface.orientation), surface.surface.opacity);
+    const float3 lit = metal::mix(color.rgb, finish_color(surface, relief, field, surface.surface.anisotropy), surface.surface.opacity);
     output.write(premultiply(float4(display_encoded(lit, record.destination), color.a)), pixel);
 }
 

@@ -60,6 +60,7 @@ public import Tagged
         case spatialScaler
         case temporalScaler
         case denoiser
+        case materials
         case heap(bytes: Int)
         case buffer(bytes: Int)
         case texture(width: Int, height: Int)

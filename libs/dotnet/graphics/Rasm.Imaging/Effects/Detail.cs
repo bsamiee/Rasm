@@ -70,26 +70,6 @@ public sealed partial class GuidePrefilter {
     public partial DenoiseGuides Cleaned(DenoiseGuides guides, DenoiseQuality quality, Option<uint> memoryBudgetMiB = default);
 }
 
-public sealed record Clarity(float Highlights = 1f, float Shadows = 1f, float Detail = 1f) : IEffect<Clarity>, IDomains<Clarity> {
-    public static Seq<DomainRule<Clarity>> Domains { get; } = [
-        DomainRule.Of(static (Clarity state) => state.Detail, static _ => Scale.Free with { Usual = Some((0.2d, 2d)) }),
-    ];
-
-    public ShortSideLength Cell { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(64d));
-    public ShortSideLength Surround { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(160d));
-    [Range(0d, 1d)]
-    public float BaseMix { get; init; } = 0.6f;
-
-    public static Clarity Default { get; } = new(1.04f, 0.97f, 1.18f);
-
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => this switch {
-            { Highlights: 1f, Shadows: 1f, Detail: 1f } => Option<EffectResult>.None,
-            _ => Some<EffectResult>(new PixelPass.Filtered(
-                input, new ImageFilter.LocalTone(Highlights, Shadows, Detail, Cell.Pixels(context.Extent), Surround.Pixels(context.Extent), context.Working, BaseMix))),
-        };
-}
-
 public sealed record Sharpen(float Sharpness = 0.5f) : IEffect<Sharpen>, IDomains<Sharpen> {
     public static Seq<DomainRule<Sharpen>> Domains { get; } = [
         DomainRule.Of(static (Sharpen state) => state.Sharpness, static _ => Scale.Free.Within(0d, 8d) with { Usual = Some((0d, 2d)) }),

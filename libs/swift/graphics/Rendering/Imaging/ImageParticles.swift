@@ -38,7 +38,7 @@ public struct ImageParticles: Sendable {
                 let scale = max(near, far)
                 let size = layer.elements.size
                 let drop = Double(max(1, layer.dropRange))
-                let core = Double(max(0, size.value, size.value * size.least)) * exp2(Double(max(0, layer.elements.growth))) * drop
+                let core = Double(max(0, size.value, size.value * size.least)) * Double(layer.elements.sizeSpread.law == .fixed ? 1 : layer.elements.sizeSpread.most) * drop
                 let defocus = Double(layer.defocus)
                 let focal = Double(layer.focal)
                 let radius = max(core * near + defocus * abs(near - focal), core * far + defocus * abs(far - focal))

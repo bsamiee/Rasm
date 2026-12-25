@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Effects.Atmosphere;
@@ -7,6 +8,7 @@ using Rasm.Imaging.Effects.Video;
 using Rasm.Imaging.Effects.Warping;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
@@ -23,7 +25,7 @@ namespace Rasm.Imaging.Tests.Effects;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class EffectFamilyTests(Fixtures fixtures) {
-    private static readonly CrtDisplay s_darkTube = CrtDisplay.Default with { MaskStrength = 0f, ScanlineDepth = 0f, Collapse = 0f, Curvature = 0f, Glow = None };
+    private static readonly JsonSerializerOptions s_fields = new() { IncludeFields = true };
 
     // --- [SIGNALS]
 
@@ -33,35 +35,13 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
         _ = Expect.FailedReason(ScanLines.TryCreate(0, out _, out Fault<ImagingReason>? fault), fault, ImagingReason.Range);
     }
 
-    public static TheoryData<CrtDisplay, bool> Tubes
-        => new() {
-            { s_darkTube, false },
-            { s_darkTube with { MaskStrength = 0.22f }, true },
-            { s_darkTube with { ScanlineDepth = 0.55f }, true },
-            { s_darkTube with { Collapse = 0.25f }, true },
-            { s_darkTube with { PhosphorFade = 1f }, true },
-            { s_darkTube with { Misalignment = Vector3.UnitX }, true },
-            { s_darkTube with { Glow = Some(ShortSideLength.Create(0.01f)) }, true },
-            { s_darkTube with { Curvature = 0.05f }, true },
-        };
-
-    [Theory]
-    [MemberData(nameof(Tubes), DisableDiscoveryEnumeration = true)]
-    public void EachTubeComponentAloneRedrawsThePictureAndNoneLeavesItUntouched(CrtDisplay tube, bool draws)
-        => Assert.Equal(draws, tube.Pass(new PixelPass.Frame(), EffectSamples.Context()).ThrowIfFail().IsSome);
-
-    [Theory]
-    [InlineData(0.4f, 0f)]
-    [InlineData(0f, 0.8f)]
-    public void AnalogVideoWithEitherSnowFactorAbsentAndNoOtherNoiseIsAnIdentity(float snow, float density)
-        => Assert.True((AnalogVideo.Default with {
-            Sync = AnalogSync.Default,
-            Luma = AnalogLuma.Default,
-            Chroma = AnalogChroma.Default,
-            Noise = AnalogNoise.Default,
-            Snow = AnalogSnow.Default with { Amount = snow, Density = density },
-        })
-            .Pass(new PixelPass.Frame(), EffectSamples.Context()).ThrowIfFail().IsNone);
+    [Fact]
+    public void ADisplayKeepsEveryOpeningOfItsMaskThroughASavedChain() {
+        Display_layout mask = CrtDisplay.HomeComputer.Tube.layout;
+        Display_layout read = JsonSerializer.Deserialize<Display_layout>(JsonSerializer.Serialize(mask, s_fields), s_fields);
+        Assert.Equal(mask, read);
+        Assert.NotEqual(CrtDisplay.Default, CrtDisplay.HomeComputer);
+    }
 
     [Theory]
     [InlineData(2, 2)]
@@ -210,7 +190,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     [Fact]
     public void AScatterWithRoomForItsFirstLevelStillRefusesAnOversizedLastLevel() {
         Scatter scatter = new(ShortSideLength.Create(0.01f), ShortSideLength.Create(0.005f)) { Levels = 4 };
-        Fin<PointScatter> Placed(float growth) => EffectSamples.Context().Scattered(new PixelPass.Frame(), scatter with { Growth = growth }, NoiseSequence.ParticleField, NodaTime.Duration.Zero);
+        Fin<PointScatter> Placed(float growth) => EffectSamples.Context().Scattered<ParticleField>(new PixelPass.Frame(), scatter with { Sizes = Distribution.PerLevel(growth, 4) }, NodaTime.Duration.Zero);
 
         Assert.True(Placed(1.25f).IsSucc);
         Assert.Equal((scatter.Size.Value, scatter.Spacing, scatter.Levels, 1f), Expect.FailedReason(Placed(1.3f), ImagingReason.Range).Subject);

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using Rasm.Storage.Files;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -47,18 +48,24 @@ public sealed class ContentTests(Fixtures fixtures) {
     [Fact]
     public async Task PublishedMaterialFieldsReachTheirRhinoSlotsAtTheRequestedScale() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        PixelContent.Values values = new();
-        PixelFrame baseColor = PixelFrame.Row([new(0.5f, 0.25f, 0.75f, 0.125f), new(0.25f, 0.75f, 0.5f, 0.875f)], new PixelContent.Colors(AlphaConvention.Straight)).ThrowIfFail();
-        PixelFrame properties = PixelFrame.Row([new(-0.0005f, 0.375f, 0.25f, 1f), new(0.0005f, 0.625f, 0.75f, 0.5f)], values).ThrowIfFail();
-        PixelFrame unused = PixelFrame.Row([Vector4.Zero, Vector4.Zero], values).ThrowIfFail();
-        MaterialPlanes<PixelFrame> maps = new(baseColor, properties, unused, unused);
+        MaterialMaps maps = MaterialMaps.Of(material_texel.Unformed.With(material_property.fuzz, [1f, 1f, 1f, 0.5f]), HashMap(
+            (material_property.opacity, Row(new(0.125f), new(0.875f))),
+            (material_property.height, Row(new(-0.0005f), new(0.0005f))),
+            (material_property.roughness, Row(new(0.375f), new(0.625f))),
+            (material_property.coat, Row(new(1f, 1f, 1f, 0.25f), new(1f, 1f, 1f, 0.75f))),
+            (material_property.coat_roughness, Row(new(0.125f), new(0.875f))))).ThrowIfFail();
         Dictionary<TextureType, (RenderMaterial.StandardChildSlots Slot, float Left, float Right)> expected = new() {
             [TextureType.PBR_Alpha] = (RenderMaterial.StandardChildSlots.PbrAlpha, 0.125f, 0.875f),
             [TextureType.PBR_Roughness] = (RenderMaterial.StandardChildSlots.PbrRoughness, 0.375f, 0.625f),
             [TextureType.PBR_Displacement] = (RenderMaterial.StandardChildSlots.PbrDisplacement, 0.25f, 0.75f),
+            [TextureType.PBR_Clearcoat] = (RenderMaterial.StandardChildSlots.PbrClearcoat, 0.25f, 0.75f),
+            [TextureType.PBR_ClearcoatRoughness] = (RenderMaterial.StandardChildSlots.PbrClearcoatRoughness, 0.125f, 0.875f),
+            [TextureType.PBR_Sheen] = (RenderMaterial.StandardChildSlots.PbrSheen, 0.5f, 0.5f),
         };
         const int Channel = 3;
         const TextureWrapType Wrap = TextureWrapType.Clamped;
+
+        static PixelFrame Row(Vector4 left, Vector4 right) => PixelFrame.Row([left, right], new PixelContent.Values()).ThrowIfFail();
 
         IO<FilePath> Write(TextureType role, PixelFrame frame)
             => (from path in IO.lift(() => FilePath.From(Path.Join(folder.FullName, $"{role}.png")))

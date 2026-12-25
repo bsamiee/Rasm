@@ -15,6 +15,7 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class EffectKernels {
+    private static PixelPass Flat { get; } = PixelPass.Table([Vector4.One]).ThrowIfFail();
 
     // --- [DRAFTING]
 
@@ -86,6 +87,9 @@ internal static class EffectKernels {
                     steps = (uint)shadow.Settings.Steps,
                     samples = (uint)shadow.Settings.Samples,
                     seed = unchecked((uint)shadow.Settings.Seed),
+                    soft = new Vector2(shadow.Settings.Softness.Near, shadow.Settings.Softness.Far),
+                    fade = shadow.Settings.Fade,
+                    grazing = shadow.Settings.Grazing,
                     has_normals = shadow.NormalMap.IsSome.Flag,
                 },
                 [shadow.PositionMap, shadow.NormalMap.IfNone(shadow.PositionMap), shadow.Input], taps: (long)shadow.Settings.Steps * shadow.Settings.Samples),
@@ -126,33 +130,78 @@ internal static class EffectKernels {
                     has_normals = light.Normal.IsSome.Flag,
                     has_albedo = light.Albedo.IsSome.Flag,
                 }, [light.Picture, light.Depth, light.Normal.IfNone(light.Depth), light.Albedo.IfNone(light.Depth)], taps: 4L + 8L * count, tables: [light.Lights]),
-            Reprojection.Blur motion => Fault.Unless(motion.Tile is > 0 and <= 4096 && motion.Taps > 0
-                    && motion.Shutter is >= 0f and <= 1f && motion.Radius is >= 0f and < float.PositiveInfinity
-                    && motion.Discontinuity is > 0f and < float.PositiveInfinity, ImagingReason.Range, motion)
-                .Bind(_ => motion is { Shutter: 0f } or { Radius: 0f } or { Taps: 1 }
-                    ? Kernel(Unary("present_copy"), [motion.Picture])
-                    : Moving(motion)),
+            Reprojection.Blur blur =>
+                from valid in Fault.Unless(blur.Shutter.IsValid && blur.Taps is > 0 and <= (int)MetalTypes.metal_motion_most_taps
+                    && blur.Tile is > 0 and <= (int)MetalTypes.metal_motion_most_tile && blur.Discontinuity is > 0f and < float.PositiveInfinity, ImagingReason.Range, blur)
+                let depth = blur.Depth.IfNone(Flat)
+                let record = new Camera_blur {
+                    discontinuity = blur.Discontinuity,
+                    motion = Tiled(blur.Radius, blur.Tile) with {
+                        shutter = new metal_shutter {
+                            exposure = (float)blur.Shutter.Exposure.TotalSeconds, interval = (float)blur.Shutter.Interval.TotalSeconds,
+                            opening = blur.Shutter.Opening, closing = blur.Shutter.Closing, phase = blur.Shutter.Phase, readout = blur.Shutter.Readout,
+                        },
+                        taps = (uint)blur.Taps,
+                    },
+                }
+                from maxima in Fastest(record, blur.Motion, depth)
+                select (Work)(record.motion.reach is 0f || blur.Taps is 1
+                    ? Kernel(Unary("present_copy"), [blur.Picture])
+                    : Kernel(new PixelKernel<Camera_blur>(record) with {
+                        Entry = "camera_motion_blur", Taps = TileReads(record.motion) + 6L * long.Min(blur.Taps, 2L * (long)float.Ceiling(record.motion.reach) + 1L),
+                    }, [blur.Picture, blur.Motion, maxima, depth])),
+            Reprojection.Velocity moved =>
+                Dispatch(new Camera_velocity { current = moved.Current.Parameters(), previous = moved.Previous.Parameters() }, [moved.Depth], taps: 4L),
+            Reprojection.Flow { Settings: var settings } flow =>
+                from valid in Fault.Unless(settings is {
+                    Contrast: > 0f and <= 1f, Outlier: > 0f and <= 1f, Steps: > 0 and <= (int)InternalMetalTypes.optical_flow_most_steps,
+                    Tolerance: > 0f and < float.PositiveInfinity, Relative: >= 0f and <= 1f,
+                }, ImagingReason.Range, settings)
+                from pictures in Levels(flow.Picture, settings)
+                from targets in Levels(flow.Target, settings)
+                let pairs = pictures.Zip(targets).Rev().Strict()
+                let forward = Descended(settings, pairs)
+                let backward = Descended(settings, pairs.Map(static pair => (First: pair.Second, Second: pair.First)))
+                select (Work)Dispatch(new Flow_agreement { tolerance = settings.Tolerance, relative = settings.Relative }, [forward, backward], taps: 2L),
+            Reprojection.Between between =>
+                from valid in Fault.Unless(between.Moment is >= 0f and <= 1f && between.Tile is > 0 and <= (int)MetalTypes.metal_motion_most_tile, ImagingReason.Range, between)
+                let forward = (PixelPass)new PixelPass.Generated(extent, new Reprojection.Flow(between.Picture, between.Next, between.Settings))
+                let backward = (PixelPass)new PixelPass.Generated(extent, new Reprojection.Flow(between.Next, between.Picture, between.Settings))
+                let record = new Camera_blur { discontinuity = 1f, motion = Tiled(between.Settings.Reach, between.Tile) }
+                from first in Fastest(record, forward, Flat)
+                from second in Fastest(record, backward, Flat)
+                select (Work)Dispatch(new Interpolated_frame { moment = between.Moment, reach = record.motion.reach, tile = record.motion.tile },
+                    [between.Picture, between.Next, forward, backward, first, second], taps: 2L * (TileReads(record.motion) + 6L)),
         };
 
-        Fin<Work> Moving(Reprojection.Blur motion)
-            => from tiles in PixelExtent.Validated((extent.Width - 1) / motion.Tile + 1, (extent.Height - 1) / motion.Tile + 1)
-               let longest = int.Max(extent.Width, extent.Height)
-               let tile = int.Min(motion.Tile, longest)
-               let blur = new Camera_blur {
-                   discontinuity = motion.Discontinuity, shutter = motion.Shutter,
-                   reach = 2f * float.Min(motion.Radius, longest), taps = (uint)motion.Taps, tile = (uint)tile,
-               }
-               let rounded = blur.reach * (1f + 0.5f * ((float)Half.BitIncrement((Half)1f) - 1f))
-               let window = 1L + (long)float.Ceiling((rounded + 3f) / blur.tile)
-               let tileReads = long.Min(tiles.Width, window) * long.Min(tiles.Height, window)
-               let taps = long.Min(motion.Taps, long.Max(8L, 2L * (long)float.Ceiling(rounded)))
-               let velocity = new PixelPass.Kernel(new PixelKernel<Camera_velocity>(new Camera_velocity {
-                   current = motion.Current.Parameters(), previous = motion.Previous.Parameters(), blur = blur,
-               }) { Taps = 4L }, [motion.Depth], extent)
-               let peaks = 4L + (long)tile * tile
-               let maxima = new PixelPass.Kernel(new PixelKernel<Camera_blur>(blur) with { Entry = "camera_motion_maximum", Taps = peaks }, [velocity, motion.Depth], tiles)
-               select (Work)Kernel(new PixelKernel<Camera_blur>(blur) with { Entry = "camera_motion_blur", Taps = 6L + tileReads + 6L * taps },
-                   [motion.Picture, velocity, maxima, motion.Depth]);
+        metal_motion_blur Tiled(ShortSideLength reach, int tile) {
+            int side = int.Min(tile, int.Max(extent.Width, extent.Height));
+            return new() { reach = float.Min((float)reach.Pixels(extent), side * (int)MetalTypes.metal_motion_most_neighbors), tile = (uint)side };
+        }
+
+        long TileReads(metal_motion_blur motion) {
+            return Span(extent.Width) * Span(extent.Height);
+
+            long Span(int length) => long.Min((length - 1) / motion.tile + 1L, 2L + (long)float.Ceiling(2f * (motion.reach + 1f) / motion.tile));
+        }
+
+        Fin<PixelPass> Fastest(Camera_blur blur, PixelPass velocity, PixelPass depth) {
+            int tile = (int)blur.motion.tile;
+            return PixelExtent.Validated((extent.Width - 1) / tile + 1, (extent.Height - 1) / tile + 1).Map(tiles => (PixelPass)new PixelPass.Kernel(
+                new PixelKernel<Camera_blur>(blur) with { Entry = "camera_motion_maximum", Taps = 4L + (long)tile * tile }, [velocity, depth], tiles));
+        }
+
+        Fin<Seq<(PixelPass Picture, PixelExtent Extent)>> Levels(PixelPass source, FlowSettings settings) {
+            int reductions = int.Clamp((int)double.Ceiling(double.Log2(double.Max(settings.Reach.Pixels(extent), 1d))), 1, int.Max(1, BitOperations.Log2((uint)extent.ShortSide) - 2));
+            return toSeq(Range(0, reductions)).FoldM(Seq((Picture: source, Extent: extent)),
+                static (held, _) => Reduced(held[^1].Picture, held[^1].Extent).Map(next => held.Add(next))).As();
+        }
+
+        PixelPass Descended(FlowSettings settings, Seq<((PixelPass Picture, PixelExtent Extent) First, (PixelPass Picture, PixelExtent Extent) Second)> pairs) {
+            PixelKernel<Optical_flow> matched = new(new Optical_flow { contrast = settings.Contrast, outlier = settings.Outlier, steps = (uint)settings.Steps }) { Taps = 166L + 25L * settings.Steps };
+            return pairs.Fold(Clear, (coarse, pair) => toSeq(Range(0, pair.First.Extent == extent ? 1 : 2)).Fold(coarse, (held, _) =>
+                new PixelPass.Kernel(matched, [pair.First.Picture, pair.Second.Picture, held], pair.First.Extent)));
+        }
     }
 
     // --- [FINISHING]
@@ -184,17 +233,20 @@ internal static class EffectKernels {
 
     internal static Fin<Work> Encode(Matching field, PixelExtent extent)
         => field switch {
-            Matching.Statistics statistics => Fault.Unless(extent == Matching.Statistics.Extent, MetalReason.Mismatch, (extent, Matching.Statistics.Extent))
-                .Map<Work>(_ => WholeSurface(Parameters.NoArguments, "match_statistics", extent, [statistics.Source, statistics.Reference], 32768L)),
-            Matching.Model model => Fault.Unless(extent == Matching.Model.Extent, MetalReason.Mismatch, (extent, Matching.Model.Extent))
-                .Map<Work>(_ => WholeSurface(Parameters.NoArguments, "match_solve", extent, [model.Observations], (long)extent.Width * extent.Width)),
+            Matching.Lattice lattice => Fault.Unless(
+                    extent == Matching.Lattice.Extent && !lattice.References.IsEmpty && lattice.Rounds is >= 1 and <= 256 && lattice.Smoothing is >= 0 and <= 64
+                        && lattice.Adaptation is >= 0f and <= 1f && lattice.Span > 0f, ImagingReason.Range, lattice)
+                .Map(_ => Work.Draw(lattice, new TensorImage(extent), LocalContrast.Matched)),
             Matching.Apply apply =>
-                (Fault.Unless(apply.Transfer.Field is Matching.Model, ImagingReason.Unsupported, apply.Transfer.Field),
+                (Fault.Unless(apply.Transfer.Field is Matching.Lattice, ImagingReason.Unsupported, apply.Transfer.Field),
                     Fault.Unless(
-                        apply.Strength is >= 0f and <= 1f && apply.Tone is >= 0f and <= 1f && apply.Color is >= 0f and <= 1f
-                        && apply.NeutralProtection is >= 0f and <= 1f && apply.SkinProtection is >= 0f and <= 1f,
+                        apply.Strength is >= 0f and <= 1f && apply.Tone is >= 0f and <= 1f && apply.Color is >= 0f and <= 1f && apply.Limit > 0f
+                        && apply.NeutralProtection is >= 0f and <= 1f && apply.NeutralReach > 0f && apply.Protection is >= 0f and <= 1f && apply.ProtectedReach > 0f,
                         ImagingReason.Range, apply))
-                .Apply(Work (_, _) => Dispatch(apply.Parameters(), [apply.Source, new PixelPass.Retained(apply.Transfer)], taps: 4L)).As(),
+                .Apply(Work (_, _) => new Work.Kernel(Parameters.Of(new Color_match {
+                    strength = apply.Strength, tone = apply.Tone, color = apply.Color, limit = apply.Limit, neutral_protection = apply.NeutralProtection,
+                    neutral_reach = apply.NeutralReach, protected_color = apply.ProtectedColor, protected_reach = apply.ProtectedReach, protection = apply.Protection,
+                }).Called("color_match_applied", 4L), [apply.Source, new PixelPass.Retained(apply.Transfer), apply.Kept.IfNone(Clear)])).As(),
         };
 
     // --- [ENHANCEMENT]
@@ -204,26 +256,20 @@ internal static class EffectKernels {
             Enhancement.Guided guide => Fault.Unless(guide.Radius > 0 && guide.Downsample > 0 && guide.Epsilon is > 0f and < float.PositiveInfinity, ImagingReason.Range, guide)
                 .Map(_ => Work.Draw((Guide: guide, Extent: extent), new TensorImage(extent),
                     static (scope, state, destination) => Guided(scope, state.Guide, state.Extent, destination))),
-            Enhancement.Pyramid pyramid => Pyramid(pyramid.Picture, pyramid.Gains,
-                pyramid.EdgeThreshold, pyramid.Shadows, pyramid.Highlights, pyramid.Luminance, extent),
             Enhancement.Haze haze =>
-                from valid in Fault.Unless(haze.Strength is >= 0f and <= 1f && haze.MinimumTransmission is > 0f and <= 1f
+                from valid in Fault.Unless(float.IsFinite(haze.Strength) && haze.MinimumTransmission is > 0f and <= 1f && haze.Density is >= 0f and < float.PositiveInfinity
                         && haze.Air.X is > 0f and < float.PositiveInfinity && haze.Air.Y is > 0f and < float.PositiveInfinity && haze.Air.Z is > 0f and < float.PositiveInfinity
-                        && haze.RefinementRadius >= 0 && haze.RefinementRadius <= int.Max(extent.Width, extent.Height) && haze.Epsilon is > 0f and < float.PositiveInfinity,
+                        && haze.AirTolerance is >= 0f and < float.PositiveInfinity && haze.RefinementRadius >= 0
+                        && haze.RefinementRadius <= int.Max(extent.Width, extent.Height) && haze.Epsilon is > 0f and < float.PositiveInfinity,
                     ImagingReason.Range, haze)
-                from estimate in haze.Estimate.Match(
-                    Left: radius => Fault.Unless(radius >= 0 && radius <= int.Max(extent.Width, extent.Height), ImagingReason.Range, radius)
-                        .Map(_ => Dark(haze.Picture, haze.Air, radius, extent)),
-                    Right: depth => Fault.Unless(depth.Density is >= 0f and < float.PositiveInfinity, ImagingReason.Range, depth.Density)
-                        .Map(_ => (PixelPass)new PixelPass.Kernel(
-                            new PixelKernel<Depth_haze>(new Depth_haze { air = haze.Air, density = depth.Density }), [depth.Distances, haze.Picture], extent)))
+                let estimate = new PixelPass.Kernel(new PixelKernel<Depth_haze>(new Depth_haze { air = haze.Air, density = haze.Density }), [haze.Distances, haze.Picture], extent)
                 let refined = haze.RefinementRadius switch {
-                    0 => estimate,
+                    0 => (PixelPass)estimate,
                     var radius => new PixelPass.Filtered(estimate, new ImageFilter.Guided(haze.Picture.Straight, 2 * radius + 1, haze.Epsilon)),
                 }
-                select (Work)Dispatch(new Remove_haze {
-                    air = haze.Air, strength = haze.Strength, minimum_transmission = haze.MinimumTransmission,
-                }, [haze.Picture, refined]),
+                select (Work)new Work.Kernel(Parameters.Of(new Haze {
+                    air = haze.Air, strength = haze.Strength, minimum_transmission = haze.MinimumTransmission, air_tolerance = haze.AirTolerance,
+                }).Called("remove_haze"), [haze.Picture, refined]),
         };
 
     private static IO<Unit> Guided(CommandScope scope, Enhancement.Guided filter, PixelExtent extent, MPSImage destination) {
@@ -240,14 +286,14 @@ internal static class EffectKernels {
                 let intervals = Intervals(width, source.Width, guidance.Width) * (long)Intervals(rows, source.Height, guidance.Height)
                 from moments in scope.Scratch(fields)
                 from prepared in scope.Dispatch(Kernel(new Guided_moments {
-                    rows = (uint)rows, luminance = filter.Luminance, external_guide = external.Flag,
+                    rows = (uint)rows, channels = Channels, luminance = filter.Luminance, external_guide = external.Flag,
                 }, external ? 2L * intervals : intervals) with { Block = (1, Channels) }, moments, [picture, guide])
                 from fitted in Seq((X: true, Epsilon: 0f), (X: false, filter.Epsilon), (X: true, Epsilon: 0f), (X: false, Epsilon: 0f))
                     .Filter(step => (step.X ? width : rows) > 1 || step.Epsilon > 0f)
                     .FoldM(moments, (prior, step) => scope.Chain(fields, prior, (input, output) => scope.Dispatch(new Guided_average {
                         radius = radius, rows = (uint)rows, column = (!step.X).Flag, tolerance = step.Epsilon,
                     }, output, [input], GatherReads(step.X ? width : rows, radius))))
-                from restored in scope.Dispatch(new Guided_reconstruction { rows = (uint)rows, luminance = filter.Luminance },
+                from restored in scope.Dispatch(new Guided_reconstruction { rows = (uint)rows, channels = Channels, luminance = filter.Luminance },
                     destination, [guide, fitted], Channels + (extent == guidance ? 1L : 4L))
                 select restored).Bracket();
 
@@ -257,18 +303,6 @@ internal static class EffectKernels {
         static long GatherReads(int length, uint radius) {
             long span = long.Min(length, 2L * radius + 1L);
             return span is 1L ? 1L : span / 2L + 2L;
-        }
-    }
-
-    private static PixelPass Dark(PixelPass picture, Vector3 air, int radius, PixelExtent extent) {
-        int first = int.Min(radius, 1);
-        PixelPass channel = new PixelPass.Kernel(new PixelKernel<Dark_channel>(new Dark_channel { air = air, stride = first }) { Taps = first is 0 ? 1 : 9 }, [picture], extent);
-        return Window(first).Fold(channel, (prior, stride) =>
-            new PixelPass.Kernel(new PixelKernel(typeof(KernelPrograms).Assembly, "dark_minimum", BitConverter.GetBytes(stride)) { Taps = 9 }, [prior], extent));
-
-        Seq<int> Window(int covered) {
-            int stride = int.Min(2 * covered + 1, radius - covered);
-            return stride > 0 ? stride.Cons(Window(covered + stride)) : [];
         }
     }
 
@@ -285,16 +319,4 @@ internal static class EffectKernels {
 
     private static int Segments(int source, int target)
         => 1 + (target + source - (int)Euclid.GreatestCommonDivisor(source, target) - 1) / target;
-
-    private static Fin<Work> Pyramid(PixelPass picture, Seq<float> gains, float edge, float shadows, float highlights, Vector3 luminance, PixelExtent extent)
-        => from valid in Fault.Unless(gains.ForAll(static gain => gain is >= 0f and < float.PositiveInfinity) && edge is > 0f and < float.PositiveInfinity
-                && shadows is >= 0f and <= 1f && highlights is >= 0f and <= 1f
-                && gains.Count <= BitOperations.Log2((uint)int.Max(extent.Width, extent.Height)), ImagingReason.Range, (gains, edge, shadows, highlights))
-           from pyramid in gains.FoldM((Picture: picture, Extent: extent, Levels: Seq<Parameters>()), static (held, gain) =>
-               Reduced(held.Picture, held.Extent).Map(reduced => (reduced.Picture, reduced.Extent,
-                   held.Levels.Add(Parameters.Of(bind => new Detail_level { picture = bind(reduced.Picture), gain = gain }))))).As()
-           let parameters = Parameters.Of(new Detail_pyramid {
-               edge = edge, shadows = shadows, highlights = highlights, levels = (uint)gains.Count, luminance = luminance,
-           }).Record(pyramid.Levels)
-           select (Work)Dispatch<Detail_pyramid>(parameters, [picture], 1L + 4L * gains.Count);
 }

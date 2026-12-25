@@ -1,0 +1,252 @@
+"""Stages, controls and surface properties of a compiled material shader library, decoded from the listing beside it."""
+
+from collections.abc import Callable, Iterable, Mapping
+from enum import IntEnum
+from functools import cached_property, partial
+from itertools import chain, groupby
+from keyword import iskeyword
+from pathlib import Path
+import re
+from typing import Annotated, Self
+
+from expression.extra.result import catch
+import msgspec
+import numpy
+from numpy.typing import NDArray
+
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import Case, words
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Plane = NDArray[numpy.float32]
+
+# --- [FIELDS]
+
+
+class Image(Case, frozen=True, eq=False):
+    """One lane of an image, repeating every `scale` meters or stretched once over the domain at 0."""
+
+    image: numpy.ndarray
+    lane: int = 0
+    scale: float = 0.0
+    offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    least: float = 0.0
+    most: float = 1.0
+
+
+class Noise(Case, frozen=True):
+    """Fractal noise with features `scale` meters wide."""
+
+    scale: float
+    octaves: int = 4
+    seed: int = 0
+    offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    least: float = -1.0
+    most: float = 1.0
+
+
+class Property(Case, frozen=True):
+    """One lane of a property the surface below already holds."""
+
+    property: int
+    lane: int = 0
+    least: float = 0.0
+    most: float = 1.0
+
+
+class Cavity(Case, frozen=True):
+    """Share of the sky the finished relief hides within `radius` meters."""
+
+    radius: float
+    least: float = 0.0
+    most: float = 1.0
+
+
+class Curvature(Case, frozen=True):
+    """Convexity in 1/m of the finished relief at the size of `radius` meters, the smallest curvature in lane 1."""
+
+    radius: float
+    least: float
+    most: float
+    lane: int = 0
+
+
+class Varying(msgspec.Struct, frozen=True):
+    """A control running from `least` to `most` as its field does, held in place of the control's value."""
+
+    least: float | tuple[float, ...]
+    most: float | tuple[float, ...]
+    field: Image | Noise | Property | Cavity | Curvature
+
+
+# --- [STAGES]
+
+
+class Choice(msgspec.Struct, frozen=True):
+    """One named value of a control."""
+
+    name: str
+    value: int
+
+
+class Control(msgspec.Struct, frozen=True, kw_only=True):
+    """One value a stage reads, with its unit in the Unified Code for Units of Measure."""
+
+    path: str
+    scalar: str
+    lanes: int
+    code: str
+    meaning: str = ""
+    cases: tuple[Choice, ...] = ()
+    least: float | None = None
+    most: float | None = None
+    usual_least: float | None = None
+    usual_most: float | None = None
+
+    @property
+    def steps(self) -> tuple[str | int, ...]:
+        """Field names and tuple indices leading to the control inside its record."""
+        return tuple(int(step) if step.isdigit() else f"{step}_" if iskeyword(step) else step for step in re.findall(r"\w+", self.path))
+
+    @property
+    def annotation(self) -> object:
+        """Type of the control: a named choice, or a bounded value or tuple of them that a field may replace."""
+        if self.cases:
+            return IntEnum("".join(map(str.capitalize, words(self.path))), [(case.name, case.value) for case in self.cases])
+        number = float if numpy.dtype(self.scalar).kind == "f" else int
+        low, high = (None if bound is None else number(bound) for bound in (None if self.least is None else min(0.0, self.least), None if self.most is None else max(0.0, self.most)))
+        bounded = Annotated[number, msgspec.Meta(ge=low, le=high)]
+        described = msgspec.Meta(description=self.meaning, extra={"unit": self.code, "usual": (self.usual_least, self.usual_most)})
+        return Annotated[(bounded if self.lanes == 1 else tuple[(bounded,) * self.lanes]) | Varying, described]
+
+
+class Preset(msgspec.Struct, frozen=True):
+    """Controls of one named setting by path, those at 0 left out."""
+
+    name: str
+    values: Mapping[str, tuple[int | float, ...]]
+
+
+class Stage(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
+    """One process that forms or changes a surface, or joins two."""
+
+    name: str
+    surfaces: int
+    controls: tuple[Control, ...] = msgspec.field(name="parameters")
+    settings: tuple[Preset, ...] = msgspec.field(name="presets")
+
+    @cached_property
+    def record(self) -> type[msgspec.Struct]:
+        """Frozen record of the controls, nested as the shader nests them, each field typed with its limits, unit and meaning."""
+
+        def typed(name: str, fields: Mapping[str | int, object], /) -> object:
+            members = [(str(field), kind) for field, kind in fields.items()]
+            title = "".join(map(str.capitalize, words(name)))
+            return tuple[tuple(fields.values())] if 0 in fields else msgspec.defstruct(title, members, frozen=True, kw_only=True, forbid_unknown_fields=True, module=__name__)
+
+        return _folded(((control.steps, control.annotation) for control in self.controls), typed, self.name)
+
+    @cached_property
+    def presets(self) -> Mapping[str, msgspec.Struct]:
+        """Records of the listed settings, which `copy.replace` edits."""
+
+        def joined(_: str, fields: Mapping[str | int, object], /) -> object:
+            return tuple(fields.values()) if 0 in fields else fields
+
+        def stated(preset: Preset, control: Control, /) -> object:
+            lanes = preset.values.get(control.path, (0,) * control.lanes)
+            return lanes if control.lanes > 1 else lanes[0]
+
+        return {preset.name: msgspec.convert(_folded(((control.steps, stated(preset, control)) for control in self.controls), joined), self.record) for preset in self.settings}
+
+
+# --- [PROPERTIES]
+
+
+class Channel(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """One property of a baked texel, named in files as `exchange` and in shading models as `inputs`, colors in linear Rec.709."""
+
+    exchange: str
+    inputs: tuple[str, ...]
+    property: int
+    lanes: int
+    color: bool
+    derived: bool
+    code: str
+    meaning: str
+    least: float | None = None
+    most: float | None = None
+    unformed: tuple[float, ...]
+
+
+# --- [INTERFACE]
+
+
+class Field(msgspec.Struct, frozen=True, kw_only=True):
+    """Place of one member in a native record."""
+
+    name: str
+    offset: int
+    type: str
+    pointer: bool
+    count: int
+
+
+class Record(msgspec.Struct, frozen=True, kw_only=True):
+    """Layout of one native record."""
+
+    size: int
+    fields: tuple[Field, ...]
+
+
+class Interface(msgspec.Struct, frozen=True, kw_only=True):
+    """Records and enumerations of the native library the shaders were listed with."""
+
+    digest: str
+    records: Mapping[str, Record]
+    cases: Mapping[str, Mapping[str, int]]
+
+
+class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
+    """Everything a shader library offers."""
+
+    formations: tuple[Stage, ...] = msgspec.field(name="stages")
+    properties: tuple[Channel, ...] = msgspec.field(name="channels")
+    interface: Interface = Interface(digest="0", records={}, cases={})
+
+    @classmethod
+    def read(cls, paths: Iterable[Path], /) -> Outcome[Self]:
+        """Decodes the listings of a shader library and of libraries whose stages join it."""
+
+        def merged(listings: tuple[Self, ...], /) -> Self:
+            return msgspec.structs.replace(listings[0], formations=tuple(chain.from_iterable(listing.formations for listing in listings)))
+
+        def decoded(path: Path, /) -> Outcome[Self]:
+            return catch(catch(lambda: msgspec.json.decode(path.read_bytes(), type=cls), exception=OSError), exception=msgspec.DecodeError)().map_error(partial(Fault.of, Reason.UNREADABLE, path))
+
+        return accumulated(map(decoded, paths)).map(merged)
+
+    @cached_property
+    def stages(self) -> Mapping[str, Stage]:
+        """Stages by name."""
+        return {stage.name: stage for stage in self.formations}
+
+    @cached_property
+    def channels(self) -> Mapping[str, Channel]:
+        """Properties by the name files use."""
+        return {channel.exchange: channel for channel in self.properties}
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _folded[T](rows: Iterable[tuple[tuple[str | int, ...], T]], join: Callable[[str, Mapping[str | int, T]], T], name: str = "", /) -> T:
+    """Joins rows that lie at paths into one nested value, innermost first."""
+    groups = {step: tuple((steps[1:], leaf) for steps, leaf in held) for step, held in groupby(rows, key=lambda row: row[0][0])}
+    return join(name, {step: held[0][1] if not held[0][0] else _folded(held, join, step if isinstance(step, str) else name) for step, held in groups.items()})
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Cavity", "Channel", "Control", "Curvature", "Image", "Listing", "Noise", "Plane", "Property", "Stage", "Varying"]

@@ -1,0 +1,161 @@
+#pragma once
+
+#include <stddef.h>
+
+#include "lighting.h"
+#include "materials.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct material_studio material_studio;
+
+typedef struct material_scene material_scene;
+
+typedef struct material_lighting {
+    const metal_light* _Nullable lights MEANING("Lights with positions in units of size, their pictures taken from the list below");
+    void* _Nullable const* _Nullable pictures MEANING("Texture across the face of each light, null for an even one, or null where every light is even");
+    size_t light_count;
+    void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, null for the backdrop");
+    metal_studio backdrop MEANING("Surroundings without a panorama");
+    metal_packed_quaternion turn MEANING("Rotation from the scene to the panorama, all 0 for none");
+    packed_float3 gain MEANING("Factor on the radiance of the surroundings");
+    float size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Meters one unit of a light's position and size spans");
+    uint32_t side MEANING("Texels along each edge of the sampled map, a power of 2");
+    uint32_t filtered_side MEANING("Texels along each edge of its sharpest filtered level, a power of 2 of at least 32");
+} material_lighting;
+
+typedef struct material_maps {
+    material_texel uniform_texel MEANING("Rows every texel shares");
+    void* _Nullable rows MEANING("Array texture of baked rows, null for a uniform surface");
+    uint32_t row_mask MEANING("Bit of every row the array holds, as in material_bake");
+    packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Size of the surface the maps cover");
+} material_maps;
+
+typedef struct material_strand_set {
+    material_maps maps;
+    void* points MEANING("Buffer of material_strand_point, Catmull-Rom control points");
+    size_t point_count;
+    void* segments MEANING("Buffer of the first control point of each segment, as 32-bit indices");
+    size_t segment_count;
+} material_strand_set;
+
+typedef struct material_body {
+    material_maps maps;
+    material_relief relief MEANING("Form of the body. The maps state its extent, height and height_slice");
+    void* _Nullable positions MEANING("Texture of points in meters with coverage in alpha, for material_form_positions");
+    const material_strand_set* _Nullable strands MEANING("Fibers, hair or grass standing on the body");
+    size_t strand_count;
+} material_body;
+
+typedef struct material_picture {
+    void* radiance MEANING("32-bit float texture gathering linear light over passes, coverage in alpha");
+    void* _Nullable normals MEANING("Shading normal, null with the 5 below it when no denoiser reads them");
+    void* _Nullable diffuse;
+    void* _Nullable specular;
+    void* _Nullable depths;
+    void* _Nullable motions MEANING("Pixels from this frame to the one before");
+    void* _Nullable roughness;
+} material_picture;
+
+typedef enum __attribute__((flag_enum)) material_view_flags : uint32_t {
+    material_view_flags_none = 0U,
+    material_view_flags_whole = 1U << 0U,
+    material_view_flags_grazing = 1U << 1U,
+    material_view_flags_macro = 1U << 2U,
+    material_view_flags_sphere = 1U << 3U,
+    material_view_flags_cube = 1U << 4U,
+    material_view_flags_usual = material_view_flags_whole | material_view_flags_grazing | material_view_flags_macro | material_view_flags_sphere
+} material_view_flags;
+
+typedef struct material_sheet {
+    material_view_flags views;
+    float size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Side of the surface shown whole");
+    float close_up PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that side the macro view shows, baked at its own scale") USUAL(0.05F, 0.3F);
+    float thickness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of the body as a share of its side") USUAL(0.01F, 0.2F);
+    float rounding PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Radius of a cube's edges as a share of half its side");
+    uint32_t texels MEANING("Side of each baked map");
+    uint32_t cells MEANING("Cells along each side of the relief");
+    material_shot shot MEANING("Samples, bounces and limits of every view, whose cameras the sheet sets");
+    scheduling_pace pace;
+} material_sheet;
+
+// --- [PRESETS] -------------------------------------------------------------------------
+
+PRESET metal_light material_lights_photographic[] = {
+    {.shape = metal_light_shape_rectangle, .center = {-1.5F, 1.0F, 0.75F}, .across = {-0.0970725F, -0.1456088F, 0.0F}, .up = {-0.0559299F, 0.0372866F, -0.1615752F}, .radiance = {161.1F, 161.1F, 161.1F}},
+    {.shape = metal_light_shape_rectangle, .center = {1.2F, 1.3F, 1.5F}, .across = {-0.5878428F, 0.5426241F, 0.0F}, .up = {0.3509128F, 0.3801555F, -0.6101983F}, .radiance = {1.7407F, 1.7407F, 1.7407F}}
+};
+
+PRESET material_lighting material_lighting_photographic = {
+    .lights = material_lights_photographic,
+    .light_count = sizeof(material_lights_photographic) / sizeof(metal_light),
+    .backdrop = {.sky = {0.39F, 0.47F, 0.59F}, .ground = 0.25F, .horizon = {0.56F, 0.42F, 0.3F}, .horizon_height = -0.18F, .softbox = {0.85F, 0.85F, 0.85F}, .softbox_side = -0.37F, .horizon_width = 0.12F, .softbox_width = 0.11F},
+    .gain = {1.0F, 1.0F, 1.0F},
+    .size = 1.0F,
+    .side = 512U,
+    .filtered_side = 128U
+};
+
+PRESET material_shot material_shot_quick = {.jitter = {NAN, NAN}, .samples = 48U, .bounces = 8U, .scatterings = 32U, .brightest = 10.0F, .white_luminance = 1.0F, .exterior_ior = 1.0F};
+
+PRESET material_sheet material_sheet_quick = {
+    .views = material_view_flags_usual,
+    .size = 0.5F,
+    .close_up = 0.18F,
+    .thickness = 0.06F,
+    .rounding = 0.1F,
+    .texels = 1024U,
+    .cells = 1024U,
+    .shot = material_shot_quick
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [STUDIO]
+
+[[gnu::nothrow]] material_status material_studio_create(
+    material_library* library, const material_lighting* _Nullable lighting, material_studio* _Nullable* _Nonnull studio, const material_error* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] metal_environment material_studio_environment_read(const material_studio* studio, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered);
+
+[[gnu::nothrow]] void material_studio_destroy(material_studio* _Nullable studio);
+
+// --- [SCENE]
+
+[[gnu::nothrow]] material_status material_scene_create(material_library* library, const material_body* body, material_scene* _Nullable* _Nonnull scene, const material_error* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] material_status material_program_scene_create(
+    material_program* program, const material_relief* relief, uint32_t texels, scheduling_pace pace, material_scene* _Nullable* _Nonnull scene, const material_error* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] material_camera material_camera_aim(packed_float3 eye,
+    packed_float3 target,
+    float perspective MEANING("1 spreads rays from the eye, 0 keeps them parallel"),
+    float reach MEANING("Half the height the picture shows, in meters for parallel rays and at unit distance for spreading ones"),
+    float aspect MEANING("Width of the picture over its height"));
+
+[[gnu::nothrow]] material_status material_scene_light(
+    material_scene* scene, const material_studio* studio, const material_shot* shot, const material_picture* picture, scheduling_pace pace, const material_error* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] bool material_scene_show_supports(void* device);
+
+[[gnu::nothrow]] material_status material_scene_show(
+    material_scene* scene, const material_studio* studio, const material_shot* shot, uint32_t width, uint32_t height, void* output, scheduling_pace pace, const material_error* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] void material_scene_destroy(material_scene* _Nullable scene);
+
+// --- [SHEET]
+
+[[gnu::nothrow]] material_status material_program_preview(
+    material_program* program, const material_sheet* _Nullable sheet, const material_studio* _Nullable studio, void* picture, const material_error* _Nullable* _Nullable error);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif

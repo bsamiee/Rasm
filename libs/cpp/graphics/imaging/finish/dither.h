@@ -1,10 +1,13 @@
 #pragma once
 
+#include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "../../shading/color.h"
 #include "../../shading/hash.h"
+#include "../../shading/random/sequences.h"
 #include "../../shading/sampling.h"
+#include "../color/transfers.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -17,16 +20,58 @@ typedef enum Dither_tile {
     dither_tile_rows = dither_tile_height + dither_tile_apron
 } Dither_tile;
 
+typedef enum Code_curve_code : uint32_t { code_curve_code_power, code_curve_code_logarithmic, code_curve_code_pq, code_curve_code_hlg } Code_curve_code;
+
+typedef struct Code_curve {
+    Code_curve_code kind;
+    float exponent MEANING("Power of the curve, or stops across the range of a logarithmic one. 1 stores light itself");
+    float offset MEANING("Offset of a power curve with a linear toe");
+
+#ifdef __METAL_VERSION__
+    auto decoded(const float3 code) const -> float3 {
+        switch (kind) {
+        case code_curve_code_power:
+            return exponent == 1.0F ? code : power_curve_with_toe(code, float3(exponent), float3(offset), true);
+        case code_curve_code_logarithmic:
+            return metal::exp2(exponent * (code - 1.0F));
+        case code_curve_code_pq:
+            return pq_decoded(code, {st2084_peak, st2084_peak});
+        case code_curve_code_hlg:
+            return hlg_inverse_oetf(code);
+        }
+    }
+
+    auto encoded(const float3 light) const -> float3 {
+        switch (kind) {
+        case code_curve_code_power:
+            return exponent == 1.0F ? light : power_curve_with_toe(light, float3(exponent), float3(offset), false);
+        case code_curve_code_logarithmic:
+            return 1.0F + metal::log2(metal::max(light, FLT_MIN)) / exponent;
+        case code_curve_code_pq:
+            return pq_encoded(light);
+        case code_curve_code_hlg:
+            return hlg_oetf(light);
+        }
+    }
+
+    auto operator()(const float3 code) const -> float3 { return decoded(code); }
+#endif
+} Code_curve;
+
 typedef struct Dither_parameters {
-    metal_table_texture thresholds;
+    metal_table_texture thresholds MEANING("Ordered screen, or noise masks of 4 channels stacked by frame. Without one, noise follows the sequence");
     metal_table_texture weights;
     int32_t offset;
     uint32_t period;
+    uint32_t frames;
+    uint32_t reserved;
 } Dither_parameters;
 
 typedef struct Uniform_parameters {
     float max_code;
-    float amount;
+    float amount MEANING("Width of the noise in code steps, where 1 keeps the mean light");
+    float evenness MEANING("Share of triangular noise, which looks equally strong at every level and shifts the mean light slightly");
+    Code_curve curve;
     Dither_parameters dither;
 } Uniform_parameters;
 
@@ -35,6 +80,8 @@ typedef struct Posterized_parameters {
     float amount;
     float preserve_hue;
     float cell;
+    Code_curve curve;
+    uint32_t reserved;
     metal_table_texture thresholds;
 } Posterized_parameters;
 
@@ -44,10 +91,11 @@ typedef struct Palette_parameters {
 } Palette_parameters;
 
 static_assert(sizeof(Dither_tile) == 4U && alignof(Dither_tile) == 4U);
-static_assert(sizeof(Dither_parameters) == 24U && alignof(Dither_parameters) == 8U);
-static_assert(sizeof(Uniform_parameters) == 32U && alignof(Uniform_parameters) == 8U);
-static_assert(sizeof(Posterized_parameters) == 24U && alignof(Posterized_parameters) == 8U);
-static_assert(sizeof(Palette_parameters) == 32U && alignof(Palette_parameters) == 8U);
+static_assert(sizeof(Code_curve) == 12U && alignof(Code_curve) == 4U);
+static_assert(sizeof(Dither_parameters) == 32U && alignof(Dither_parameters) == 8U);
+static_assert(sizeof(Uniform_parameters) == 56U && alignof(Uniform_parameters) == 8U);
+static_assert(sizeof(Posterized_parameters) == 40U && alignof(Posterized_parameters) == 8U);
+static_assert(sizeof(Palette_parameters) == 40U && alignof(Palette_parameters) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -62,14 +110,7 @@ template <uint Capacity>
     return [table, cached = &held[0]](const uint at) { return at < Capacity ? cached[at] : table_entry(table, at); };
 }
 
-// --- [QUANTIZATION]
-
-static inline auto dither_round(const float3 code, const float max_code) -> float3 { return metal::round(metal::clamp(code, 0.0F, max_code)); }
-
-static inline auto uniform_coded(const float4 straight, const float max_code, const float3 lift) -> float4 {
-    const float3 code = metal::fma(metal::saturate(straight.rgb), float3(max_code), lift);
-    return float4(dither_round(code, max_code) / max_code, straight.a);
-}
+// --- [DIFFUSION]
 
 template <typename Weight, typename Quantize>
 [[gnu::always_inline]] inline void diffused(metal::texture2d<float, metal::access::write> output,
@@ -87,7 +128,7 @@ template <typename Weight, typename Quantize>
     const uint2 out_end = metal::min(out_start + uint2(dither_tile_width, dither_tile_height), extent);
     const auto coded = [&](const float4 source, const float3 incoming) {
         const float coverage = translucency(source.a);
-        return source.a > 0.0F ? quantize((source.rgb + incoming) / coverage) * coverage : metal::float2x3(source.rgb, float3(0.0F));
+        return source.a > 0.0F ? quantize(source.rgb / coverage, incoming / coverage) * coverage : metal::float2x3(source.rgb, float3(0.0F));
     };
     const auto quantized = [&] {
         const uint2 size = out_end - out_start;
@@ -146,23 +187,18 @@ inline auto ordered_threshold(const metal_table_texture thresholds, const uint2 
     return thresholds.read((position + dither_origin(period)) % texture_extent(thresholds)).x;
 }
 
-inline auto ordered_offset(const Dither_parameters dither, const uint2 position, const float3, const float) -> float3 { return float3(ordered_threshold(dither.thresholds, position, dither.period)); }
+inline auto ordered_offset(const Dither_parameters dither, const uint2 position) -> float3 { return float3(ordered_threshold(dither.thresholds, position, dither.period)); }
 
-inline auto white_draws(const metal_table_texture, const uint2 position, const uint period) -> float3 { return unit_draws(pcg(uint3(position, period))); }
+inline auto white_offset(const Dither_parameters dither, const uint2 position) -> float3 { return unit_draws(pcg(uint3(position, dither.period))) - 0.5F; }
 
-inline auto blue_draws(const metal_table_texture codes, const uint2 position, const uint period) -> float3 {
-    return (codes.read((position + dither_origin(period)) % texture_extent(codes)).rgb * 65535.0F + 0.5F) / 65536.0F;
+inline auto blue_offset(const Dither_parameters dither, const uint2 position) -> float3 {
+    const bool masked = !metal::is_null_texture(dither.thresholds);
+    return (masked ? masked_draws(dither.thresholds, dither.frames, position, dither.period, 0U).xyz : sample_sequence(position, dither.period, 0U).triple(0U)) - 0.5F;
 }
 
-inline auto triangular(const float3 draw, const float3 code, const float max_code) -> float3 {
-    const float3 rectangular = draw - 0.5F;
-    const float3 centered = rectangular * 2.0F;
-    return rectangular + metal::saturate(2.0F * metal::min(code, max_code - code)) * (metal::copysign(1.0F - metal::fast::sqrt(metal::max(1.0F - metal::abs(centered), 0.0F)), centered) - rectangular);
-}
-
-template <auto& Draw>
-inline auto noise_threshold(const Dither_parameters dither, const uint2 position, const float3 code, const float max_code) -> float3 {
-    return triangular(Draw(dither.thresholds, position, dither.period), code, max_code);
+inline auto shaped_offset(const float3 offset, const float evenness, const float3 code, const float levels) -> float3 {
+    const float3 room = metal::saturate(2.0F * metal::min(code, levels - code));
+    return metal::mix(offset, triangular_quantile(offset + 0.5F), evenness * room);
 }
 
 // --- [PALETTES]

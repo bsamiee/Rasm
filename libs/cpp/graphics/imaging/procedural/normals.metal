@@ -1,11 +1,20 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/finish/television.h"
-#include "graphics/imaging/grid.h"
-#include "graphics/shading/geometry.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/sampling.h"
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
+
+inline auto scanline(const uint row, const int32_t lines, const uint height) -> uint {
+    const uint count = uint(metal::max(lines, 1));
+    return row * (count / height) + (row * (count % height) + count / 2U) / height;
+}
+
+}
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -22,20 +31,18 @@
     const auto frame = transform(parameters.frame);
     const float2 site = frame * float3(shading::sample_position(position), 1.0F);
     constexpr auto wrap = metal_wrap_mode_code_periodic;
+    constexpr float gauss_tap = 0.28867513F;
     const auto sample = [&](const float2 at) { return bilinear(parameters.tile, at, wrap, wrap, offset); };
-    const float2 width = float2(metal::length(frame[0]), metal::length(frame[1]));
-    const float2 taps = metal::sqrt(metal::saturate(1.0F - safe_div(float2(1.0F), width * width))) * (0.5F * metal::rsqrt(3.0F));
-    const float2 dx = frame[0] * taps.x;
-    const float2 dy = frame[1] * taps.y;
-    const auto row = [&](const float2 p) { return width.x > 1.0F ? 0.5F * (sample(p - dx) + sample(p + dx)) : sample(p); };
-    output.write(width.y > 1.0F ? 0.5F * (row(site - dy) + row(site + dy)) : row(site), position);
+    const auto stepped = [](const float2 step) { return step * (gauss_tap * metal::sqrt(metal::saturate(1.0F - safe_div(1.0F, metal::length_squared(step))))); };
+    const auto averaged = [](const float2 step, const auto read) { return metal::any(step != 0.0F) ? 0.5F * (read(-step) + read(step)) : read(step); };
+    const auto row = [&](const float2 down) { return averaged(stepped(frame[0]), [&](const float2 across) { return sample(site + down + across); }); };
+    output.write(averaged(stepped(frame[1]), row), position);
 }
 
-[[kernel]] void noise(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant metal_noise_parameters& parameters [[buffer(0)]], constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 position = grid_position(origin);
+[[kernel]] void noise(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant metal_noise_parameters& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const auto frame = transform(parameters.frame);
     const float4 point(frame * float3(shading::sample_position(position), 1.0F), 0.0F, parameters.fourth_coordinate);
-    const float level = noise_sample(parameters.source, point, seeded(parameters.seed), noise_footprint(frame)).value;
+    const float level = noise_sample(parameters.source, point, seeded(parameters.seed), metal::float2x2(frame[0], frame[1])).value;
     output.write(float4(float3(level), 1.0F), position);
 }

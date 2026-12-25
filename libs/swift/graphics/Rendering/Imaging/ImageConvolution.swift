@@ -108,11 +108,11 @@ public struct ImageConvolution: Sendable {
         let (shader, groups): (String, MTLSize)
         switch input.count {
         case 2 where filter == [channels, input[0]] && output == [channels, input[1]]:
-            shader = "dense_features"
+            shader = "dense_layer"
             groups = MTLSize(width: bands, height: count(input[1], width * height), depth: 1)
         case 4 where filter == [channels, input[0], kernel, kernel] && output == [channels, input[1] - kernel + 1, input[2] - kernel + 1, input[3]]:
             try RenderingError.require(bands <= Int(Int32.max) / output[3], .parameters)
-            shader = "spatial_features"
+            shader = "convolution_layer"
             groups = MTLSize(width: count(output[1], width), height: count(output[2], height), depth: bands * output[3])
         default: throw .init(.unmet(.parameters))
         }

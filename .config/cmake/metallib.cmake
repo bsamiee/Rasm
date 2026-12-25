@@ -42,7 +42,7 @@ function(compile_metal units includes)
 endfunction()
 
 function(target_metallib target)
-    cmake_parse_arguments(PARSE_ARGN library "" "" "SOURCES;INCLUDE_TARGETS;OPTIONS;EMBEDDED_IN")
+    cmake_parse_arguments(PARSE_ARGN library "" "INTERFACE;DIGEST" "SOURCES;INCLUDE_TARGETS;OPTIONS;EMBEDDED_IN")
     set(debug_info "$<NOT:$<CONFIG:Release>>")
     set(metal
         "${xcrun}"
@@ -64,6 +64,30 @@ function(target_metallib target)
             get_property(kernels TARGET ${provider} PROPERTY SOURCE_SET_kernels)
             compile_metal("${kernels}" "$<TARGET_PROPERTY:${provider},INTERFACE_INCLUDE_DIRECTORIES>")
         endforeach()
+    endif()
+
+    # --- [LISTING]
+
+    set(published "")
+    foreach(unit IN LISTS library_SOURCES kernels)
+        file(STRINGS "${unit}" stages REGEX "^MATERIAL_(STAGE|JOIN)\\(" LIMIT_COUNT 1)
+        if(stages)
+            list(APPEND published "${unit}")
+        endif()
+    endforeach()
+    if(published)
+        list(PREPEND published ${library_INTERFACE})
+        list(TRANSFORM published REPLACE "^([^/].*)$" "${CMAKE_CURRENT_SOURCE_DIR}/\\1")
+        set(listing "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.json")
+        set(folder "${CMAKE_SOURCE_DIR}/libs/cpp/graphics/materials")
+        file(GLOB_RECURSE records CONFIGURE_DEPENDS "${folder}/*.h")
+        add_custom_command(
+            OUTPUT "${listing}"
+            COMMAND "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}" "INTERFACE_DIGEST=${library_DIGEST}" "${folder}/listing.sh" "${listing}" "${CMAKE_SOURCE_DIR}/libs/cpp" ${published}
+            DEPENDS ${published} ${records} ${library_DIGEST} "${folder}/listing.sh" "${folder}/declarations.jq" "${folder}/listing.jq" "${folder}/listing.c" "${folder}/measured.jq"
+            VERBATIM
+        )
+        add_custom_target(${target}_listing ALL DEPENDS "${listing}")
     endif()
 
     # --- [LINKING]

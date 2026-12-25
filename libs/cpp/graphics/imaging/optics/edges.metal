@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/imaging/optics/edges.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/sampling.h"

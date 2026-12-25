@@ -35,9 +35,7 @@ struct Brush {
     static auto resolve(const Brush_resolve_parameters& settings, std::span<const std::array<float, 4>> source, std::array<float, 4> structure) {
         return with_image(side, side, [&](const Image& image) {
             constexpr auto coarse = side / 2;
-            return image.pass("brush_resolve",
-                {image.plane(source, side), image.solid(paint, coarse, coarse), image.solid(structure, coarse, coarse)},
-                {image.uniform(settings), image.uniform(metal_grid_origin{})});
+            return image.pass("brush_resolve", {image.plane(source, side), image.solid(paint, coarse, coarse), image.solid(structure, coarse, coarse)}, {image.uniform(settings)});
         });
     }
 };
@@ -106,7 +104,7 @@ TEST_CASE("Box moments average and square the clamped window at the deepest reac
         const auto previous = square_values != 0U ? values : image.solid({0.25F, 0.25F, 0.25F, 0.25F}, side, side);
         const auto squares = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite, std::as_bytes(std::span{input})));
         const Box_moments_parameters window{.reach = static_cast<std::int32_t>(Image::table_width - 1U), .across = across, .down = down, .square_values = square_values};
-        const auto means = image.pass("box_moments", {squares, values, previous}, {image.uniform(window), image.uniform(metal_grid_origin{})});
+        const auto means = image.pass("box_moments", {squares, values, previous}, {image.uniform(window)});
         const auto moments = checked(image.gpu.read_texture<std::array<float, 4>>(squares));
         const auto channels = input.size() * input.front().size();
         CHECK_THAT(means | std::views::join, Catch::Matchers::RangeEquals(std::views::repeat(0.5F, channels), test::Tolerance{1e-6}));
@@ -126,7 +124,7 @@ TEST_CASE("Circular sectors spread a point only within the local radius and pres
         const Kuwahara_sectors_parameters settings{
             .radius = {.coverage = std::bit_cast<metal_table_texture>(mask.gpuResourceID), .value = 2.25F, .least = 0}, .sharpness = 1, .eccentricity = 0, .finish = {}
         };
-        const auto actual = image.pass("kuwahara_sectors", {image.plane(side, side, point), image.solid({}, side, side)}, {image.uniform(settings), image.uniform(metal_grid_origin{})}, {mask});
+        const auto actual = image.pass("kuwahara_sectors", {image.plane(side, side, point), image.solid({}, side, side)}, {image.uniform(settings)}, {mask});
         image.each_pixel(actual, [&](std::size_t column, std::size_t row, const std::array<float, 4>& texel) {
             const int x = static_cast<int>(column) - side / 2;
             const int y = static_cast<int>(row) - side / 2;

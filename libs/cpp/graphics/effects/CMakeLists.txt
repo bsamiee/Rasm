@@ -22,16 +22,27 @@ target_sources(
                 blur.h
                 color.h
                 coverage.h
+                environment/stars.h
+                environment/fire.h
                 finishing.h
                 glass.h
                 ground_cover.h
+                illumination.h
                 interface.h
                 light.h
                 material.h
                 media.h
                 ocean.h
                 particles.h
+                particles/populations.h
                 procedural.h
+                simulation/combustion.h
+                simulation/domain.h
+                simulation/fluids.h
+                simulation/neighbor_grid.h
+                simulation/particles.h
+                simulation/pressure.h
+                simulation/waves.h
                 transitions.h
                 viewport.h
                 visualization.h
@@ -40,7 +51,7 @@ target_sources(
         FILE_SET msl_headers
             TYPE HEADERS
             BASE_DIRS ../..
-            FILES color_match.h image_pair.h lighting.h surface.h transition_folds.h transition_motion.h transition_wipes.h viewport_operations.h ${materials}
+            FILES image_pair.h lighting.h surface.h transitions/cloth.h transitions/matter.h transitions/motion.h transitions/orders.h transitions/planes.h viewport_operations.h ${materials}
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap EffectsLayout.apinotes
 )
 target_link_libraries(rasm-effects-layouts INTERFACE ${package_dependencies})

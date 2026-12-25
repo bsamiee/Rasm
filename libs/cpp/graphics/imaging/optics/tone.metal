@@ -1,141 +1,81 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/grid.h"
 #include "graphics/imaging/optics/tone.h"
+#include "graphics/shading/color.h"
 #include "graphics/shading/sampling.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
-constexpr constant uint tone_splat_threads = 256U;
+constexpr metal::sampler curve_row(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void tone_stops(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void equalization_curves(metal::texture2d<float, metal::access::write> curves [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    metal::texture2d<float, metal::access::read> levels [[texture(2)]],
-    metal::texture2d<float, metal::access::read> range [[texture(3)]],
-    constant Tone_stops& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const float raw_level = levels.read(position).r;
-    const float level = metal::isfinite(raw_level) ? raw_level : 0.0F;
-    const float stop = parameters.density > 0.0F ? metal::clamp((level - range.read(uint2(0U)).r) * parameters.density, 0.0F, float(parameters.slices - 1)) : 0.0F;
-    const float weight = metal::isfinite(raw_level) ? metal::max(source.read(position).a, 0.0F) : 0.0F;
-    output.write(float4(level, weight, stop, 0.0F), position);
-}
-
-[[kernel, max_total_threads_per_threadgroup(tone_splat_threads)]] void tone_splat(metal::texture2d_array<float, metal::access::write> slabs [[texture(0)]],
-    metal::texture2d<float, metal::access::write> cells [[texture(1)]],
-    metal::texture2d<float, metal::access::read> stops [[texture(2)]],
-    constant Tone_splat& parameters [[buffer(0)]],
-    const uint2 cell [[threadgroup_position_in_grid]],
-    const uint2 local [[thread_position_in_threadgroup]],
-    const uint2 group [[threads_per_threadgroup]],
-    const uint wave [[simdgroup_index_in_threadgroup]],
-    const uint waves [[simdgroups_per_threadgroup]]) {
-    constexpr uint banks = tone_splat_threads / 32U;
-    threadgroup metal::atomic_float bins[banks][tone_max_slices * 2U];
-    threadgroup float2 totals[tone_max_slices / 2U];
-    const uint used = metal::min(waves, banks);
-    threadgroup metal::atomic_float* const sums = bins[wave % used];
-    const uint pairs = metal::min(uint(parameters.slices) / 2U, metal::min(slabs.get_array_size(), tone_max_slices / 2U));
-    const uint slices = pairs * 2U;
-    const uint lane = local.y * group.x + local.x;
-    const uint lanes = group.x * group.y;
-    each(lane, 2U * slices * used, lanes, [&](const uint slot) { metal::atomic_store_explicit(&bins[slot % used][slot / used], 0.0F, metal::memory_order_relaxed); });
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const uint pitch = uint(parameters.pitch);
-    const uint2 start = cell * pitch;
-    const uint2 limit = metal::min(start + pitch, texture_extent(stops));
-    each(start.y + local.y, limit.y, group.y, [&](const uint y) {
-        each(start.x + local.x, limit.x, group.x, [&](const uint x) {
-            const float4 placed = stops.read(uint2(x, y));
-            const uint low = metal::min(uint(placed.z), slices - 2U);
-            const float above = placed.y * metal::saturate(placed.z - float(low));
-            const auto deposit = [&](const uint slice, const float contribution) {
-                each(0U, uint(contribution > 0.0F), 1U, [&](const uint) {
-                    metal::atomic_fetch_add_explicit(&sums[2U * slice], placed.x * contribution, metal::memory_order_relaxed);
-                    metal::atomic_fetch_add_explicit(&sums[2U * slice + 1U], contribution, metal::memory_order_relaxed);
-                });
-            };
-            deposit(low, placed.y - above);
-            deposit(low + 1U, above);
+    constant Equalization& parameters [[buffer(0)]],
+    const uint2 group [[threadgroup_position_in_grid]],
+    const uint index [[thread_index_in_threadgroup]],
+    const uint2 size [[threads_per_threadgroup]],
+    const uint wave [[simdgroup_index_in_threadgroup]]) {
+    threadgroup metal::atomic_uint counts[equalization_bins];
+    threadgroup uint cumulative[equalization_bins];
+    const Equalization settings = parameters;
+    const uint2 tiles(settings.columns, settings.rows);
+    const uint tile = group.y;
+    const uint stride = size.x * size.y;
+    const uint2 at(tile % tiles.x, tile / tiles.x);
+    const uint2 extent = texture_extent(source);
+    const uint2 first = at * extent / tiles;
+    const uint2 covered = (at + 1U) * extent / tiles - first;
+    cumulative_histogram(counts, cumulative, index, stride, wave, [&](const auto vote) {
+        return each(index, covered.x * covered.y, stride, [&](const uint pixel) {
+            const float4 color = source.read(first + uint2(pixel % covered.x, pixel / covered.x));
+            const float place = equalization_place(unpremultiply_translucent(color).rgb, settings);
+            return vote(metal::min(uint(place * float(equalization_bins)), equalization_bins - 1U), uint(color.a > 0.0F));
         });
     });
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    each(lane, pairs, lanes, [&](const uint pair) {
-        const float4 group_sum = fold(0U, used, 1U, float4(0.0F), [&](const uint index, const float4 sum) {
-            const auto channel = [&](const uint offset) { return metal::atomic_load_explicit(&bins[index][4U * pair + offset], metal::memory_order_relaxed); };
-            return sum + float4(channel(0U), channel(1U), channel(2U), channel(3U));
+    const float total = float(cumulative[equalization_bins - 1U]);
+    const float ceiling = settings.limit * total / float(equalization_bins);
+    const auto counted = [&](const uint bin) { return bin < equalization_bins ? float(metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed)) : 0.0F; };
+    each(wave, 1U, 1U, [&](const uint) {
+        const uint width = metal::simd_sum(1U);
+        const uint lane = metal::simd_prefix_exclusive_sum(1U);
+        const float kept = fold(0U, equalization_bins, width, 0.0F, [&](const uint base, const float held) { return held + metal::simd_sum(metal::min(counted(base + lane), ceiling)); });
+        const float spread = (total - kept) / float(equalization_bins);
+        fold(0U, equalization_bins, width, 0.0F, [&](const uint base, const float held) {
+            const uint bin = base + lane;
+            const float share = metal::min(counted(bin), ceiling) + spread;
+            const float through = held + metal::simd_prefix_inclusive_sum(share);
+            const float place = (float(bin) + 0.5F) / float(equalization_bins);
+            each(bin, equalization_bins, equalization_bins, [&](const uint) { curves.write(float4(total > 0.0F ? (through - 0.5F * share) / total : place), uint2(bin, tile)); });
+            return held + metal::simd_sum(share);
         });
-        totals[pair] = group_sum.xy + group_sum.zw;
-        slabs.write(group_sum, cell, pair);
-    });
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    each(0U, uint(lane == 0U), 1U, [&](const uint) {
-        const float2 total = fold(0U, pairs, 1U, float2(0.0F), [&](const uint pair, const float2 sum) { return sum + totals[pair]; });
-        cells.write(float4(total, 0.0F, 0.0F), cell);
     });
 }
 
-[[kernel]] void tone_blur(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d_array<float, metal::access::read> input [[texture(1)]],
-    constant Tone_blur& parameters [[buffer(0)]],
-    const device float* weights [[buffer(2)]],
-    const uint2 cell [[threadgroup_position_in_grid]],
-    const uint slice [[thread_index_in_threadgroup]]) {
-    const uint pairs = output.get_array_size();
-    each(0U, uint(slice < pairs), 1U, [&](const uint) {
-        const uint direction = uint(parameters.vertical != 0U);
-        const int origin = -int(parameters.taps / 2U);
-        const int2 axis(1 - int(direction), int(direction));
-        const int along = int(cell[direction]);
-        const uint first = uint(metal::max(0, -along - origin));
-        const uint last = metal::min(parameters.taps, uint(int(texture_extent(input)[direction]) - along - origin));
-        const auto tap = [&](const uint index, const float4 sum) {
-            const int2 at = int2(cell) + (origin + int(index)) * axis;
-            return metal::fma(input.read(uint2(at), slice), float4(weights[index]), sum);
-        };
-        output.write(parameters.taps != 0U ? fold(first, last, 1U, float4(0.0F), tap) : input.read(cell, slice), cell, slice);
-    });
-}
-
-[[kernel]] void local_tone(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void equalized(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    metal::texture2d<float, metal::access::read> stops [[texture(2)]],
-    metal::texture2d_array<float, metal::access::sample> slabs [[texture(3)]],
-    metal::texture2d<float, metal::access::sample> cells [[texture(4)]],
-    constant Local_tone_parameters& parameters [[buffer(0)]]) {
+    metal::texture2d<float, metal::access::sample> curves [[texture(2)]],
+    constant Equalization& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
+    const Equalization settings = parameters;
     const float4 color = source.read(position);
-    const auto gain = [&] {
-        const float4 placed = stops.read(position);
-        const float2 pixel = (float2(position) + 0.5F) * parameters.scale;
-        const float2 prior_center = float2(texture_extent(cells)) - 1.5F;
-        const float2 last_center = 0.5F * (prior_center + 0.5F + float2(texture_extent(source)) * parameters.scale);
-        const float2 end = prior_center + (pixel - prior_center) / (last_center - prior_center);
-        const float2 at = metal::select(pixel, end, prior_center >= 0.0F && pixel > prior_center);
-        const auto broad = [&] {
-            const float2 smooth = cells.sample(linear_clamp, at).xy;
-            return smooth.y > 0.0F ? smooth.x / smooth.y : placed.x;
+    const auto lifted = [&] {
+        const float place = equalization_place(unpremultiply_translucent(color).rgb, settings);
+        const float2 last = float2(settings.columns, settings.rows) - 1.0F;
+        const float2 tile = metal::clamp((float2(position) + 0.5F) * (last + 1.0F) / float2(texture_extent(source)) - 0.5F, 0.0F, last);
+        const float2 near = metal::floor(tile);
+        const float2 far = metal::min(near + 1.0F, last);
+        const auto curve = [&](const float column, const float row) {
+            return curves.sample(curve_row, float2(place * float(equalization_bins), row * float(settings.columns) + column + 0.5F)).r;
         };
-        const auto graded = [&] {
-            const uint top = 2U * slabs.get_array_size() - 1U;
-            const uint slice = metal::min(uint(placed.z), top);
-            const float4 slab = slabs.sample(linear_clamp, at, slice >> 1U);
-            const float share = placed.z - float(slice);
-            const bool odd = (slice & 1U) != 0U;
-            const float2 low = odd ? slab.zw : slab.xy;
-            const auto above = [&] { return odd ? slabs.sample(linear_clamp, at, (slice >> 1U) + 1U).xy : slab.zw; };
-            const float2 local = share > 0.0F && slice < top ? metal::mix(low, above(), share) : low;
-            return local.y > 0.0F ? (parameters.base_mix == 0.0F ? local.x / local.y : metal::mix(local.x / local.y, broad(), parameters.base_mix)) : broad();
-        };
-        const float base = parameters.base_mix < 1.0F ? graded() : broad();
-        const float level = base - parameters.pivot;
-        return metal::fast::exp2(level * ((level > 0.0F ? parameters.highlights : parameters.shadows) - 1.0F) + (placed.x - base) * (parameters.detail - 1.0F));
+        const float2 rows = metal::mix(float2(curve(near.x, near.y), curve(near.x, far.y)), float2(curve(far.x, near.y), curve(far.x, far.y)), tile.x - near.x);
+        const float change = (metal::mix(rows.x, rows.y, tile.y - near.y) - place) * settings.range;
+        return float4(color.rgb * metal::exp2(settings.amount * change), color.a);
     };
-    const bool adjusted = parameters.highlights != 1.0F || parameters.shadows != 1.0F || parameters.detail != 1.0F;
-    output.write(adjusted && color.a > 0.0F ? float4(color.rgb * gain(), color.a) : color, position);
+    output.write(color.a > 0.0F && settings.amount != 0.0F ? lifted() : color, position);
 }
 
 [[kernel]] void exposure_half(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]]) {

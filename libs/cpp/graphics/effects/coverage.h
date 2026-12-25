@@ -7,6 +7,7 @@
 #include <stdint.h>
 #endif
 
+#include "../shading/blend.h"
 #include "../shading/color.h"
 #include "../shading/primitives.h"
 #include "../shading/scatter.h"
@@ -62,13 +63,14 @@ typedef struct shader_scatter {
     shader_coverage density;
     shader_coverage size;
     shader_coverage gain;
+    shader_coverage attractor;
     metal_scatter_parameters elements;
 } shader_scatter;
 
 typedef struct shader_limit {
     shader_coverage coverage;
     float mix;
-    Blending_mode_code mode;
+    Blending_parameters blending;
 } shader_limit;
 
 typedef struct shader_luma_sampling {
@@ -89,8 +91,8 @@ typedef struct shader_luma_reduce_result {
 static_assert(sizeof(shader_effect_frame) == 12U && alignof(shader_effect_frame) == 4U);
 static_assert(sizeof(shader_coverage) == 48U && alignof(shader_coverage) == 16U);
 static_assert(sizeof(shader_varying) == 64U && alignof(shader_varying) == 16U);
-static_assert(sizeof(shader_scatter) == 272U && alignof(shader_scatter) == 16U);
-static_assert(sizeof(shader_limit) == 64U && alignof(shader_limit) == 16U);
+static_assert(sizeof(shader_scatter) == 496U && alignof(shader_scatter) == 16U);
+static_assert(sizeof(shader_limit) == 96U && alignof(shader_limit) == 16U);
 static_assert(sizeof(shader_luma_sampling) == 16U && alignof(shader_luma_sampling) == 8U);
 static_assert(sizeof(shader_luma_reduce_result) == 8U && alignof(shader_luma_reduce_result) == 4U);
 

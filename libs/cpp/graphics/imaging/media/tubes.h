@@ -1,0 +1,182 @@
+#pragma once
+
+#include "displays.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct Display_phosphor {
+    packed_float3 decay MEANING("Time in seconds each color takes to fall to 1/e");
+    Display_primaries primaries;
+} Display_phosphor;
+
+typedef struct Display_tube {
+    Display_screen screen;
+    Display_phosphor phosphor;
+    uint32_t lines MEANING("Lines the beam draws down the picture");
+    uint32_t fields MEANING("Passes the beam takes over a picture, 2 where it is interlaced");
+    packed_float2 overscan MEANING("Share of the face the beam sweeps past its edges, -1 collapsed to a line or a dot");
+    packed_float2 spot MEANING("Diameter of the beam at 5% of its peak, in meters, for the faintest and for white light");
+    packed_float2 red MEANING("Landing error of the red beam in meters at the middle of the face");
+    packed_float2 blue MEANING("Landing error of the blue beam in meters at the middle of the face");
+    float misconvergence PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Growth of those errors out to the corners") USUAL(0.0F, 8.0F);
+    float backscatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light that returns from the faceplate to the phosphor") USUAL(0.0F, 0.2F);
+    float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the face scatters in front of the mask") USUAL(0.0F, 0.1F);
+} Display_tube;
+
+static_assert(sizeof(Display_phosphor) == 44U && alignof(Display_phosphor) == 4U);
+static_assert(sizeof(Display_tube) == 764U && alignof(Display_tube) == 4U);
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+// --- [MASKS]
+
+PRESET Display_layout display_layout_aperture_grille = {.aspect = 1.0F, .triad = {1.0F / 3.0F, 0.0F}, .count = 1U, .apertures = {{.center = {1.0F / 6.0F, 0.5F}, .half_extent = {0.125F, 0.5F}}}};
+
+PRESET Display_layout display_layout_slot_mask = {.aspect = 0.5F, .triad = {1.0F / 6.0F, 0.0F}, .count = 2U, .apertures = {
+    {.center = {1.0F / 12.0F, 0.25F}, .half_extent = {0.0645F, 0.215F}, .corner = 0.03F},
+    {.center = {7.0F / 12.0F, 0.5F}, .half_extent = {0.0645F, 0.215F}, .corner = 0.03F}}};
+
+PRESET Display_layout display_layout_dot_mask = {.aspect = 1.7320508F, .triad = {-0.5F, -1.7320508F / 6.0F}, .count = 2U, .apertures = {
+    {.center = {0.5F, 1.7320508F / 6.0F}, .half_extent = {0.24F, 0.24F}, .corner = 0.24F},
+    {.center = {0.0F, 1.7320508F / 1.5F}, .half_extent = {0.24F, 0.24F}, .corner = 0.24F}}};
+
+// --- [PHOSPHORS]
+
+PRESET Display_phosphor display_phosphor_smpte_c = {.decay = {4.3e-4F, 6e-5F, 3e-5F}, .primaries = {.red = {0.63F, 0.34F}, .green = {0.31F, 0.595F}, .blue = {0.155F, 0.07F}, .white = {0.3127F, 0.329F}}};
+PRESET Display_phosphor display_phosphor_ebu = {.decay = {4.3e-4F, 6e-5F, 3e-5F}, .primaries = {.red = {0.64F, 0.33F}, .green = {0.29F, 0.6F}, .blue = {0.15F, 0.06F}, .white = {0.3127F, 0.329F}}};
+PRESET Display_phosphor display_phosphor_p22 = {.decay = {4.3e-4F, 6e-5F, 3e-5F}, .primaries = {.red = {0.625F, 0.34F}, .green = {0.28F, 0.605F}, .blue = {0.155F, 0.07F}, .white = {0.3127F, 0.329F}}};
+PRESET Display_phosphor display_phosphor_p1 = {.decay = {0.0104F, 0.0104F, 0.0104F}, .primaries = {.white = {0.218F, 0.712F}}};
+PRESET Display_phosphor display_phosphor_p3 = {.decay = {5.6e-3F, 5.6e-3F, 5.6e-3F}, .primaries = {.white = {0.523F, 0.469F}}};
+PRESET Display_phosphor display_phosphor_p4 = {.decay = {8e-5F, 8e-5F, 8e-5F}, .primaries = {.white = {0.265F, 0.285F}}};
+PRESET Display_phosphor display_phosphor_p39 = {.decay = {0.065F, 0.065F, 0.065F}, .primaries = {.white = {0.223F, 0.698F}}};
+
+// --- [GLASS]
+
+PRESET Display_glass display_glass_tinted = {.thickness = 0.012F, .index = 1.54F, .reflectance = 0.03F};
+PRESET Display_glass display_glass_clear = {.thickness = 0.012F, .index = 1.54F, .reflectance = 0.07F};
+PRESET Display_glass display_glass_etched = {.thickness = 0.009F, .index = 1.54F, .coating = 0.035F, .reflectance = 0.05F};
+
+// --- [MACHINES]
+
+PRESET Display_tube display_tube_pvm_20m4u = {
+    .screen = {.face = {.size = {0.386F, 0.2895F}, .curvature = {1.11F, 0.0F}, .corner = 0.004F, .bezel = 0.02F, .frame = {0.03F, 0.03F, 0.032F}, .gloss = 0.06F, .glass = display_glass_tinted}, .rate = 29.97F, .pitch = 3.1e-4F, .layout = display_layout_aperture_grille},
+    .phosphor = display_phosphor_smpte_c, .lines = 480U, .fields = 2U, .spot = {4.5e-4F, 9.5e-4F}, .red = {2e-5F, 0.0F}, .blue = {-2e-5F, 0.0F}, .misconvergence = 3.0F, .backscatter = 0.03F, .haze = 0.02F};
+
+PRESET Display_tube display_tube_gdm_fw900 = {
+    .screen = {.face = {.size = {0.4821F, 0.3082F}, .corner = 0.003F, .bezel = 0.015F, .frame = {0.12F, 0.12F, 0.13F}, .gloss = 0.05F, .glass = display_glass_tinted}, .rate = 85.0F, .pitch = 2.5e-4F, .layout = display_layout_aperture_grille},
+    .phosphor = display_phosphor_p22, .lines = 1200U, .spot = {2.5e-4F, 3.8e-4F}, .red = {1e-5F, 0.0F}, .blue = {-1e-5F, 0.0F}, .misconvergence = 4.0F, .backscatter = 0.02F, .haze = 0.012F};
+
+PRESET Display_tube display_tube_1084s = {
+    .screen = {.face = {.size = {0.27F, 0.2F}, .curvature = {1.33F, 1.33F}, .corner = 0.012F, .bezel = 0.02F, .frame = {0.55F, 0.52F, 0.45F}, .gloss = 0.05F, .glass = display_glass_etched}, .rate = 59.94F, .pitch = 8.4e-4F, .layout = display_layout_slot_mask},
+    .phosphor = display_phosphor_ebu, .lines = 240U, .spot = {5e-4F, 1.1e-3F}, .red = {5e-5F, 3e-5F}, .blue = {-5e-5F, -2e-5F}, .misconvergence = 4.0F, .backscatter = 0.05F, .haze = 0.04F};
+
+PRESET Display_tube display_tube_ibm_5153 = {
+    .screen = {.face = {.size = {0.245F, 0.18F}, .curvature = {1.67F, 1.67F}, .corner = 0.012F, .bezel = 0.025F, .frame = {0.5F, 0.47F, 0.4F}, .gloss = 0.05F, .glass = display_glass_etched}, .rate = 59.92F, .pitch = 4.3e-4F, .layout = display_layout_dot_mask},
+    .phosphor = display_phosphor_p22, .lines = 200U, .spot = {4e-4F, 8e-4F}, .red = {8e-5F, 5e-5F}, .blue = {-7e-5F, -4e-5F}, .misconvergence = 4.0F, .backscatter = 0.05F, .haze = 0.04F};
+
+PRESET Display_tube display_tube_television_27_inch = {
+    .screen = {.face = {.size = {0.549F, 0.411F}, .curvature = {0.91F, 0.91F}, .corner = 0.025F, .bezel = 0.03F, .frame = {0.012F, 0.012F, 0.013F}, .gloss = 0.08F, .glass = display_glass_clear}, .rate = 29.97F, .pitch = 1.5e-3F, .layout = display_layout_slot_mask},
+    .phosphor = display_phosphor_p22, .lines = 480U, .fields = 2U, .spot = {7e-4F, 1.5e-3F}, .red = {1e-4F, 1e-4F}, .blue = {-8e-5F, -1e-4F}, .misconvergence = 8.0F, .backscatter = 0.06F, .haze = 0.05F};
+
+PRESET Display_tube display_tube_delta_gun = {
+    .screen = {.face = {.size = {0.404F, 0.303F}, .curvature = {1.54F, 1.54F}, .corner = 0.045F, .bezel = 0.03F, .frame = {0.08F, 0.045F, 0.025F}, .gloss = 0.06F, .glass = display_glass_clear}, .rate = 29.97F, .pitch = 6e-4F, .layout = display_layout_dot_mask},
+    .phosphor = display_phosphor_p22, .lines = 480U, .fields = 2U, .spot = {7e-4F, 1.8e-3F}, .red = {2.5e-4F, 1.5e-4F}, .blue = {-2e-4F, -1.2e-4F}, .misconvergence = 4.0F, .backscatter = 0.09F, .haze = 0.06F};
+
+PRESET Display_tube display_tube_macintosh = {
+    .screen = {.face = {.size = {0.178F, 0.119F}, .curvature = {2.0F, 2.0F}, .corner = 0.006F, .bezel = 0.02F, .frame = {0.52F, 0.49F, 0.42F}, .gloss = 0.05F, .glass = display_glass_clear}, .rate = 60.15F},
+    .phosphor = display_phosphor_p4, .lines = 342U, .spot = {3e-4F, 4.5e-4F}, .backscatter = 0.05F, .haze = 0.03F};
+
+PRESET Display_tube display_tube_ibm_5151 = {
+    .screen = {.face = {.size = {0.224F, 0.15F}, .curvature = {1.67F, 1.67F}, .corner = 0.01F, .bezel = 0.025F, .frame = {0.5F, 0.47F, 0.4F}, .gloss = 0.05F, .glass = display_glass_etched}, .rate = 50.0F},
+    .phosphor = display_phosphor_p39, .lines = 350U, .spot = {3e-4F, 5e-4F}, .backscatter = 0.05F, .haze = 0.04F};
+
+PRESET Display_tube display_tube_amber_terminal = {
+    .screen = {.face = {.size = {0.224F, 0.15F}, .curvature = {1.67F, 1.67F}, .corner = 0.01F, .bezel = 0.025F, .frame = {0.3F, 0.28F, 0.24F}, .gloss = 0.05F, .glass = display_glass_etched}, .rate = 60.0F},
+    .phosphor = display_phosphor_p3, .lines = 240U, .spot = {3.5e-4F, 6e-4F}, .backscatter = 0.05F, .haze = 0.04F};
+
+#ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace display {
+
+struct Beam {
+    float3 energy;
+    float3 radius;
+};
+
+// --- [BEAM]
+
+static inline auto spot_share(const float3 reach) -> float3 {
+    const float3 at = metal::clamp(reach, -1.0F, 1.0F);
+    return at * (1.0F + at * at * (0.5F * metal::abs(at) - 1.0F));
+}
+
+template <typename Tube>
+static inline auto spot_radius(const Tube tube, const float3 light) -> float3 {
+    constexpr float edge = 0.865F;
+    return 0.5F / edge * metal::mix(float3(tube->spot[0]), float3(tube->spot[1]), metal::sqrt(metal::max(light, 0.0F)));
+}
+
+template <typename Tube>
+static inline auto landing(const Tube tube, const float2 point, const uint axis) -> float3 {
+    const float2 across = 2.0F * point / float2(tube->screen.face.size);
+    return float3(tube->red[axis], 0.0F, tube->blue[axis]) * metal::fma(tube->misconvergence, 0.5F * metal::length_squared(across), 1.0F);
+}
+
+template <typename Tube>
+static inline auto widest_landing(const Tube tube, const float3 error) -> float {
+    return metal::max(spot_radius(tube, float3(0.0F)).x, spot_radius(tube, float3(1.0F)).x) + metal::max3(metal::abs(error.x), metal::abs(error.y), metal::abs(error.z));
+}
+
+template <typename Tube>
+static inline auto swept(const Tube tube) -> float2 {
+    return metal::max(1.0F + float2(tube->overscan), 1.0F / float(tube->lines)) * float2(tube->screen.face.size);
+}
+
+// --- [FACE]
+
+template <typename Tube, typename Read, typename Older, typename Halo>
+static inline auto tube_light(const Tube tube, const Display_view view, const Sight sight, const float down, const Read beam, const Older older, const Halo halo) -> float3 {
+    constexpr uint most_lines = 64U;
+    const Display_face face = tube->screen.face;
+    const float2 size = face.size;
+    const Footprint seen = sight.footprint(face, view);
+    const float2 sweep = swept(tube);
+    const float gathered = size.x * size.y / (sweep.x * sweep.y);
+    const float lines = float(tube->lines);
+    const uint fields = metal::max(tube->fields, 1U);
+    const float pitch = sweep.y / lines;
+    const float height = metal::max(seen.extent.y, FLT_EPSILON * size.y);
+    const float limit = brightest(view);
+    const float2 window = shutter(view, tube->screen.rate, down);
+    const float3 decay = tube->screen.rate * float3(tube->phosphor.decay);
+    const float place = seen.center.y - 0.5F * (size.y - sweep.y);
+    const float3 error = landing(tube, sight.point, 1U);
+    const float widest = metal::max(widest_landing(tube, error), pitch / limit) + 0.5F * height;
+    const float first = metal::clamp(metal::floor((place - widest) / pitch), 0.0F, lines);
+    const float last = metal::clamp(metal::ceil((place + widest) / pitch), 0.0F, lines);
+    const float3 drawn = fold(Steps<most_lines>(last - first), float3(0.0F), [&](const uint index, const float3 held) {
+        const float line = first + float(index);
+        const float2 at(seen.center.x / size.x, (line + 0.5F) / lines);
+        const float phase = (float(uint(line) % fields) + at.y) / float(fields);
+        const Beam landed = beam(at);
+        const float3 light = emitted(gathered * landed.energy, gathered * older(at, landed), decay, 0.0F, phase, window, limit);
+        const float3 reach = metal::max(landed.radius, light * pitch / limit);
+        const float3 from = place - error - (line + 0.5F) * pitch;
+        return held + light * (pitch / height) * (spot_share((from + 0.5F * height) / reach) - spot_share((from - 0.5F * height) / reach));
+    });
+    const float3 around = gathered * halo(sight.point);
+    const float3 struck = metal::mix(drawn, around, tube->backscatter);
+    const auto masked = [&] {
+        const auto layout = &tube->screen.layout;
+        const float3 open = openness(layout).rgb;
+        const float3 holes = arranged(layout, tube->screen.pitch, seen, [](const float4 passed, const float2, const float2) { return passed.rgb; }) / open;
+        return kept(struck, struck * metal::mix(holes, 1.0F, tube->screen.leak), open, view);
+    };
+    return metal::max(basis(tube->phosphor.primaries) * metal::mix(tube->screen.layout.count > 0U ? masked() : struck, around, tube->haze), 0.0F);
+}
+
+}
+
+#endif

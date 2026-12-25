@@ -82,8 +82,8 @@ public sealed class PictureTests {
         EffectGraph grade = opened.Graph(TextureSamples.Pass([gray, gray], extent), context, EffectFiles.Create()).Run();
         PixelFrame output = PassEncoder.Rendered(grade.Root, extent).Run();
 
-        Assert.Equal(new Vector4(new Vector3(9f / 32f), 1f), output.View.Span[0, 0]);
-        Assert.Equal(new Vector4(new Vector3(0.25f), 1f), output.View.Span[0, 1]);
+        float screened = float.Sqrt(1.5f * 1.5f + 1.25f * 1.25f - 1f) - 1f;
+        Expect.Close([new(new Vector3((0.5f + screened) / 4f), 1f), new(new Vector3(0.25f), 1f)], output.View.Span.GetRowSpan(0), 1e-6f);
     }
 
     // --- [MASKS]

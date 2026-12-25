@@ -34,19 +34,18 @@ public sealed record AmbientOcclusion([property: Range(0f, 4f)] float Strength =
     [Range(0f, 64f)] public float NormalPower { get; init; } = 8f;
     [Range(1, 8)] public int FilterStride { get; init; } = 2;
 
-    public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : new() { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] };
+    bool IEffect<AmbientOcclusion>.Idle => Strength is 0f;
+
+    public EffectNeeds Needs => new() { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Strength is 0f ? Option<EffectResult>.None :
-            from valid in Fault.Unless(float.IsFinite((float)Radius.Meters) && Radius > UnitsNet.Length.Zero
-                && float.IsFinite((float)Thickness.Meters) && Thickness > UnitsNet.Length.Zero && Thickness <= Radius
-                && float.IsFinite((float)Smoothing.Meters) && Smoothing >= UnitsNet.Length.Zero
-                && Strength is > 0f and <= 4f && Slices is >= 1 and <= 16 && Steps is >= 1 and <= 32
-                && NormalPower is >= 0f and <= 64f && FilterStride is >= 1 and <= 8, ImagingReason.Range, this)
-            from camera in context.View
-            from depth in context.Required(GuideRole.Depth)
-            let surface = new PixelPass.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity))
-            select Some(context.Picture(new Shading.Occlusion(camera, surface, context.Guide(GuideRole.Normal), input, this)));
+        => from valid in Fault.Unless(float.IsFinite((float)Radius.Meters) && Radius > UnitsNet.Length.Zero
+               && float.IsFinite((float)Thickness.Meters) && Thickness > UnitsNet.Length.Zero && Thickness <= Radius
+               && float.IsFinite((float)Smoothing.Meters) && Smoothing >= UnitsNet.Length.Zero
+               && Strength is >= 0f and <= 4f && Slices is >= 1 and <= 16 && Steps is >= 1 and <= 32
+               && NormalPower is >= 0f and <= 64f && FilterStride is >= 1 and <= 8, ImagingReason.Range, this)
+           from surface in context.Surface
+           select Some(context.Picture(new Shading.Occlusion(surface.Camera, surface.Positions, context.Guide(GuideRole.Normal), input, this)));
 }
 
 [Description("Adds sun shadows from surfaces visible in the render")]
@@ -68,14 +67,25 @@ public sealed record SunShadow([property: Range(0f, 1f)] float Strength = 0.65f)
     [Description("Moves the start of a shadow ray off the surface")]
     public UnitsNet.Length Bias { get; init; } = UnitsNet.Length.FromMeters(0.02m);
 
+    [Description("Shares of the thickness over which a shadow grows in and dies out")]
+    public (float Near, float Far) Softness { get; init; } = (0.2f, 0.35f);
+
+    [Description("Share of the reach over which shade fades out")]
+    [Range(0f, 1f)] public float Fade { get; init; } = 0.25f;
+
+    [Description("Cosine to the sun below which shade fades on its own surface")]
+    [Range(0f, 1f)] public float Grazing { get; init; } = 0.15f;
+
     [Range(1, 128)] public int Steps { get; init; } = 24;
     [Range(1, 16)] public int Samples { get; init; } = 3;
     public int Seed { get; init; }
 
-    public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : new() { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] };
+    bool IEffect<SunShadow>.Idle => Strength is 0f;
+
+    public EffectNeeds Needs => new() { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Strength is 0f ? Option<EffectResult>.None : (Direction || context.Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3())))
+        => (Direction || context.Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3())))
             .Traverse(direction => Cast(input, context, direction)).As();
 
     private Fin<EffectResult> Cast(PixelPass input, EffectContext context, Vector3 direction)
@@ -83,9 +93,8 @@ public sealed record SunShadow([property: Range(0f, 1f)] float Strength = 0.65f)
                && Up.LengthSquared() is > 0f and < float.PositiveInfinity && (float)Radius.Radians is >= 0f and <= float.Pi / 2f
                && float.IsFinite((float)Reach.Meters) && Reach > UnitsNet.Length.Zero && Thickness > UnitsNet.Length.Zero && Thickness <= Reach
                && Bias >= UnitsNet.Length.Zero && Bias < Thickness
-               && Strength is > 0f and <= 1f && Steps is >= 1 and <= 128 && Samples is >= 1 and <= 16, ImagingReason.Range, this)
-           from camera in context.View
-           from depth in context.Required(GuideRole.Depth)
-           let surface = new PixelPass.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity))
-           select context.Picture(new Shading.Shadow(camera, surface, context.Guide(GuideRole.Normal), input, direction, this));
+               && Softness is { Near: >= 0f and <= 1f, Far: >= 0f and <= 1f } && Fade is >= 0f and <= 1f && Grazing is >= 0f and <= 1f
+               && Strength is >= 0f and <= 1f && Steps is >= 1 and <= 128 && Samples is >= 1 and <= 16, ImagingReason.Range, this)
+           from surface in context.Surface
+           select context.Picture(new Shading.Shadow(surface.Camera, surface.Positions, context.Guide(GuideRole.Normal), input, direction, this));
 }

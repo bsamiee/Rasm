@@ -176,7 +176,7 @@ public sealed class PixelsWarpingProceduralTests {
         UnitsNet.Length lensFocus = UnitsNet.Length.FromMeters(2d);
         Option<UnitsNet.Length> distance = focus is double millimeters ? Some(UnitsNet.Length.FromMillimeters(millimeters)) : None;
         Fin<Option<PixelPass>> adjusted = LensFocus.Validated(UnitsNet.Length.FromMillimeters(50d), lensFocus, aperture)
-            .Bind(optics => Bokeh.Depth(new PixelPass.Frame(), new PixelPass.Frame(), Iris.Create(6, 0d, 1d, 0d, 1d), 0d, camera, new VaryingNumber(8f),
+            .Bind(optics => Bokeh.Depth(new PixelPass.Frame(), new PixelPass.Frame(), new BokehShape(Iris.Create(6, 0d, 1d, 0d, 1d)), camera, new VaryingNumber(8f),
                 distance, Some(optics)));
 
         double? focused = adjusted.Match<double?>(

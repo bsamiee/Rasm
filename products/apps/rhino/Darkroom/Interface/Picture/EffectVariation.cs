@@ -67,10 +67,10 @@ internal sealed record EffectVariation(Property<Effect> Value) {
 
     private sealed record ScatterReader(Key Setting) : EffectReader<Seq<Property<Effect, float>>> {
         public override Seq<Property<Effect, float>> Read<T>(Effect<T> effect)
-            => effect.State is Starfield or ParticleField or FilmDamage
+            => effect.State is Starfield or ParticleField
                 ? ReadFields(toSeq(Property.Derived<T>().OfType<Property<T, float>>())
                     .Choose(static field => field.Key is Key.Path { Segments: var path }
-                        && (path.Last == Some<Key>(new Key.Named(nameof(Scatter.Growth))) || path.Last == Some<Key>(new Key.Named(nameof(Scatter.Rise))))
+                        && (path.Last == Some<Key>(new Key.Named(nameof(Scatter.SizeVariation))) || path.Last == Some<Key>(new Key.Named(nameof(Scatter.BrightnessVariation))))
                         ? Some((Owner: (Key)new Key.Path(toSeq(path.Take(path.Count - 1))), Field: field))
                         : None).Strict())
                 : [];

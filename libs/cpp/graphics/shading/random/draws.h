@@ -1,0 +1,204 @@
+#pragma once
+
+#include "../hash.h"
+#include "../parameter.h"
+#include "../primitives.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum metal_distribution_code : uint32_t {
+    metal_distribution_code_fixed,
+    metal_distribution_code_uniform,
+    metal_distribution_code_normal,
+    metal_distribution_code_log_normal,
+    metal_distribution_code_power,
+    metal_distribution_code_gamma,
+    metal_distribution_code_poisson,
+    metal_distribution_code_marshall_palmer,
+    metal_distribution_code_tabulated
+} metal_distribution_code;
+
+typedef struct metal_distribution_parameters {
+    metal_table_texture table MEANING("Rows of a histogram, each a value and the share of draws below it, ascending");
+    metal_distribution_code law MEANING("Fixed draws are all 1");
+    float location MEANING("Mean of a normal or Poisson law, median of a log-normal, scale of a gamma, rain in mm/h of a Marshall-Palmer");
+    float spread MEANING("Deviation of a normal law, of the logarithm of a log-normal, exponent of N(>x) of a power, shape of a gamma, draw units in a meter of a Marshall-Palmer");
+    float least MEANING("Smallest draw");
+    float most MEANING("Largest draw. A law without an end stops at the rarest rank a draw can have");
+    uint32_t reserved;
+} metal_distribution_parameters;
+
+static_assert(sizeof(metal_distribution_parameters) == 32U && alignof(metal_distribution_parameters) == 8U);
+
+#ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [GAMMA]
+
+static inline auto log_gamma(const float shape) -> float {
+    constexpr float lift = 4.0F;
+    constexpr float2 stirling(1.0F / 12.0F, -1.0F / 360.0F);
+    const float x = shape + lift;
+    const float inverse = 1.0F / x;
+    const float rising = shape * (shape + 1.0F) * (shape + 2.0F) * (shape + 3.0F);
+    return (x - 0.5F) * metal::log(x) - x + 0.5F * metal::log(math_tau) + inverse * (stirling.x + inverse * inverse * stirling.y) - metal::log(rising);
+}
+
+static inline auto poisson_mass(const float count, const float mean) -> float { return metal::exp(count * metal::log(mean) - mean - log_gamma(count + 1.0F)); }
+
+static inline auto poisson_reach(const float mean, const float tail) -> float {
+    const float folds = -metal::log(tail);
+    return 2.0F / 3.0F * folds + metal::sqrt(2.0F * folds * mean);
+}
+
+constexpr constant uint gamma_terms = 64U;
+
+[[gnu::noinline]] static inline auto gamma_tails(const float shape, const float value) -> float2 {
+    const float x = metal::clamp(value, 0.0F, FLT_MAX);
+    const auto series = [&] {
+        const Steps<gamma_terms> steps(1.0F + poisson_reach(x, FLT_EPSILON));
+        return fold(steps, 1.0F, [&](const uint index, const float held) { return 1.0F + held * x / (shape + float(steps.count - index)); });
+    };
+    const auto fraction = [&] {
+        constexpr uint depth = FLT_MANT_DIG;
+        const float first = x + 1.0F - shape;
+        return fold(Steps<depth>(), first + 2.0F * float(depth), [&](const uint index, const float held) {
+            const float order = float(depth - index);
+            return first + 2.0F * (order - 1.0F) + order * (shape - order) / held;
+        });
+    };
+    const auto summed = [&] {
+        const float mass = poisson_mass(shape, x);
+        const bool lower = x < shape + 1.0F;
+        const float share = lower ? mass * series() : shape * mass / fraction();
+        return lower ? float2(share, 1.0F - share) : float2(1.0F - share, share);
+    };
+    const auto peaked = [&] {
+        const float ninth = 1.0F / (9.0F * shape);
+        const float standard = (metal::powr(x / shape, 1.0F / 3.0F) - 1.0F + ninth) / metal::sqrt(ninth);
+        return float2(normal_survival(-standard), normal_survival(standard));
+    };
+    return metal::saturate(shape < float(gamma_terms) ? summed() : peaked());
+}
+
+[[gnu::noinline]] static inline auto gamma_quantile(const float shape, const float tail) -> float {
+    const float below = metal::max(1.0F - tail, 0.5F * FLT_EPSILON);
+    const auto peaked = [&] {
+        const float ninth = 1.0F / (9.0F * shape);
+        const float root = 1.0F - ninth - normal_quantile(tail) * metal::sqrt(ninth);
+        return shape * metal::max(root * root * root, FLT_EPSILON);
+    };
+    const auto refined = [&](const uint, const float held) {
+        const float x = metal::max(held, FLT_MIN);
+        const float2 tails = metal::max(gamma_tails(shape, x), FLT_MIN);
+        const float2 rise = tails / metal::max(shape * poisson_mass(shape, x), FLT_MIN);
+        return tail < 0.5F ? x + x * rise.y * metal::log(tails.y / tail) : x * metal::exp(rise.x * metal::log(below / tails.x));
+    };
+    const float start = shape > 1.0F ? peaked() : metal::exp((metal::log(below) + log_gamma(shape + 1.0F)) / shape);
+    return shape < float(gamma_terms) ? fold(Steps<4U>(), start, refined) : start;
+}
+
+// --- [POWERS]
+
+static inline auto power_integral(const float extent, const float exponent) -> float {
+    const float turn = exponent * metal::log(extent);
+    return metal::abs(turn) < metal::sqrt(FLT_EPSILON) ? metal::log(extent) : (1.0F - metal::exp(-turn)) / exponent;
+}
+
+static inline auto power_extent(const float integral, const float exponent) -> float {
+    return metal::exp(metal::abs(exponent * integral) < metal::sqrt(FLT_EPSILON) ? integral : -metal::log(1.0F - exponent * integral) / exponent);
+}
+
+// --- [LAWS]
+
+[[gnu::noinline]] static inline auto table_interpolated(const metal_table_texture table, const float at, const bool swapped) -> float {
+    const auto row = [&](const uint index) {
+        const float2 held = table_entry(table, index).xy;
+        return swapped ? held.yx : held;
+    };
+    const uint last = table_size(table) - 1U;
+    const uint upper = metal::clamp(partition_point(0U, last, [&](const uint index) { return row(index).x < at; }), 1U, last);
+    const float2 low = row(upper - 1U);
+    const float2 high = row(upper);
+    return metal::mix(low.y, high.y, metal::saturate(safe_div(at - low.x, high.x - low.x)));
+}
+
+template <typename Use>
+static inline auto apply_law(const metal_distribution_parameters law, const Use use) -> float {
+    switch (law.law) {
+    case metal_distribution_code_fixed:
+        return 1.0F;
+    case metal_distribution_code_uniform:
+        return use([&](const float x) { return safe_div(law.most - x, law.most - law.least); }, [&](const float tail) { return metal::mix(law.most, law.least, tail); });
+    case metal_distribution_code_normal:
+        return use([&](const float x) { return normal_survival((x - law.location) / law.spread); }, [&](const float tail) { return law.location - law.spread * normal_quantile(tail); });
+    case metal_distribution_code_log_normal:
+        return use([&](const float x) { return normal_survival(metal::log(metal::max(x, FLT_MIN) / law.location) / law.spread); },
+            [&](const float tail) { return law.location * metal::exp(-law.spread * normal_quantile(tail)); });
+    case metal_distribution_code_power: {
+        const float span = metal::log(law.most / law.least);
+        const float unit = law.spread > 0.0F ? law.least : law.most;
+        return metal::abs(law.spread * span) < metal::sqrt(FLT_EPSILON)
+                   ? use([&](const float x) { return safe_div(metal::log(law.most / x), span); }, [&](const float tail) { return law.most * metal::exp(-span * tail); })
+                   : use([&](const float x) { return metal::powr(x / unit, -law.spread); }, [&](const float tail) { return unit * metal::powr(tail, -1.0F / law.spread); });
+    }
+    case metal_distribution_code_gamma:
+        return use([&](const float x) { return gamma_tails(law.spread, x / law.location).y; }, [&](const float tail) { return law.location * gamma_quantile(law.spread, tail); });
+    case metal_distribution_code_poisson:
+        return use([&](const float x) { return gamma_tails(x < law.most ? metal::ceil(metal::max(x, 0.0F)) : metal::floor(x) + 1.0F, law.location).x; },
+            [&](const float tail) {
+                const uint highest = uint(law.location + poisson_reach(law.location, tail));
+                return float(partition_point(0U, highest, [&](const uint count) { return gamma_tails(float(count) + 1.0F, law.location).x > tail; }));
+            });
+    case metal_distribution_code_marshall_palmer: {
+        constexpr float slope_per_meter = 4.1e3F;
+        constexpr float rain_exponent = 0.21F;
+        const float scale = law.spread * metal::powr(law.location, rain_exponent) / slope_per_meter;
+        return use([&](const float x) { return metal::exp(-metal::max(x, 0.0F) / scale); }, [&](const float tail) { return -scale * metal::log(tail); });
+    }
+    case metal_distribution_code_tabulated:
+        return use([&](const float x) { return 1.0F - table_interpolated(law.table, x, false); }, [&](const float tail) { return table_interpolated(law.table, 1.0F - tail, true); });
+    }
+}
+
+struct Distribution {
+    metal_distribution_parameters law;
+    float2 tails;
+
+    Distribution(const metal_distribution_parameters given)
+        : law(given), tails(beyond(given, given.most), beyond(given, given.least)) {}
+
+    [[gnu::noinline]] static inline auto beyond(const metal_distribution_parameters law, const float end) -> float {
+        constexpr float rarest = 0x1p-64F;
+        return metal::max(apply_law(law, [&](const auto survival, const auto) { return survival(end); }), rarest);
+    }
+
+    [[gnu::noinline]] static inline auto drawn(const metal_distribution_parameters law, const float tail) -> float {
+        return apply_law(law, [&](const auto, const auto quantile) { return metal::clamp(quantile(tail), law.least, law.most); });
+    }
+
+    auto operator()(const float rank) const -> float { return drawn(law, metal::mix(tails.x, tails.y, rank)); }
+};
+
+constexpr constant metal::array<float2, 5> tail_rule{
+    {{0.0469100770F, 0.1184634425F}, {0.2307653449F, 0.2393143352F}, {0.5F, 0.2844444444F}, {0.7692346551F, 0.2393143352F}, {0.9530899230F, 0.1184634425F}}
+};
+
+template <typename Value>
+static inline auto tail_mean(const float2 band, const Value value) {
+    return fold(Steps<5>(), decltype(value(0.0F))(0.0F), [&](const uint index, const auto held) {
+        const float at = tail_rule[index].x;
+        return held + value(metal::mix(band.x, band.y, at * at * at)) * (3.0F * at * at * tail_rule[index].y);
+    });
+}
+
+[[gnu::noinline]] static inline auto blended_tail(const float tail, const float own, const float correlation) -> float {
+    return normal_survival(-metal::fma(correlation, normal_quantile(tail), metal::sqrt(metal::fma(-correlation, correlation, 1.0F)) * normal_quantile(own)));
+}
+
+static inline auto correlated(const float tail, const float own, const float correlation) -> float {
+    return correlation == 0.0F ? own : correlation >= 1.0F ? tail : correlation <= -1.0F ? 1.0F - tail : blended_tail(tail, own, correlation);
+}
+
+#endif

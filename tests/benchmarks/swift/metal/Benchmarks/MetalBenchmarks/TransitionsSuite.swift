@@ -79,7 +79,7 @@ internal enum TransitionsSuite {
                 registerMetalWorkload("RenderedImageTransition.shardBreak", tags: ["shards": "\(count)", "resolution": resolution.label]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
                     let library = try EffectLibrary.pipelineLibrary(on: surfaces.device)
-                    let prepared = try await ShardTransition(count: count, seed: 7).prepare(in: library, pixelFormat: surfaces.output.pixelFormat)
+                    let prepared = try await ShardTransition(count: count, seed: 7).prepare(in: library)
                     let transition = RenderedImageTransition.shardBreak(prepared)
                     return WorkloadDescriptor(label: "Transition.shardBreak", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
                         try transition.encode(from: surfaces.naturalA, progress: frame == 0 ? 0.35 : 0.65, into: surfaces.output, graph: &graph, to: surfaces.naturalB)

@@ -1,0 +1,186 @@
+#pragma once
+
+#include "../structure/solids.h"
+#include "../weathering/fronts.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+typedef enum material_glass_constituent : uint32_t { material_glass_constituent_wire = material_solid_constituents, material_glass_constituent_coating, material_glass_constituent_backing, material_glass_constituents } material_glass_constituent;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct material_spin {
+    packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place the disc was spun about");
+    packed_float2 rings PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height of a ring and the distance to the next, 0 for a sheet that was never spun");
+    packed_float2 bullion PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Glass left standing at the center and the radius it thins out over");
+    packed_float2 punty PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Height and radius of the scar where the rod broke off");
+    uint32_t seed MEANING("Draw of the disc");
+#ifdef __METAL_VERSION__
+    auto operator()(const Surface_location at) const -> Dual<2>;
+#endif
+} material_spin;
+
+typedef struct material_wires {
+    simd_float4 color MEANING("Reflectance of the metal head-on, linear Rec.709, and its roughness");
+    packed_float2 spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between wires across and down, 0 for none") USUAL(0.0F, 0.025F);
+    float diameter PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Diameter of a wire") USUAL(0.0004F, 0.001F);
+    float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the mesh in the sheet");
+    float anisotropy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Stretch of a highlight across the round of a wire");
+    float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of the mesh over the thickness");
+    float stray PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Distance the rollers dragged a wire from its line");
+    uint32_t seed MEANING("Draw of the mesh");
+    STAGE
+} material_wires;
+
+typedef struct material_glass_coating {
+    simd_float4 color MEANING("Color of an enamel or reflectance of a metal, linear Rec.709, and the share of light it stops, 0 for none");
+    simd_float4 spoiled MEANING("The same once air and water reached it, and its roughness then");
+    packed_float3 backing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color behind it, seen where it came away");
+    float metalness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Enamel at 0, metal at 1");
+    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the sound coating");
+    float behind PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 on the near face, 1 seen through the sheet");
+    float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Thickness of the coating") USUAL(0.05F, 60.0F);
+    float ior PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Index of a clear film thin enough to interfere, 0 for a coating that is none");
+    packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between dots across and down, 0 for a whole face") USUAL(0.0F, 0.01F);
+    packed_float2 diameter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Diameter of a dot where the grade starts and where it ends");
+    packed_float2 grade PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Places down the sheet where the grade starts and ends");
+    float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of every other row over the pitch");
+    float age PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Years since it was laid");
+    float halo PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the spoiled rim around a loss");
+    material_fronts losses MEANING("Where it comes away, by year");
+    STAGE
+} material_glass_coating;
+
+typedef struct material_glass {
+    material_solid sheet;
+    material_spin spin;
+    material_wires wires;
+    material_glass_coating coating;
+    STAGE
+} material_glass;
+
+#ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto material_spin::operator()(const Surface_location at) const -> Dual<2> {
+    constexpr float drifting = 8.0F;
+    constexpr float eccentricity = 0.1F;
+    const auto turned = [&] {
+        const Dual<2> radius = length(plane_axis(at, float2(1.0F, 0.0F)) - center.x, plane_axis(at, float2(0.0F, 1.0F)) - center.y);
+        const Dual<2> strayed = radius + unit_fields(at, drifting * rings.y, 1.0F, branch(seed, 1U))[0] * (eccentricity * rings.y);
+        const Dual<2> ring = gradient_noise(seed)(Place<1, 2, true>{{{{strayed * (1.0F / rings.y), 0.0F}}}, metal::float2x2(1.0F), int2(0), 0U, 0U});
+        const Dual<2> fall = radius * safe_div(1.0F, bullion.y);
+        const Dual<2> scar = punty.y > 0.0F ? coverage(strayed - punty.y, 0.25F * punty.y) * punty.x : Dual<2>(0.0F);
+        return ring * rings.x + exp(-(fall * fall)) * bullion.x + scar;
+    };
+    return rings.y > 0.0F ? turned() : Dual<2>(0.0F);
+}
+
+inline auto material_wires::operator()(const Surface_state held) const -> Surface_state {
+    const auto meshed = [&] {
+        const float2 mesh(spacing);
+        const Dual<2> bent = swelled(held.stock, 0.0F, float2(stray, 4.0F * metal::max(mesh.x, mesh.y)), leveled_melt, seed);
+        const auto strand = [&](const float angle, const float gap) {
+            const Dual<2> place = plane_axis(held.stock, bearing(turn + angle)) + bent;
+            const Dual<2> away = place - metal::rint(place.value / gap) * gap;
+            return gap > 0.0F ? coverage(away - 0.5F * diameter) - coverage(away + 0.5F * diameter) : Dual<2>(0.0F);
+        };
+        const Dual<2> upright = strand(0.0F, mesh.x);
+        const Dual<2> level = strand(M_PI_2_F, mesh.y);
+        auto wire = metallic_beneath(held.surface, color.rgb, color.a, depth);
+        wire.anisotropy = slope_moment(anisotropy, turn + (upright.value < level.value ? M_PI_2_F : 0.0F));
+        return held.replaced(wire, upright + level - upright * level, material_glass_constituent_wire);
+    };
+    return diameter > 0.0F && metal::any(float2(spacing) > 0.0F) ? meshed() : held;
+}
+
+inline auto material_glass_coating::operator()(const Surface_state held) const -> Surface_state {
+    struct Printed {
+        Dual<2> edge;
+        float breadth;
+        float seen;
+    };
+
+    const float pixel = held.site.footprint();
+    const auto dotted = [&] {
+        const Dual<2> across = plane_axis(held.site, float2(1.0F, 0.0F));
+        const Dual<2> down = plane_axis(held.site, float2(0.0F, 1.0F));
+        const Dual<2> graded = saturate((down - grade.x) * safe_div(1.0F, grade.y - grade.x));
+        const Dual<2> center = fold(Steps<2U>(), Dual<2>(INFINITY), [&](const uint index, const Dual<2> nearest) {
+            const float row = metal::floor(down.value / pitch.y) + metal::rint(metal::fract(down.value / pitch.y)) + float(index) - 1.0F;
+            const Dual<2> beside = across - pitch.x * (0.5F + stagger * (row - 2.0F * metal::floor(0.5F * row)));
+            return min(nearest, length(beside - pitch.x * metal::rint(beside.value / pitch.x), down - pitch.y * (row + 0.5F)));
+        });
+        return Printed{center - mix(Dual<2>(diameter.x), diameter.y, graded) * 0.5F, metal::mix(diameter.x, diameter.y, graded.value), noise_visibility(pixel / metal::min(pitch.x, pitch.y))};
+    };
+    const auto laid = [&] {
+        const Printed print = pitch.x > 0.0F && pitch.y > 0.0F ? dotted() : Printed{Dual<2>(-INFINITY), 0.0F, 1.0F};
+        const Dual<2> depth = age > 0.0F ? losses(held, age).depth : Dual<2>(-INFINITY);
+        const float covered = metal::mix(metal::saturate(M_PI_4_F * print.breadth * print.breadth * safe_div(1.0F, pitch.x * pitch.y)), coverage(print.edge).value, print.seen);
+        const float gone = coverage(-depth).value;
+        const float bitten = age > 0.0F ? 1.0F - metal::smoothstep(0.0F, halo, -depth.value) : 0.0F;
+        const float3 seen = metal::mix(color.rgb, spoiled.rgb, bitten);
+        const float worn = metal::mix(roughness, spoiled.a, bitten);
+        const float3 passed = absorbed(medium_in(held.surface), 2.0F * behind * held.surface.thickness).rgb;
+        auto filmed = held.surface;
+        filmed.film_weight = 1.0F;
+        filmed.film_thickness = thickness;
+        filmed.film_ior = ior;
+        const auto enamel = matte(beneath(held.surface, seen * passed), metal::mix(worn, held.surface.roughness, behind));
+        const auto stopped = phase_mixed(enamel, metallic_beneath(held.surface, seen, worn, behind), metalness);
+        constexpr float micrometer = 1.0e-6F;
+        const float rise = thickness * micrometer * (1.0F - behind);
+        const Surface_state coated = (ior > 0.0F ? held.replaced(filmed, covered * (1.0F - gone), held.constituent) : held)
+                                         .replaced(stopped, color.a * covered, material_glass_constituent_coating)
+                                         .replaced(beneath(held.surface, float3(backing) * passed), color.a * covered * gone, material_glass_constituent_backing)
+                                         .with<&Surface_state::oxide>(metal::max(held.oxide, bitten * covered));
+        return rise > 0.0F ? coated.raised(coverage(print.edge, rise) * (rise * print.seen * (1.0F - gone))) : coated;
+    };
+    return color.a > 0.0F || ior > 0.0F ? laid() : held;
+}
+
+inline auto material_glass::operator()(const Surface_state held) const -> Surface_state {
+    return grown_over(held >> sheet, spin(held.site)) >> wires >> coating;
+}
+
+#endif
+
+// --- [PRESETS] -------------------------------------------------------------------------
+
+PRESET material_wires material_wires_georgian = {.color = {0.56F, 0.54F, 0.52F, 0.32F}, .spacing = {0.0127F, 0.0127F}, .diameter = 4.8e-4F, .anisotropy = 0.6F, .depth = 0.5F, .stray = 0.0012F};
+
+PRESET material_glass_coating material_glass_coating_silver = {.color = {0.955F, 0.945F, 0.91F, 1.0F}, .metalness = 1.0F, .roughness = 0.02F, .behind = 1.0F};
+PRESET material_glass_coating material_glass_coating_two_way = {.color = {0.93F, 0.93F, 0.92F, 0.6F}, .metalness = 1.0F, .roughness = 0.02F, .behind = 1.0F};
+PRESET material_glass_coating material_glass_coating_old_silver = {
+    .color = {0.90F, 0.87F, 0.80F, 1.0F}, .spoiled = {0.35F, 0.24F, 0.13F, 0.32F}, .backing = {0.045F, 0.035F, 0.03F}, .metalness = 1.0F, .roughness = 0.03F, .behind = 1.0F, .age = 110.0F, .halo = 0.004F,
+    .losses = {.preference = {.seam = 4.0F, .reach = 0.02F, .clustering = 1.4F, .cluster = 0.12F}, .spacing = 0.02F, .delay = 260.0F, .speed = 9.0e-5F, .speed_spread = 2.0F, .raggedness = 0.7F, .grain = 0.012F, .generations = 2U}
+};
+PRESET material_glass_coating material_glass_coating_frit = {.color = {0.82F, 0.83F, 0.81F, 0.96F}, .roughness = 0.45F, .thickness = 30.0F, .pitch = {0.008F, 0.0069282F}, .diameter = {0.0095F, 0.0012F}, .grade = {0.03F, 0.28F}, .stagger = 0.5F};
+PRESET material_glass_coating material_glass_coating_windshield_band = {.color = {0.012F, 0.012F, 0.013F, 1.0F}, .roughness = 0.4F, .behind = 1.0F, .thickness = 20.0F, .pitch = {0.003F, 0.0025981F}, .diameter = {0.0036F, 4.0e-4F}, .grade = {0.02F, 0.06F}, .stagger = 0.5F};
+PRESET material_glass_coating material_glass_coating_dichroic = {.thickness = 0.34F, .ior = 2.35F};
+
+PRESET material_glass material_glass_float = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_floated, material_face_floated}, .thickness = 0.006F}};
+PRESET material_glass material_glass_low_iron = {.sheet = {.matrix = material_medium_low_iron_glass, .faces = {material_face_floated, material_face_floated}, .thickness = 0.01F}};
+PRESET material_glass material_glass_bronze = {.sheet = {.matrix = material_medium_bronze_glass, .faces = {material_face_floated, material_face_floated}, .thickness = 0.006F}};
+PRESET material_glass material_glass_reeded = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_reeded, material_face_rolled}, .thickness = 0.004F}};
+PRESET material_glass material_glass_fluted = {.sheet = {.matrix = material_medium_low_iron_glass, .faces = {material_face_fluted, material_face_rolled}, .thickness = 0.008F}};
+PRESET material_glass material_glass_hammered = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_hammered, material_face_rolled}, .thickness = 0.004F}};
+PRESET material_glass material_glass_rain = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_rain, material_face_rolled}, .thickness = 0.004F}};
+PRESET material_glass material_glass_cathedral = {.sheet = {.matrix = {.absorption = {95.0F, 22.0F, 48.0F}, .ior = 1.5234F, .dispersion = 0.0156F}, .inclusions = {material_inclusions_drawn_seeds}, .faces = {material_face_wavy, material_face_rolled}, .cords = {3.0e-5F, 0.004F}, .thickness = 0.003F}};
+PRESET material_glass material_glass_bubbled = {.sheet = {.matrix = material_medium_low_iron_glass, .inclusions = {material_inclusions_seeds}, .faces = {material_face_wavy, material_face_wavy}, .thickness = 0.008F}};
+PRESET material_glass material_glass_crackle = {.sheet = {.matrix = material_medium_clear_glass, .clefts = {material_clefts_quenched}, .faces = {material_face_wavy, material_face_wavy}, .thickness = 0.006F}};
+PRESET material_glass material_glass_wired = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_rolled, material_face_rolled}, .thickness = 0.006F}, .wires = material_wires_georgian};
+PRESET material_glass material_glass_laminated = {.sheet = {.matrix = material_medium_clear_glass, .zoning = {.second = {.absorption = {2.0F, 2.0F, 4.0F}, .scattering = {3.3F, 3.3F, 3.3F}, .ior = 1.485F, .dispersion = 0.0156F}, .share = 0.119F}, .faces = {material_face_floated, material_face_floated}, .thickness = 0.0135F}};
+PRESET material_glass material_glass_laminated_opal = {.sheet = {.matrix = material_medium_clear_glass, .zoning = {.second = {.absorption = {2.0F, 2.0F, 4.0F}, .scattering = {380.0F, 380.0F, 380.0F}, .ior = 1.485F, .dispersion = 0.0156F}, .share = 0.119F}, .faces = {material_face_floated, material_face_floated}, .thickness = 0.0135F}};
+PRESET material_glass material_glass_acid_etched = {.sheet = {.matrix = material_medium_low_iron_glass, .faces = {material_face_acid_etched, material_face_floated}, .thickness = 0.006F}};
+PRESET material_glass material_glass_sandblasted = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_sandblasted, material_face_floated}, .thickness = 0.006F}};
+PRESET material_glass material_glass_frit = {.sheet = {.matrix = material_medium_low_iron_glass, .faces = {material_face_floated, material_face_floated}, .thickness = 0.008F}, .coating = material_glass_coating_frit};
+PRESET material_glass material_glass_dichroic = {.sheet = {.matrix = material_medium_low_iron_glass, .faces = {material_face_floated, material_face_floated}, .thickness = 0.006F}, .coating = material_glass_coating_dichroic};
+PRESET material_glass material_glass_mirror = {.sheet = {.matrix = material_medium_low_iron_glass, .faces = {material_face_floated, material_face_floated}, .thickness = 0.004F}, .coating = material_glass_coating_silver};
+PRESET material_glass material_glass_mirror_aged = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_floated, material_face_rolled}, .thickness = 0.004F}, .coating = material_glass_coating_old_silver};
+PRESET material_glass material_glass_crown = {
+    .sheet = {.matrix = {.absorption = {48.0F, 16.0F, 26.0F}, .ior = 1.5234F, .dispersion = 0.0156F}, .inclusions = {material_inclusions_drawn_seeds}, .faces = {material_face_rolled, material_face_rolled}, .thickness = 0.0025F},
+    .spin = {.center = {0.15F, 0.15F}, .rings = {3.0e-4F, 0.014F}, .bullion = {0.009F, 0.045F}, .punty = {0.0025F, 0.014F}}
+};
+PRESET material_glass material_glass_cast = {.sheet = {.matrix = {.absorption = {32.0F, 9.0F, 13.0F}, .ior = 1.5234F, .dispersion = 0.0156F}, .inclusions = {material_inclusions_seeds, material_inclusions_stones}, .faces = {material_face_cast, material_face_wavy}, .cords = {1.0e-4F, 0.012F}, .thickness = 0.022F}};

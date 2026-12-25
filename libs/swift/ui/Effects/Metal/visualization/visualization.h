@@ -3,6 +3,7 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/fields.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/sampling.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,7 +24,7 @@ static inline auto strip_corner(const uint corner) -> float2 { return float2(cor
 
 static inline auto glyph_reveal_opacity(const float2 position, const float phase, const float2 ink) -> float {
     const auto printed = [&]() {
-        const float noise = ign_dither(metal::floor(position / ink.x));
+        const float noise = sample_sequence(as_type<uint2>(int2(metal::floor(position / ink.x))), 0U, 0U)(0U).scalar();
         const float spread = metal::min(0.5F, ink.y);
         const float threshold = metal::mix(spread, 1.0F - spread, noise);
         return spread > 0.0F ? smootherstep(threshold - spread, threshold + spread, phase) : metal::step(threshold, phase);

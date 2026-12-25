@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/imaging/procedural/shapes.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
@@ -152,15 +152,12 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
         const auto drawn = [&] {
             const float scale = size / parameters.radius;
             const float angle = parameters.turn * (2.0F * item.draw.x - 1.0F);
-            const float2 local = rotation(angle) * (offset * float2(1.0F, -1.0F));
+            const Facing facing(scatter_attitude(parameters.elements, item, float2(0.0F)), parameters.thinness);
+            const float2 local = rotation(angle) * (facing.local(offset) * float2(1.0F, -1.0F));
             const Field_sample field = field_sample(instructions, parameters.program, local / scale);
             const float2 coverage = shape_coverages(style, {field.distance * scale, field.width * scale}, local, branch(seed, item.key), pixel);
             const float weight = metal::saturate(item.gain * item.share);
-            const auto over = [&] {
-                const float4 painted = shape_paint(coverage, fill, outline) * weight;
-                return metal::fma(held, float4(1.0F - painted.a), painted);
-            };
-            return inverted ? metal::max(held, float4(1.0F - coverage.x, coverage.y, 0.0F, 0.0F) * weight) : over();
+            return inverted ? metal::max(held, float4(1.0F - coverage.x, coverage.y, 0.0F, 0.0F) * weight) : blend_normal_premul(held, shape_paint(coverage, fill, outline) * weight);
         };
         return size > 0.0F && metal::length_squared(offset) <= limit * limit && metal::all(metal::abs(item.site) + limit <= half_frame) ? drawn() : held;
     };

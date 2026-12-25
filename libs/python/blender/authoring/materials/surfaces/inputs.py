@@ -21,6 +21,10 @@ def value_or[T](value: T | None, default: T, /) -> T:
     return default if value is None else value
 
 
+@overload
+def product(first: Scalar, second: Scalar, /) -> Scalar: ...
+@overload
+def product(first: Term, second: Term, /) -> Term: ...
 def product(first: Term, second: Term, /) -> Term:
     """Multiplies scalar terms and folds literal identities."""
     match first, second:

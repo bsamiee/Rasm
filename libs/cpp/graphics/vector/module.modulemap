@@ -3,7 +3,9 @@ module VectorLayout {
 
     // --- [HEADERS] ---------------------------------------------------------------------
 
-    header "vector.h"
+    header "contours.h"
+    header "paints.h"
+    header "paths.h"
 
     // --- [EXPORTS] ---------------------------------------------------------------------
 

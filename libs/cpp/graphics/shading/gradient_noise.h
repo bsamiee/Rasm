@@ -1,7 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "hash.h"
+#include "procedural.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -110,50 +110,21 @@ static inline auto lattice_neighbor(const int4 cell, const float4 offset) -> int
 
 // --- [GRADIENTS]
 
-[[gnu::always_inline]] static inline auto gradient_direction(const uint word, const int rank) -> float4 {
-    const uint h = word >> uint4(28U, 29U, 28U, 27U)[rank - 1];
-    constexpr uint4 axes(0U, 1U, 2U, 3U);
-    const float3 signs = metal::select(float3(1.0F), float3(-1.0F), (h & uint3(rank == 1 ? 8U : 1U, 2U, 4U)) != 0U);
-    const auto plane = [&] {
-        const float2 axis = signs.xy * float2(1.0F, 2.0F);
-        return float4(h < 4U ? axis : axis.yx, 0.0F, 0.0F);
-    };
-    const auto volume = [&] {
-        const uint first = h < 8U ? 0U : 1U;
-        const uint second = h < 4U ? 1U : h == 12U || h == 14U ? 0U : 2U;
-        return float4(axes == first) * signs.x + float4(axes == second) * signs.y;
-    };
-    const uint omitted = 3U - (h >> 3U);
-    const uint4 component = axes - uint4(axes > omitted);
-    const float4 direction = metal::select(float4(1.0F), float4(-1.0F), ((uint4(h) >> component) & 1U) != 0U);
-    return rank == 1 ? float4(signs.x * float(1U + (h & 7U)), 0.0F, 0.0F, 0.0F) : rank == 2 ? plane() : rank == 3 ? volume() : metal::select(direction, float4(0.0F), axes == omitted);
+template <int Rank, int L>
+[[gnu::always_inline]] static inline auto lattice_gradient(const Lattice_point sample, const uint field) -> Gradient_sample {
+    const auto taken = [](const auto lanes) { return [=](const int axis) { return lanes[axis]; }; };
+    const Lattice<L> lattice{lanes_of<L, int>(taken(sample.cell)), lanes_of<L, float>(taken(sample.origin)), lanes_of<L, float>(taken(sample.local)), metal::vec<int, L>(0)};
+    const Dual<L> noise = lattice_gradient<Rank, false>(lattice, field, 0U);
+    return {noise.value, lanes_of<4, float>([&](const int axis) { return axis < Rank ? noise.slope[axis] : 0.0F; })};
 }
 
-template <bool Differentiate = true>
 [[gnu::always_inline]] static inline auto gradient_differential(const Noise_point point, const uint field, const float4 phase = float4(0.0F)) -> Gradient_sample {
-#pragma METAL fp math_mode(safe)
-    const auto sample = lattice_translated(lattice_split(point), ranked(100.0F * (1.0F + unit_draws(int4(0), field)) + phase, point.rank));
-    const float4 local = sample.local;
-    const float4 edge = metal::min(local, 1.0F - local);
-    const float4 near = smootherstep(edge);
-    const bool4 lower = local < 0.5F;
-    const float4 local_rate = local * (1.0F - local);
-    const float4 rate = 30.0F * local_rate * local_rate;
-    const auto summed = [&](const Gradient_sample held, const float4 corner) {
-        const float4 heading = gradient_direction(hashed(lattice_neighbor(sample.cell, corner), field).x, point.rank);
-        const bool4 upper = corner > 0.0F;
-        const float4 weights = metal::select(1.0F - near, near, upper == lower);
-        const float weight = weights.x * weights.y * weights.z * weights.w;
-        const float along = metal::dot(heading, local - corner);
-        const float4 slope = metal::select(-rate, rate, upper) * weights.yxwz * weights.zzxx * weights.wwyy;
-        return Gradient_sample{metal::fma(weight, along, held.value), Differentiate ? held.derivative + slope * along + weight * heading : float4(0.0F)};
-    };
-    const float scale = float4(metal_gradient_scale_one, metal_gradient_scale_two, metal_gradient_scale_three, metal_gradient_scale_four)[point.rank - 1];
-    return lattice_fold<2>(Gradient_sample{}, point.rank, summed) * scale;
+    const auto sample = lattice_translated(lattice_split(point), ranked(phase, point.rank));
+    return point.rank == 1 ? lattice_gradient<1, 2>(sample, field) : point.rank == 2 ? lattice_gradient<2, 2>(sample, field) : point.rank == 3 ? lattice_gradient<3, 3>(sample, field) : lattice_gradient<4, 4>(sample, field);
 }
 
 [[gnu::always_inline]] static inline auto gradient_noise(const Noise_point point, const uint field, const float4 phase = float4(0.0F)) -> float {
-    return gradient_differential<false>(point, field, phase).value;
+    return gradient_differential(point, field, phase).value;
 }
 
 [[gnu::always_inline]] static inline auto gradient_noise_slope(const Noise_point point, const uint field) -> float4 {

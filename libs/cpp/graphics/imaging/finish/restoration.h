@@ -1,13 +1,17 @@
 #pragma once
 
-#include "../../shading/optics.h"
 #include "../../shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "../../shading/color.h"
 #include "../../shading/hash.h"
 #include "../../shading/lines.h"
+#include "../../shading/random/sequences.h"
 #endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum : uint32_t { edge_search_limit = 255U, leak_lobe_limit = 255U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,6 +47,17 @@ typedef struct Gain_decode {
     uint32_t channels;
 } Gain_decode;
 
+typedef struct metal_light_leak_parameters {
+    float angle;
+    float time;
+    float exposure;
+    uint32_t seed;
+    float falloff;
+    float spread;
+    float drift;
+    uint32_t lobes;
+} metal_light_leak_parameters;
+
 typedef struct Light_leak {
     packed_float3 color;
     metal_light_leak_parameters light;
@@ -59,6 +74,7 @@ static_assert(sizeof(Deband) == 12U && alignof(Deband) == 4U);
 static_assert(sizeof(Antialias) == 24U && alignof(Antialias) == 4U);
 static_assert(sizeof(Gain_encode) == 72U && alignof(Gain_encode) == 4U);
 static_assert(sizeof(Gain_decode) == 68U && alignof(Gain_decode) == 4U);
+static_assert(sizeof(metal_light_leak_parameters) == 32U && alignof(metal_light_leak_parameters) == 4U);
 static_assert(sizeof(Light_leak) == 44U && alignof(Light_leak) == 4U);
 static_assert(sizeof(Engraving) == 20U && alignof(Engraving) == 4U);
 
@@ -123,110 +139,139 @@ static inline auto light_leak(const float2 uv, const float aspect, const metal_l
         return metal::fast::exp(-metal::length_squared(delta)) * metal::mix(0.25F, 0.75F, style.x);
     };
     const auto add = [&](const uint index, const float held) { return held + lobe(index); };
-    return record.exposure > 0.0F ? fold(0U, record.lobes, 1U, 0.0F, add) * record.exposure : 0.0F;
+    return record.exposure > 0.0F ? fold(0U, metal::min(uint(record.lobes), uint(leak_lobe_limit)), 1U, 0.0F, add) * record.exposure : 0.0F;
 }
 
 template <typename Tap, typename Record>
 static inline auto deband(const Tap tap, const float2 position, const int2 pixel, const Record record) -> float4 {
-    constexpr uint quadrants = 4U;
     const float4 center = tap(position);
     const bool smooth = record.radius > 0.0F && record.threshold > 0.0F;
     const auto restored = [&] {
         const float coverage = translucency(center.a);
         const float3 base = center.rgb / coverage;
-        const auto averaged = [&] {
-            const float4 sum = fold(
-                0U,
-                quadrants,
-                1U,
-                float4(0.0F, 0.0F, 0.0F, 1.0F),
-                [&](const uint index, const float4 held) {
-                    const float2 draw = unit_draws(int4(pixel, int(index), 0), 0U).xy;
-                    const float2 offset = metal::mix(0.5F, 1.0F, draw.y) * record.radius * bearing((math_tau / float(quadrants)) * (float(index) + draw.x));
-                    const float4 neighbor = tap(position + offset);
-                    const float3 delta = unpremultiply_translucent(neighbor).rgb - base;
-                    const float3 difference = metal::abs(delta);
-                    const float contrast = metal::max(metal::max3(difference.r, difference.g, difference.b), metal::abs(neighbor.a - center.a));
-                    const float share = 1.0F - smootherstep(0.0F, record.threshold, contrast);
-                    return neighbor.a > 0.0F && share > 0.0F ? float4(held.rgb + delta, metal::min(held.w, share)) : float4(0.0F);
-                },
-                [](const float4 held) { return held.w > 0.0F; });
-            return metal::fma(sum.rgb, float3(sum.w / float(quadrants)), base);
+        const auto leveled = [&](const uint octave, const float3 held) {
+            const float2 draw = sample_sequence(uint2(pixel), 0U, 0U)(0U, octave + 1U).square;
+            const float2 offset = record.radius * metal::exp2(-draw.y - float(octave)) * bearing(0.5F * M_PI_F * draw.x);
+            const float4 around = tap(position + offset) + tap(position - offset) + tap(position + float2(-offset.y, offset.x)) + tap(position - float2(-offset.y, offset.x));
+            const float3 mean = around.rgb / metal::max(around.a, FLT_MIN);
+            const float3 change = metal::abs(mean - base);
+            const float contrast = metal::max(metal::max3(change.r, change.g, change.b), metal::abs(0.25F * around.a - center.a));
+            return metal::mix(held, mean, 1.0F - smootherstep(0.0F, record.threshold, contrast));
         };
-        const float grain = float(dither_8bit_offset(float2(pixel))) * record.dither;
-        const float3 held = smooth ? averaged() : base;
+        const uint octaves = uint(metal::clamp(metal::ceil(metal::log2(record.radius)), 1.0F, float(FLT_MANT_DIG)));
+        const float3 held = smooth ? fold(0U, octaves, 1U, base, [&](const uint step, const float3 prior) { return leveled(octaves - 1U - step, prior); }) : base;
+        const float grain = record.dither != 0.0F ? record.dither * triangular_quantile(sample_sequence(uint2(pixel), 0U, 0U)(0U).scalar()) / float(UCHAR_MAX) : 0.0F;
         return float4(metal::clamp(held + grain, metal::min(held, 0.0F), metal::max(held, 1.0F)) * coverage, center.a);
     };
     return center.a > 0.0F && (smooth || record.dither != 0.0F) ? restored() : center;
 }
 
+struct Light_mix {
+    bool encoded;
+
+    auto operator()(const float4 color, const float4 other, const float share) const -> float4 {
+        const auto decoded = [](const float4 stored) { return map_unpremultiplied(stored, [](const float3 rgb) { return srgb_decoded(rgb); }); };
+        const auto held = [&] { return map_unpremultiplied(metal::mix(decoded(color), decoded(other), share), [](const float3 rgb) { return srgb_encoded(rgb); }); };
+        return encoded && share > 0.0F ? held() : metal::mix(color, other, share);
+    }
+};
+
 template <typename Tap, typename Protection, typename Perceptual, typename Record>
-static inline auto edge_antialias(const Tap tap, const Protection protection, const Perceptual perceptual, const float2 point, const float pixel, const Record record) -> float4 {
+static inline auto edge_antialias(
+    const Tap tap, const Protection protection, const Perceptual perceptual, const float2 point, const float pixel, const Record record, const Light_mix mixed = {false}) -> float4 {
     const auto signals = [&](const float4 color) __attribute__((always_inline)) {
         const float coverage = translucency(color.a);
         return float2(perceptual(color.rgb / coverage) * coverage, color.a);
     };
-    const float4 center = tap(point);
-    const float2 middle = signals(center);
     const float2 x(pixel, 0.0F);
     const float2 y = x.yx;
-    const float4 neighbors[4] = {tap(point - x), tap(point + x), tap(point - y), tap(point + y)};
-    const metal::float2x4 around = metal::transpose(metal::float4x2(signals(neighbors[0]), signals(neighbors[1]), signals(neighbors[2]), signals(neighbors[3])));
-    const float4 luminance = metal::abs(around[0] - middle.x);
-    const float4 opacity = metal::abs(around[1] - middle.y);
+    const float4 center = tap(point);
+    const float4 left = tap(point - x);
+    const float4 right = tap(point + x);
+    const float4 up = tap(point - y);
+    const float4 down = tap(point + y);
+    const float2 middle = signals(center);
+    const metal::float2x4 around = metal::transpose(metal::float4x2(signals(left), signals(right), signals(up), signals(down)));
+    const metal::float2x4 change(metal::abs(around[0] - middle.x), metal::abs(around[1] - middle.y));
     const auto peak = [](const float4 value) { return metal::max(metal::max(value.x, value.y), metal::max(value.z, value.w)); };
-    const bool alpha = peak(opacity) > peak(luminance);
-    const float4 contrast = alpha ? opacity : luminance;
-    const float mid = alpha ? middle.y : middle.x;
-    const auto level = [&](const float4 color) __attribute__((always_inline)) { return alpha ? color.a : signals(color).x; };
-    const bool horizontal = metal::max(contrast.x, contrast.y) > metal::max(contrast.z, contrast.w);
-    const float2 axis = horizontal ? x : y;
-    const float2 pair = horizontal ? contrast.xy : contrast.zw;
-    const bool before = pair.x > pair.y;
-    const float2 across = before ? -axis : axis;
-    const float2 along = axis.yx;
-    const float normal_contrast = metal::max(pair.x, pair.y);
-    const float exposed = normal_contrast > record.threshold ? 1.0F - metal::saturate(protection(point)) : 0.0F;
-    const auto blend = [&] {
-        const uint neighbor = (horizontal ? 0U : 2U) + (before ? 0U : 1U);
-        const float other = (alpha ? around[1] : around[0])[neighbor];
-        const float midpoint = 0.5F * (mid + other);
-        const float polarity = metal::sign(mid - other);
+    const bool opaque = peak(change[1]) <= peak(change[0]);
+    const float4 contrast = opaque ? change[0] : change[1];
+    const float4 levels = opaque ? around[0] : around[1];
+    const float mid = opaque ? middle.x : middle.y;
+    const bool2 first(contrast.x > contrast.y, contrast.z > contrast.w);
+    const float2 sides(first.x ? contrast.x : contrast.y, first.y ? contrast.z : contrast.w);
+    const float2 beside = first.x ? -x : x;
+    const float2 above = first.y ? -y : y;
+    const float4 side = first.x ? left : right;
+    const float4 roof = first.y ? up : down;
+    const bool upright = sides.x > sides.y;
+    const float2 across = upright ? beside : above;
+    const float strongest = metal::max(sides.x, sides.y);
+    const float exposed = strongest > record.threshold ? 1.0F - metal::saturate(protection(point)) : 0.0F;
+    const auto blended = [&] {
+        const float beyond = upright ? (first.x ? levels.x : levels.y) : (first.y ? levels.z : levels.w);
+        const float span = 1.0F / (beyond - mid);
+        const auto crossed = [&](const float2 at) {
+            const float4 color = tap(at);
+            return (opaque ? signals(color).x : color.a) * span - mid * span;
+        };
+        const uint search = metal::clamp(uint(record.search), 1U, uint(edge_search_limit));
         struct Edge_end {
             float distance;
-            float contrast;
-            float crossing;
-            bool found;
+            float shift;
         };
-        const float limit = 0.5F * normal_contrast;
-        const auto trace = [&](const float2 direction) {
+        const auto straight = [&] {
+            const auto traced = [&](const float2 along) {
+                return fold(
+                    0U,
+                    search,
+                    1U,
+                    Edge_end{0.0F, 0.0F},
+                    [&](const uint index, const Edge_end held) {
+                        const float2 at = point + float(index + 1U) * along;
+                        const float2 pair(crossed(at), crossed(at + across));
+                        const bool ended = pair.y - pair.x < 0.5F;
+                        const auto stepped = [&] { return crossed(at - across) > 0.5F && crossed(at - across - along) < 0.5F ? 0.0F : metal::saturate(pair.x + pair.y - 1.0F); };
+                        return Edge_end{held.distance + float(!ended), ended ? 1.0F + stepped() : 0.0F};
+                    },
+                    [](const Edge_end end) { return end.shift == 0.0F; });
+            };
+            const float2 along = across.yx;
+            const Edge_end before = traced(-along);
+            const Edge_end after = traced(along);
+            const Edge_end nearest = before.distance < after.distance ? before : after;
+            return metal::max(nearest.shift - 1.0F, 0.0F) * metal::saturate(0.5F - (nearest.distance + 0.5F) / (before.distance + after.distance + 1.0F));
+        };
+        const auto climbed = [&](const float2 forward, const float2 outward) {
             return fold(
                 0U,
-                metal::max(record.search, 1U),
+                search,
                 1U,
-                Edge_end{0.0F, normal_contrast, 0.0F, false},
+                Edge_end{0.0F, 0.0F},
                 [&](const uint index, const Edge_end held) {
-                    const float step = float(index + 1U);
-                    const float2 sample = point + step * direction;
-                    const float2 border(level(tap(sample)), level(tap(sample + across)));
-                    const float change = (border.x - border.y) * polarity;
-                    const auto crossed = [&] {
-                        const float fraction = metal::saturate(safe_div(held.contrast - limit, held.contrast - change, 1.0F));
-                        const float amount = metal::saturate((midpoint - 0.5F * (border.x + border.y)) * polarity / limit);
-                        return Edge_end{held.distance + fraction, change, amount, true};
-                    };
-                    return change < limit ? crossed() : Edge_end{step, change, 0.0F, false};
+                    const float2 at = point + float(index + 1U) * forward;
+                    const bool turned = crossed(at) > 0.5F;
+                    const bool ended = !turned && crossed(at + outward) < 0.5F;
+                    return Edge_end{held.distance + float(!turned && !ended), 0.5F * (float(turned) - float(ended))};
                 },
-                [](const Edge_end end) { return !end.found; });
+                [](const Edge_end end) { return end.shift == 0.0F; });
         };
-        const Edge_end left = trace(-along);
-        const Edge_end right = trace(along);
-        const Edge_end nearest = left.distance < right.distance ? left : right;
-        const float coverage = nearest.crossing * metal::saturate(0.5F - safe_div(nearest.distance, left.distance + right.distance, 0.5F));
-        const float mask = coverage > 0.0F ? metal::min(exposed, 1.0F - metal::saturate(protection(point + across))) : 0.0F;
-        return metal::mix(center, neighbors[neighbor], coverage * mask);
+        const auto diagonal = [&] {
+            const Edge_end before = climbed(beside - above, beside);
+            const Edge_end after = climbed(above - beside, above);
+            const float place = (before.distance + 0.5F) / (before.distance + after.distance + 1.0F);
+            const float shift = place < 0.5F ? before.shift * (1.0F - 2.0F * place) : after.shift * (2.0F * place - 1.0F);
+            const float leg = metal::saturate(0.5F + shift);
+            return float2(0.5F * leg * leg, before.distance + after.distance);
+        };
+        const bool cornered = metal::min(sides.x, sides.y) > 0.5F * strongest && crossed(point + beside + above) > 0.5F && crossed(point - beside - above) < 0.5F;
+        const float2 slanted = cornered ? diagonal() : float2(0.0F);
+        const bool sloped = slanted.y >= 2.0F;
+        const float share = sloped ? slanted.x : straight();
+        const float mask = share > 0.0F ? metal::min(exposed, 1.0F - metal::saturate(protection(point + across))) : 0.0F;
+        return mixed(center, sloped ? 0.5F * (side + roof) : upright ? side : roof, share * mask);
     };
-    return exposed > 0.0F ? blend() : center;
+    return exposed > 0.0F ? blended() : center;
 }
 
 template <typename Record>

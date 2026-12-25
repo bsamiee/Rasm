@@ -1,12 +1,11 @@
-#include "fft.h"
 #include "graphics/effects/ocean.h"
-#include "graphics/shading/brdf.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/noise.h"
+#include "graphics/shading/numerics/fourier.h"
 #include "graphics/shading/optics.h"
-#include "materials/atmosphere_transport.h"
+#include "graphics/shading/surface_layers.h"
 #include "materials/surface_words.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -14,6 +13,8 @@
 constexpr constant float ocean_gravity = 9.80665F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static constexpr auto ocean_lines(const uint size) -> uint { return size >= 512U ? 1U : size < 512U / size ? size : 512U / size; }
 
 static constexpr auto ocean_gain(const uint size) -> float { return float(size) / float(shader_ocean_fft_radix); }
 
@@ -87,7 +88,7 @@ template <uint Size>
     constant shader_ocean_evolution& motion [[buffer(0)]],
     const uint3 element [[thread_position_in_grid]],
     const uint3 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 lines[Size * fft_lines(Size)];
+    threadgroup float4 lines[2U * Size * ocean_lines(Size)];
     const uint cascade = element.z / shader_ocean_wave_maps_per_band;
     const float size = motion.sizes[cascade];
     const auto evolved = [&](const uint column) {
@@ -104,7 +105,9 @@ template <uint Size>
         return element.z % shader_ocean_wave_maps_per_band == 0U ? float4(h * (1.0F - chop.x), chop.y * h_i - slope.x * h) : float4(h_i * (slope.y - metal::dot(slope, chop)), 0.0F, 0.0F);
     };
     const auto store = [&](const uint column, const float4 value) { output.write(value, uint2(column, element.y), element.z); };
-    fft_line<true, Size, 1U>(local.x, lines + local.y * Size, evolved, store, metal::bool_constant<(Size <= 16U)>{});
+    const Fourier_line line{Size, local.x, Size / uint(shader_ocean_fft_radix)};
+    const Fourier_waves waves = line(Fourier_line::storage(lines, Size, local.y), -1.0F, evolved);
+    each(line.lane, Size, line.lanes, [&](const uint at) { store(at, waves(at)); });
 }
 
 template <uint Size>
@@ -112,10 +115,12 @@ template <uint Size>
     metal::texture2d_array<float, metal::access::read> input [[texture(1)]],
     const uint3 element [[thread_position_in_grid]],
     const uint3 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 lines[Size * fft_lines(Size)];
+    threadgroup float4 lines[2U * Size * ocean_lines(Size)];
     const auto read = [&](const uint row) { return input.read(uint2(element.y, row), element.z); };
     const auto store = [&](const uint row, const float4 value) { output.write(value / ocean_gain(Size), uint2(element.y, row), element.z); };
-    fft_line<true, Size, 1U>(local.x, lines + local.y * Size, read, store, metal::bool_constant<(Size <= 16U)>{});
+    const Fourier_line line{Size, local.x, Size / uint(shader_ocean_fft_radix)};
+    const Fourier_waves waves = line(Fourier_line::storage(lines, Size, local.y), -1.0F, read);
+    each(line.lane, Size, line.lanes, [&](const uint at) { store(at, waves(at)); });
 }
 
 #define INSTANTIATE_OCEAN_FFT(size) \
@@ -186,14 +191,19 @@ template <bool Sky>
         const float fresnel = dielectric_fresnel(metal::saturate(-metal::dot(ray, normal)), sea.refractive_index);
         const float roughness = metal::saturate(metal::fast::sqrt(sea.roughness * sea.roughness + displaced.w));
         const float3 tangent = safe_normalize(metal::cross(normal, float3(0.0F, 0.0F, 1.0F)));
-        const auto lobes = shading::make_brdf_lobes(normal, tangent, -ray, {.roughness = roughness}, dielectric_fresnel(1.0F, sea.refractive_index));
-        const float3 reflected = Sky ? shading::environment_brdf_lobe(lobes, environment) : fresnel * studio_environment(reflection, float2(roughness, 1.0F));
+        const auto wet = [&] {
+            auto surface = dielectric_surface(float3(0.0F), roughness);
+            surface.ior = sea.refractive_index;
+            return surface;
+        };
+        const auto surface = shading::viewed(shading::Base{wet(), shading::basis(normal, tangent)}, -ray, normal);
+        const float3 reflected = Sky ? surface.gathered([&](const float3 heading, const float) { return environment(heading); }) : fresnel * studio_environment(reflection, float2(roughness, 1.0F));
         const auto sun_at_surface = [&] {
             const float3 air_origin(0.0F, air.medium.planet_radius, 0.0F);
             return air.irradiance * solar_transport(air_origin, sun, air.medium, depth, air.solar_radius);
         };
         const float3 irradiance = Sky ? sun_at_surface() : float3(sea.sunlight);
-        const float3 sunlight = irradiance * shading::evaluate_brdf_lobe(lobes, float4(sun, Sky ? metal::fast::sin(air.solar_radius) : 0.0F));
+        const float3 sunlight = irradiance * surface(float4(sun, Sky ? metal::fast::sin(air.solar_radius) : 0.0F));
         const float cap = metal::smoothstep(sea.breaking.x, sea.breaking.y, -displaced.z);
         const auto crest = [&](const uint band) { return foam_map.sample(tiled, origin / sea.sizes[band], band).r * close[band]; };
         const float foam = sea.foam_coverage * (metal::is_null_texture(foam_map) ? cap : metal::max(cap, metal::max3(crest(0U), crest(1U), crest(2U))));

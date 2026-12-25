@@ -1,0 +1,250 @@
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#import <Metal/Metal.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <numbers>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include "metal/bakery.hpp"
+#include "metal/compute_harness.hpp"
+
+extern "C" {
+#include "graphics/materials/preview.h"
+}
+
+namespace material {
+
+namespace {
+
+using Catch::Matchers::WithinAbs;
+using Catch::Matchers::WithinRel;
+
+using Pixel = std::array<float, 4>;
+
+template <typename Handle, auto Destroy>
+using Owned = std::unique_ptr<Handle, std::constant_wrapper<Destroy>>;
+
+using Library = Owned<material_library, material_library_destroy>;
+using Studio = Owned<material_studio, material_studio_destroy>;
+using Scene = Owned<material_scene, material_scene_destroy>;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Substance {
+    std::string_view name;
+    material_texel texel;
+};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+template <typename Made>
+auto made(auto create) -> Made* {
+    Made* value = nullptr;
+    const material_error* error = nullptr;
+    const auto status = create(&value, &error);
+    const std::string message{material_error_message_read(error)};
+    material_error_destroy(error);
+    INFO(message);
+    REQUIRE(status == material_status_done);
+    return value;
+}
+
+struct Bench {
+    id<MTLDevice> device{MTLCreateSystemDefaultDevice()};
+    Library library{made<material_library>([&](auto value, auto error) {
+        const auto path = (test::metal::companion_library().parent_path() / "rasm-material-shaders.metallib").string();
+        const material_shaders shaders{.path = path.c_str(), .bytes = nullptr, .size = 0U, .listing = nullptr, .listing_size = 0U};
+        return material_library_open(material_interface_digest(), (__bridge void*)device, &shaders, 1U, nullptr, value, error);
+    })};
+
+    auto studio(material_lighting lighting) const -> Studio {
+        lighting.turn = {0, 0, 0, 1};
+        lighting.gain = {1, 1, 1};
+        lighting.size = 1;
+        lighting.side = 128;
+        lighting.filtered_side = 64;
+        return Studio{made<material_studio>([&](auto value, auto error) { return material_studio_create(library.get(), &lighting, value, error); })};
+    }
+
+    auto scene(const material_body& body) const -> Scene {
+        return Scene{made<material_scene>([&](auto value, auto error) { return material_scene_create(library.get(), &body, value, error); })};
+    }
+
+    auto texture(NSUInteger side) const -> id<MTLTexture> {
+        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:side height:side mipmapped:NO];
+        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        descriptor.storageMode = MTLStorageModeShared;
+        return [device newTextureWithDescriptor:descriptor];
+    }
+
+    static auto pixels(id<MTLTexture> texture) -> std::vector<Pixel> {
+        std::vector<Pixel> values(texture.width * texture.height);
+        [texture getBytes:values.data() bytesPerRow:texture.width * sizeof(Pixel) fromRegion:MTLRegionMake2D(0, 0, texture.width, texture.height) mipmapLevel:0];
+        return values;
+    }
+
+    auto lit(const material_body& body, const Studio& studio, const material_shot& shot) const -> std::vector<Pixel> {
+        constexpr NSUInteger side = 48;
+        const auto gathered = texture(side);
+        const auto held = scene(body);
+        const material_picture picture{.radiance = (__bridge void*)gathered, .normals = nullptr, .diffuse = nullptr, .specular = nullptr, .depths = nullptr, .motions = nullptr, .roughness = nullptr};
+        const material_error* error = nullptr;
+        REQUIRE(material_scene_light(held.get(), studio.get(), &shot, &picture, scheduling_pace_shared, &error) == material_status_done);
+        return pixels(gathered);
+    }
+};
+
+auto neutral() -> material_texel {
+    material_texel texel{};
+    texel.surface = metal_surface_properties_dielectric;
+    texel.surface.base = {1, 1, 1, 1};
+    texel.surface.subsurface_radius = {0.02F, 0.02F, 0.02F, 0};
+    return texel;
+}
+
+auto changed(auto change) -> material_texel {
+    auto texel = neutral();
+    change(texel.surface);
+    return texel;
+}
+
+auto shot_from(simd_float3 eye, float reach, std::uint32_t samples) -> material_shot {
+    const auto forward = -simd_normalize(eye);
+    const auto guide = std::abs(forward.z) < 0.99F ? simd_float3{0, 0, 1} : simd_float3{0, 1, 0};
+    const auto across = simd_normalize(simd_cross(forward, guide));
+    const auto up = simd_cross(across, forward);
+    const auto stored = [](simd_float3 value) static { return packed_float3{value.x, value.y, value.z}; };
+    const material_camera camera{
+        .eye = stored(eye), .perspective = 0, .forward = stored(forward), .nearest = 0.01F, .across = stored(reach * across), .farthest = 100, .up = stored(reach * up), .reserved = 0
+    };
+    constexpr auto unset = std::numeric_limits<float>::quiet_NaN();
+    return {.camera = camera, .previous = camera, .jitter = {unset, unset}, .frame = 0, .samples = samples, .bounces = 32, .scatterings = 64, .seed = 3, .brightest = std::numeric_limits<float>::infinity(), .white_luminance = 1, .exterior_ior = 1};
+}
+
+auto body_of(material_form form, const material_texel& texel, float side) -> material_body {
+    return {
+        .maps = {.uniform_texel = texel, .rows = nullptr, .row_mask = 0, .extent = {side, side}},
+        .relief = {.form = form, .columns = 130, .rows = 130, .height_slice = 0, .extent = {}, .origin = {0, 0}, .size = {side, side}, .thickness = 0.1F * side, .rounding = 0.2F, .height = 0, .reserved = 0},
+        .positions = nullptr,
+        .strands = nullptr,
+        .strand_count = 0
+    };
+}
+
+auto mean_where(std::span<const Pixel> pixels, auto chosen) -> float {
+    const auto values = pixels | std::views::filter(chosen) | std::views::transform([](const Pixel& pixel) static { return double((pixel[0] + pixel[1] + pixel[2]) / 3); }) | std::ranges::to<std::vector>();
+    REQUIRE_FALSE(values.empty());
+    return static_cast<float>(std::ranges::fold_left(values, 0.0, std::plus{}) / static_cast<double>(values.size()));
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("A body that absorbs nothing vanishes in uniform light, whatever it is made of", "[gpu][materials][lighting]") {
+    const Bench bench;
+    const auto room = bench.studio({.backdrop = {.sky = {1, 1, 1}, .ground = 1, .horizon = {}, .horizon_height = 0, .softbox = {}, .softbox_side = 0, .horizon_width = 0.1F, .softbox_width = 0.1F}});
+    const std::array substances{
+        Substance{"diffuse", neutral()},
+        Substance{"rough diffuse", changed([](auto& surface) { surface.diffuse_roughness = 1; })},
+        Substance{"metal", changed([](auto& surface) { surface.conductor.w = 1; })},
+        Substance{"rough metal", changed([](auto& surface) { surface.conductor.w = 1; surface.roughness = 0.9F; })},
+        Substance{"scattering body", changed([](auto& surface) { surface.subsurface.w = 1; })},
+        Substance{"clear glass", changed([](auto& surface) { surface.transmission.w = 1; surface.roughness = 0.05F; })},
+        Substance{"coated", changed([](auto& surface) { surface.coat.w = 1; })},
+        Substance{"half coated metal", changed([](auto& surface) { surface.conductor.w = 1; surface.coat.w = 0.5F; })},
+        Substance{"dusted", changed([](auto& surface) { surface.fuzz.w = 1; })},
+        Substance{"mesh with holes", changed([](auto& surface) { surface.opacity = 0.5F; })},
+    };
+    std::ranges::for_each(std::array{material_form_sphere, material_form_cube}, [&](material_form form) {
+        std::ranges::for_each(substances, [&](const Substance& substance) {
+            CAPTURE(form, substance.name);
+            const auto seen = bench.lit(body_of(form, substance.texel, 1), room, shot_from({1.1F, -1.7F, 1.2F}, 0.12F, 64));
+            CHECK_THAT(mean_where(seen, [](const Pixel& pixel) static { return pixel[3] > 0.5F; }), WithinAbs(1.0F, 0.02F));
+        });
+    });
+}
+
+TEST_CASE("A slope that falls to the right turns its light side to a lamp on the right", "[gpu][materials][lighting]") {
+    const Bench bench;
+    const metal_light lamp{.picture = {}, .shape = metal_light_shape_distant, .focus = 0, .center = {1, 0, 1}, .angular_radius = 0.02F, .across = {}, .reserved = 0, .up = {}, .reserved_up = 0, .radiance = {1, 1, 1}, .reserved_radiance = 0};
+    const auto room = bench.studio({.lights = &lamp, .light_count = 1, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
+    const auto lit = [&](packed_float2 slope) {
+        auto texel = changed([](auto& surface) { surface.specular.w = 0; });
+        texel.slope = texel.coat_slope = slope;
+        return mean_where(bench.lit(body_of(material_form_plane, texel, 1), room, shot_from({0, 0, 1}, 0.01F, 16)), [](const Pixel&) static { return true; });
+    };
+    const auto expected = [flat = lit({0, 0})](float across, float down) { return flat * (1 - across) / std::sqrt(1 + (across * across) + (down * down)); };
+    CHECK_THAT(lit({-0.3F, 0}), WithinRel(expected(-0.3F, 0), 0.02F));
+    CHECK_THAT(lit({0.3F, 0}), WithinRel(expected(0.3F, 0), 0.02F));
+    CHECK_THAT(lit({0, 0.4F}), WithinRel(expected(0, 0.4F), 0.02F));
+}
+
+TEST_CASE("A softbox over a matte plane gives the light its size, distance and radiance state", "[gpu][materials][lighting]") {
+    const Bench bench;
+    constexpr float half = 0.5F;
+    constexpr float distance = 1.25F;
+    constexpr float radiance = 3;
+    const metal_light softbox{
+        .picture = {}, .shape = metal_light_shape_rectangle, .focus = 0, .center = {0, 0, distance}, .angular_radius = 0, .across = {half, 0, 0}, .reserved = 0, .up = {0, -half, 0}, .reserved_up = 0, .radiance = {radiance, radiance, radiance}, .reserved_radiance = 0
+    };
+    const auto room = bench.studio({.lights = &softbox, .light_count = 1, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
+    const auto matte = changed([](auto& surface) { surface.specular.w = 0; });
+    const auto seen = bench.lit(body_of(material_form_plane, matte, 1), room, shot_from({0, 0, 1}, 0.01F, 256));
+    const float slope = half / std::hypot(half, distance);
+    const float form = 4 * std::numbers::inv_pi_v<float> * slope * std::atan(slope);
+    CHECK_THAT(mean_where(seen, [](const Pixel&) static { return true; }), WithinRel(radiance * form, 0.02F));
+}
+
+TEST_CASE("A preview shows every view of a formed material, and refuses a picture of another size", "[gpu][materials][lighting]") {
+    const Bench bench;
+    const material_stage* stages = nullptr;
+    REQUIRE(material_library_stages_read(bench.library.get(), &stages) > 0);
+    const auto& stage = stages[0];
+    REQUIRE(stage.preset_count > 0);
+    const material_node node{.stage = stage.name, .record = stage.presets[0].record, .size = stage.size, .varying = nullptr, .varying_count = 0, .before = 0, .second = 0};
+    const material_graph graph{.nodes = &node, .count = 1, .formed = 0};
+    const Owned<material_program, material_program_destroy> program{made<material_program>([&](auto value, auto error) { return material_program_create(bench.library.get(), &graph, value, error); })};
+    auto sheet = material_sheet_quick;
+    sheet.pixels = 48;
+    sheet.texels = 256;
+    sheet.cells = 128;
+    sheet.shot.samples = 8;
+    const auto preview = [&](id<MTLTexture> picture) {
+        const material_error* error = nullptr;
+        const auto status = material_program_preview(program.get(), &sheet, nullptr, (__bridge void*)picture, &error);
+        material_error_destroy(error);
+        return status;
+    };
+    MTLTextureDescriptor* const wide = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:4 * sheet.pixels height:sheet.pixels mipmapped:NO];
+    wide.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    wide.storageMode = MTLStorageModeShared;
+    const auto picture = [bench.device newTextureWithDescriptor:wide];
+    REQUIRE(preview(picture) == material_status_done);
+    const auto seen = Bench::pixels(picture);
+    CHECK(std::ranges::all_of(seen | std::views::join, [](float value) static { return std::isfinite(value); }));
+    std::ranges::for_each(std::views::indices(4UZ), [&](std::size_t view) {
+        CAPTURE(view);
+        const auto covered = std::ranges::count_if(std::views::indices(seen.size()), [&](std::size_t at) { return at % (4 * sheet.pixels) / sheet.pixels == view && seen[at][3] > 0.5F; });
+        CHECK(covered > std::ptrdiff_t{sheet.pixels} * sheet.pixels / 4);
+    });
+    CHECK(preview(bench.texture(sheet.pixels)) == material_status_invalid);
+}
+
+}
+
+}

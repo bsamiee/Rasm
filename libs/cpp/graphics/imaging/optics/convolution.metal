@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/imaging/optics/convolution.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/sampling.h"
@@ -70,14 +70,13 @@ template <typename Parameters, bool Tensor = false>
 [[kernel]] void convolution_tiled(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     constant Parameters& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
     const device float* weights [[buffer(2)]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]],
     const uint lane [[thread_index_in_threadgroup]]) {
     constexpr uint capacity = 16384U / sizeof(float4);
     threadgroup float4 tile[capacity];
-    const uint2 position = grid_position(origin);
+    const uint2 position = grid_position();
     const auto gather = [&](const Convolution window, const auto evaluate) {
         const uint2 extent(window.width, window.height);
         const uint2 span = size + extent - 1U;
@@ -100,9 +99,8 @@ INSTANTIATE_KERNEL("convolution_edges_tiled", convolution_tiled, Convolution_edg
 [[kernel]] void convolution(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     constant Convolution& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
     const device float* weights [[buffer(2)]]) {
-    const uint2 position = grid_position(origin);
+    const uint2 position = grid_position();
     const uint2 extent = uint2(parameters.width, parameters.height);
     output.write(gathered(input, parameters, position, extent, [&](const auto read) { return convolved<0U>(read, extent, weights)[0]; }), position);
 }
@@ -111,9 +109,8 @@ template <int Stride>
 [[kernel]] void reconstruct(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::sample> reference [[texture(2)]],
-    metal::texture2d<float, metal::access::sample> estimate [[texture(3)]],
-    constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 position = grid_position(origin);
+    metal::texture2d<float, metal::access::sample> estimate [[texture(3)]]) {
+    const uint2 position = grid_position();
     const float4 pixel = source.read(position);
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 step = 1.0F / float2(texture_extent(output));

@@ -4,35 +4,6 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum metal_seed_stream : uint32_t {
-    metal_seed_stream_film_grain,
-    metal_seed_stream_sensor_noise,
-    metal_seed_stream_video_sync,
-    metal_seed_stream_glitch,
-    metal_seed_stream_mosaic,
-    metal_seed_stream_glyph_cells,
-    metal_seed_stream_film_marks,
-    metal_seed_stream_film_flicker,
-    metal_seed_stream_wave_warp,
-    metal_seed_stream_turbulence,
-    metal_seed_stream_glass,
-    metal_seed_stream_camera_shake,
-    metal_seed_stream_noise_texture,
-    metal_seed_stream_fog,
-    metal_seed_stream_starfield,
-    metal_seed_stream_particle_field,
-    metal_seed_stream_shapes,
-    metal_seed_stream_lightning,
-    metal_seed_stream_grid,
-    metal_seed_stream_lens_flare,
-    metal_seed_stream_light_rays,
-    metal_seed_stream_star_glare,
-    metal_seed_stream_film_weave,
-    metal_seed_stream_video_noise,
-    metal_seed_stream_video_snow,
-    metal_seed_stream_coverage
-} metal_seed_stream;
-
 typedef struct metal_seed_parameters {
     int32_t seed;
     uint32_t period;
@@ -62,6 +33,14 @@ static inline auto pcg(const metal::vec<uint, Lanes> words) -> metal::vec<uint, 
     return pcg_round(mixed ^ (mixed >> 16U));
 }
 
+template <typename Words>
+static inline auto nested_scramble(const Words reversed, const Words seed) -> Words {
+    const Words spread = (reversed ^ (reversed * 0x3D20ADEAU)) + seed;
+    const Words scaled = spread * ((seed >> 16U) | 1U);
+    const Words folded = scaled ^ (scaled * 0x05526C56U);
+    return folded ^ (folded * 0x53A22864U);
+}
+
 static inline auto seeded(const metal_seed_parameters seed) -> uint { return pcg(uint3(as_type<uint>(seed.seed), seed.period, seed.stream)).x; }
 
 static inline auto branch(const uint field, const uint index) -> uint { return pcg(uint3(field, index, 0U)).x; }
@@ -75,9 +54,27 @@ static inline auto wrap_hash_cell(const Coordinate whole) -> Words {
     return metal::select(residue, Words(0U) - residue, finite < 0.0F);
 }
 
-static inline auto hashed(const int4 cell, const uint field) -> uint4 {
-    const uint3 words = pcg(uint3(as_type<uint2>(cell.xy), pcg(uint3(as_type<uint2>(cell.zw), field)).x));
-    return uint4(words, pcg(words).x);
+static inline auto mixed_word(const uint word) -> uint {
+    const uint first = (word ^ (word >> 16U)) * 0x21F0AAADU;
+    const uint second = (first ^ (first >> 15U)) * 0x735A2D97U;
+    return second ^ (second >> 15U);
+}
+
+template <int L>
+[[gnu::always_inline]] static inline auto hashed(const metal::vec<int, L> cell, const uint field) -> uint4 {
+    const metal::vec<uint, L> axes = as_type<metal::vec<uint, L>>(cell);
+    const uint pair = mixed_word(mixed_word(field + axes[0]) + axes[1]);
+    const uint word = [&] {
+        if constexpr (L == 2) {
+            return pair;
+        } else if constexpr (L == 3) {
+            return mixed_word(pair + axes[2]);
+        } else {
+            return mixed_word(mixed_word(pair + axes[2]) + axes[3]);
+        }
+    }();
+    const uint4 lanes = word * uint4(1U, 0x9E3779B9U, 0x85EBCA77U, 0xC2B2AE3DU);
+    return lanes ^ (lanes >> 16U);
 }
 
 // --- [DISTRIBUTIONS]
@@ -143,6 +140,12 @@ template <typename T>
     return normal_quantile_from_tail(metal::select(T(NAN), tail, p >= 0.0F && p <= 1.0F));
 }
 
+template <typename T>
+static inline auto triangular_quantile(const T p) -> T {
+    const T centered = 2.0F * p - 1.0F;
+    return metal::copysign(1.0F - metal::sqrt(metal::max(1.0F - metal::abs(centered), 0.0F)), centered);
+}
+
 // --- [DRAWS]
 
 template <int Lanes>
@@ -150,11 +153,9 @@ static inline auto unit_draws(const metal::vec<uint, Lanes> words) -> metal::vec
     return metal::fma(metal::vec<float, Lanes>(words >> 9U), 0x1p-23F, 0x1p-24F);
 }
 
-static inline auto unit_draws(const int4 cell, const uint field) -> float4 { return unit_draws(hashed(cell, field)); }
-
-static inline auto r2_sample(const uint index, const uint2 rotation = uint2(1U << 31U)) -> float2 {
-    constexpr uint2 step(3242174889U, 2447445414U);
-    return unit_draws(rotation + index * step);
+template <int L>
+static inline auto unit_draws(const metal::vec<int, L> cell, const uint field) -> float4 {
+    return unit_draws(hashed(cell, field));
 }
 
 [[gnu::always_inline]] static inline auto normal_draws(const int4 cell, const uint field) -> float4 { return normal_quantile(unit_draws(cell, field)); }

@@ -2,7 +2,7 @@
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/effects/materials/aggregate.h"
+#include "graphics/effects/materials/grains.h"
 #include "graphics/effects/materials/grains.h"
 #include "graphics/effects/materials/profiles.h"
 

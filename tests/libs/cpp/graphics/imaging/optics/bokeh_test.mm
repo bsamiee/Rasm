@@ -42,7 +42,7 @@ TEST_CASE("Axial aberration conserves point energy independently across sharp an
             .border = metal_wrap_mode_code_clamp,
             .depth = {}
         };
-        const auto actual = image.pass("bokeh_gather", {input, image.solid(radius, side, side), image.solid(radius)}, {image.uniform(settings), image.uniform(metal_grid_origin{})});
+        const auto actual = image.pass("bokeh_gather", {input, image.solid(radius, side, side), image.solid(radius)}, {image.uniform(settings)});
         std::array<double, side * side> distances{};
         std::ranges::transform(std::views::indices(distances.size()), distances.begin(), [](std::size_t pixel) static {
             constexpr auto center = static_cast<double>(side - 1U) / 2.0;

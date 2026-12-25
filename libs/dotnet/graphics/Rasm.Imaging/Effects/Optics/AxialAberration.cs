@@ -22,9 +22,10 @@ public sealed record AxialAberration : IEffect<AxialAberration>, IDomains<AxialA
     [Range(0d, 1d)] public float Green { get; init; }
     [Range(0d, 1d)] public float Blue { get; init; } = 1f;
 
-    public EffectNeeds Needs => (float)Radius.Value is 0f ? EffectNeeds.None : Radius.Needs;
+    bool IEffect<AxialAberration>.Idle => (float)Radius.Value is 0f || Aperture.Obstruction is 1d;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => (float)Radius.Value is 0f ? Option<EffectResult>.None
-            : context.Varied(input, Radius).Bind(radius => Defocus.Blurred(input, context.Extent, Aperture, 0d, radius, new Vector4(Red, Green, Blue, 0f)));
+        => context.Varied(input, Radius)
+            .Bind(radius => Bokeh.Uniform(input, context.Extent, new BokehShape(Aperture), radius, WrapMode.Clamp, new Vector4(Red, Green, Blue, 0f)))
+            .Map(static pass => Some<EffectResult>(pass));
 }

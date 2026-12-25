@@ -11,27 +11,37 @@ target_sources(
         FILE_SET HEADERS
             BASE_DIRS ../..
             FILES
+                accumulation.h
                 aperture.h
-                brdf.h
+                blend.h
                 color.h
                 distortion.h
                 fields.h
                 flow.h
                 geometry.h
                 gradient_noise.h
+                grid.h
                 hash.h
+                lights.h
                 lines.h
                 medium.h
+                neural_network.h
+                neural_texture.h
                 noise.h
                 optics.h
                 parameter.h
                 primitives.h
                 projections.h
+                random/draws.h
                 sampling.h
                 scatter.h
+                spectra.h
                 stars.h
+                substances.h
                 surface_properties.h
+                transport.h
                 varying.h
-        FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES blend.h distance_transform.h dual.h filter.h instantiation.h perceptual.h voronoi.h
+                visibility.h
+        FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES cells.h diffuse.h distance_transform.h dual.h filter.h instantiation.h microfacet.h microflake.h numerics/fourier.h numerics/iteration.h numerics/rational.h numerics/reduction.h numerics/reservation.h perceptual.h procedural.h random/sequences.h strewing.h surface_layers.h surface_location.h voronoi.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap ShadingLayout.apinotes
 )

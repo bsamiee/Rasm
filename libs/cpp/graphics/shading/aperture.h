@@ -82,6 +82,34 @@ static inline auto iris_area(const metal_iris_parameters iris) -> float {
     return outer * iris.circumradius * iris.circumradius * ((1.0F - obstruction) * (1.0F + obstruction)) / iris.squeeze;
 }
 
+static inline auto iris_point(const metal_iris_parameters iris, const float2 square) -> float2 {
+    const Iris_boundary boundary = iris_radius({iris.blades, iris.rotation, iris.roundness, iris.obstruction, iris.squeeze, 1.0F});
+    const float obstruction = metal::saturate(iris.obstruction);
+    const float reach = iris.circumradius * metal::sqrt(metal::mix(obstruction * obstruction, 1.0F, square.y));
+    const auto blade = [&] {
+        const float across = square.x * math_tau / boundary.sector;
+        const float index = metal::floor(across);
+        const float share = metal::fma(2.0F, across - index, -1.0F);
+        const float corner = metal::sin(0.5F * boundary.sector);
+        const float bend = (1.0F - boundary.curvature) * (1.0F + boundary.curvature) / boundary.scale;
+        const auto swept = [&](const float height) {
+            const float sine = bend * height;
+            const float squared = sine * sine;
+            const float cosine = metal::sqrt(1.0F - squared);
+            const float sag = height * sine / (1.0F + cosine);
+            const float segment = squared < metal::sqrt(FLT_EPSILON) ? sine * metal::fma(squared, 0.075F, 1.0F / 6.0F) : (metal::asin(sine) - sine) / squared;
+            return float3(height * metal::fma(height, segment, boundary.apothem()), boundary.apothem() + sag / cosine, boundary.apothem() - sag);
+        };
+        const float target = share * swept(corner).x;
+        const float height = fold(Steps<2U>(), share * corner, [&](const uint, const float held) {
+            const float3 reached = swept(held);
+            return held - (reached.x - target) / reached.y;
+        });
+        return rotation(boundary.phase + boundary.sector * (index - 0.5F)) * float2(swept(height).z, height);
+    };
+    return (boundary.sector > 0.0F ? blade() : bearing(math_tau * square.x)) * reach * float2(1.0F / iris.squeeze, 1.0F);
+}
+
 [[gnu::always_inline]] static inline auto iris_outline(const metal_iris_parameters iris) {
     return [axes = float2(iris.squeeze, 1.0F), boundary = iris_radius(iris)](const float2 point) __attribute__((always_inline)) { return boundary.outline(point * axes); };
 }

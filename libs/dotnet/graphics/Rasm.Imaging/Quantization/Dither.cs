@@ -1,15 +1,12 @@
 using System.Collections.Generic;
 using System.Numerics;
 using System.Numerics.Tensors;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using CommunityToolkit.HighPerformance;
 using MathNet.Numerics.Statistics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing.Processors.Quantization;
 
 namespace Rasm.Imaging.Quantization;
@@ -23,37 +20,34 @@ public closed record ThresholdMap {
 
         public Ordered(ReadOnlyMemory2D<float> thresholds) => Thresholds = thresholds.ToArray();
 
-        internal Ordered(int side) {
-            int depth = int.Log2(side - 1) + 1;
-            int[] digits = [.. Enumerable.Range(0, side).Select(value =>
-                Enumerable.Range(0, depth).Aggregate(0, (bits, level) => (bits << 2) | ((value >> level) & 1)))];
-            IEnumerable<double> order = from row in digits from column in digits select 1d + (row | ((row ^ column) << 1));
-            IEnumerable<double> ranks = int.IsPow2(side) ? order : order.Ranks();
+        internal Ordered(int side, IEnumerable<double> order) {
             double count = (double)side * side;
-            float[] thresholds = [.. ranks.Select(rank => (float)((rank - 0.5d) / count - 0.5d))];
+            float[] thresholds = [.. order.Ranks(RankDefinition.First).Select(rank => (float)((rank - 0.5d) / count - 0.5d))];
             Thresholds = new(thresholds, side, side);
         }
     }
     public sealed record WhiteNoise : ThresholdMap;
-
-    public sealed record BlueNoise : ThresholdMap {
-        private const string Resource = "HDR_RGBA_4.png";
-
-        public static PixelPass Texture { get; } =
-            Optional(typeof(BlueNoise).Assembly.GetManifestResourceStream(Resource)).ToFin(Fault.Of(ImagingReason.Missing, Resource)).Bind(Decoded).ThrowIfFail();
-
-        private static Fin<PixelPass> Decoded(Stream stream) {
-            using Stream owned = stream;
-            using Image<RgbaVector> image = Image.Load<RgbaVector>(owned);
-            return PixelExtent.Validated(image.Width, image.Height).Map(PixelPass (extent) =>
-                PixelPass.Of(new PixelFrame(default, extent, extent, new PixelContent.Values(), block => image.CopyPixelDataTo(MemoryMarshal.Cast<float, RgbaVector>(block)))));
-        }
-    }
+    public sealed record BlueNoise : ThresholdMap;
+    public sealed record Mask(PixelPass Values, int Frames = 1) : ThresholdMap;
 
     public static ThresholdMap Bayer8 { get; } = Bayer(8).ThrowIfFail();
 
     public static Fin<Ordered> Bayer(int side)
-        => Fault.Unless(side >= 2, ImagingReason.Range, side).Bind(_ => PixelExtent.Validated(side, side)).Map(static extent => new Ordered(extent.Width));
+        => Ranked(side, (column, row) => Digits(row, side) | ((Digits(row, side) ^ Digits(column, side)) << 1));
+
+    public static Fin<Ordered> ClusteredDot(int side)
+        => Ranked(side, (column, row) => Vector2.DistanceSquared(new(column, row), new(0.5f * (side - 1))) + float.Atan2(row - 0.5f * (side - 1), column - 0.5f * (side - 1)) / (4f * float.Pi));
+
+    public static Fin<Ordered> Lines(int side) => Ranked(side, (_, row) => Digits(row, side));
+
+    public static Fin<Ordered> DiagonalLines(int side) => Ranked(side, (column, row) => Digits((column + row) % side, side));
+
+    public static Fin<Ordered> Ranked(int side, Func<int, int, double> order)
+        => Fault.Unless(side >= 2, ImagingReason.Range, side).Bind(_ => PixelExtent.Validated(side, side))
+            .Map(extent => new Ordered(extent.Width, from row in Enumerable.Range(0, extent.Height) from column in Enumerable.Range(0, extent.Width) select order(column, row)));
+
+    private static int Digits(int value, int side)
+        => Enumerable.Range(0, int.Log2(side - 1) + 1).Aggregate(0, (bits, level) => (bits << 2) | ((value >> level) & 1));
 }
 
 public sealed record DiffusionKernel {
@@ -93,6 +87,10 @@ public sealed partial class Dither {
     public static readonly Dither Bayer4 = new("bayer-4", ThresholdMap.Bayer(4).ThrowIfFail());
     public static readonly Dither Bayer8 = new("bayer-8", ThresholdMap.Bayer8);
     public static readonly Dither Bayer16 = new("bayer-16", ThresholdMap.Bayer(16).ThrowIfFail());
+    public static readonly Dither ClusteredDot4 = new("clustered-dot-4", ThresholdMap.ClusteredDot(4).ThrowIfFail());
+    public static readonly Dither ClusteredDot8 = new("clustered-dot-8", ThresholdMap.ClusteredDot(8).ThrowIfFail());
+    public static readonly Dither Lines4 = new("lines-4", ThresholdMap.Lines(4).ThrowIfFail());
+    public static readonly Dither DiagonalLines4 = new("diagonal-lines-4", ThresholdMap.DiagonalLines(4).ThrowIfFail());
     public static readonly Dither FloydSteinberg = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(FloydSteinberg)), DiffusionKernel.Normalized(2, [0, 0, 7, 3, 5, 1]));
     public static readonly Dither Atkinson = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Atkinson)), DiffusionKernel.Normalized(3, [0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0], divisor: 8f));
     public static readonly Dither Burkes = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Burkes)), DiffusionKernel.Normalized(2, [0, 0, 0, 8, 4, 2, 4, 8, 4, 2]));
@@ -118,13 +116,17 @@ public closed record PaletteSource {
 }
 
 public closed record QuantizationScheme {
-    public sealed record Uniform(Quantizer Levels, Dither Method, float Amount, uint Period = 0u) : QuantizationScheme;
+    public sealed record Uniform(Quantizer Levels, Dither Method, float Amount, uint Period = 0u) : QuantizationScheme {
+        public Transfer Encoding { get; init; } = new Transfer.Linear();
+        public float Evenness { get; init; }
+    }
 
     public sealed record Posterized : QuantizationScheme {
         public Quantizer Levels { get; }
         public float Amount { get; }
         public float PreserveHue { get; }
         public float Cell { get; }
+        public Transfer Encoding { get; init; } = new Transfer.Linear();
 
         private Posterized(Quantizer levels, float amount, float preserveHue, float cell) => (Levels, Amount, PreserveHue, Cell) = (levels, amount, preserveHue, cell);
 

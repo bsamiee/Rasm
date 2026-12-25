@@ -2,6 +2,8 @@
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
+
+#include "primitives.h"
 #else
 #include <stdint.h>
 #endif
@@ -101,6 +103,30 @@ static inline auto bright_light(const float3 color, const float threshold, const
     return peak > 0.0F && passed > 0.0F ? color * (metal::isinf(peak) ? 1.0F : passed / peak) : float3(0.0F);
 }
 
+// --- [CHROMATICITIES]
+
+static inline constexpr auto tristimulus(const float2 chromaticity) -> float3 { return float3(chromaticity.x, chromaticity.y, 1.0F - chromaticity.x - chromaticity.y) / chromaticity.y; }
+
+static inline constexpr auto primary_amounts(const float3 red, const float3 green, const float3 blue, const float3 target) -> float3 {
+    const auto volume = [](const float3 a, const float3 b, const float3 c) {
+        const float3 parts = a * (b.yzx * c.zxy - b.zxy * c.yzx);
+        return parts.x + parts.y + parts.z;
+    };
+    return float3(volume(target, green, blue), volume(target, blue, red), volume(target, red, green)) / volume(red, green, blue);
+}
+
+static inline constexpr auto srgb_of(const float2 chromaticity) -> float3 {
+    const float3 red = tristimulus(float2(0.64F, 0.33F));
+    const float3 green = tristimulus(float2(0.3F, 0.6F));
+    const float3 blue = tristimulus(float2(0.15F, 0.06F));
+    return primary_amounts(red, green, blue, tristimulus(chromaticity)) / primary_amounts(red, green, blue, tristimulus(float2(0.3127F, 0.329F)));
+}
+
+static inline constexpr auto primaries_to_srgb(const float2 red, const float2 green, const float2 blue, const float2 white) -> metal::float3x3 {
+    const float3 share = primary_amounts(srgb_of(red), srgb_of(green), srgb_of(blue), srgb_of(white));
+    return metal::float3x3(srgb_of(red) * share.x, srgb_of(green) * share.y, srgb_of(blue) * share.z);
+}
+
 // --- [TRANSFER]
 
 static inline auto srgb_encoded(const float3 linear) -> float3 {
@@ -168,32 +194,20 @@ static inline auto power_curve_with_toe(const float3 magnitude, const float3 pow
     return metal::select(forward ? raised : metal::select(raised, spread * raised - offset, upper), forward ? magnitude * slope : magnitude / slope, has_toe && !upper);
 }
 
-// --- [DITHER]
+// --- [QUANTIZATION]
 
-static inline auto ign_dither(const float2 pixel) -> float { return metal::fract(52.9829189F * metal::fract(metal::dot(pixel, float2(0.06711056F, 0.00583715F)))); }
-
-static inline auto dither_8bit_offset(const float2 pixel) -> half { return half((ign_dither(pixel) + ign_dither(pixel + float2(17.0F, 59.0F)) - 1.0F) * (0.5F / 255.0F)); }
-
-static inline auto dithered(const half4 color, const float2 pixel) -> half4 {
-    const float3 rgb = float3(color.rgb);
-    const float alpha = float(color.a);
-    const float3 adjusted = metal::clamp(rgb + float(dither_8bit_offset(pixel)) * alpha, 0.0F, metal::max(alpha, 0.0F));
-    return half4(half3(metal::select(rgb, adjusted, rgb >= 0.0F && rgb <= alpha)), color.a);
+template <typename Decode>
+static inline auto quantized(const float3 code, const float levels, const float3 lift, const Decode decode) -> float3 {
+    const float3 scaled = metal::saturate(code) * levels;
+    const float3 below = metal::min(metal::floor(scaled), metal::max(levels - 1.0F, 0.0F));
+    const float3 darker = decode(below / levels);
+    const float3 share = safe_div(decode(scaled / levels) - darker, decode((below + 1.0F) / levels) - darker);
+    return metal::clamp(metal::floor(below + share + 0.5F + lift), 0.0F, levels) / levels;
 }
 
-static inline auto morton_code(const ushort2 cell) -> uint {
-    const uint2 halves = uint2(cell);
-    const uint2 bytes = (halves | (halves << 8U)) & 0x00FF00FFU;
-    const uint2 nibbles = (bytes | (bytes << 4U)) & 0x0F0F0F0FU;
-    const uint2 pairs = (nibbles | (nibbles << 2U)) & 0x33333333U;
-    const uint2 bits = (pairs | (pairs << 1U)) & 0x55555555U;
-    return bits.x | (bits.y << 1U);
-}
-
-static inline auto bayer_threshold(const uint2 pixel, const uint levels = 2U) -> float {
-    const uint depth = metal::min(levels, uint((FLT_MANT_DIG - 1) / 2));
-    const uint reversed = metal::reverse_bits(morton_code(ushort2(uint2(pixel.x ^ pixel.y, pixel.y))));
-    return depth == 0U ? 0.5F : metal::ldexp(float(reversed >> (32U - 2U * depth)) + 0.5F, -2 * int(depth));
+template <typename Decode>
+static inline auto quantized_associated(const float4 color, const float levels, const float3 lift, const Decode decode) -> float4 {
+    return float4(metal::select(color.rgb, metal::min(quantized(color.rgb, levels, lift, decode), color.a), color.rgb >= 0.0F && color.rgb <= color.a), color.a);
 }
 
 #endif

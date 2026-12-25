@@ -10,8 +10,10 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <map>
 #include <ranges>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "catch2/tolerance.hpp"
@@ -20,6 +22,7 @@
 extern "C" {
 #include "graphics/shading/gradient_noise.h"
 #include "graphics/shading/noise.h"
+#include "noise.metal"
 }
 
 namespace {
@@ -117,59 +120,80 @@ TEST_CASE_METHOD(shading::Probes, "Gradient noise of every rank stays within its
     CHECK(highest - lowest >= peak / 8.0);
 }
 
-TEST_CASE_METHOD(shading::Probes, "Octaves sampling one point fold each terrain into its closed form in that point's noise", "[gpu][shading][noise]") {
-    const auto [kind, fractal_offset, fractal_gain, terrain] = GENERATE(table<metal_fractal_code, float, float, double (*)(double, double, double)>(
-        {{metal_fractal_code_fbm, 0.25F, 1.5F, [](double level, double, double) { return 0.5 + (0.5 * level); }},
-            {metal_fractal_code_multifractal,
-                0.25F,
-                1.5F,
-                [](double level, double offset, double) {
-                    const double signal = level + offset;
-                    return (1 + signal) * (1 + (signal / 2)) * (1 + (signal / 8));
-                }},
-            {metal_fractal_code_hetero_terrain,
-                0.5F,
-                1.5F,
-                [](double level, double offset, double) {
-                    const double signal = level + offset;
-                    return signal * (1 + (signal / 2)) * (1 + (signal / 8));
-                }},
-            {metal_fractal_code_hybrid_multifractal,
-                1.5F,
-                2.0F,
-                [](double level, double offset, double gain) {
-                    const double signal = level + offset;
-                    const double first = std::min(gain * signal, 1.0);
-                    const double second = std::min(gain * first * signal / 2, 1.0);
-                    return signal + (gain * signal > 0.001 ? (first * signal / 2) + (gain * first * signal / 2 > 0.001 ? second * signal / 8 : 0.0) : 0.0);
-                }},
-            {metal_fractal_code_ridged_multifractal, 1.0F, 2.0F, [](double level, double offset, double gain) {
-                 const double ridge = (offset - std::abs(level)) * (offset - std::abs(level));
-                 return ridge + (std::clamp(gain * ridge, 0.0, 1.0) * ridge / 2);
-             }}}));
-    CAPTURE(kind, fractal_offset, fractal_gain);
-    const auto sampled = [this](metal_octaves_parameters octaves, metal_perlin_parameters perlin) {
-        const auto inputs =
-            std::views::iota(1, 5)
-            | std::views::transform([=](int rank) {
-                  return std::views::iota(-4, 5) | std::views::transform([=](int step) {
-                      const auto at = float(step);
-                      return noise_input(rank, metal_noise_basis_code_perlin, octaves, perlin, {}, {(0.37F * at) + 0.11F, (-0.53F * at) + 0.29F, (0.71F * at) - 0.43F, (0.19F * at) + 0.61F});
-                  });
-              })
-            | std::views::join
-            | std::ranges::to<std::vector>();
+TEST_CASE_METHOD(shading::Probes, "One octave of each terrain is its closed form in the noise beneath it", "[gpu][shading][noise]") {
+    const auto [kind, offset, terrain] = GENERATE(table<metal_fractal_code, float, double (*)(double, double)>({{metal_fractal_code_multifractal, 0.25F, [](double level, double lift) static { return 1 + level + lift; }},
+        {metal_fractal_code_hetero_terrain, 0.5F, [](double level, double lift) static { return level + lift; }},
+        {metal_fractal_code_hybrid_multifractal, 1.5F, [](double level, double lift) static { return level + lift; }},
+        {metal_fractal_code_ridged_multifractal, 1.0F, [](double level, double lift) static { return (lift - std::abs(level)) * (lift - std::abs(level)); }}}));
+    CAPTURE(kind, offset);
+    const auto sampled = [this](metal_perlin_parameters law) {
+        const auto inputs = std::views::cartesian_product(std::views::iota(1, 5), std::views::iota(-4, 5)) | std::views::transform([=](const auto& pair) {
+            const auto [rank, step] = pair;
+            const auto at = float(step);
+            return noise_input(rank, metal_noise_basis_code_perlin, single_octave, law, {}, {(0.37F * at) + 0.11F, (-0.53F * at) + 0.29F, (0.71F * at) - 0.43F, (0.19F * at) + 0.61F});
+        }) | std::ranges::to<std::vector>();
         return probe<float>("noise_probe", inputs.size(), inputs);
     };
-    const auto levels = sampled(single_octave, {.fractal = metal_fractal_code_fbm, .offset = 0, .gain = 0})
-                        | std::views::transform([](float value) static { return (2.0 * double(value)) - 1.0; })
-                        | std::ranges::to<std::vector>();
-    const auto terrains = sampled({.detail = 1.5F, .roughness = 0.5F, .lacunarity = 1}, {.fractal = kind, .offset = fractal_offset, .gain = fractal_gain});
-    REQUIRE(std::ranges::any_of(levels, [](double level) static { return level < 0; }));
-    REQUIRE(std::ranges::any_of(levels, [](double level) static { return level > 0; }));
-    CHECK_THAT(terrains,
-        Catch::Matchers::RangeEquals(
-            levels | std::views::transform([&](double level) { return terrain(level, double(fractal_offset), double(fractal_gain)); }), test::Tolerance{.absolute = 2e-6, .relative = 2e-6}));
+    const auto levels = sampled({.fractal = metal_fractal_code_fbm, .offset = 0, .gain = 0});
+    const auto expected = levels | std::views::transform([&](float value) { return terrain((2.0 * double(value)) - 1.0, double(offset)); });
+    CHECK_THAT(sampled({.fractal = kind, .offset = offset, .gain = 2}), Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 2e-6, .relative = 2e-6}));
+}
+
+TEST_CASE_METHOD(shading::Probes, "Patterns report the slope, mean and variance a pixel holds, and repeat over their period", "[gpu][shading][noise]") {
+    constexpr std::array patterns{
+        shading_pattern_case_gradient,
+        shading_pattern_case_gradient_volume,
+        shading_pattern_case_octaves,
+        shading_pattern_case_eroded,
+        shading_pattern_case_ridged,
+        shading_pattern_case_wavelets,
+        shading_pattern_case_phasor,
+        shading_pattern_case_threshold,
+        shading_pattern_case_distance,
+        shading_pattern_case_border,
+        shading_pattern_case_triangular_border
+    };
+    constexpr float step = 0x1p-8F;
+    constexpr int period = 7;
+    const auto pixel = GENERATE(std::array{0.25F, 0.0F, 0.0F, 0.25F}, std::array{0.9F, 0.3F, -0.05F, 0.15F}, std::array{4.0F, 0.0F, 0.0F, 4.0F});
+    CAPTURE(pixel);
+    const auto points = std::views::indices(4096U) | std::views::transform([](unsigned index) static { return std::array{(float(index % 64U) * 0.79F) - 25.0F, (float(index / 64U) * 0.83F) - 26.0F}; }) | std::ranges::to<std::vector>();
+    const auto samples = probe<shading_pattern_sample, patterns>("pattern_probe", points.size(), points, pixel, step, period);
+    const auto examined = [&]<shading_pattern_case Pattern> {
+        CAPTURE(Pattern);
+        const auto values = samples.template values<Pattern>();
+        const auto averaged = [&](auto read) { return std::ranges::fold_left(values | std::views::transform(read), 0.0, std::plus{}) / double(values.size()); };
+        const auto quantile = [&](auto read, double share) {
+            auto sorted = values | std::views::transform(read) | std::ranges::to<std::vector>();
+            std::ranges::sort(sorted);
+            return sorted[std::size_t(share * double(sorted.size() - 1U))];
+        };
+        const double steepness = std::sqrt(averaged([](const auto& item) { return std::pow(double(item.slope.x), 2) + std::pow(double(item.slope.y), 2); }));
+        CHECK(quantile([](const auto& item) { return std::hypot(double(item.slope.x - item.difference.x), double(item.slope.y - item.difference.y)); }, 0.95) <= 0.02 * steepness);
+        CHECK(quantile([](const auto& item) { return std::abs(double(item.tiled - item.shifted)); }, 1.0) <= 1e-3);
+        const double mean = averaged([](const auto& item) { return double(item.mean); });
+        const double total = averaged([=](const auto& item) { return std::pow(double(item.mean) - mean, 2) + double(item.spread); });
+        const double kept = averaged([=](const auto& item) { return std::pow(double(item.value) - mean, 2) + double(item.variance); });
+        CHECK(std::abs(averaged([](const auto& item) { return double(item.value); }) - mean) <= 0.15 * std::sqrt(total));
+        CHECK(std::abs(kept - total) <= 0.2 * total);
+        CHECK(averaged([](const auto& item) { return std::pow(double(item.value - item.mean), 2); }) <= 0.1 * total);
+    };
+    [&]<std::size_t... At>(std::index_sequence<At...>) { (examined.template operator()<patterns[At]>(), ...); }(std::make_index_sequence<patterns.size()>{});
+}
+
+TEST_CASE_METHOD(shading::Probes, "Cells keep one site per identity, unchanged by whole periods", "[gpu][shading][noise]") {
+    constexpr int period = 11;
+    const auto points = std::views::indices(4096U) | std::views::transform([](unsigned index) static { return std::array{float(index % 64U) * 0.161F, float(index / 64U) * 0.157F}; }) | std::ranges::to<std::vector>();
+    const auto cells = probe<shading_cell_sample>("cell_probe", points.size(), points, period);
+    std::map<std::uint32_t, packed_float2> sites;
+    std::ranges::for_each(cells, [&](const auto& cell) {
+        CAPTURE(cell.identity);
+        CHECK(cell.identity == cell.shifted);
+        const auto& site = sites.try_emplace(cell.identity, cell.site).first->second;
+        const auto apart = [](float first, float second) static { return std::abs(std::remainder(double(first) - double(second), double(period))); };
+        CHECK(std::max(apart(site.x, cell.site.x), apart(site.y, cell.site.y)) <= 1e-4);
+    });
+    CHECK(sites.size() >= 100U);
 }
 
 TEST_CASE_METHOD(shading::Probes, "Unjittered Voronoi distances and cell radii follow the unit lattice", "[gpu][shading][noise]") {

@@ -31,8 +31,8 @@ constexpr float diagonal = std::numbers::sqrt2_v<float> / 2;
 constexpr auto occlusion = [](const Image& image, auto elevation, id<MTLTexture> normals, std::uint32_t has_normals) static {
     const Surface surface{.image = image};
     const auto positions = surface.positions([&](float x, float y) { return elevation(x, y) - 10; });
-    const Render_occlusion settings{.camera = surface.camera(), .style = {0.8F, 0.8F, 1, 16}, .steps = 32, .seed = 7, .has_normals = has_normals, .reserved = 0};
-    return image.pass("render_occlusion", {positions, normals}, {image.uniform(settings), image.uniform(metal_grid_origin{})});
+    const Render_occlusion settings{.camera = surface.camera(), .style = {0.8F, 0.8F, 1, 16}, .steps = 32, .seed = 7, .has_normals = has_normals, .frame = 0};
+    return image.pass("render_occlusion", {positions, normals}, {image.uniform(settings)});
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -83,11 +83,10 @@ TEST_CASE("Sun shadows cover the floor behind a raised block at maximum steps an
         constexpr std::array color{0.25F, 0.5F, 0.75F, 1.0F};
         const Surface surface{.image = image};
         const Render_shadow settings{
-            .camera = surface.camera(), .sun = {diagonal, 0, diagonal, 0.99998917F}, .up = {0, 0, 1, 0}, .tracing = {4, 0.45F, 0.02F, 1}, .steps = 128, .samples = 16, .has_normals = 1, .seed = 0
+            .camera = surface.camera(), .sun = {diagonal, 0, diagonal, 0.99998917F}, .up = {0, 0, 1, 0}, .tracing = {4, 0.45F, 0.02F, 1}, .steps = 128, .samples = 16, .has_normals = 1, .seed = 0, .frame = 0
         };
         const auto positions = surface.positions([](float x, float) static { return x < 0 ? -10.0F : -9.0F; });
-        const auto actual =
-            image.pass("render_shadow", {positions, image.solid({0, 0, 1, 0}, width, height), image.solid(color, width, height)}, {image.uniform(settings), image.uniform(metal_grid_origin{})});
+        const auto actual = image.pass("render_shadow", {positions, image.solid({0, 0, 1, 0}, width, height), image.solid(color, width, height)}, {image.uniform(settings)});
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& texel) {
             const float distance = -surface.x(x);
             const bool shaded = distance > 0 && distance < 1;

@@ -202,7 +202,7 @@ public struct Scatter: Equatable, Sendable {
     }
 
     internal func record(
-        at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: SeedStream = .coverage, masks: (density: Bool, size: Bool, gain: Bool) = (false, false, false)
+        at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: Any.Type = Scatter.self, masks: (density: Bool, size: Bool, gain: Bool) = (false, false, false)
     ) -> ScatterRecord {
         let levels = effectiveLevels
         let cell = effectiveSpacing
@@ -211,17 +211,59 @@ public struct Scatter: Equatable, Sendable {
             return packed.isFinite ? packed : 0
         }
         let growth = finite(growth)
+        let rise = finite(rise)
+        func graded(_ stops: Float) -> DistributionParameters {
+            let span = exp2(stops * Float(levels))
+            return stops == 0 ? DistributionParameters() : DistributionParameters(law: .power, spread: 2 / stops, least: min(1, span), most: max(1, span))
+        }
+        let evenness = min(max(finite(evenness), 0), 1)
         let density = Varying(min(max(self.density.value, 0), 1), follows: self.density.follows, least: self.density.least).record(at: time, textured: masks.density)
         let largest = 2 * cell * exp2(-max(0, Double(growth)) - max(0, Double(growth) - 1) * Double(levels - 1))
         let radius = Varying(min(max(size.value, 0), largest), follows: size.follows, least: size.least).record(at: time, textured: masks.size)
         let gain = Varying(exp2(brightness.value), follows: brightness.follows, least: brightness.least).record(at: time, textured: masks.gain)
         func number(_ value: VaryingRecord) -> VaryingParameters { VaryingParameters(coverage: .init(), value: value.value, least: value.coverage.kind == .constant ? 1 : value.least) }
-        let elements = ScatterParameters(
-            density: number(density), size: number(radius), gain: number(gain), seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: stream.rawValue), spacing: Float(cell),
-            evenness: min(max(finite(evenness), 0), 1), growth: growth, rise: finite(rise), lifetime: max(0, finite(life)), onset: min(max(finite(onset), 0), 1), time: finite(time),
-            zoom: finite(zoom ?? 0), parallax: finite(parallax), fade: self.density.follows?.drivers.contains(.clock) == true ? 0.1 : 0, levels: UInt32(levels), flying: zoom == nil ? 0 : 1,
-            travel: travel)
-        return ScatterRecord(density: density.coverage, size: radius.coverage, gain: gain.coverage, elements: elements)
+        var elements = ScatterParameters(density: number(density), size: number(radius), gain: number(gain), spacing: Float(cell), levels: UInt32(levels))
+        elements.sizeSpread = graded(growth)
+        elements.gainSpread = graded(rise)
+        elements.ranks = SIMD4(growth < 0 ? -1 : 1, rise < 0 ? -1 : 1, 0, 0)
+        elements.seed = SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: stream)
+        elements.travel = travel
+        elements.evenness = evenness
+        elements.separation = evenness * Float(cell)
+        elements.lifetime = max(0, finite(life))
+        elements.onset = min(max(finite(onset), 0), 1)
+        elements.time = finite(time)
+        elements.zoom = finite(zoom ?? 0)
+        elements.parallax = finite(parallax)
+        elements.fade = self.density.follows?.drivers.contains(.clock) == true ? 0.1 : 0
+        elements.flying = zoom == nil ? 0 : 1
+        return ScatterRecord(density: density.coverage, size: radius.coverage, gain: gain.coverage, attractor: Coverage.whole.record(at: time), elements: elements)
+    }
+}
+
+extension ScatterParameters {
+    init(density: VaryingParameters, size: VaryingParameters, gain: VaryingParameters, spacing: Float, levels: UInt32) {
+        self.init()
+        self.density = density
+        self.size = size
+        self.gain = gain
+        self.spacing = spacing
+        self.levels = levels
+        ranks = SIMD4(1, 1, 0, 0)
+        layers = 1
+        recession = 1
+    }
+}
+
+extension DistributionParameters {
+    init(law: Distribution, location: Float = 0, spread: Float = 0, least: Float = 0, most: Float = .infinity) {
+        self.init(table: .init(), law: law, location: location, spread: spread, least: least, most: most, reserved: 0)
+    }
+}
+
+extension SeedParameters {
+    init(seed: Int32, period: UInt32, stream: Any.Type) {
+        self.init(seed: seed, period: period, stream: String(reflecting: stream).utf8.reduce(2_166_136_261) { key, byte in (key ^ UInt32(byte)) &* 16_777_619 })
     }
 }
 
@@ -229,14 +271,16 @@ public struct EffectLimit: Equatable, Sendable {
     public let coverage: Coverage
     public let mix: Double
     public let blend: ShaderBlendMode
+    public let space: BlendingSpace
 
-    public init(coverage: Coverage = .whole, mix: Double = 1, blend: ShaderBlendMode = .normal) {
+    public init(coverage: Coverage = .whole, mix: Double = 1, blend: ShaderBlendMode = .normal, space: BlendingSpace = .display()) {
         self.coverage = coverage
         self.mix = mix.isFinite ? min(max(mix, 0), 1) : 0
         self.blend = blend
+        self.space = space
     }
 
-    internal func record(at time: Double) -> LimitRecord { LimitRecord(coverage: coverage.record(at: time), mix: Float(mix), mode: blend) }
+    internal func record(at time: Double) -> LimitRecord { LimitRecord(coverage: coverage.record(at: time), mix: Float(mix), blending: space.parameters(blend)) }
 }
 
 public struct Limited<Base: DrawnEffect>: InlineSurfaceEffect, ComputeEffect, FiniteSurfaceEffect {
@@ -313,8 +357,8 @@ public struct Limited<Base: DrawnEffect>: InlineSurfaceEffect, ComputeEffect, Fi
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DrawnEffect {
-    public func limited(to coverage: Coverage = .whole, mix: Double = 1, blend: ShaderBlendMode = .normal) -> Limited<Self> {
-        Limited(base: self, limit: EffectLimit(coverage: coverage, mix: mix, blend: blend))
+    public func limited(to coverage: Coverage = .whole, mix: Double = 1, blend: ShaderBlendMode = .normal, space: BlendingSpace = .display()) -> Limited<Self> {
+        Limited(base: self, limit: EffectLimit(coverage: coverage, mix: mix, blend: blend, space: space))
     }
 }
 

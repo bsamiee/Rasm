@@ -202,18 +202,15 @@ auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test:
 
 auto stitched_of(const test::metal::Compute_harness& harness, Extent extent, std::span<const Program_step> steps, Filter_spec spec) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     const auto records = steps | std::views::transform(&Program_step::record) | std::views::join | std::ranges::to<std::vector>();
-    return lift(
-        [&](id<MTLBuffer> program, id<MTLBuffer> origin) {
-            return filter_of(harness,
-                extent,
-                {.entry = "color_program",
-                    .buffers = {{.index = 0, .buffer = program}, {.index = 1, .buffer = origin}},
-                    .indirect_resources = steps | std::views::transform(&Program_step::reads) | std::views::join | std::ranges::to<std::vector>(),
-                    .stitched = test::metal::Stitched_graph{.function_name = "color_run", .steps = steps | std::views::transform(&Program_step::function) | std::ranges::to<std::vector>()}},
-                spec);
-        },
-        harness.upload(records),
-        harness.upload(std::views::single(metal_grid_origin{})));
+    return harness.upload(records).and_then([&](id<MTLBuffer> program) {
+        return filter_of(harness,
+            extent,
+            {.entry = "color_program",
+                .buffers = {{.index = 0, .buffer = program}},
+                .indirect_resources = steps | std::views::transform(&Program_step::reads) | std::views::join | std::ranges::to<std::vector>(),
+                .stitched = test::metal::Stitched_graph{.function_name = "color_run", .steps = steps | std::views::transform(&Program_step::function) | std::ranges::to<std::vector>()}},
+            spec);
+    });
 }
 
 auto table_handle(id<MTLTexture> _Nonnull texture) noexcept -> metal_table_texture { return std::bit_cast<metal_table_texture>(texture.gpuResourceID); }

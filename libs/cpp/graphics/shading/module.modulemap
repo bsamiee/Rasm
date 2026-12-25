@@ -2,27 +2,37 @@ module ShadingLayout {
 
     // --- [HEADERS] ---------------------------------------------------------------------
 
+    header "accumulation.h"
     header "aperture.h"
-    header "brdf.h"
+    header "blend.h"
     header "color.h"
     header "distortion.h"
     header "fields.h"
     header "flow.h"
     header "geometry.h"
     header "gradient_noise.h"
+    header "grid.h"
     header "hash.h"
+    header "lights.h"
     header "lines.h"
     header "medium.h"
+    header "neural_network.h"
+    header "neural_texture.h"
     header "noise.h"
     header "optics.h"
     header "parameter.h"
     header "primitives.h"
     header "projections.h"
+    header "random/draws.h"
     header "sampling.h"
     header "scatter.h"
+    header "spectra.h"
     header "stars.h"
+    header "substances.h"
     header "surface_properties.h"
+    header "transport.h"
     header "varying.h"
+    header "visibility.h"
 
     // --- [EXPORTS] ---------------------------------------------------------------------
 

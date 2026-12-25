@@ -1,0 +1,112 @@
+#pragma once
+
+#if !__has_feature(objc_arc)
+#error "Material baking requires Objective-C ARC"
+#endif
+
+#import <Metal/Metal.h>
+
+#include <array>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "metal/appearance.hpp"
+#include "metal/compute.hpp"
+
+#include "graphics/materials/materials.h"
+
+namespace test::material {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Region {
+    std::array<float, 2> origin{};
+    float texel{};
+    std::uint32_t width{};
+    std::uint32_t height{};
+    float overlap{};
+    bool tiles{};
+};
+
+struct Formed {
+    std::string stage;
+    std::vector<std::byte> record;
+    std::uint32_t before{};
+    std::uint32_t second{};
+};
+
+struct Baked {
+    static constexpr std::size_t lanes = sizeof(material_texel) / sizeof(float);
+    static constexpr std::size_t row = 4U;
+
+    Region region;
+    std::vector<float> values;
+
+    auto at(std::size_t property, std::size_t x, std::size_t y) const -> float { return values[(property / row * region.height + y) * region.width * row + x * row + property % row]; }
+};
+
+struct Answer {
+    material_status status;
+    std::string message;
+};
+
+class Bakery {
+public:
+    static auto open(std::span<const std::filesystem::path> beside = {}) -> std::expected<Bakery, metal::Compute_error>;
+
+    auto library() const -> material_library* _Nonnull;
+    auto stages() const [[clang::lifetimebound]] -> std::span<const material_stage>;
+    auto channels() const [[clang::lifetimebound]] -> std::span<const material_channel>;
+    auto usage() const -> material_usage;
+    auto chain(std::string_view name) const -> std::expected<std::vector<Formed>, metal::Compute_error>;
+    auto program(std::span<const Formed> chain) const -> std::expected<std::shared_ptr<material_program>, metal::Compute_error>;
+    auto bake(std::span<const Formed> chain, Region region, const material_environment& environment = {}) const -> std::expected<Baked, metal::Compute_error>;
+    auto sample(std::span<const Formed> chain, std::size_t count) const -> std::expected<std::vector<packed_float4>, metal::Compute_error>;
+    auto appearance(std::span<const Formed> chain) const -> std::expected<appearance::Appearance, metal::Compute_error>;
+
+private:
+    explicit Bakery(std::shared_ptr<material_library> library) noexcept
+        : library_{std::move(library)} {}
+
+    std::shared_ptr<material_library> library_;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Item>
+auto viewed(const Item* _Nullable first, std::size_t count) -> std::span<const Item> {
+#pragma clang unsafe_buffer_usage begin
+    return {first, count};
+#pragma clang unsafe_buffer_usage end
+}
+
+auto answer(std::invocable<const material_error* _Nullable* _Nonnull> auto call) -> Answer {
+    const material_error* error = nullptr;
+    const material_status status = std::invoke(call, &error);
+    const std::unique_ptr<const material_error, std::constant_wrapper<material_error_destroy>> held{error};
+    return {.status = status, .message = material_error_message_read(held.get())};
+}
+
+auto stall(std::string_view message) -> void;
+
+auto formed(const material_stage& stage, const material_preset& preset) -> Formed;
+
+auto output(Region region) -> std::expected<id<MTLTexture>, metal::Compute_error>;
+
+auto bake(material_program& program, Region region, id<MTLTexture> _Nonnull output, const material_environment& environment = {}) -> std::expected<void, metal::Compute_error>;
+
+auto nodes_of(std::span<const Formed> chain [[clang::lifetimebound]]) -> std::vector<material_node>;
+
+auto seen(const Baked& baked, std::size_t x, std::size_t y) -> std::array<float, 4>;
+
+}

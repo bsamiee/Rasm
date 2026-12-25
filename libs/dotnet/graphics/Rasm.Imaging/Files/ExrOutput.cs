@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -42,15 +41,11 @@ internal static class ExrOutput {
             Conversion.Iter(alpha => alpha.Convert(MemoryMarshal.Cast<float, Vector4>(Source.Pixels.Block).Slice(offset, count), converted.Span));
             Channels.AsIterable().Iter((channel, component) => {
                 if (channel.PixelType is PixelType.UInt) {
-                    Span<uint> exact = MemoryMarshal.Cast<byte, uint>(bytes.Span);
-                    Source.Pixels.UInt32Samples.IfNone(default(ReadOnlyMemory2D<uint>)).Span.Slice(top, 0, rows, width).CopyTo(exact);
-                    Span<uint> littleEndian = BitConverter.IsLittleEndian ? [] : exact;
-                    BinaryPrimitives.ReverseEndianness(littleEndian, littleEndian);
+                    Source.Pixels.UInt32Samples.IfNone(default(ReadOnlyMemory2D<uint>)).Span.Slice(top, 0, rows, width).CopyTo(MemoryMarshal.Cast<byte, uint>(bytes.Span));
                 } else {
                     ReadOnlySpan<float> block = Conversion.IsSome ? MemoryMarshal.Cast<Vector4, float>(converted.Span) : Source.Pixels.Block.Slice(4 * offset, 4 * count);
                     block.AsSpan2D(count, 4).GetColumn(component).CopyTo(samples.Span);
                     Depth.Encode(samples.Span, bytes.Span);
-                    Depth.ToLittleEndian(bytes.Span);
                 }
 
                 channels.Add(new ChannelBuffer(channel.Name, channel.PixelType, bytes.Span));
@@ -108,5 +103,5 @@ internal static class ExrOutput {
         => IO.liftVAsync(environment => write(environment.Token)).Bind(static result => IO.lift(Written(result)));
 
     private static Fin<Unit> Written(WriterResult result)
-        => result.IsSuccess ? unit : Fault.Of(ImagingReason.Refused, result.Status, inner: Optional(result.Error).Map(Error.New));
+        => Fault.Unless(result.IsSuccess, ImagingReason.Refused, result.Status, inner: Optional(result.Error).Map(Error.New));
 }

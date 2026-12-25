@@ -1,0 +1,9 @@
+#include "graphics/materials/program.h"
+#include "graphics/materials/wood/log.h"
+#include "graphics/materials/wood/surfaces.h"
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+MATERIAL_STAGE(material_sawing);
+MATERIAL_STAGE(material_log);
+MATERIAL_STAGE(material_timber);

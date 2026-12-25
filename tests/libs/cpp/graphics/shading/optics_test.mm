@@ -17,6 +17,7 @@
 
 extern "C" {
 #include "graphics/shading/optics.h"
+#include "graphics/shading/substances.h"
 }
 
 namespace {
@@ -30,7 +31,7 @@ constexpr std::array spectral_cases{shading_spectral_case_indices, shading_spect
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Spectrum {
-    metal_optical_material material;
+    metal_refractive_index curve;
     std::array<double, 3> indices;
 };
 
@@ -54,19 +55,18 @@ TEST_CASE_METHOD(shading::Probes, "A convex lens normal follows the slope of a c
 }
 
 TEST_CASE_METHOD(shading::Probes, "Visible wavelengths disperse in refractive index order without tinting a uniform translucent surface", "[gpu][shading][optics]") {
-    constexpr std::array published{
-        Spectrum{.material = metal_optical_material_bk7, .indices = {1.52238, 1.51680, 1.51432}},
-        Spectrum{.material = metal_optical_material_crown, .indices = {1.52860, 1.52249, 1.51982}},
-        Spectrum{.material = metal_optical_material_flint, .indices = {1.80645, 1.78472, 1.77596}},
-        Spectrum{.material = metal_optical_material_diamond, .indices = {2.4354, 2.4175, 2.4099}},
-        Spectrum{.material = metal_optical_material_water, .indices = {1.33712, 1.33300, 1.33115}}
+    const std::array published{
+        Spectrum{.curve = dielectric_n_bk7.index, .indices = {1.52238, 1.51680, 1.51432}},
+        Spectrum{.curve = dielectric_n_sf11.index, .indices = {1.80645, 1.78472, 1.77596}},
+        Spectrum{.curve = dielectric_diamond.index, .indices = {2.4354, 2.4175, 2.4099}},
+        Spectrum{.curve = dielectric_water.index, .indices = {1.33712, 1.33300, 1.33115}}
     };
-    const auto materials = published | std::views::transform(&Spectrum::material) | std::ranges::to<std::vector>();
-    const auto result = probe<std::array<float, 4>, spectral_cases>("spectral_probe", materials.size(), materials);
+    const auto glasses = published | std::views::transform([](const Spectrum& substance) static { return metal_lens_glass{.curve = substance.curve, .index = 1.5F, .spread = 5.0F}; }) | std::ranges::to<std::vector>();
+    const auto result = probe<std::array<float, 4>, spectral_cases>("spectral_probe", glasses.size(), glasses);
     std::ranges::for_each(result.zip(published), [](const auto& observation) static {
         const auto& [sample, indices, colored, neutral] = observation;
-        const auto& [material, expected] = sample;
-        CAPTURE(material);
+        const auto& [curve, expected] = sample;
+        CAPTURE(expected);
         CHECK_THAT(std::span{indices}.first(expected.size()), Catch::Matchers::RangeEquals(expected, test::Tolerance{5e-4}));
         CHECK(colored[3] > 0.0F);
         const std::array premultiplied{0.25F * colored[3], 0.5F * colored[3], 0.75F * colored[3]};
@@ -81,12 +81,12 @@ TEST_CASE_METHOD(shading::Probes, "Monochromatic transmission displaces the cove
     const double theta = std::asin(0.6);
     const double refracted = std::asin(std::sin(theta) / 1.5);
     const double alpha = 0.75 - (0.05 * 12.0 * std::sin(theta - refracted));
-    const auto result = probe<std::array<float, 4>, std::array{shading_spectral_case_monochromatic}>("spectral_probe", 1, std::array{metal_optical_material_bk7});
+    const auto result = probe<std::array<float, 4>, std::array{shading_spectral_case_colored}>("spectral_probe", 1, std::array{metal_lens_glass{.curve = dielectric_n_bk7.index, .index = 1.5F, .spread = 0.0F}});
     CHECK_THAT(result.front(), Catch::Matchers::RangeEquals(std::array{0.25 * alpha, 0.5 * alpha, 0.75 * alpha, alpha}, test::Tolerance{2e-6}));
 }
 
 TEST_CASE_METHOD(shading::Probes, "A frosted lens spreads light symmetrically without changing the total weight", "[gpu][shading][optics]") {
-    const auto result = probe<std::array<float, 4>, std::array{shading_spectral_case_frost}>("spectral_probe", 1, std::array{metal_optical_material_bk7});
+    const auto result = probe<std::array<float, 4>, std::array{shading_spectral_case_frost}>("spectral_probe", 1, std::array{metal_lens_glass{}});
     const auto [x, y, squared_radius, mass] = result.front();
     CHECK_THAT(x, WithinAbs(0, 1e-6));
     CHECK_THAT(y, WithinAbs(0, 1e-6));

@@ -5,6 +5,7 @@ module EffectsLayout {
     // --- [HEADERS] ---------------------------------------------------------------------
 
     header "coverage.h"
+    header "illumination.h"
     header "light.h"
     header "glass.h"
     header "blur.h"
@@ -21,8 +22,19 @@ module EffectsLayout {
     header "procedural.h"
     header "transitions.h"
     header "particles.h"
+    header "particles/populations.h"
+    header "environment/stars.h"
     header "viewport.h"
     header "visualization.h"
+    header "simulation/domain.h"
+    header "simulation/pressure.h"
+    header "simulation/fluids.h"
+    header "simulation/combustion.h"
+    header "simulation/waves.h"
+    header "simulation/neighbor_grid.h"
+    header "simulation/particles.h"
+    header "environment/fire.h"
+    header "simulation/simulation.h"
 
     // --- [EXPORTS] ---------------------------------------------------------------------
 

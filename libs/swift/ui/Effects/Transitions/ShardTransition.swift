@@ -11,79 +11,46 @@ internal import simd
 
 public struct ShardTransition: Equatable, Sendable {
     public struct Prepared: Sendable {
-        fileprivate static let workingFormat = MTLPixelFormat.rgba16Float
+        fileprivate struct Piece: Sendable {
+            let outline: [SIMD2<Float>]
+            let velocity: SIMD2<Float>
+            let spin: Float
+            let delay: Float
+        }
+
         fileprivate let settings: ShardTransition
-        fileprivate let pipeline: any MTLRenderPipelineState
-        fileprivate let resolvePipeline: any MTLRenderPipelineState
-        fileprivate let pixelFormat: MTLPixelFormat
-        fileprivate let vertices: any MTLBuffer
-        fileprivate let vertexCount: Int
+        fileprivate let device: any MTLDevice
+        fileprivate let pieces: [Piece]
 
         internal func encode(
             from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture, frame: TransitionFrame, context: EffectContext, graph: inout PassGraph
         ) throws(RenderingError) {
-            let textures = [source, destination].compactMap(\.self)
             let device = graph.commandQueue.device
-            try RenderingError.require(output.device === device && vertices.device === device && textures.allSatisfy { input in input.device === device }, .sameDevice)
-            try RenderingError.require(output.textureType == .type2D, .textureType(output.textureType))
-            try RenderingError.require(output.pixelFormat == pixelFormat, .pixelFormat(output.pixelFormat))
-            try RenderingError.require(output.sampleCount == 1, .sampleCount(output.sampleCount))
-            try RenderingError.require(output.storageMode != .memoryless, .storageMode(output.storageMode))
-            try RenderingError.require(output.usage.isEmpty || output.usage.contains(.renderTarget), .textureUsage(output.usage))
-            switch textures.first(where: { input in input.textureType != .type2D }) {
-            case let invalid?: throw .init(.unmet(.textureType(invalid.textureType)))
-            case nil: ()
-            }
-            switch textures.first(where: { input in input.storageMode == .memoryless }) {
-            case let invalid?: throw .init(.unmet(.storageMode(invalid.storageMode)))
-            case nil: ()
-            }
-            switch textures.first(where: { input in input.isFramebufferOnly || (!input.usage.isEmpty && !input.usage.contains(.shaderRead)) }) {
-            case let invalid?: throw .init(.unmet(.textureUsage(invalid.usage)))
-            case nil: ()
-            }
-            try RenderingError.require(!textures.contains { input in StorageIdentity.overlaps(input, output) }, .disjointStorage)
-            let fadeStart = transitionProgress(settings.fade.lowerBound)
-            let fade = SIMD2(fadeStart, max(fadeStart, transitionProgress(settings.fade.upperBound)))
-            let angle = Float(settings.spin.radians)
-            let record = ShardBreak(
-                edge: context.resolveLinearSRGB(settings.edge), extent: SIMD2(Float(output.width), Float(output.height)), fade: fade, spin: angle.isFinite ? angle : 0,
-                gravity: Self.magnitude(Float(settings.gravity)), spread: Self.magnitude(Float(settings.spread)), tilt: Self.magnitude(settings.tilt),
-                rimWidth: Self.magnitude(Float(settings.rimWidth)), glint: Self.magnitude(settings.glint), reveal: transitionProgress(settings.reveal),
-                ambient: transitionProgress(Double(settings.ambient)), frame: frame)
-            let scratch = try graph.scratch.allocate(record)
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.workingFormat, width: output.width, height: output.height, mipmapped: false)
-            descriptor.storageMode = .memoryless
-            descriptor.usage = .renderTarget
-            let working = try device.texture(descriptor)
-            let moving = frame.progress > 0 && frame.progress < 1
-            let endpoint: (any MTLTexture)? = moving ? nil : frame.progress <= 0 ? source : destination
-            let rasterTable: (any MTL4ArgumentTable)? = moving ? try graph.argumentTable(buffers: [scratch.binding, .buffer(vertices, offset: 0)], textures: [source, destination]) : nil
-            let resolveTable = try graph.argumentTable(buffers: [scratch.binding], textures: [endpoint])
-            let pass = MTL4RenderPassDescriptor.color(output, load: .dontCare)
-            pass.colorAttachments[1].texture = working
-            pass.colorAttachments[1].loadAction = .clear
-            pass.colorAttachments[1].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-            pass.colorAttachments[1].storeAction = .dontCare
-            let usages: [PassResourceUsage] =
-                [PassResourceUsage(resource: scratch.buffer, access: .read(stages: moving ? [.vertex, .fragment] : .fragment))]
-                + (moving ? [PassResourceUsage(resource: vertices, access: .read(stages: .vertex))] : [])
-                + (moving ? textures : [endpoint].compactMap(\.self)).map { PassResourceUsage(resource: $0, access: .read(stages: .fragment)) }
-            try graph.renderPass(descriptor: pass, label: "Shard break", usages: usages) { scope in
-                switch rasterTable {
-                case let table?:
-                    scope.setRenderPipelineState(pipeline)
-                    scope.setArgumentTable(table, atStages: [.vertex, .fragment])
-                    scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: vertexCount + 3)
-                case nil: ()
-                }
-                scope.setRenderPipelineState(resolvePipeline)
-                scope.setArgumentTable(resolveTable, atStages: .fragment)
-                scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
-            }
+            try output.validateWrite(inputs: [source, destination].compactMap(\.self), device: device, matchingSize: false)
+            try RenderingError.require(self.device === device, .sameDevice)
+            let extent = SIMD2(Float(output.width), Float(output.height))
+            let tile = TransitionLimit.tile.count
+            let tiles = MTLSize(width: (output.width + tile - 1) / tile, height: (output.height + tile - 1) / tile, depth: 1)
+            let scale = extent / min(extent.x, extent.y)
+            let formed = pieces.prefix(TransitionLimit.shards.count).map { piece in settings.shard(piece, scale: scale, side: min(extent.x, extent.y)) }
+            let padding = repeatElement((shard: Shard(), pose: ShardPose()), count: TransitionLimit.shards.count - formed.count)
+            let shards = try device.buffer(copying: (formed + padding).map(\.shard).span)
+            let poses = try device.buffer(copying: (formed + padding).map(\.pose).span)
+            let moved = try device.buffer(of: ShardPose.self, count: TransitionLimit.shards.count)
+            let listed = try device.buffer(of: UInt32.self, count: tiles.width * tiles.height * TransitionLimit.shards.count / 16)
+            [shards, poses, moved, listed].forEach { graph.residency.retain($0) }
+            let record = Pass.Argument.value(settings.record(frame: frame, side: min(extent.x, extent.y), context: context))
+            try EffectLibrary.encode(
+                [
+                    EffectLibrary.pass(
+                        "fracture_step", buffers: [.buffer(moved), .buffer(poses), record, .buffer(shards), .value(UInt32.zero)],
+                        grid: .threads(MTLSize(width: TransitionLimit.shards.count, height: 1, depth: 1))),
+                    EffectLibrary.pass("fracture_tiles", buffers: [.buffer(listed), .buffer(moved), record, .buffer(shards), .value(extent)], grid: .threads(tiles)),
+                    EffectLibrary.pass(
+                        "transition_shatter", textures: [output, source, destination, nil, nil, nil], buffers: [record, .buffer(shards), .buffer(moved), .buffer(listed)],
+                        constants: [0: .bool(!device.supports32BitFloatFiltering)])
+                ], into: &graph)
         }
-
-        private static func magnitude(_ value: Float) -> Float { value.isFinite ? max(0, value) : 0 }
     }
 
     public let count: Int
@@ -124,7 +91,7 @@ public struct ShardTransition: Equatable, Sendable {
     }
 
     @concurrent public func prepare(
-        in library: PipelineLibrary, pixelFormat: MTLPixelFormat, image: (any MTLTexture)? = nil, context: EffectContext = EffectContext(destination: .sRGB)
+        in library: PipelineLibrary, image: (any MTLTexture)? = nil, context: EffectContext = EffectContext(destination: .sRGB)
     ) async throws(RenderingError) -> Prepared {
         try RenderingError.require(pieces.pictures.isEmpty && !pieces.needsLight || image != nil, .requiredInput)
         let points = try library.device.buffer(of: SIMD4<Float>.self, count: count, options: .storageModeShared)
@@ -135,24 +102,32 @@ public struct ShardTransition: Equatable, Sendable {
         _ = try await renderer.run([placement], bundle: EffectLibrary.bundle)
         let draws = (0..<count).map { index in unsafe UnsafeRawPointer(points.contents()).load(fromByteOffset: index * MemoryLayout<SIMD4<Float>>.stride, as: SIMD4<Float>.self) }.filter { $0.x >= 0 }
         try RenderingError.require(!draws.isEmpty, .parameters)
-        let mesh = triangulate(draws)
-        let constants: FunctionConstants = [0: .bool(!library.device.supports32BitFloatFiltering)]
-        let formats = [pixelFormat, Prepared.workingFormat]
-        let pipeline = try await library.renderPipeline(
-            vertexFunction: "transition_shard_vertex", fragmentFunction: "transition_shard_fragment", colorPixelFormats: formats, blendModes: [.disabled, .premultipliedAlpha], writeMasks: [[], .all],
-            functionConstants: constants)
-        let resolvePipeline = try await library.renderPipeline(
-            vertexFunction: "transition_shard_resolve_vertex", fragmentFunction: "transition_shard_resolve", colorPixelFormats: formats, writeMasks: [.all, []], functionConstants: constants)
-        let buffer = try library.device.buffer(copying: mesh.span)
-        return Prepared(settings: self, pipeline: pipeline, resolvePipeline: resolvePipeline, pixelFormat: pixelFormat, vertices: buffer, vertexCount: mesh.count)
+        return Prepared(settings: self, device: library.device, pieces: broken(draws))
     }
 
-    private func triangulate(_ draws: [SIMD4<Float>]) -> [TransitionShard] {
+    private func record(frame: TransitionFrame, side: Float, context: EffectContext) -> ShatterTransition {
+        let positive = { (value: Float) in value.isFinite ? max(0, value) : 0 }
+        let resolved = context.resolveLinearSRGB(edge)
+        let lamp = MaterialLighting.Light.key.record(in: context)
+        let fades = transitionProgress(fade.lowerBound)...max(transitionProgress(fade.lowerBound), transitionProgress(fade.upperBound))
+        var record = ShatterTransition()
+        record.frame = frame
+        record.light = TransitionLight(direction: lamp.direction, color: lamp.color * positive(glint), ambient: transitionProgress(CGFloat(ambient)), roughness: 0.2, ior: 1.5, shadow: 0)
+        record.edge = resolved
+        record.side = side
+        record.bevel = positive(Float(rimWidth))
+        record.gravity = 2 * positive(Float(gravity))
+        record.clearing = 1 - fades.lowerBound
+        record.reveal = transitionProgress(reveal)
+        record.steps = 1
+        return record
+    }
+
+    private func broken(_ draws: [SIMD4<Float>]) -> [Prepared.Piece] {
         let center = SIMD2(Double(transitionProgress(impact.x)), Double(transitionProgress(impact.y)))
         let sites = draws.map { point in
             let ray = SIMD2(Double(point.x), Double(point.y)) - center
-            let magnitude = hypot(ray.x, ray.y)
-            return center + ray * (1 - concentration * (1 - min(1, magnitude)))
+            return center + ray * (1 - concentration * (1 - min(1, hypot(ray.x, ray.y))))
         }
         let boundary: [SIMD2<Double>] = [SIMD2(0, 0), SIMD2(1, 0), SIMD2(1, 1), SIMD2(0, 1)]
         return sites.enumerated().flatMap { index, site in
@@ -160,14 +135,34 @@ public struct ShardTransition: Equatable, Sendable {
             let travel = site - center
             let distance = hypot(travel.x, travel.y)
             let velocity = SIMD2<Float>(travel / max(0.025, distance) * (0.48 + 0.78 * Double(draws[index].z))) + SIMD2<Float>(0, -0.56)
-            let spin = 2 * draws[index].w - 1
             let delay = Float(min(0.55, distance * 0.40 + 0.04 * Double(draws[index].w)))
-            return chain(polygon, polygon.prefix(1)).adjacentPairs().flatMap { opening, edge in
-                [site, opening, edge].map { point in
-                    TransitionShard(pivot: SIMD2<Float>(site), point: SIMD2<Float>(point), edge: SIMD2<Float>(edge), velocity: velocity, spin: spin, delay: delay, opening: SIMD2<Float>(opening))
-                }
+            let corners = TransitionLimit.corners.count
+            return stride(from: 1, to: max(polygon.count - 1, 1), by: corners - 2).map { start in
+                let outline = polygon.prefix(1) + polygon.dropFirst(start).prefix(corners - 1)
+                return Prepared.Piece(outline: outline.map(SIMD2<Float>.init), velocity: velocity, spin: 2 * draws[index].w - 1, delay: delay)
             }
         }
+    }
+
+    private func shard(_ piece: Prepared.Piece, scale: SIMD2<Float>, side: Float) -> (shard: Shard, pose: ShardPose) {
+        let corners = piece.outline.map { point in (point - 0.5) * scale }
+        let home = corners.reduce(.zero, +) / Float(corners.count)
+        let left = 1 - piece.delay
+        let turn = piece.spin * (Float(spin.radians).isFinite ? Float(spin.radians) : 0) / left
+        let velocity = piece.velocity * Float(max(0, spread)) / (side * left)
+        var shard = Shard()
+        withUnsafeMutableBytes(of: &shard.outline) { bytes in unsafe bytes.copyBytes(from: corners.map { $0 - home }.withUnsafeBytes { unsafe Array($0) }) }
+        shard.home = home
+        shard.radius = corners.map { simd_distance($0, home) }.max() ?? 0
+        shard.release = piece.delay
+        shard.fall = 1 / (left * left)
+        shard.corners = UInt32(corners.count)
+        var pose = ShardPose()
+        pose.position = MTLPackedFloat3Make(home.x, home.y, 0)
+        pose.velocity = MTLPackedFloat3Make(velocity.x, velocity.y, 0)
+        pose.spin = MTLPackedFloat3Make(0, max(0, tilt) * turn, turn)
+        pose.attitude = SIMD4(0, 0, 0, 1)
+        return (shard, pose)
     }
 
     private static func clip(_ vertices: [SIMD2<Double>], on site: SIMD2<Double>, awayFrom neighbor: SIMD2<Double>) -> [SIMD2<Double>] {

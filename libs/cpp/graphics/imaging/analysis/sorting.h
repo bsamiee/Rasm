@@ -1,12 +1,13 @@
 #pragma once
 
 #include "../../shading/hash.h"
+#include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../color/grading.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { image_row_sort_threads = 256 };
+enum { sort_row_texels = 1 << 12, radix_digits = 1 << 8, radix_threads = 1 << 8, radix_block = 1 << 12 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,23 +22,25 @@ typedef struct Spans_parameters {
     metal_seed_parameters seed;
 } Spans_parameters;
 
-typedef struct Row_sort_stage {
-    uint32_t block;
-    uint32_t step;
-    uint32_t last;
-} Row_sort_stage;
+typedef struct Radix_pass {
+    uint32_t count MEANING("Pairs of a key and a value to sort");
+    uint32_t shift MEANING("Lowest bit of the digit this pass sorts by: 0, 8, 16, then 24");
+    uint32_t descending;
+} Radix_pass;
 
 static_assert(sizeof(Spans_parameters) == 136U && alignof(Spans_parameters) == 4U);
-static_assert(sizeof(Row_sort_stage) == 12U && alignof(Row_sort_stage) == 4U);
+static_assert(sizeof(Radix_pass) == 12U && alignof(Radix_pass) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
 static inline auto ordered_float(const float value) -> uint {
-    constexpr uint sign = uint(1) << (sizeof(uint) * 8U - 1U);
+    constexpr uint sign = uint(1) << (sizeof(uint) * CHAR_BIT - 1U);
     const uint bits = as_type<uint>(value);
     return (bits & sign) != 0U ? 0U - bits : bits | sign;
 }
 
-static inline auto compare_high(const uint column, const uint block, const uint gap) -> bool { return ((column & block) == 0U) == ((column & gap) == 0U); }
+static inline auto radix_digit(const Radix_pass pass, const uint key) -> uint { return (pass.descending != 0U ? ~key : key) >> pass.shift & (radix_digits - 1U); }
+
+static inline auto radix_blocks(const Radix_pass pass) -> uint { return (pass.count + radix_block - 1U) / radix_block; }
 #endif

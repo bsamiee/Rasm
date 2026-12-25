@@ -60,8 +60,9 @@ internal sealed record ExrLayout(Seq<(string Name, Channel? Source)> Samples, Op
 
     internal bool Subsampled => Samples.Exists(static held => held.Source is { } channel && channel is not { XSampling: 1, YSampling: 1 });
 
-    internal Channel? ExactUInt32 => Alpha.IsNone && !LuminanceChroma && Samples[0].Source is { PixelType: PixelType.UInt } source
-        && Samples.ForAll(held => held.Source is null || held.Source == source) ? source : null;
+    internal Option<Channel> ExactUInt32
+        => Alpha.IsNone && !LuminanceChroma && Samples[0].Source is { PixelType: PixelType.UInt } source && Samples.ForAll(held => held.Source is null || held.Source == source)
+            ? Some(source) : None;
 
     internal static Option<ExrLayout> Of(Seq<Channel> channels) {
         FrozenSet<string> names = channels.Map(static channel => ExrPlane.LocalName(channel.Name)).ToFrozenSet(StringComparer.Ordinal);

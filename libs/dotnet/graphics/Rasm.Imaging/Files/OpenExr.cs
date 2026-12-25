@@ -62,15 +62,10 @@ public sealed class ExrSource {
         => Decoded([view]).Map(static frames => frames[0]);
 
     private IO<Seq<PixelFrame>> Decoded(Seq<(int Part, ExrLayout Layout)> views)
-        => IO.liftVAsync(async environment => {
-            Seq<(int Order, PixelFrame Frame)>[] decoded = await views.AsEnumerable()
-                .Select(static (view, order) => (view.Part, view.Layout, Order: order)).GroupBy(static view => view.Part)
-                .ToAsyncEnumerable()
-                .Select((IGrouping<int, (int Part, ExrLayout Layout, int Order)> group, CancellationToken _) => ExrPixels.Read(_reader, _file.SafeFileHandle, group.Key, Parts[group.Key],
-                    toSeq(group.Select(static view => (view.Order, view.Layout)))).RunAsync(environment))
-                .ToArrayAsync(environment.Token).ConfigureAwait(false);
-            return toSeq(decoded.SelectMany(static group => group.AsEnumerable()).OrderBy(static view => view.Order).Select(static view => view.Frame)).Strict();
-        });
+        => views.Map(static (view, order) => (view.Part, view.Layout, Order: order)).AsEnumerable().GroupBy(static view => view.Part)
+            .MapM(group => ExrPixels.Read(_reader, _file.SafeFileHandle, group.Key, Parts[group.Key], toSeq(group.Select(static view => view.Layout)).Strict())
+                .Map(frames => group.Zip(frames, static (view, frame) => (view.Order, Frame: frame))))
+            .Map(static groups => toSeq(groups.AsEnumerable().SelectMany(static group => group).OrderBy(static view => view.Order).Select(static view => view.Frame)).Strict());
 
     private static Fin<(int Part, ExrLayout Layout)> Flat(ExrPlane plane, Option<ExrLayout> layout)
         => plane.Deep ? Fault.Of(ImagingReason.Unsupported, plane.Name)
@@ -100,7 +95,7 @@ public sealed class ExrSource {
     private static Option<string> Prefix(string name) => name.LastIndexOf('.') is > 0 and var dot ? Some(name[..dot]) : None;
 
     internal static Fin<Unit> Opened(ReaderResult result)
-        => result.IsSuccess ? unit : Fault.Of(ImagingReason.Refused, result.Status, inner: Optional(result.Error).Map(Error.New));
+        => Fault.Unless(result.IsSuccess, ImagingReason.Refused, result.Status, inner: Optional(result.Error).Map(Error.New));
 
     internal static Fin<T> Opened<T>(ReaderResult<T> result) where T : class
         => Opened(result.Operation).Bind(_ => Optional(result.Value).ToFin(Fault.Of(ImagingReason.Refused, result.Status)));

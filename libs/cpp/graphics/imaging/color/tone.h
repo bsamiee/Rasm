@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "transfers.h"
 
@@ -58,6 +59,14 @@ typedef struct Tone_curve_hable_parameters {
     float f;
 } Tone_curve_hable_parameters;
 
+typedef struct Tone_curve_peak_parameters {
+    Tone_curve_parameters tone_curve;
+    float middle_gray MEANING("Scene light of middle gray");
+    float shown_gray MEANING("Light middle gray is shown at, where 1 is paper white");
+    float contrast MEANING("Stops shown for each stop of scene light at middle gray");
+    float peak MEANING("Brightest light the display reaches, where 1 is paper white");
+} Tone_curve_peak_parameters;
+
 typedef struct Eetf_parameters {
     float source;
     float peak;
@@ -79,41 +88,15 @@ typedef struct Photoreceptor_parameters {
     metal_table_texture mean_color;
 } Photoreceptor_parameters;
 
-typedef struct Film_density_parameters {
-    float fog;
-    float log_floor;
-    float inverse_latitude;
-    packed_float2 toe;
-    packed_float2 shoulder;
-    float toe_power;
-    float shoulder_power;
-    float slope;
-    float density;
-} Film_density_parameters;
-
-typedef struct Film_parameters {
-    Film_density_parameters negative;
-    Film_density_parameters print;
-    packed_float3 backlight;
-    packed_float3 print_scale;
-    packed_float3 weights;
-    float black_point;
-    float midtone_saturation;
-    packed_float2 midtone_window;
-    metal_packed_float4x4 exposure;
-    metal_packed_float4x4 returned;
-} Film_parameters;
-
 static_assert(sizeof(Tone_curve_parameters) == 4U && alignof(Tone_curve_parameters) == 4U);
 static_assert(sizeof(Tone_curve_sigmoid_parameters) == 24U && alignof(Tone_curve_sigmoid_parameters) == 4U);
 static_assert(sizeof(Tone_curve_segmented_parameters) == 32U && alignof(Tone_curve_segmented_parameters) == 4U);
 static_assert(sizeof(Tone_curve_drago_parameters) == 24U && alignof(Tone_curve_drago_parameters) == 8U);
 static_assert(sizeof(Tone_curve_reinhard_extended_parameters) == 16U && alignof(Tone_curve_reinhard_extended_parameters) == 8U);
 static_assert(sizeof(Tone_curve_hable_parameters) == 40U && alignof(Tone_curve_hable_parameters) == 8U);
+static_assert(sizeof(Tone_curve_peak_parameters) == 20U && alignof(Tone_curve_peak_parameters) == 4U);
 static_assert(sizeof(Eetf_parameters) == 24U && alignof(Eetf_parameters) == 4U);
 static_assert(sizeof(Photoreceptor_parameters) == 64U && alignof(Photoreceptor_parameters) == 8U);
-static_assert(sizeof(Film_density_parameters) == 44U && alignof(Film_density_parameters) == 4U);
-static_assert(sizeof(Film_parameters) == 268U && alignof(Film_parameters) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -227,6 +210,75 @@ inline auto tone_curve_hable_applied(const float3 color, const Tone_curve_hable_
     return tone_curve_graded(color, raw(metal::max(color, 0.0F)) * (1.0F / (normalizer != 0.0F ? normalizer : 1.0F)), parameters.tone_curve);
 }
 
+inline auto tone_curve_peak_applied(const float3 color, const Tone_curve_peak_parameters parameters) -> float3 {
+    const float room = parameters.shown_gray / (parameters.peak - parameters.shown_gray);
+    const float3 raised = room * metal::powr(metal::max(color, 0.0F) / parameters.middle_gray, parameters.contrast * (1.0F + room));
+    return tone_curve_graded(color, parameters.peak * (1.0F - 1.0F / (1.0F + raised)), parameters.tone_curve);
+}
+
+// --- [INVERSES]
+
+inline auto tone_curve_peak_restored(const float3 color, const Tone_curve_peak_parameters parameters) -> float3 {
+    const float room = parameters.shown_gray / (parameters.peak - parameters.shown_gray);
+    const float3 shown = metal::clamp(color, 0.0F, parameters.peak * (1.0F - FLT_EPSILON));
+    return parameters.middle_gray * metal::powr(shown / (room * (parameters.peak - shown)), 1.0F / (parameters.contrast * (1.0F + room)));
+}
+
+inline auto tone_curve_reinhard_restored(const float3 color, const Tone_curve_parameters) -> float3 { return color / metal::max(1.0F - metal::abs(color), FLT_EPSILON); }
+
+inline auto tone_curve_reinhard_extended_restored(const float3 color, const Tone_curve_reinhard_extended_parameters parameters) -> float3 {
+    const float white = white_level(parameters.statistic, parameters.white);
+    const float3 shown = metal::abs(color);
+    const float3 linear = 1.0F - shown;
+    return metal::copysign(2.0F * shown / (linear + metal::sqrt(linear * linear + 4.0F * shown / (white * white))), color);
+}
+
+inline auto tone_curve_hable_restored(const float3 color, const Tone_curve_hable_parameters parameters) -> float3 {
+    const float lift = parameters.e / parameters.f;
+    const auto raw = [&](const float x) {
+        return (x * (parameters.a * x + parameters.c * parameters.b) + parameters.d * parameters.e) / (x * (parameters.a * x + parameters.b) + parameters.d * parameters.f) - lift;
+    };
+    const float3 level = metal::max(color, 0.0F) * raw(white_level(parameters.statistic, parameters.white)) + lift;
+    const float3 a = parameters.a * (1.0F - level);
+    const float3 b = parameters.b * (parameters.c - level);
+    const float3 c = parameters.d * (parameters.e - parameters.f * level);
+    return metal::max((metal::sqrt(metal::max(b * b - 4.0F * a * c, 0.0F)) - b) / (2.0F * metal::max(a, FLT_EPSILON)), 0.0F);
+}
+
+inline auto tone_curve_sigmoid_restored(const float3 color, const Tone_curve_sigmoid_parameters parameters) -> float3 {
+    const float floor = metal::powr(parameters.middle_gray / parameters.white, 1.0F / parameters.skew);
+    const float3 paper = metal::max(metal::powr(parameters.middle_gray / metal::clamp(color, FLT_MIN, parameters.white), 1.0F / parameters.skew) - floor, FLT_EPSILON);
+    return metal::max((parameters.offset + parameters.middle_gray) * metal::powr((1.0F - floor) / paper, 1.0F / parameters.exponent) - parameters.offset, 0.0F);
+}
+
+inline auto pbr_neutral_restored(const float3 color) -> float3 {
+    constexpr float fresnel = 0.04F;
+    constexpr float specular = 0.8F - fresnel;
+    constexpr float desaturation = 0.15F;
+    const float3 shown = metal::max(color, 0.0F);
+    const float peak = metal::max3(shown.r, shown.g, shown.b);
+    const auto expanded = [&] {
+        const float before = (1.0F - specular) * (1.0F - specular) / metal::max(1.0F - peak, FLT_EPSILON) - (1.0F - specular) + specular;
+        const float gain = desaturation * (before - peak) + 1.0F;
+        return (peak + (shown - peak) * gain) * (before / peak);
+    };
+    const float3 shifted = peak < specular ? shown : expanded();
+    const float least = metal::max(metal::min3(shifted.r, shifted.g, shifted.b), 0.0F);
+    return shifted + (least < fresnel ? 2.0F * metal::sqrt(fresnel * least) - least : fresnel);
+}
+
+inline auto aces_fitted_restored(const float3 color) -> float3 {
+    constexpr float3 numerator(2.51F, 0.03F, 0.0F);
+    constexpr float3 denominator(2.43F, 0.59F, 0.14F);
+    constexpr float exposure = 0.6F;
+    const float3 shown = metal::saturate(color);
+    const float3 a = numerator.x - denominator.x * shown;
+    const float3 b = denominator.y * shown - numerator.y;
+    return (b + metal::sqrt(b * b + 4.0F * a * denominator.z * shown)) / (2.0F * exposure * a);
+}
+
+// --- [DISPLAY]
+
 inline auto eetf_applied(const float3 color, const Eetf_parameters parameters) -> float3 {
     const float fitted = metal::min(parameters.peak, parameters.source);
     const float black = metal::powr(st2084_c1, st2084_m2);
@@ -301,31 +353,5 @@ inline auto aces_fitted_applied(const float3 color) -> float3 {
     const float3 light = metal::min(exposed, white);
     const float3 mapped = light * (numerator_quadratic * light + numerator_linear) / (light * (denominator_quadratic * light + denominator_linear) + denominator_constant);
     return metal::select(mapped, float3(1.0F), exposed >= white);
-}
-
-inline auto film_transmitted(const float3 light, const Film_density_parameters film) -> float3 {
-    const float3 exposure = metal::saturate((metal::log2(metal::max(light, 0.0F) + film.fog) - film.log_floor) * film.inverse_latitude);
-    const bool3 toe = exposure < film.toe.x;
-    const bool3 shoulder = exposure >= film.shoulder.x;
-    const float3 distance = metal::select(safe_div(1.0F - exposure, float3(1.0F - film.shoulder.x)), safe_div(exposure, float3(film.toe.x)), toe);
-    const float3 power = metal::select(float3(film.shoulder_power), float3(film.toe_power), toe);
-    const float3 bent = metal::fast::powr(metal::select(float3(1.0F), distance, toe | shoulder), power);
-    const float3 linear = metal::fma(float3(film.slope), exposure - film.toe.x, float3(film.toe.y));
-    const float3 response = metal::select(metal::select(linear, 1.0F - (1.0F - film.shoulder.y) * bent, shoulder), film.toe.y * bent, toe);
-    return metal::fast::exp2(-film.density * response);
-}
-
-inline auto film_applied(const float3 color, const Film_parameters parameters) -> float3 {
-    const float3 weights = float3(parameters.weights);
-    const float3 exposure = (transform(parameters.exposure) * float4(metal::max(color, 0.0F), 1.0F)).xyz;
-    const float3 printed = film_transmitted(float3(parameters.backlight) * film_transmitted(exposure, parameters.negative), parameters.print) * float3(parameters.print_scale);
-    const float mono = metal::dot(printed, weights);
-    const float level = metal::saturate((mono - parameters.black_point) / (1.0F - parameters.black_point));
-    const float3 offset = level >= mono ? printed + (level - mono) : printed * (mono > 0.0F ? level / mono : 0.0F);
-    const float3 clipped = metal::saturate((transform(parameters.returned) * float4(offset, 1.0F)).xyz);
-    const float most = metal::max3(clipped.r, clipped.g, clipped.b);
-    const float least = metal::min3(clipped.r, clipped.g, clipped.b);
-    const float midtone = parameters.midtone_window.y > 0.0F ? metal::max(1.0F - metal::abs(metal::dot(clipped, weights) - parameters.midtone_window.x) / parameters.midtone_window.y, 0.0F) : 0.0F;
-    return metal::mix(clipped, most - (most - clipped) * (most > least ? metal::min(parameters.midtone_saturation, most / (most - least)) : 1.0F), midtone);
 }
 #endif

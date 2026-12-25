@@ -104,7 +104,7 @@ static inline auto radial_menu_has_hole(const overlay_radial_menu_uniforms unifo
     const half rim_factor = rim_mask * fresnel_dir * half(uniforms.rim_intensity);
 
     const half base_alpha = overlay_effective_alpha(body_color.a, reduce_transparency);
-    const half dither = dither_8bit_offset(in.position.xy);
+    const half3 dither = overlay_dither(in.position.xy);
     const half4 ring_body_premul = premultiply(half4(metal::max(body_color.rgb * hdr_scale + dither, half3(0.0H)), base_alpha));
     const half4 glow_premul = premultiply(half4(half3(uniforms.glow_color.rgb) * hdr_scale, half(uniforms.glow_color.a)), glow_strength);
     const half4 rim_premul = premultiply(half4(uniforms.border_color), rim_factor);

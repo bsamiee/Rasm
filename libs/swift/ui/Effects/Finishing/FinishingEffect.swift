@@ -1,17 +1,16 @@
+internal import Color
 public import CoreGraphics
 internal import Darwin
-internal import EffectsLayout
+internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
 public import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum FinishingFunction: String, EffectFunction {
-    case gainMap = "gain_map_rgb"
-    case luminanceGainMap = "gain_map_luminance"
+    case gainMap = "gain_map"
     case lightLeak = "light_leak"
     case deband
     case edgeAntialias = "edge_antialias"
@@ -22,7 +21,7 @@ internal enum FinishingFunction: String, EffectFunction {
 
     var usage: Shader.UsageType {
         switch self {
-        case .gainMap, .luminanceGainMap, .lightLeak, .engraving, .heightEngraving, .normalEngraving: .colorEffect
+        case .gainMap, .lightLeak, .engraving, .heightEngraving, .normalEngraving: .colorEffect
         case .deband, .edgeAntialias, .protectedEdgeAntialias: .layerEffect
         }
     }
@@ -65,24 +64,16 @@ public struct FinishingGainMap: Equatable, Sendable {
         self.channels = channels
     }
 
-    internal func record(weight: Float) -> GainMapRecord {
-        let lanes: (SIMD3<Float>) -> SIMD3<Float> = { value in
-            switch channels {
-            case .rgb: value
-            case .luminance: SIMD3(repeating: value.x)
-            }
-        }
-        return GainMapRecord(
-            minimum: lanes(minimumLogGain), maximum: lanes(maximumLogGain), gamma: lanes(gamma), standardOffset: lanes(standardOffset), alternateOffset: lanes(hdrOffset), weight: weight)
+    private func lanes(_ value: SIMD3<Float>) -> PackedFloat3 { channels == .rgb ? .init(x: value.x, y: value.y, z: value.z) : .init(x: value.x, y: value.x, z: value.x) }
+
+    internal func record(weight: Float) -> GainMapDecodingParameters {
+        GainMapDecodingParameters(
+            minimum: lanes(minimumLogGain), maximum: lanes(maximumLogGain), gamma: lanes(gamma), standardOffset: lanes(standardOffset), alternateOffset: lanes(hdrOffset), weight: weight,
+            channels: channels == .rgb ? 3 : 1)
     }
 
     fileprivate func draw(displayHeadroom: Float, image: Image?) -> EffectDraw {
-        let function: FinishingFunction =
-            switch channels {
-            case .rgb: .gainMap
-            case .luminance: .luminanceGainMap
-            }
-        return EffectDraw(function, record(weight: weight(at: displayHeadroom)), images: [image])
+        return EffectDraw(FinishingFunction.gainMap, record(weight: weight(at: displayHeadroom)), images: [image])
     }
 
     func weight(at displayHeadroom: Float) -> Float {
@@ -94,12 +85,12 @@ public struct FinishingGainMap: Equatable, Sendable {
 
     public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
         try gain.validateWrite(inputs: [standard, hdr], device: graph.commandQueue.device)
-        let kernel =
-            switch channels {
-            case .rgb: "encode_gain_rgb"
-            case .luminance: "encode_gain_luminance"
-            }
-        try EffectLibrary.encode([EffectLibrary.pass(kernel, textures: [gain, standard, hdr], buffers: [.value(record(weight: 0))])], into: &graph)
+        let map = record(weight: 0)
+        let weights = channels == .rgb ? .zero : PerceptualColor.rec709LuminanceWeightsFloat
+        let settings = GainMapEncodingParameters(
+            minimum: map.minimum, maximum: map.maximum, gamma: map.gamma, standardOffset: map.standardOffset, alternateOffset: map.alternateOffset,
+            luminance: .init(x: weights.x, y: weights.y, z: weights.z))
+        try EffectLibrary.encode([Pass("gain_encode", bindings: Pass.bindings([gain, standard, hdr], buffers: [.value(settings)]), library: .rendering)], into: &graph)
     }
 
     public func encode(standard: any MTLTexture, gain: any MTLTexture, displayHeadroom: Float, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph) throws(RenderingError) {
@@ -154,7 +145,9 @@ public struct FinishingAntialiasing: Equatable, Sendable {
     }
 
     fileprivate func draw(function: FinishingFunction, protection: Image?, context: EffectContext, budget: EffectBudget) -> EffectDraw {
-        let record = EdgeAntialiasRecord(threshold: threshold, search: UInt32(max(1, Double(searchLength) * budget.sampleScale)))
+        let weights = PerceptualColor.rec709LuminanceWeightsFloat
+        let record = AntialiasParameters(
+            luminance: .init(x: weights.x, y: weights.y, z: weights.z), threshold: threshold, search: UInt32(max(1, Double(searchLength) * budget.sampleScale)), encoded: 0)
         let reach = CGFloat(record.search) * context.pixelLength
         return EffectDraw(function, record, images: [protection], reach: CGSize(width: reach, height: reach))
     }
@@ -176,7 +169,7 @@ public struct FinishingDeband: Equatable, Sendable {
 
     fileprivate func draw(in size: CGSize, budget: EffectBudget) -> EffectDraw {
         let side = Float(max(1, min(size.width, size.height)))
-        let record = DebandRecord(radius: min(radius * side * Float(budget.sampleScale), Float(max(size.width, size.height))), threshold: threshold, dither: dither)
+        let record = DebandParameters(radius: min(radius * side * Float(budget.sampleScale), Float(max(size.width, size.height))), threshold: threshold, dither: dither)
         return EffectDraw(FinishingFunction.deband, record, reach: CGSize(width: CGFloat(record.radius), height: CGFloat(record.radius)))
     }
 }
@@ -200,7 +193,7 @@ public struct FinishingEngraving: Equatable, Sendable {
 
     fileprivate func draw(function: FinishingFunction, relief: Image?, context: EffectContext) -> EffectDraw {
         EffectDraw(
-            function, EngravingRecord(angles: SIMD2(primaryAngle.turned, crossAngle.turned), spacing: spacing, bend: bend), colors: [context.resolveRGBA(ink), context.resolveRGBA(paper)],
+            function, EngravingParameters(angles: .init(x: primaryAngle.turned, y: crossAngle.turned), spacing: spacing, bend: bend, relief: 0), colors: [context.resolveRGBA(ink), context.resolveRGBA(paper)],
             images: [relief])
     }
 

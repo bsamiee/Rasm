@@ -26,10 +26,13 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     private static readonly ConditionalWeakTable<IMTLCommandBuffer, TaskCompletionSource<Fin<Unit>>> s_submissions = [];
 
+    private readonly PacedQueue _queue;
+    private readonly GpuPace _pace;
     private readonly List<Func<Fin<Unit>>> _completions = [];
     private readonly List<(IMTLCommandBuffer Buffer, TaskCompletionSource<Fin<Unit>> Completion)> _segments = [];
     private readonly Dictionary<NativeHandle, (Seq<PixelPass.Measured> Readings, IMTLBuffer Shared, Either<Scope.Histogram, PixelExtent> Layout)> _readings = [];
     private readonly TaskCompletionSource<Fin<Unit>> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly System.Collections.Generic.HashSet<(IMTLResource Resource, bool Written)[]> _touched = [];
     private IMTLComputeCommandEncoder? _dispatching;
     private Action? _onDrop;
     private IO<Unit>? _copyOutput;
@@ -37,15 +40,15 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private Submission _submission;
     private int _closed;
     private int _publishing;
-    private long _spent;
+    private HashMap<string, double> _predicted;
 
     internal CommandResources Resources { get; }
 
     internal Option<(double GpuStart, double ScheduleStart)> FirstTimes { get; private set; }
 
-    internal CommandStream(IMTLCommandBuffer first, CommandResources resources) : base(first) {
+    internal CommandStream(IMTLCommandBuffer first, CommandResources resources, PacedQueue queue, GpuPace pace) : base(first) {
         Resources = resources;
-        HeapProvider = Runtime.GetINativeObject<IMPSHeapProvider>(first.Device.Handle, owns: false);
+        (_queue, _pace) = (queue, pace);
     }
 
     internal static Fin<IMTLCommandBuffer> Opened(IMTLCommandQueue queue) {
@@ -55,12 +58,12 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     // --- [TRANSFERS]
 
-    internal Fin<Unit> Output(IMTLTexture source, Option<FrameTextures> frame, PipelineCache pipelines,
+    internal Fin<Unit> Output(Option<IO<Unit>> publishing, IMTLTexture source, Option<FrameTextures> frame, PipelineCache pipelines,
         Action<(double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd), Fin<Unit>> completed)
-        => frame.Traverse(textures => Fault.Unless(
+        => publishing.Match(Some: static work => Some(work), None: () => frame.Traverse(textures => Fault.Unless(
             (textures.Write.Width, textures.Write.Height) == (source.Width, source.Height) && textures.Write.ArrayLength >= source.ArrayLength,
             MetalReason.Mismatch, ((source.Width, source.Height, source.ArrayLength), (textures.Write.Width, textures.Write.Height, textures.Write.ArrayLength)))
-            .Bind(_ => Transfer(source, textures.Write, textures.Region, None, pipelines))).As()
+            .Bind(_ => Transfer(source, textures.Write, textures.Region, None, pipelines))).As())
             .Map(output => {
                 _onComplete = completed;
                 _copyOutput = output.IfNone(() => IO.pure(unit));
@@ -72,13 +75,14 @@ internal sealed class CommandStream : MPSCommandBuffer {
         => from conversion in ViewportPresenter.Converted(
                color.Filter(pair => source.PixelFormat != target.PixelFormat || pair.Source.Content != pair.Destination.Content || pair.Source.EdrHeadroom > pair.Destination.EdrHeadroom),
                source.PixelFormat, target.PixelFormat)
-           let blit = conversion.IsNone && source.PixelFormat == target.PixelFormat
+           let blit = conversion.IsNone && source.PixelFormat == target.PixelFormat && !target.FramebufferOnly
            let type = source.TextureType
+           let drawn = target.Drawn && type is MTLTextureType.k2D
            let device = RootCommandBuffer.Device
            from supported in Fault.Unless(type is MTLTextureType.k2D or MTLTextureType.k2DArray
                && source.Supports(device, blit ? MTLTextureUsage.Unknown : MTLTextureUsage.ShaderRead, type)
-               && target.Supports(device, blit ? MTLTextureUsage.Unknown : MTLTextureUsage.ShaderWrite, type)
-               && (blit || (PresentationFormat(source.PixelFormat) && PresentationFormat(target.PixelFormat)))
+               && target.Supports(device, blit ? MTLTextureUsage.Unknown : drawn ? MTLTextureUsage.RenderTarget : MTLTextureUsage.ShaderWrite, type)
+               && (blit || (PresentationFormat(source.PixelFormat) && (drawn || PresentationFormat(target.PixelFormat))))
                && ((blit && source.Handle == target.Handle) || !source.SharesStorage(target)),
                ImagingReason.Unsupported, (source.PixelFormat, target.PixelFormat, type, target.Usage))
            let bounds = new Rectangle(0, 0, (int)nuint.Min(source.Width, target.Width), (int)nuint.Min(source.Height, target.Height))
@@ -95,10 +99,19 @@ internal sealed class CommandStream : MPSCommandBuffer {
         return (blit, whole) switch {
             (true, true) => Blit(pass => pass.Copy(source, 0, 0, target, 0, 0, slices, 1)),
             (true, false) => Blit(pass => toSeq(Range(0, (int)slices)).Iter(slice => pass.CopyFromTexture(source, (nuint)slice, 0, origin, size, target, (nuint)slice, 0, origin))),
+            _ when target.Drawn => Drawn(color.IfNone(static () => new Present_color {
+                source = new metal_pixel_encoding { encoding = metal_display_encoding.linear_srgb, alpha = metal_pixel_alpha.premultiplied },
+                destination = new metal_pixel_encoding { encoding = metal_display_encoding.linear_srgb, alpha = metal_pixel_alpha.premultiplied },
+            })),
             _ => color.Match(
                 Some: parameters => Dispatched(Parameters.Of(parameters), "present_convert"),
                 None: () => Dispatched(Parameters.NoArguments, "present_copy")),
         };
+
+        IO<Unit> Drawn(Present_color conversion) {
+            KernelDispatch step = Parameters.NoArguments.Record(Parameters.Of(conversion)).Called("pixel_conversion");
+            return KernelDispatch.Draw(this, pipelines.Run([step.Function], target.PixelFormat), target, [(step, source, [])], coverage: Some(new MTLRegion(origin, size)));
+        }
 
         IO<Unit> Dispatched(Parameters parameters, string function) {
             KernelDispatch transfer = parameters.Called(source.TextureType is MTLTextureType.k2DArray ? $"{function}_array" : function);
@@ -107,7 +120,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
         }
     }
 
-    private static bool PresentationFormat(MTLPixelFormat format)
+    internal static bool PresentationFormat(MTLPixelFormat format)
         => format is MTLPixelFormat.RGBA32Float or MTLPixelFormat.RGBA16Float or MTLPixelFormat.RGBA8Unorm or MTLPixelFormat.BGRA8Unorm;
 
     // --- [READINGS]
@@ -163,14 +176,37 @@ internal sealed class CommandStream : MPSCommandBuffer {
         => IO.lift(() => Optional(open()).ToFin(Fault.Of(MetalReason.Refused, subject)))
             .Using(pass => IO.lift(() => encode(pass)), static pass => IO.lift(pass.EndEncoding).Ensuring(IO.lift(pass.Dispose)));
 
-    internal Fin<IMTLComputeCommandEncoder> Dispatching(string name, long workUnits) {
-        ignore(Spent(workUnits));
-        return Optional(_dispatching ??= RootCommandBuffer.ComputeCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, name));
+    internal Fin<IMTLComputeCommandEncoder> Dispatching(string name, long workUnits, (IMTLResource Resource, bool Written)[] touched) {
+        ignore(Spent(name, workUnits));
+        return Optional(_dispatching ??= RootCommandBuffer.ComputeCommandEncoderDispatch(MTLDispatchType.Concurrent)).ToFin(Fault.Of(MetalReason.Refused, name))
+            .Map(pass => {
+                ignore(_touched.Any(prior => !ReferenceEquals(prior, touched) && Conflicts(prior, touched)) ? Ordered(pass) : unit);
+                _ = _touched.Add(touched);
+                return pass;
+            });
+    }
+
+    private Unit Ordered(IMTLComputeCommandEncoder pass) {
+        pass.MemoryBarrier(MTLBarrierScope.Textures | MTLBarrierScope.Buffers);
+        _touched.Clear();
+        return unit;
+    }
+
+    private static bool Conflicts((IMTLResource Resource, bool Written)[] prior, (IMTLResource Resource, bool Written)[] next)
+        => System.Array.Exists(prior, held => System.Array.Exists(next, use => (held.Written || use.Written) && held.Resource.SharesMemory(use.Resource)));
+
+    internal IMTLRenderCommandEncoder? Drawing(string name, IMTLTexture target, MTLLoadAction load, long workUnits) {
+        ignore(Spent(name, workUnits));
+        using MTLRenderPassDescriptor pass = new();
+        MTLRenderPassColorAttachmentDescriptor color = pass.ColorAttachments[0];
+        (color.Texture, color.LoadAction, color.StoreAction) = (target, load, MTLStoreAction.Store);
+        return Settled().RootCommandBuffer.CreateRenderCommandEncoder(pass);
     }
 
     internal CommandStream Settled() {
         using IMTLComputeCommandEncoder? pass = Interlocked.Exchange(ref _dispatching, value: null);
         pass?.EndEncoding();
+        _touched.Clear();
         return this;
     }
 
@@ -184,7 +220,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
             Interlocked.Exchange(ref _copyOutput, value: null)?.Run();
             ignore(Settled());
             AddCompletedHandler(Completed);
-            base.Commit();
+            ignore(_queue.Commit(RootCommandBuffer, _predicted, _pace, base.Commit));
             return unit;
         } catch (Exception error) {
             Fin<Unit> failure = LanguageExt.Common.Error.New(error);
@@ -285,9 +321,9 @@ internal sealed class CommandStream : MPSCommandBuffer {
         IMTLCommandBuffer segment = Settled().RootCommandBuffer;
         TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         ObserveCompletion(segment, completion);
-        base.CommitAndContinue();
+        ignore(_queue.Commit(segment, _predicted, _pace, base.CommitAndContinue));
         _segments.Add((segment, completion));
-        _spent = 0L;
+        _predicted = [];
     }
 
     internal bool Awaits(Func<Fin<Unit>> completion) => _completions.Contains(completion);
@@ -297,23 +333,25 @@ internal sealed class CommandStream : MPSCommandBuffer {
         return unit;
     }
 
-    internal Unit Spent(long workUnits) {
-        long held = _spent > 0L && workUnits > WatchdogBudget - _spent ? Continued() : _spent;
-        _spent = held + workUnits;
+    internal Unit Spent(string operation, long workUnits) {
+        double seconds = _queue.Predicted(operation, workUnits);
+        ignore(!_predicted.IsEmpty && _predicted.Fold(seconds, static (sum, held) => sum + held) > _pace.Slice.TotalSeconds ? Continued() : unit);
+        _predicted = _predicted.AddOrUpdate(operation, held => held + seconds, seconds);
         return unit;
     }
 
-    private long Continued() {
+    private Unit Continued() {
         CommitAndContinue();
-        return _spent;
+        return unit;
     }
 
-    internal static Fin<Seq<MTLRegion>> Regions(nuint width, nuint height, long workUnits, MTLSize group) {
-        long texels = WatchdogBudget / long.Max(workUnits, 1L);
+    internal Fin<Seq<MTLRegion>> Regions(string operation, nuint width, nuint height, long workUnits, MTLSize group) {
+        long most = WatchdogBudget / long.Max(workUnits, 1L);
+        long texels = long.Min(most, _queue.UnitsPerSlice(operation, _pace) / long.Max(workUnits, 1L));
         nint minimumRows = nint.Min((nint)height, group.Height);
         nint wide = AlignedLength((nint)width, (nint)(texels / minimumRows), group.Width);
         nint tall = AlignedLength((nint)height, (nint)(texels / wide), group.Height);
-        return texels < (long)nint.Min((nint)width, group.Width) * minimumRows
+        return most < (long)nint.Min((nint)width, group.Width) * minimumRows
             ? Fault.Of(MetalReason.Timeout, (workUnits, group.Width, group.Height))
             : toSeq(Range(0, (int)(((nint)height + tall - 1) / tall))).Bind(row => toSeq(Range(0, (int)(((nint)width + wide - 1) / wide))).Map(column =>
                 MTLRegion.Create2D(column * wide, row * tall, nint.Min(wide, (nint)width - column * wide), nint.Min(tall, (nint)height - row * tall))));

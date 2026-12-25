@@ -13,6 +13,7 @@ public sealed partial class MetalReason : IFaultReason {
     public static readonly MetalReason OutOfMemory = new("out of memory");
     public static readonly MetalReason Overflow = new("over kernel stack depth");
     public static readonly MetalReason Timeout = new("over GPU watchdog budget");
+    public static readonly MetalReason Stalled = new("holding the GPU until this process ends");
 
     public string Message { get; }
 }

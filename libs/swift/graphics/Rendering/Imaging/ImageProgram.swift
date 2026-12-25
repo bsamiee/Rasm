@@ -114,7 +114,7 @@ extension ImageColorStep {
         switch self {
         case .premultiply: (.straight, .premultiplied)
         case .unpremultiply: (.premultiplied, .straight)
-        case .difference, .contours, .isolation, .photonNoise, .grain, .damage, .snow, .brightPass, .pullIllumination, .pullCoverage: (.premultiplied, .premultiplied)
+        case .difference, .contours, .isolation, .photonNoise, .grain, .damage, .brightPass, .pullIllumination, .pullCoverage: (.premultiplied, .premultiplied)
         default: (.straight, .straight)
         }
     }

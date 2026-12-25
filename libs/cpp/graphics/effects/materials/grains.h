@@ -2,7 +2,8 @@
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/effects/materials/footprint.h"
+#include "graphics/effects/materials/field.h"
+#include "graphics/materials/aggregates/packing.h"
 #include "graphics/shading/fields.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,6 +23,36 @@ struct Disc_moments {
         const float radial = safe_div(radial_second(), radius * radius);
         return float2(metal::fdim(area, radial), 2.0F * metal::fdim(radial, metal::length_squared(safe_div(first, float2(radius)))));
     }
+};
+
+struct Surface_moments {
+    float4 pigment;
+    float3 coverage;
+    float2 slope;
+    float height;
+    float energy;
+
+    static auto depression(
+        const Disc_moments disk, const float radius, const float curvature, const float4 pigment, const float2 stretch = float2(1.0F), const metal::float2x2 frame = metal::float2x2(1.0F))
+        -> Surface_moments {
+        const float height = -curvature * metal::max(0.0F, metal::fma(radius * radius, disk.area, -disk.radial_second()));
+        const float2 scale = 2.0F * curvature * stretch;
+        return {pigment * disk.area, float3(disk.area, 0.0F, 0.0F), (disk.first * scale) * frame, height, metal::dot(disk.squares, scale * scale)};
+    }
+
+    auto operator+(const Surface_moments other) const -> Surface_moments {
+        return {pigment + other.pigment, coverage + other.coverage, slope + other.slope, height + other.height, energy + other.energy};
+    }
+
+    auto operator*(const float weight) const -> Surface_moments { return {pigment * weight, coverage * weight, slope * weight, height * weight, energy * weight}; }
+
+    auto cavity(const Surface_moments other) const -> Surface_moments {
+        const bool deeper = height * other.coverage.x <= other.height * coverage.x;
+        const Surface_moments near = deeper ? *this : other;
+        return near + (deeper ? other : *this) * (1.0F - near.coverage.x);
+    }
+
+    auto variance() const -> float { return metal::fdim(energy, metal::length_squared(slope)); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -127,6 +158,30 @@ static inline auto disc_population(const Chart_footprint footprint, const Value 
         });
     };
     return crossfade(1.0F - metal::smoothstep(0.5F, 1.0F, aperture), gathered, average);
+}
+
+template <typename Color>
+static inline auto stone_moments(const material_packing stock, const Surface_location at, const material_exposure exposure, const float relief, const Color color) -> Surface_moments {
+    const Packed found = stock(at, exposure, level_recess(exposure.recess), unobstructed);
+    const float share = found.share.value;
+    const float solid = found.lost() ? 0.0F : share;
+    const float size = stock.grading.openings[found.grade];
+    const float4 mark = unit_draws(pcg(uint4(found.element, 1U, 2U, 3U)));
+    const float4 fine = found.unresolved * (1.0F - share);
+    const float4 tint = solid > 0.0F ? color(found.grade, mark, found.stock.point / size, at.footprint() / size) * solid : float4(0.0F);
+    const float4 mean = fold(0U, uint(material_packing_grades), 1U, tint, [&](const uint grade, const float4 sum) {
+        return fine[grade] > 0.0F ? sum + color(grade, float4(0.5F), float3(0.0F), INFINITY) * fine[grade] : sum;
+    });
+    const float2 covered = float2(fine.x + fine.y, fine.z + fine.w) + solid * float2(found.grade < 2U, found.grade >= 2U);
+    const float energy = safe_div(found.relief.slope_variance, at.footprint() * at.footprint());
+    return {mean, float3(covered, share - solid), float2(0.0F), found.relief.value + relief * (covered.x + covered.y), energy};
+}
+
+static inline auto angular_shape(const float angularity) -> material_particle_shape {
+    const material_particle_shape rounded = material_particle_shape_river;
+    const material_particle_shape broken = material_particle_shape_crushed;
+    const auto between = [&](const auto from, const auto to) { return metal::mix(from, to, angularity); };
+    return {between(rounded.flatness, broken.flatness), between(rounded.elongation, broken.elongation), between(rounded.roundness, broken.roundness), between(rounded.facets, broken.facets), between(rounded.breakage, broken.breakage)};
 }
 
 #endif

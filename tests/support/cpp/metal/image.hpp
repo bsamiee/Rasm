@@ -112,7 +112,6 @@ struct Image {
         Program_linkage linkage = Program_linkage::stitched,
         std::source_location source = std::source_location::current()) const -> std::vector<std::array<float, 4>> {
         const test::metal::Buffer_binding records{.buffer = steps};
-        const test::metal::Buffer_binding origin{.index = 1U, .buffer = uniform(metal_grid_origin{}, source)};
         const auto uploaded = [&](std::span<const std::array<float, 4>> samples) { return plane(samples, extent.width, source); };
         const auto texture = input.visit(test::metal::Overloaded{uploaded, [](id<MTLTexture> resident) static { return resident; }});
         const auto dispatch =
@@ -128,12 +127,12 @@ struct Image {
             };
         switch (linkage) {
         case Program_linkage::stitched:
-            return dispatch("color_program", {records, origin}, test::metal::Stitched_graph{.function_name = "color_run", .steps = std::move(functions)}, {});
+            return dispatch("color_program", {records}, test::metal::Stitched_graph{.function_name = "color_run", .steps = std::move(functions)}, {});
         case Program_linkage::table: {
             const auto count = static_cast<std::uint32_t>(functions.size());
             const auto indices = std::views::indices(count) | std::ranges::to<std::vector>();
             return dispatch("color_program_table",
-                {records, origin, {.index = 3U, .buffer = uniform(count, source)}, {.index = 4U, .buffer = checked(gpu.upload(indices), source)}},
+                {records, {.index = 3U, .buffer = uniform(count, source)}, {.index = 4U, .buffer = checked(gpu.upload(indices), source)}},
                 {},
                 {{.index = 2U, .functions = std::move(functions)}});
         }

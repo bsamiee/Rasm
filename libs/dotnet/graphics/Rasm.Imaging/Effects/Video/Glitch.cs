@@ -37,7 +37,7 @@ public sealed record Glitch(
                 }),
                 Least = 0.2f,
             },
-            Evenness = 0.75f, Growth = 1f, Levels = 3,
+            Evenness = 0.75f, Sizes = Distribution.PerLevel(1f, 3), Levels = 3,
         },
         Factor.Unit, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, VideoStandard.Rec601, 0f, 0f, WrapMode.Periodic, 0) {
         BlockShift = ShortSideLength.Create(0.02f),
@@ -95,7 +95,7 @@ public sealed record Glitch(
                   && float.IsFinite(LumaCorruption) && float.IsFinite(ChromaCorruption) && float.IsFinite(RedSplit) && float.IsFinite(BlueSplit),
                   ImagingReason.Range, (TearPeriod, CorruptionStops, RedSplit, BlueSplit))
               let sample = Clock.At(context)
-              from blocks in context.Scattered(input, Blocks with { Seed = Seed ^ Blocks.Seed }, NoiseSequence.Glitch, sample.Time, period: sample.Period)
+              from blocks in context.Scattered<Glitch>(input, Blocks with { Seed = Seed ^ Blocks.Seed }, sample.Time, period: sample.Period)
               from result in Moves || Split > 0f
                   ? Some<EffectResult>(new EffectResult.Movement(Displaced(context, blocks)) {
                       Finish = Corrupts ? Some<Func<PixelPass, Fin<PixelPass>>>(warped => Corrupted(warped, context, blocks)) : None,

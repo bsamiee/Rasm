@@ -1,0 +1,17 @@
+#include "graphics/materials/program.h"
+#include "graphics/materials/metals/alloys.h"
+#include "graphics/materials/metals/corrosion.h"
+#include "graphics/materials/metals/finishes.h"
+#include "graphics/materials/metals/liquid.h"
+#include "graphics/materials/metals/spangle.h"
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+MATERIAL_STAGE(material_grains);
+MATERIAL_STAGE(material_tarnish);
+MATERIAL_STAGE(material_alloy);
+MATERIAL_STAGE(material_metal);
+MATERIAL_STAGE(material_corrosion);
+MATERIAL_STAGE(material_finish);
+MATERIAL_STAGE(material_spangle);
+MATERIAL_STAGE(material_molten);

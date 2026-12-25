@@ -364,13 +364,10 @@ internal static class Documents {
 
     private static PixelPass Flatten(Seq<DocumentLayer> layers, PixelPass backdrop, PixelPass clear)
         => layers.Filter(static layer => layer.Visible && layer.Opacity is not 0f).Fold(backdrop, (under, layer) => layer switch {
-            DocumentLayer.Raster raster => raster.Mode.Composite(
-                under,
-                PixelPass.Of(raster.Frame),
-                raster.Opacity,
-                raster.Mask.Map(static plane => new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(PixelPass.Of(plane.As(new PixelContent.Values()))), Inverted: false)).ToSeq()),
+            DocumentLayer.Raster raster => raster.Mode.Composite(under, PixelPass.Of(raster.Frame), raster.Opacity, raster.Mask.Map(static plane =>
+                new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(PixelPass.Of(plane.As(new PixelContent.Values()))), Inverted: false)).ToSeq(), space: BlendingSpace.Stored),
             DocumentLayer.Folder folder => folder.Mode.Match(
-                Some: mode => mode.Composite(under, Flatten(folder.Children, clear, clear), folder.Opacity, []),
+                Some: mode => mode.Composite(under, Flatten(folder.Children, clear, clear), folder.Opacity, [], space: BlendingSpace.Stored),
                 None: () => BlendingMode.Normal.Mixed(under, Flatten(folder.Children, under, clear), folder.Opacity, []).IfNone(under)),
         });
 

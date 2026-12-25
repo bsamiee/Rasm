@@ -58,14 +58,10 @@ public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint
     public EffectNeeds Needs => new() { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => from camera in context.View
-           from depth in context.Required(GuideRole.Depth)
-           let spacing = float.Max(1f, (float)Spacing.Pixels(context.Extent))
-           let positions = new PixelPass.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity))
-           let light = new PixelPass.Point(input, context.Signal.Decode)
-           select Some(context.Layer(
-               new Drafting.SurfaceMarks(positions, context.Guide(GuideRole.Normal), light, context.Working, this, spacing),
-               drawing => new PixelPass.Point(drawing, context.Signal.Encode)));
+        => context.Surface.Map(surface => Some(context.Layer(
+            new Drafting.SurfaceMarks(surface.Positions, context.Guide(GuideRole.Normal), context.Decoded(input), context.Working, this,
+                float.Max(1f, (float)Spacing.Pixels(context.Extent))),
+            context.Encoded)));
 }
 
 [SmartEnum]
@@ -114,16 +110,13 @@ public sealed record Isolines(
                    field.Scalar, field.Channel, this,
                    (float)LineWidth.Pixels(context.Extent), (float)IndexWidth.Pixels(context.Extent),
                    ramp, context.Working.Linear(Ink)),
-               contour => new PixelPass.Point(contour, context.Signal.Encode)));
+               context.Encoded));
 
     private static Fin<(PixelPass Scalar, ChannelSource Channel)> Luminance(PixelPass input, EffectContext context)
         => (new PixelPass.Positional(
-            new PixelPass.Point(new PixelPass.Point(input, context.Signal.Decode),
-                new ColorTransform.Affine(Gamut.Columns(rgb => new Vector3(Vector3.Dot(rgb, context.Working.Luminance))))),
+            new PixelPass.Point(context.Decoded(input), new ColorTransform.Affine(Gamut.Columns(rgb => new Vector3(Vector3.Dot(rgb, context.Working.Luminance))))),
             new PositionalOperation.Unpremultiply()), ChannelSource.InputRed);
 
     private static Fin<(PixelPass Scalar, ChannelSource Channel)> Elevation(EffectContext context)
-        => (context.View, context.Required(GuideRole.Depth))
-            .Apply(static (PixelPass Scalar, ChannelSource Channel) (camera, depth) =>
-                (new PixelPass.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)), ChannelSource.InputBlue)).As();
+        => context.Surface.Map(static (PixelPass Scalar, ChannelSource Channel) (surface) => (surface.Positions, ChannelSource.InputBlue));
 }

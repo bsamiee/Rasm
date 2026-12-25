@@ -78,8 +78,8 @@ typedef struct shader_glare {
     float intensity;
 } shader_glare;
 
-static_assert(sizeof(shader_foil) == 336U && alignof(shader_foil) == 16U);
-static_assert(sizeof(shader_glitter) == 320U && alignof(shader_glitter) == 16U);
+static_assert(sizeof(shader_foil) == 560U && alignof(shader_foil) == 16U);
+static_assert(sizeof(shader_glitter) == 544U && alignof(shader_glitter) == 16U);
 static_assert(sizeof(shader_coat) == 64U && alignof(shader_coat) == 16U);
 static_assert(sizeof(shader_sweep) == 24U && alignof(shader_sweep) == 8U);
 static_assert(sizeof(shader_glare) == 16U && alignof(shader_glare) == 8U);

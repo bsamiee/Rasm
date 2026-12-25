@@ -54,11 +54,11 @@ template <typename Depth>
     const constant shader_view_camera& view [[buffer(0)]],
     const constant shader_camera_blur& record [[buffer(1)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const auto projected = [&](const uint2 size, const float2 at, const float depth) -> float2 {
-        const float4 previous = record.previous * float4(Clip_projection{view}.point(size, at, depth), 1.0F);
-        return previous.w > 0.0F && present(previous) ? shading::ndc_to_pixel(previous.xy / previous.w, float2(size)) : float2(NAN);
+    const auto projected = [&](const uint2 size, const float2 at, const float depth) -> float3 {
+        const float4 previous = shading::on_screen(record.previous * float4(Clip_projection{view}.point(size, at, depth), 1.0F), size);
+        return present(float3(previous.xy, previous.z - depth), previous.w > 0.0F);
     };
-    output.write(shading::flow_camera_velocity(reprojection::Depth_field<Depth>{texture, record.depth}, record, id, projected), id);
+    output.write(shading::flow_camera_velocity(reprojection::Depth_field<Depth>{texture, record.depth}, id, projected), id);
 }
 
 INSTANTIATE_KERNEL("camera_velocity", camera_velocity, metal::texture2d<float>);
@@ -72,11 +72,11 @@ template <typename Depth>
     const uint2 id [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]],
     const uint lanes [[threads_per_simdgroup]]) {
-    const float4 held = shading::flow_camera_maximum(velocity, record, id, lane, lanes);
+    const float4 held = shading::flow_camera_maximum(velocity, record.motion, id, lane, lanes);
     const float speed = metal::length_squared(held.xy);
     const uint winner = metal::simd_min(speed == metal::simd_max(speed) ? lane : UINT_MAX);
     const float4 chosen = metal::simd_shuffle(held, ushort(winner));
-    each(0U, uint(metal::simd_is_first()), 1U, [&](const uint) { output.write(shading::flow_camera_peak(reprojection::Depth_field<Depth>{texture, record.depth}, id, record.tile, chosen), id); });
+    each(0U, uint(metal::simd_is_first()), 1U, [&](const uint) { output.write(shading::flow_camera_peak(reprojection::Depth_field<Depth>{texture, record.depth}, id, record.motion.tile, chosen), id); });
 }
 
 INSTANTIATE_KERNEL("camera_motion_maximum", camera_motion_maximum, metal::texture2d<float>);
@@ -90,7 +90,7 @@ template <typename Depth>
     Depth texture [[texture(4)]],
     const constant shader_camera_blur& record [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
-    output.write(shading::flow_camera_blur(source, velocity, maximum, reprojection::Depth_field<Depth>{texture, record.depth}, record, id), id);
+    output.write(shading::flow_camera_blur(source, velocity, maximum, reprojection::Depth_field<Depth>{texture, record.depth}, record.motion, id), id);
 }
 
 INSTANTIATE_KERNEL("camera_motion_blur", camera_motion_blur, metal::texture2d<float>);

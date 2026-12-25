@@ -1,0 +1,13 @@
+module MaterialsLayout {
+    use ImagingLayout
+    use ShadingLayout
+
+    // --- [HEADERS] ---------------------------------------------------------------------
+
+    umbrella "."
+    exclude header "library.hpp"
+
+    // --- [EXPORTS] ---------------------------------------------------------------------
+
+    export *
+}

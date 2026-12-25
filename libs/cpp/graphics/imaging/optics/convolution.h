@@ -8,10 +8,6 @@
 #include "../../shading/color.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { feature_inputs = 16, feature_width = 8, feature_height = 4, feature_channels = 32, feature_simdgroups = 4, feature_kernel = 3 };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Convolution {

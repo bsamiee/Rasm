@@ -158,12 +158,15 @@ static_assert(sizeof(shader_scan_reveal) == 64U && alignof(shader_scan_reveal) =
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline auto corner_radius(const float4 radii, const float2 local) -> float {
+    const float2 sides = metal::select(radii.xz, radii.yw, local.x > 0.0F);
+    return metal::select(sides.x, sides.y, local.y > 0.0F);
+}
+
 static inline auto region_contour(const float2 point, const shader_region region) -> Field_contour {
     const float2 half_size = 0.5F * region.rectangle.zw;
     const float2 local = point - (region.rectangle.xy + half_size);
-    const float2 sides = metal::select(region.radii.xz, region.radii.yw, local.x > 0.0F);
-    const float radius = metal::select(sides.x, sides.y, local.y > 0.0F);
-    return metal::all(half_size > 0.0F) ? sdf_shape_contour(local, half_size, radius, true) : Field_contour{INFINITY, float2(0.0F)};
+    return metal::all(half_size > 0.0F) ? sdf_shape_contour(local, half_size, corner_radius(region.radii, local), true) : Field_contour{INFINITY, float2(0.0F)};
 }
 
 static inline auto region_reach(const float2 point, const float4 rectangle) -> float {

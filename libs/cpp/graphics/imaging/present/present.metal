@@ -1,4 +1,4 @@
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/imaging/present/present.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/projections.h"
@@ -121,7 +121,7 @@ auto rolled_highlights(const float3 light, const float source, const float peak)
     return high > knee && peak > knee ? shoulder() : light;
 }
 
-auto mapped_color(const float4 linear, constant Present_color& color, const float opacity, const bool straight = false) -> float4 {
+auto mapped_color(const float4 linear, const Present_color color, const float opacity, const bool straight = false) -> float4 {
     const bool encode = transferred(color.destination.encoding);
     const float peak = color.destination_peak;
     const auto transform_light = [&](const float3 light) {
@@ -141,18 +141,16 @@ auto mapped_color(const float4 linear, constant Present_color& color, const floa
     }
 }
 
-auto pixel_conversion(constant Present_color& color) {
+auto converted(const float4 stored, const Present_color color) -> float4 {
     const auto transfer = transfer_only(color.source);
     const bool straight = transfer.alpha == metal_pixel_alpha_straight && color.destination.alpha == metal_pixel_alpha_straight;
     const bool identity =
         color.source.encoding == color.destination.encoding && color.source.alpha == color.destination.alpha && color.destination.alpha != metal_pixel_alpha_opaque && color.destination_peak <= 0.0F;
-    return [parameters = &color, transfer, straight, identity](const float4 stored) {
-        const auto convert = [&] {
-            const float4 linear = straight ? float4(display_decoded(stored.rgb, transfer.encoding), stored.a) : display_decoded(stored, transfer);
-            return mapped_color(linear, *parameters, 1.0F, straight);
-        };
-        return identity ? stored : convert();
+    const auto convert = [&] {
+        const float4 linear = straight ? float4(display_decoded(stored.rgb, transfer.encoding), stored.a) : display_decoded(stored, transfer);
+        return mapped_color(linear, color, 1.0F, straight);
     };
+    return identity ? stored : convert();
 }
 
 // --- [TEXTURE_ACCESS]
@@ -169,12 +167,12 @@ auto sample_image(const metal::texture2d<float> source, const float2 at, constan
 }
 
 auto sample_image(const metal::texture2d<float> source, const float2 at, constant Present_uniforms& uniforms, constant Present_color& color) -> float4 {
-    const auto converted = [&] {
+    const auto shown = [&] {
         const auto transfer = transfer_only(color.source);
         const bool texels = uniforms.software_linear != 0U || transferred(transfer.encoding) || transfer.alpha == metal_pixel_alpha_straight;
         return mapped_color(sample_image(source, at, texels, [transfer](const float4 stored) { return display_decoded(stored, transfer); }), color, uniforms.opacity);
     };
-    return uniforms.opacity > 0.0F ? converted() : float4(0.0F, 0.0F, 0.0F, float(color.destination.alpha == metal_pixel_alpha_opaque));
+    return uniforms.opacity > 0.0F ? shown() : float4(0.0F, 0.0F, 0.0F, float(color.destination.alpha == metal_pixel_alpha_opaque));
 }
 
 template <typename Target, typename Source, typename Map, typename... Slice>
@@ -293,24 +291,24 @@ void transfer_pixel(const Target output, const Source source, const uint2 positi
 }
 
 [[kernel]] void present_copy_array(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d_array<float, metal::access::read> source [[texture(1)]],
-    const uint3 local [[thread_position_in_grid]]) {
-    const uint3 position = grid_position(local);
+    metal::texture2d_array<float, metal::access::read> source [[texture(1)]]) {
+    const uint3 position = grid_index();
     transfer_pixel(output, source, position.xy, [](const float4 pixel) { return pixel; }, position.z);
 }
 
 [[kernel]] void present_convert(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], constant Present_color& color [[buffer(0)]]) {
-    transfer_pixel(output, source, grid_position(), pixel_conversion(color));
+    transfer_pixel(output, source, grid_position(), [&](const float4 pixel) { return converted(pixel, color); });
 }
 
 [[kernel]] void present_convert_array(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
     metal::texture2d_array<float, metal::access::read> source [[texture(1)]],
-    constant Present_color& color [[buffer(0)]],
-    const uint3 local [[thread_position_in_grid]]) {
-    const uint3 position = grid_position(local);
-    transfer_pixel(output, source, position.xy, pixel_conversion(color), position.z);
+    constant Present_color& color [[buffer(0)]]) {
+    const uint3 position = grid_index();
+    transfer_pixel(output, source, position.xy, [&](const float4 pixel) { return converted(pixel, color); }, position.z);
 }
+
+[[stitchable]] auto pixel_conversion(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 { return converted(color, parameters_of<Present_color>(step)); }
 
 // --- [GEOMETRY_BUFFERS]
 

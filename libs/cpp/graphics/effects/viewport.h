@@ -13,6 +13,10 @@
 #include "../shading/projections.h"
 #include "coverage.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { shader_ray_most_samples = 64, shader_sun_most_positions = 8784 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum shader_draft_cap : uint32_t { shader_draft_cap_round, shader_draft_cap_butt, shader_draft_cap_square } shader_draft_cap;
@@ -107,8 +111,8 @@ typedef struct shader_occluded_ghost {
 } shader_occluded_ghost;
 
 typedef struct shader_view_history {
-    simd_float4x4 previous;
-    simd_float4 settings;
+    float tolerance;
+    float current_weight;
 } shader_view_history;
 
 typedef struct shader_ground_reflection {
@@ -199,7 +203,7 @@ static_assert(sizeof(shader_view_style) == 176U && alignof(shader_view_style) ==
 static_assert(sizeof(shader_occlusion) == 192U && alignof(shader_occlusion) == 16U);
 static_assert(sizeof(shader_contact_shadow) == 208U && alignof(shader_contact_shadow) == 16U);
 static_assert(sizeof(shader_occluded_ghost) == 192U && alignof(shader_occluded_ghost) == 16U);
-static_assert(sizeof(shader_view_history) == 80U && alignof(shader_view_history) == 16U);
+static_assert(sizeof(shader_view_history) == 8U && alignof(shader_view_history) == 4U);
 static_assert(sizeof(shader_ground_reflection) == 272U && alignof(shader_ground_reflection) == 16U);
 static_assert(sizeof(shader_surface_print) == 80U && alignof(shader_surface_print) == 16U);
 static_assert(sizeof(shader_reference_grid) == 304U && alignof(shader_reference_grid) == 16U);

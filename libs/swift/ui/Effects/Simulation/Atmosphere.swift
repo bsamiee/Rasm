@@ -1,6 +1,7 @@
 internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 public import SwiftUI
 internal import simd
 
@@ -332,20 +333,26 @@ public struct CloudLayer: Equatable, Sendable {
         let jitter = history == nil ? 0 : Float(time.truncatingRemainder(dividingBy: 1))
         let record = CloudsRecord(
             camera: camera.record, base: SIMD2(altitude.lowerBound, max(altitude.upperBound, altitude.lowerBound + 0.01)), travel: travel, coverage: simd_clamp(coverage, 0, 1),
-            density: max(density, 0), turbulence: max(turbulenceScale, 0.001), reach: max(reach, 0.01), history: simd_clamp(historyWeight, 0, 1), steps: UInt32(min(max(steps, 4), 128)), seed: seed,
-            erosion: simd_clamp(edgeErosion, 0, 1), jitter: jitter, shadowSteps: UInt32(min(max(shadowSteps, 2), 64)), profile: genus.profile, historyOffset: historyOffset,
-            historyRejection: historyRejection.isFinite ? max(historyRejection, 0) : 1, scatteringAlbedo: simd_clamp(scatteringAlbedo, 0, 1),
+            density: max(density, 0), turbulence: max(turbulenceScale, 0.001), reach: max(reach, 0.01), steps: UInt32(min(max(steps, 4), 128)), seed: seed,
+            erosion: simd_clamp(edgeErosion, 0, 1), jitter: jitter, shadowSteps: UInt32(min(max(shadowSteps, 2), 64)), octaves: 4, profile: genus.profile,
+            scatteringAlbedo: simd_clamp(scatteringAlbedo, 0, 1),
             phase: SIMD3(simd_clamp(forwardAsymmetry, -0.99, 0.99), simd_clamp(backwardAsymmetry, -0.99, 0.99), simd_clamp(forwardShare, 0, 1)))
         let quality = shadingScale.isFinite ? min(max(shadingScale, 0.25), 2) : 1
         let side = min(128, Int((Float(max(48, (max(output.width, output.height) + 7) / 8)) * quality).rounded(.up)))
         let slices = Int((Float(max(8, Int(record.steps) / 2)) * quality).rounded(.up))
         let shading = try session.resources(of: CloudsRecord.self, for: (side, slices), in: graph) { allocator throws(RenderingError) in
-            try allocator.texture(width: side, height: slices, pixelFormat: .rg16Float, label: "Effects.CloudLayer.Shading", depth: side)
+            try allocator.texture(width: side, height: slices, pixelFormat: .rgba16Float, label: "Effects.CloudLayer.Shading", depth: side)
         }
         let parameters = [Pass.Argument.value(record), Pass.Argument.value(lighting.air)]
         let shade = EffectLibrary.pass("cloud_shading", textures: [shading], buffers: parameters)
-        let march = EffectLibrary.pass(
-            history == nil ? "cloud_layer" : "cloud_layer_temporal", textures: [output, shading, history, lighting.optics.depth, lighting.optics.scattered], buffers: parameters)
-        try EffectLibrary.encode([shade, march], into: &graph, label: "Effects.CloudLayer")
+        let current = try history.map { _ throws(RenderingError) in
+            try session.resources(of: AccumulationParameters.self, for: (output.width, output.height), in: graph) { allocator throws(RenderingError) in
+                try allocator.texture(width: output.width, height: output.height, pixelFormat: .rgba16Float, label: "Effects.CloudLayer.Current")
+            }
+        }
+        let march = EffectLibrary.pass("cloud_layer", textures: [current ?? output, shading, lighting.optics.depth, lighting.optics.scattered], buffers: parameters)
+        let accumulation = AccumulationParameters(historyWeight: historyWeight, clip: 1.25 / (historyRejection.isFinite ? max(historyRejection, 1e-3) : 1))
+        let accumulate = history.map { EffectLibrary.pass("cloud_history", textures: [output, current, $0], buffers: [.value(accumulation), .value(historyOffset)]) }
+        try EffectLibrary.encode([shade, march] + [accumulate].compactMap(\.self), into: &graph, label: "Effects.CloudLayer")
     }
 }

@@ -3,6 +3,7 @@
 #include "coverage.h"
 #include "graphics/effects/atmosphere.h"
 #include "graphics/effects/ground_cover.h"
+#include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
@@ -16,10 +17,9 @@ static inline auto weather_transmission(const Read read, metal::integer_sequence
 
 template <typename Read>
 [[gnu::always_inline]] static inline auto precipitation(
-    const metal_scatter_parameters scatter, const float2 at, const float2 motion, const float pixel, constant shader_weather& weather, const Read read) -> float {
+    const Scatter_population scatter, const float2 at, const float2 motion, const float pixel, constant shader_weather& weather, const Read read) -> float {
     const float length = metal::fast::length(motion);
     const float2 dir = length > 1e-6F ? motion / length : float2(0.0F, 1.0F);
-    const float jitter = 1.0F - scatter.evenness;
     const auto trail = [&](const Scatter_lattice lattice) __attribute__((always_inline)) { return metal::min(length, lattice.cell * weather.trail_cells); };
     const auto opacity = [&](const float held, const Scattered drop, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
         const float streak_len = trail(lattice);
@@ -39,31 +39,16 @@ template <typename Read>
         const float coverage = profile * streak_fade * resolved * metal::mix(resolved, 0.82F, metal::saturate(streak_len / width));
         return held + (1.0F - held) * metal::saturate(drop.gain * drop.share * coverage);
     };
-    const auto planned = [&](const int level) __attribute__((always_inline)) {
-        const Scatter_lattice lattice = scatter_lattice(scatter, level);
+    const auto planned = [&](const Scatter_lattice lattice) __attribute__((always_inline)) {
         const float width = metal::max(scatter_attribute_bound(scatter, lattice).x, pixel);
-        const float streak_len = trail(lattice);
-        const float2 point = (at - lattice.origin) / lattice.cell - 0.5F;
-        const float2 margin = (metal::abs(dir) * streak_len + width) / lattice.cell + 0.5F * jitter;
-        const bool major_x = metal::abs(dir.x) >= metal::abs(dir.y);
-        const int2 first = int2(metal::ceil(point - margin));
-        const int2 last = int2(metal::floor(point + margin));
-        const int2 major = major_x ? int2(first.x, last.x) : int2(first.y, last.y);
-        const int2 minor = major_x ? int2(first.y, last.y) : int2(first.x, last.x);
-        const float2 axis = major_x ? dir : dir.yx;
-        const float2 origin = major_x ? lattice.origin : lattice.origin.yx;
-        const float2 sample = major_x ? at : at.yx;
-        const float box_pad = 0.5F * jitter * lattice.cell * (metal::abs(dir.x) + metal::abs(dir.y));
-        const float band = (width + box_pad) / (metal::abs(axis.x) * lattice.cell) + metal::precise::sqrt(FLT_EPSILON);
-        return Scatter_band{float4(origin, sample), int4(major, minor), lattice, axis.y / axis.x, band, width, major_x, streak_len > width};
+        const float2 extent = metal::abs(dir) * trail(lattice) + width;
+        return scatter_window(lattice, at, float4(-extent, extent), scatter.jitter, trail(lattice) > width ? dir : float2(0.0F), width, width);
     };
     const auto near = [&](const Scatter_band plan, const float2 site) __attribute__((always_inline)) {
         const float2 delta = site - at;
         return metal::abs(delta.x * dir.y - delta.y * dir.x) <= plan.reach && metal::abs(metal::dot(delta, dir)) <= trail(plan.lattice) + plan.reach;
     };
-    return scatter.levels == 0U || scatter.spacing <= 0.0F || scatter.density.value <= 0.0F
-               ? 0.0F
-               : scatter_swept(scatter, at, 0.0F, read, 0.0F, planned, near, opacity, scatter_start(scatter), int(scatter.levels) - 1);
+    return scatter_swept(scatter, at, 0.0F, read, 0.0F, planned, opacity, near);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -114,31 +99,10 @@ template <typename Read>
         const float2 trail = half_travel + float2(0.5F * (gust.y - gust.x), 0.0F);
         const float scale = 1.0F / (depth * angle * side);
         const float2 point = projected(direction) * (distance * scale);
-        const metal_scatter_parameters elements = weather.scatter.elements;
-        const shader_scatter scaled{
-            .density = weather.scatter.density,
-            .size = weather.scatter.size,
-            .gain = weather.scatter.gain,
-            .elements = {
-                .density = elements.density,
-                .size = {.coverage = elements.size.coverage, .value = elements.size.value * scale, .least = elements.size.least},
-                .gain = elements.gain,
-                .seed = {.seed = elements.seed.seed, .period = elements.seed.period, .stream = key},
-                .spacing = elements.spacing * scale,
-                .evenness = elements.evenness,
-                .growth = elements.growth,
-                .rise = elements.rise,
-                .lifetime = elements.lifetime,
-                .onset = elements.onset,
-                .time = elements.time,
-                .zoom = elements.zoom,
-                .parallax = elements.parallax,
-                .fade = elements.fade,
-                .levels = elements.levels,
-                .flying = elements.flying,
-                .travel = packed_float2(travel * scale)
-            }
-        };
+        shader_scatter scaled = weather.scatter;
+        scaled.elements = scatter_scaled(weather.scatter.elements, scale);
+        scaled.elements.seed.stream = key;
+        scaled.elements.travel = packed_float2(travel * scale);
         const auto read = scatter_reader(scaled, {float4(0.0F, 0.0F, extent), float2(at) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}}, [&](const float2 position) {
             return source.read(uint2(metal::clamp(position, 0.0F, extent - 1.0F)));
         });
@@ -156,7 +120,7 @@ template <typename Read>
         return particles * metal::fast::exp(-weather.haze * far);
     };
     const float held = along > 0.0F && far > 0.0F ? transmission() : 1.0F;
-    output.write(source.read(at) * held + float4(weather.tint.rgb, 1.0F) * (1.0F - held), at);
+    output.write(blend_normal_premul(source.read(at), float4(weather.tint.rgb, 1.0F) * (1.0F - held)), at);
 }
 
 [[kernel]] void snow_cover(metal::texture2d<float, metal::access::write> output [[texture(0)]],

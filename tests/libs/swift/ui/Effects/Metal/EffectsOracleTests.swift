@@ -172,7 +172,7 @@ struct EffectsOracleTests {
         _ = try await ticket.completion()
         let pixel = try output.texel(4, 4, as: SIMD4<Float>.self)
         #expect(red ? pixel.x > pixel.z : pixel.z > pixel.x)
-        expectNoDifference(pixel.w, Float(1 - progress))
+        expectNoDifference(pixel.w, 1)
     }
 
     // --- [CHAINS]

@@ -1,5 +1,5 @@
 #include "graphics/imaging/finish/dither.h"
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/instantiation.h"
 
@@ -39,25 +39,24 @@
     each(lane, count, width, [&](const uint slot) { output.write(palette[slot], uint2(slot, 0U)); });
 }
 
-template <auto& Threshold>
+template <auto& Offset>
 [[kernel]] void palette_dithered(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     metal::texture2d<float, metal::access::read> entries [[texture(2)]],
     constant Palette_parameters& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
     const uint index [[thread_index_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 palette[256];
     const auto entry = cached_table(palette, entries, index, size.x * size.y);
     const uint colors = table_size(entries);
-    const uint2 position = grid_position(origin);
+    const uint2 position = grid_position();
     const float4 color = input.read(position);
     const auto quantized = [&] {
         const float unit = translucency(color.a);
         const float3 straight = color.rgb / unit;
         const auto shifted = [&] {
             const float spread = palette_spread(colors);
-            const float3 lift = Threshold(parameters.dither, position, metal::saturate(straight) / spread, 1.0F / spread);
+            const float3 lift = shaped_offset(Offset(parameters.dither, position), 1.0F, metal::saturate(straight) / spread, 1.0F / spread);
             return metal::fma(lift, float3(parameters.strength * spread), straight);
         };
         const float3 nearest = nearest_color(entry, colors, parameters.strength > 0.0F ? shifted() : straight);
@@ -67,10 +66,10 @@ template <auto& Threshold>
 }
 
 INSTANTIATE_KERNEL("palette_ordered", palette_dithered, ordered_offset);
-INSTANTIATE_KERNEL("palette_white_noise", palette_dithered, noise_threshold<white_draws>);
-INSTANTIATE_KERNEL("palette_blue_noise", palette_dithered, noise_threshold<blue_draws>);
+INSTANTIATE_KERNEL("palette_white_noise", palette_dithered, white_offset);
+INSTANTIATE_KERNEL("palette_blue_noise", palette_dithered, blue_offset);
 
-[[kernel, max_total_threads_per_threadgroup(32)]] void palette_diffusion_kernel(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel, required_threads_per_threadgroup(32, 1, 1)]] void palette_diffusion_kernel(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     metal::texture2d<float, metal::access::read> entries [[texture(2)]],
     constant Palette_parameters& parameters [[buffer(0)]],
@@ -84,7 +83,8 @@ INSTANTIATE_KERNEL("palette_blue_noise", palette_dithered, noise_threshold<blue_
     const auto weight = cached_table(weights, parameters.dither.weights, lane, lanes, parameters.strength != 0.0F);
     const auto entry = cached_table(palette, entries, lane, lanes);
     const uint colors = table_size(entries);
-    const auto quantized = [&](const float3 value) {
+    const auto quantized = [&](const float3 straight, const float3 incoming) {
+        const float3 value = straight + incoming;
         const float3 chosen = nearest_color(entry, colors, value);
         return metal::float2x3(chosen, value - chosen);
     };

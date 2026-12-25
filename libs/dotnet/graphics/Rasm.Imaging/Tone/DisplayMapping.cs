@@ -54,7 +54,7 @@ public closed record DisplayMapping {
     };
 
     public static DisplayMapping For(ExrPlane plane)
-        => plane.Name.Map(ExrPlane.Component).Map(PlaneRole.Parse).Bind(static role => Optional(s_planes.GetValueOrDefault(role)))
+        => plane.Name.Map(ExrPlane.Component).Bind(PlaneRole.Find).Bind(static role => Optional(s_planes.GetValueOrDefault(role)))
             .IfNone(() => (plane.Components, plane.Content) switch {
                 (["Z" or "DEPTH"], _) => new Distance(),
                 (["X", "Y", "Z"], _) => new Coordinates(),

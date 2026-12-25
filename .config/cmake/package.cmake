@@ -113,6 +113,7 @@ function(package_member)
         -Weverything
         -Wno-c++98-compat-pedantic
         -Wno-c23-extensions
+        -Wno-missing-designated-field-initializers
         -Wno-nullability-extension
         -Wno-objc-missing-property-synthesis
         -Wno-padded

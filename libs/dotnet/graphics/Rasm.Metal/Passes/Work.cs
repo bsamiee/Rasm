@@ -9,11 +9,16 @@ namespace Rasm.Metal.Passes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+internal enum TargetKind { Written, Drawn }
+
 internal closed record Work {
+    internal TargetKind Target => this is FusedChain or Layers ? TargetKind.Drawn : TargetKind.Written;
+
     public sealed record Supplied(Option<GuideRole> Role = default) : Work;
     public sealed record Data(ImageSource Source) : Work;
     public sealed record Cached(IMTLTexture Texture) : Work;
     public sealed record FusedChain(PixelPass Source, Seq<KernelDispatch> Steps) : Work;
+    public sealed record Layers(PixelPass Backdrop, Seq<(KernelDispatch Blend, PixelPass Layer)> Drawn) : Work;
     public sealed record Kernel(KernelDispatch Dispatch, Seq<PixelPass> Textures = default, Seq<PixelTable> Tables = default, Option<PixelExtent> Extent = default) : Work {
         internal Option<(PixelExtent Extent, Option<(Seq<KernelDispatch> Into, Seq<KernelDispatch> Back)> Resampling)> Coded { get; init; }
     }

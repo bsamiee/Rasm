@@ -38,7 +38,7 @@ struct Arris {
     auto lip(const Rectangular_patch inside, const float reach) const -> float {
         const float2 width = inside.span / reach;
         const float2 outer = metal::max(extent - 0.5F * inside.span, 0.0F);
-        const float2 mean(mean_transmittance(0.0F, width.x), mean_transmittance(0.0F, width.y));
+        const float2 mean = shading::survival_integral(width);
         const float2 sides = mean * (metal::fast::exp(-(outer - inside.local) / reach) + metal::fast::exp(-(outer + inside.local) / reach)) - metal::fast::exp(-2.0F * extent / reach);
         const float2 flat = metal::saturate(sides);
         const float rounded = metal::fast::exp(metal::min(border(inside.local), 0.0F) / reach);
@@ -103,7 +103,7 @@ static inline auto periodic_cells(const float center, const float span, const fl
 #pragma METAL fp math_mode(safe)
         const float start = metal::fract(offset / step) - 0.5F * span / step;
         const float first = metal::floor(start);
-        const uint count = uint(metal::ceil(start + span / step) - first);
+        const uint count = uint(metal::clamp(metal::ceil(start + span / step) - first, 0.0F, 64.0F));
         const bool divided = count > 1U;
         const auto segment = [&](const uint i, const auto sum) {
             const float2 ends = divided ? metal::clamp((first + float2(i, i + 1U) - start) * step, 0.0F, span) : float2(0.0F, span);

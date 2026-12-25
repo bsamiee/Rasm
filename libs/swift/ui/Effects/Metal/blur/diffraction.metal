@@ -1,6 +1,6 @@
-#include "fft.h"
 #include "graphics/effects/blur.h"
 #include "graphics/shading/filter.h"
+#include "graphics/shading/numerics/fourier.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -16,6 +16,13 @@ static inline auto diffraction_origin(const uint index, const uint width, const 
     return uint2(index % columns, index / columns) * step;
 }
 
+template <typename Load, typename Store>
+static inline auto diffracted(const uint lane, const Fourier_waves storage, const float sense, const Load load, const Store store) -> void {
+    const Fourier_line line{diffraction_tile, lane, diffraction_tile / uint(shader_diffraction_samples_per_lane)};
+    const Fourier_waves waves = line(storage, sense, load);
+    each(lane, diffraction_tile, line.lanes, [&](const uint at) { store(at, waves(at)); });
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel, required_threads_per_threadgroup(shader_diffraction_tile_size / shader_diffraction_samples_per_lane, shader_diffraction_lines_per_group, 1)]] void diffraction_pupil_rows(
@@ -23,10 +30,10 @@ static inline auto diffraction_origin(const uint index, const uint width, const 
     metal::texture2d<float, metal::access::read> pupil [[texture(1)]],
     const uint3 element [[thread_position_in_grid]],
     const uint3 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 lines[diffraction_tile * diffraction_lines];
+    threadgroup float4 lines[2U * diffraction_tile * diffraction_lines];
     const auto read = [&](const uint column) { return float4(pupil.read(uint2(column, element.y)).r, 0.0F, 0.0F, 0.0F); };
     const auto store = [&](const uint column, const float4 value) { output.write(float4(value.xy, 0.0F, 0.0F), uint2(column, element.y)); };
-    fft_line<false, diffraction_tile, 1U>(local.x, lines + local.y * diffraction_tile, read, store, metal::false_type{});
+    diffracted(local.x, Fourier_line::storage(lines, diffraction_tile, local.y), 1.0F, read, store);
 }
 
 [[kernel, required_threads_per_threadgroup(shader_diffraction_tile_size / shader_diffraction_samples_per_lane, shader_diffraction_lines_per_group, 1)]] void diffraction_pupil_energy(
@@ -34,7 +41,7 @@ static inline auto diffraction_origin(const uint index, const uint width, const 
     metal::texture2d<float, metal::access::read> rows [[texture(1)]],
     const uint3 element [[thread_position_in_grid]],
     const uint3 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 lines[diffraction_tile * diffraction_lines];
+    threadgroup float4 lines[2U * diffraction_tile * diffraction_lines];
     const uint column = metal::min(element.y, diffraction_tile / 2U);
     const auto read = [&](const uint row) { return float4(rows.read(uint2(column, row)).xy, 0.0F, 0.0F); };
     const auto store = [&](const uint row, const float4 value) {
@@ -44,7 +51,7 @@ static inline auto diffraction_origin(const uint index, const uint width, const 
         };
         static_cast<void>(element.y <= diffraction_tile / 2U ? write_bin() : 0);
     };
-    fft_line<false, diffraction_tile, 1U>(local.x, lines + local.y * diffraction_tile, read, store, metal::false_type{});
+    diffracted(local.x, Fourier_line::storage(lines, diffraction_tile, local.y), 1.0F, read, store);
 }
 
 [[kernel, required_threads_per_threadgroup(shader_diffraction_tile_size / shader_diffraction_samples_per_lane, shader_diffraction_lines_per_group, 1)]] void diffraction_psf_rows(
@@ -52,7 +59,7 @@ static inline auto diffraction_origin(const uint index, const uint width, const 
     metal::texture2d<float, metal::access::read> psf [[texture(1)]],
     const uint3 element [[thread_position_in_grid]],
     const uint3 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 lines[diffraction_tile * diffraction_lines];
+    threadgroup float4 lines[2U * diffraction_tile * diffraction_lines];
     const int half_psf = int(psf.get_width() / 2U);
     const float3 center_peak = psf.read(uint2(uint(half_psf), uint(half_psf))).rgb;
     const float3 norm = 1.0F / metal::max(1.0F - center_peak, float3(1e-4F));
@@ -64,7 +71,7 @@ static inline auto diffraction_origin(const uint index, const uint width, const 
         return element.z == 0U ? float4(rgb.r, 0.0F, rgb.g, 0.0F) : float4(rgb.b, 0.0F, 0.0F, 0.0F);
     };
     const auto store = [&](const uint column, const float4 value) { output.write(value, uint2(column, element.y), element.z); };
-    fft_line<false, diffraction_tile, 1U>(local.x, lines + local.y * diffraction_tile, read, store, metal::false_type{});
+    diffracted(local.x, Fourier_line::storage(lines, diffraction_tile, local.y), 1.0F, read, store);
 }
 
 [[kernel, required_threads_per_threadgroup(shader_diffraction_tile_size / shader_diffraction_samples_per_lane, shader_diffraction_lines_per_group, 1)]] void diffraction_psf_columns(
@@ -72,10 +79,10 @@ static inline auto diffraction_origin(const uint index, const uint width, const 
     metal::texture2d_array<float, metal::access::read> rows [[texture(1)]],
     const uint3 element [[thread_position_in_grid]],
     const uint3 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 lines[diffraction_tile * diffraction_lines];
+    threadgroup float4 lines[2U * diffraction_tile * diffraction_lines];
     const auto read = [&](const uint row) { return rows.read(uint2(element.y, row), element.z); };
     const auto store = [&](const uint row, const float4 value) { output.write(value * diffraction_normalization, uint2(element.y, row), element.z); };
-    fft_line<false, diffraction_tile, 1U>(local.x, lines + local.y * diffraction_tile, read, store, metal::false_type{});
+    diffracted(local.x, Fourier_line::storage(lines, diffraction_tile, local.y), 1.0F, read, store);
 }
 
 [[kernel, required_threads_per_threadgroup(shader_diffraction_tile_size / shader_diffraction_samples_per_lane, shader_diffraction_lines_per_group, 1)]] void diffraction_image_rows(
@@ -84,7 +91,7 @@ static inline auto diffraction_origin(const uint index, const uint width, const 
     constant shader_diffraction_tile& layout [[buffer(0)]],
     const uint3 group [[threadgroup_position_in_grid]],
     const uint3 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 lines[diffraction_tile * diffraction_lines];
+    threadgroup float4 lines[2U * diffraction_tile * diffraction_lines];
     const uint row_in_tile = group.y * diffraction_lines + local.y;
     const uint step = diffraction_tile - 2U * layout.support;
     const int2 origin = int2(diffraction_origin(layout.first + group.x, source.get_width(), step)) - int(layout.support);
@@ -94,7 +101,7 @@ static inline auto diffraction_origin(const uint index, const uint width, const 
         return group.z == 0U ? float4(exposed.r, 0.0F, exposed.g, 0.0F) : float4(exposed.b, 0.0F, 0.0F, 0.0F);
     };
     const auto store = [&](const uint column, const float4 value) { output.write(value, uint2(group.x * diffraction_tile + column, row_in_tile), group.z); };
-    fft_line<false, diffraction_tile, 1U>(local.x, lines + local.y * diffraction_tile, read, store, metal::false_type{});
+    diffracted(local.x, Fourier_line::storage(lines, diffraction_tile, local.y), 1.0F, read, store);
 }
 
 [[kernel, required_threads_per_threadgroup(shader_diffraction_tile_size / shader_diffraction_samples_per_lane, shader_diffraction_lines_per_group, 1)]] void diffraction_convolve_columns(
@@ -103,18 +110,17 @@ static inline auto diffraction_origin(const uint index, const uint width, const 
     metal::texture2d_array<float, metal::access::read> spectrum [[texture(2)]],
     const uint3 group [[threadgroup_position_in_grid]],
     const uint3 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 lines[diffraction_tile * diffraction_lines];
-    threadgroup float4* const line = lines + local.y * diffraction_tile;
+    threadgroup float4 lines[2U * diffraction_tile * diffraction_lines];
+    const Fourier_waves storage = Fourier_line::storage(lines, diffraction_tile, local.y);
     const uint atlas_x = group.x * diffraction_lines + local.y;
     const uint col_in_tile = atlas_x % diffraction_tile;
     const uint slice = group.z;
     const auto read_in = [&](const uint row) { return input.read(uint2(atlas_x, row), slice); };
-    const auto keep_freq = [&](const uint row, const float4 value) { line[row] = value; };
-    fft_line<false, diffraction_tile, 1U>(local.x, line, read_in, keep_freq, metal::false_type{});
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const auto mul_freq = [&](const uint row) { return fft_complex_mul(line[row], spectrum.read(uint2(col_in_tile, row), slice)); };
+    const Fourier_line line{diffraction_tile, local.x, diffraction_tile / uint(shader_diffraction_samples_per_lane)};
+    const Fourier_waves waves = line(storage, 1.0F, read_in);
+    const auto mul_freq = [&](const uint row) { return complex_product(waves(row), spectrum.read(uint2(col_in_tile, row), slice)); };
     const auto store_out = [&](const uint row, const float4 value) { output.write(value, uint2(atlas_x, row), slice); };
-    fft_line<true, diffraction_tile, 1U>(local.x, line, mul_freq, store_out, metal::false_type{});
+    diffracted(local.x, waves, -1.0F, mul_freq, store_out);
 }
 
 [[kernel, required_threads_per_threadgroup(shader_diffraction_tile_size / shader_diffraction_samples_per_lane, shader_diffraction_lines_per_group, 1)]] void diffraction_image_finish(
@@ -124,9 +130,9 @@ static inline auto diffraction_origin(const uint index, const uint width, const 
     constant shader_diffraction_tile& layout [[buffer(0)]],
     const uint3 group [[threadgroup_position_in_grid]],
     const uint3 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 lines[diffraction_tile * diffraction_lines];
+    threadgroup float4 lines[2U * diffraction_tile * diffraction_lines];
     threadgroup float2 rg_store[diffraction_tile * diffraction_lines];
-    threadgroup float4* const line = lines + local.y * diffraction_tile;
+    const Fourier_waves storage = Fourier_line::storage(lines, diffraction_tile, local.y);
     threadgroup float2* const rg_line = rg_store + local.y * diffraction_tile;
     const uint half_psf = layout.support;
     const uint step = diffraction_tile - 2U * half_psf;
@@ -135,7 +141,7 @@ static inline auto diffraction_origin(const uint index, const uint width, const 
     const uint atlas_x0 = group.x * diffraction_tile;
     const auto read_rg = [&](const uint column) { return convolved.read(uint2(atlas_x0 + column, row_in_tile), 0U); };
     const auto keep_rg = [&](const uint column, const float4 value) { rg_line[column] = float2(value.x, value.z); };
-    fft_line<true, diffraction_tile, 1U>(local.x, line, read_rg, keep_rg, metal::false_type{});
+    diffracted(local.x, storage, -1.0F, read_rg, keep_rg);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const uint2 extent(destination.get_width(), destination.get_height());
     const uint2 origin = diffraction_origin(layout.first + group.x, extent.x, step);
@@ -154,5 +160,5 @@ static inline auto diffraction_origin(const uint index, const uint width, const 
         };
         static_cast<void>(valid ? write_pixel() : 0);
     };
-    fft_line<true, diffraction_tile, 1U>(local.x, line, read_b, finish, metal::false_type{});
+    diffracted(local.x, storage, -1.0F, read_b, finish);
 }

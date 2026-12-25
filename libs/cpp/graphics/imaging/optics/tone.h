@@ -1,38 +1,30 @@
 #pragma once
 
+#include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { tone_max_slices = 128U };
+enum : uint32_t { equalization_bins = 256U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Tone_stops {
-    float density;
-    int32_t slices;
-} Tone_stops;
+typedef struct Equalization {
+    packed_float3 luminance MEANING("Share of each channel in luminance");
+    float darkest MEANING("Stops where the histogram starts, as the logarithm of luminance");
+    float range MEANING("Stops the histogram spans");
+    float limit MEANING("Greatest gain in contrast");
+    float amount MEANING("Share of the equalized level taken, where 0 leaves the picture alone");
+    uint32_t columns MEANING("Tiles across");
+    uint32_t rows MEANING("Tiles down");
+} Equalization;
 
-typedef struct Tone_splat {
-    int32_t pitch;
-    int32_t slices;
-} Tone_splat;
+static_assert(sizeof(Equalization) == 36U && alignof(Equalization) == 4U);
 
-typedef struct Tone_blur {
-    uint32_t taps;
-    uint32_t vertical;
-} Tone_blur;
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-typedef struct Local_tone_parameters {
-    float highlights;
-    float shadows;
-    float detail;
-    float scale;
-    float pivot;
-    float base_mix;
-} Local_tone_parameters;
-
-static_assert(sizeof(Tone_stops) == 8U && alignof(Tone_stops) == 4U);
-static_assert(sizeof(Tone_splat) == 8U && alignof(Tone_splat) == 4U);
-static_assert(sizeof(Tone_blur) == 8U && alignof(Tone_blur) == 4U);
-static_assert(sizeof(Local_tone_parameters) == 24U && alignof(Local_tone_parameters) == 4U);
+#ifdef __METAL_VERSION__
+static inline auto equalization_place(const float3 rgb, const Equalization settings) -> float {
+    return metal::saturate((metal::log2(metal::max(metal::dot(rgb, float3(settings.luminance)), FLT_MIN)) - settings.darkest) / settings.range);
+}
+#endif

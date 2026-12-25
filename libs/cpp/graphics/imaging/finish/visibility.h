@@ -3,6 +3,10 @@
 #include "../../shading/primitives.h"
 #include "../../shading/projections.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { render_shadow_most_samples = 64 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Render_occlusion {
@@ -11,7 +15,7 @@ typedef struct Render_occlusion {
     uint32_t steps;
     uint32_t seed;
     uint32_t has_normals;
-    uint32_t reserved;
+    uint32_t frame;
 } Render_occlusion;
 
 typedef struct Filter_occlusion {
@@ -29,14 +33,12 @@ typedef struct Render_shadow {
     uint32_t samples;
     uint32_t has_normals;
     uint32_t seed;
+    uint32_t frame;
+    packed_float2 soft;
+    float fade;
+    float grazing;
 } Render_shadow;
 
 static_assert(sizeof(Render_occlusion) == 184U && alignof(Render_occlusion) == 4U);
 static_assert(sizeof(Filter_occlusion) == 12U && alignof(Filter_occlusion) == 4U);
-static_assert(sizeof(Render_shadow) == 216U && alignof(Render_shadow) == 4U);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-static inline auto covered_position(const float4 world) -> bool { return world.w > 0.0F && present(world.xyz); }
-#endif
+static_assert(sizeof(Render_shadow) == 236U && alignof(Render_shadow) == 4U);

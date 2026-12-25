@@ -32,16 +32,12 @@ public sealed record ChartFit {
            from finite in Fault.Unless(solved.ForAll(static value => float.IsFinite((float)value)), ImagingReason.Range, decomposed.L2Norm)
            let neutrals = (Source: Neutral(source), Target: Neutral(target))
            let exposure = neutrals.Target / neutrals.Source
-           select new ChartFit(new(TransformMatrix(solved, 1d), 0f), decomposed.ConditionNumber,
+           select new ChartFit(new(Scaled(solved, 1d), 0f), decomposed.ConditionNumber,
                neutrals.Source > 0d && neutrals.Target > 0d && double.IsNormal(exposure) && solved.ForAll(value => float.IsFinite((float)(value / exposure)))
-                   ? new ChartTransform(TransformMatrix(solved, exposure), (float)double.Log2(exposure))
+                   ? new ChartTransform(Scaled(solved, exposure), (float)double.Log2(exposure))
                    : Fault.Of(ImagingReason.Range, neutrals));
 
-    private static Matrix4x4 TransformMatrix(Matrix<double> matrix, double exposure) {
-        return Matrix4x4.Create(Row(0), Row(1), Row(2), Vector4.UnitW);
-
-        Vector4 Row(int row) => new((float)(matrix[row, 0] / exposure), (float)(matrix[row, 1] / exposure), (float)(matrix[row, 2] / exposure), 0f);
-    }
+    private static Matrix4x4 Scaled(Matrix<double> matrix, double exposure) => Gamut.Homogeneous([.. matrix.ToColumnMajorArray().Select(value => (float)(value / exposure))], 3);
 
     private static Matrix<double> Rows(ChartSamples samples) => Matrix<double>.Build.Dense(samples.Patches.Count, 3, (row, channel) => samples.Patches[row][channel]);
 

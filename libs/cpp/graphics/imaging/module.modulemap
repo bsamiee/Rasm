@@ -5,36 +5,61 @@ module ImagingLayout {
 
     // --- [ANALYSIS]
 
-    header "analysis/keys.h"
+    header "analysis/lighting.h"
+    header "analysis/optical_flow.h"
+    header "analysis/pyramids.h"
+    header "analysis/qualifiers.h"
+    header "analysis/scopes.h"
+    header "analysis/sky_segmentation.h"
     header "analysis/sorting.h"
     header "analysis/statistics.h"
+
+    // --- [ATMOSPHERE]
+
+    header "atmosphere/volumes.h"
 
     // --- [COLOR]
 
     header "color/aces.h"
+    header "color/blue_noise.h"
     header "color/channels.h"
     header "color/composite.h"
     header "color/gamuts.h"
     header "color/grading.h"
     header "color/luts.h"
+    header "color/matching.h"
     header "color/overlays.h"
     header "color/tone.h"
     header "color/transfers.h"
+
+    // --- [FILTERS]
+
+    header "filters/cleaning.h"
+    header "filters/morphology.h"
+    header "filters/neural_network.h"
 
     // --- [FINISHING]
 
     header "finish/dither.h"
     header "finish/drafting.h"
     header "finish/enhancement.h"
-    header "finish/film.h"
     header "finish/glitch.h"
-    header "finish/grain.h"
     header "finish/jpeg.h"
-    header "finish/matching.h"
     header "finish/reprojection.h"
     header "finish/restoration.h"
-    header "finish/television.h"
     header "finish/visibility.h"
+
+    // --- [MEDIA]
+
+    header "media/displays.h"
+    header "media/panels.h"
+    header "media/tubes.h"
+    header "media/emulsions.h"
+    header "media/film_damage.h"
+    header "media/film_stocks.h"
+    header "media/grain.h"
+    header "media/sensors.h"
+    header "media/video_signals.h"
 
     // --- [OPTICS]
 
@@ -67,6 +92,17 @@ module ImagingLayout {
     header "procedural/relief.h"
     header "procedural/shapes.h"
     header "procedural/textures.h"
+
+    // --- [RELIEF]
+
+    header "relief/conversion.h"
+    header "relief/domain.h"
+    header "relief/exposure.h"
+    header "relief/layering.h"
+    header "relief/profiles.h"
+    header "relief/regions.h"
+    header "relief/transport.h"
+    header "relief/weathering.h"
 
     // --- [EXPORTS] ---------------------------------------------------------------------
 

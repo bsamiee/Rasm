@@ -55,20 +55,16 @@ auto inked(const float4 color, const metal_table_texture ink, const float opacit
 [[stitchable]] auto isolation(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
     const Isolation_parameters parameters = parameters_of<Isolation_parameters>(step);
     const float2 point = shading::sample_position(position);
-    const float2 uv = point / float2(extent);
-    const float center = coverage_read(parameters.mask, uv);
+    const auto covered = [&](const float2 at) { return coverage_read(parameters.mask, at / float2(extent)); };
+    const float center = covered(point);
     const bool inside = center >= parameters.boundary;
-    const auto crosses = [&] {
-        const float2 reach = parameters.line_width / float2(extent);
-        const auto boundary = [&](const uint tap, const bool) {
-            const uint index = tap + uint(tap >= 4U);
-            const float2 direction = float2(uint2(index % 3U, index / 3U)) - 1.0F;
-            return (coverage_read(parameters.mask, uv + direction * reach) >= parameters.boundary) != inside;
-        };
-        return fold(0U, 8U, 1U, center == parameters.boundary && center > 0.0F && center < 1.0F, boundary, [](const bool found) { return !found; });
+    const auto outlined = [&] {
+        const float reach = metal::max(0.5F * parameters.line_width, 1.0F);
+        const float slope = metal::length(central_difference(covered, point, reach)) / (2.0F * reach);
+        return slope > 0.0F ? field_stroke(center - parameters.boundary, parameters.line_width * slope, slope) : 0.0F;
     };
     const float4 base = inside ? color : dimmed(color, parameters);
     const float4 marked =
         inside && parameters.hatch_opacity > 0.0F ? inked(base, parameters.hatch, parameters.hatch_opacity * hatch_coverage(parameters.hatch_geometry, point, parameters.hatch_pitch)) : base;
-    return parameters.line_width > 0.0F && parameters.outline_opacity > 0.0F && crosses() ? inked(marked, parameters.outline, parameters.outline_opacity) : marked;
+    return parameters.line_width > 0.0F && parameters.outline_opacity > 0.0F ? inked(marked, parameters.outline, parameters.outline_opacity * outlined()) : marked;
 }

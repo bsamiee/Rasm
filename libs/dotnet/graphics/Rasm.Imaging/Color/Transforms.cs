@@ -169,7 +169,11 @@ public closed record WhiteLevel {
 }
 
 public closed record ColorTransform {
-    public sealed record Cube(Lut3D Lattice, LutInterpolation Interpolation) : ColorTransform;
+    public sealed record Cube(Lut3D Lattice, LutInterpolation Interpolation) : ColorTransform {
+        public float KeptTone { get; init; }
+        public float KeptColor { get; init; }
+        public bool Extended { get; init; }
+    }
 
     public sealed record ChannelCurve(Lut1D Table, bool HueAdjust = false) : ColorTransform {
         public Lut1D Table { get; } = Table;
@@ -211,27 +215,27 @@ public closed record ColorTransform {
 
     public sealed record HueWeight(Grade.HueRange Qualifier, GradingStyle Style, Gamut Working) : ColorTransform;
 
+    public sealed record SelectiveColor(InkFamilies Inks, Vector3 Response, float Monochrome, Gamut Working) : ColorTransform;
+
     public sealed record Wheels(GradingWheels Controls, Gamut Working) : ColorTransform;
 
     public sealed record Ramp(RampTable Colors, Gamut Working, ColorTransform TableEncoding) : ColorTransform;
 
-    public sealed record ToneCurve(ToneCurveShape Shape, float PreserveHue) : ColorTransform;
+    public sealed record ToneCurve(ToneCurveShape Shape, float PreserveHue, bool Inverted = false) : ColorTransform;
 
     public sealed record Aces(AcesRendering Rendering, bool Inverted = false) : ColorTransform;
 
-    public sealed record AcesFitted : ColorTransform;
+    public sealed record AcesFitted(bool Inverted = false) : ColorTransform;
 
     public sealed record Eetf(Luminance Source, Luminance Peak, float Black, float KneeOffset, Color.Transfer.Pq Signal) : ColorTransform;
 
     public sealed record NegativeDesaturation : ColorTransform;
 
-    public sealed record PbrNeutral : ColorTransform;
+    public sealed record PbrNeutral(bool Inverted = false) : ColorTransform;
 
     public sealed record Photoreceptor(float Intensity, Option<float> Contrast, float Light, float Chromatic, Gamut Working) : ColorTransform;
 
-    public sealed record Film(
-        FilmDensity Negative, FilmDensity Print, Matrix4x4 Exposure, Matrix4x4 Return, Vector3 Backlight, Vector3 PrintScale,
-        Vector3 Weights, float BlackPoint, float MidtoneSaturation, Vector2 MidtoneWindow) : ColorTransform;
+    public sealed record Film(PixelPass Table) : ColorTransform;
 
     public sealed record Sequence : ColorTransform {
         internal Sequence(Seq<ColorTransform> steps) => Steps = steps;
@@ -249,7 +253,7 @@ public closed record ColorTransform {
             ],
             Sequence sequence => sequence.Steps.Bind(static step => step.Statistics).Distinct(),
             Cube or ChannelCurve or Affine or Range or Log or Exponent or Cdl or Transfer or GamutCompression or GamutCheck or Primary or Tone
-                or RgbCurve or HueCurve or HueRange or HueWeight or Wheels or Ramp or Aces or AcesFitted or Eetf or NegativeDesaturation or PbrNeutral or Film => [],
+                or RgbCurve or HueCurve or HueRange or HueWeight or SelectiveColor or Wheels or Ramp or Aces or AcesFitted or Eetf or NegativeDesaturation or PbrNeutral or Film => [],
         };
 
     protected virtual bool PrintMembers(StringBuilder builder) => false;
@@ -286,9 +290,12 @@ public closed record ColorTransform {
             Transfer transfer => transfer with { Inverted = !transfer.Inverted },
             GamutCompression compression => compression with { Inverted = !compression.Inverted },
             Aces aces => aces with { Inverted = !aces.Inverted },
+            AcesFitted fitted => fitted with { Inverted = !fitted.Inverted },
+            PbrNeutral neutral => neutral with { Inverted = !neutral.Inverted },
+            ToneCurve { Shape: not ToneCurveShape.Drago and not ToneCurveShape.Segmented } curve when curve.PreserveHue is 0f => curve with { Inverted = !curve.Inverted },
             Sequence sequence => sequence.Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of),
-            Cube or GamutCheck or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or Wheels or Ramp or ToneCurve or AcesFitted or Eetf or NegativeDesaturation
-                or PbrNeutral or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
+            Cube or GamutCheck or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or SelectiveColor or Wheels or Ramp or ToneCurve or Eetf or NegativeDesaturation
+                or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
         };
 
     private static readonly Sequence s_identity = new([]);
@@ -299,6 +306,15 @@ public closed record ColorTransform {
             [var step] => step,
             var flat => new Sequence(flat),
         };
+}
+
+public readonly record struct InkChange(Vector3 Ink = default, float Black = 0f);
+
+public sealed record InkFamilies(Seq<(float Center, InkChange Change)> Hues) {
+    public InkChange Whites { get; init; }
+    public InkChange Neutrals { get; init; }
+    public InkChange Blacks { get; init; }
+    public float Reach { get; init; } = 3f;
 }
 
 public sealed record SignalLight(Vector4 Linear, ColorTransform Encoding);

@@ -19,7 +19,7 @@ TEST_CASE("Hue keys cover the primaries inside their window and every hue across
     CAPTURE(low, high);
     const Level_key key{.luminance = {}, .low = low, .high = high, .softness = 0.0F, .channel = level_channel_code_hue};
     with_image(hue_wheel.size(), 1, [&](const Image& image) {
-        const auto actual = image.pass("level_key", {image.plane(hue_wheel, hue_wheel.size())}, {image.uniform(key), image.uniform(metal_grid_origin{})});
+        const auto actual = image.pass("level_key", {image.plane(hue_wheel, hue_wheel.size())}, {image.uniform(key)});
         image.each_pixel(actual, [&](NSUInteger sector, NSUInteger, const auto& coverage) {
             CAPTURE(sector);
             CHECK(coverage == std::array{kept[sector], kept[sector], kept[sector], 1.0F});

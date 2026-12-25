@@ -178,7 +178,7 @@ internal static class Fourier {
                select unit;
     }
 
-    private static IO<Seq<MPSImage>> Slices(CommandScope scope, MPSImage image)
+    internal static IO<Seq<MPSImage>> Slices(CommandScope scope, MPSImage image)
         => image.FeatureChannels is 4
             ? IO.pure(Seq(image))
             : Range(0, (int)image.FeatureChannels / 4).MapM(slice =>

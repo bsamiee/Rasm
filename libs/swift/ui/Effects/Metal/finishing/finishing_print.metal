@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/finishing.h"
+#include "graphics/imaging/print/spot_colors.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/filter.h"
@@ -164,28 +165,31 @@ INSTANTIATE_KERNEL("ink_tensor_columns", ink_tensor_blur, 1U);
     const float4 original = source.read(id);
     const float3 target = plate_density(unpremultiply(original).rgb, record.paper);
     const auto density = [&](const uint i) { return i < record.count ? plate_density(inks[i].color, record.paper) : float3(0.0F); };
-    const metal::float4x3 plates(density(0U), density(1U), density(2U), density(3U));
-    const float4 projected = target * plates;
-    const metal::float4x4 gram = metal::transpose(plates) * plates + metal::float4x4(record.regularization);
-    const float energy = metal::length_squared(plates[0]) + metal::length_squared(plates[1]) + metal::length_squared(plates[2]) + metal::length_squared(plates[3]);
-    const float stride = 1.0F / metal::max(0.01F, energy + record.regularization);
-    const auto improve = [&](const uint, const float4 value) { return metal::saturate(value + stride * (projected - gram * value)); };
-    const float4 coverage = fold(0U, record.iterations, 1U, float4(0.0F), improve);
+    const metal::float4x3 first(density(0U), density(1U), density(2U), density(3U));
+    const metal::float4x3 second(density(4U), density(5U), density(6U), density(7U));
+    const auto energy = [](const metal::float4x3 plates) { return metal::length_squared(plates[0]) + metal::length_squared(plates[1]) + metal::length_squared(plates[2]) + metal::length_squared(plates[3]); };
+    const float stride = 1.0F / metal::max(0.01F, energy(first) + energy(second) + record.regularization);
+    const auto improve = [&](const uint, const Plate_films held) {
+        const float3 missing = target - first * held.first - second * held.second;
+        const float drag = record.regularization * held.total();
+        return Plate_films{metal::saturate(held.first + stride * (missing * first - drag)), metal::saturate(held.second + stride * (missing * second - drag))};
+    };
+    const Plate_films coverage = fold(0U, record.iterations, 1U, Plate_films{float4(0.0F), float4(0.0F)}, improve);
     const float2 position = texel_center(id);
     const float grain = record.grain > 0.0F ? record.grain * gradient_noise(position * record.grain_frequency, record.seed) : 0.0F;
-    const float4 loaded = metal::select(float4(0.0F), metal::saturate(coverage + grain), uint4(0U, 1U, 2U, 3U) < record.count);
-    const float sum = metal::dot(loaded, float4(1.0F));
-    const float4 limited = loaded * metal::min(1.0F, record.ink_limit / metal::max(sum, FLT_MIN));
-    const auto screened = [&](const int i) {
-        const auto inked = [&](const constant shader_ink_plate& plate) {
-            const float2 turn = bearing(plate.angle) / plate.spacing;
-            const metal_packed_float3x2 screen{{packed_float2(turn), packed_float2(-turn.y, turn.x), packed_float2(0.0F)}};
-            return spot_coverage(plate.screen, position - plate.offset, limited[i], screen, 0.0F);
-        };
-        return uint(i) < record.count ? inked(inks[i]) : 0.0F;
+    const Plate_films loaded{metal::select(float4(0.0F), metal::saturate(coverage.first + grain), uint4(0U, 1U, 2U, 3U) < record.count),
+        metal::select(float4(0.0F), metal::saturate(coverage.second + grain), uint4(4U, 5U, 6U, 7U) < record.count)};
+    const float allowed = metal::min(1.0F, record.ink_limit / metal::max(loaded.total(), FLT_MIN));
+    const auto printed = [&](const uint i, const Band_spectrum under) {
+        const constant shader_ink_plate& plate = inks[i];
+        const float2 turn = bearing(plate.angle) / plate.spacing;
+        const metal_packed_float3x2 screen{{packed_float2(turn), packed_float2(-turn.y, turn.x), packed_float2(0.0F)}};
+        const float share = spot_coverage(plate.screen, position - plate.offset, loaded[i] * allowed, screen, 0.0F);
+        const Band_spectrum film = Band_spectrum::reflecting(metal::saturate(plate.color / record.paper));
+        return product(under, film.mapped([&](const float4 passed) { return metal::mix(float4(1.0F), passed, share); }));
     };
-    const float3 absorbed = plates * float4(screened(0), screened(1), screened(2), screened(3));
-    output.write(float4(record.paper * metal::fast::exp(-absorbed) * original.a, original.a), id);
+    const float3 light = fold(0U, record.count, 1U, Band_spectrum::reflecting(record.paper), printed).color();
+    output.write(float4(light * original.a, original.a), id);
 }
 
 // --- [WATERCOLOR]

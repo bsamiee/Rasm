@@ -20,10 +20,11 @@
 
 extern "C" {
 #include "graphics/imaging/finish/dither.h"
-#include "graphics/imaging/finish/film.h"
-#include "graphics/imaging/finish/grain.h"
 #include "graphics/imaging/finish/jpeg.h"
-#include "graphics/imaging/finish/television.h"
+#include "graphics/imaging/media/film_damage.h"
+#include "graphics/imaging/media/grain.h"
+#include "graphics/imaging/media/sensors.h"
+#include "graphics/imaging/media/video_signals.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
 }
@@ -60,7 +61,7 @@ auto threshold_tile_of(const Compute_harness& harness) -> std::expected<id<MTLTe
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto wavefront_of(const Compute_harness& harness, Extent extent, id<MTLTexture> _Nonnull weights, id<MTLTexture> _Nullable palette) -> std::expected<Gpu_workload, Compute_error> {
-    const Dither_parameters dither{.thresholds = {}, .weights = table_handle(weights), .offset = static_cast<std::int32_t>(weights.width / 2U), .period = 0U};
+    const Dither_parameters dither{.thresholds = {}, .weights = table_handle(weights), .offset = static_cast<std::int32_t>(weights.width / 2U), .period = 0U, .frames = 1U, .reserved = 0U};
     const std::size_t tiles_x = (extent.width + dither_tile_width - 1U) / dither_tile_width;
     const std::size_t tiles_y = (extent.height + dither_tile_height - 1U) / dither_tile_height;
     const auto diffuse = [&](std::string entry, const auto& settings, std::vector<Texture_binding> textures, std::size_t comparisons) {
@@ -78,7 +79,7 @@ auto wavefront_of(const Compute_harness& harness, Extent extent, id<MTLTexture> 
         });
     };
     return palette != nil ? diffuse("palette_diffusion_kernel", Palette_parameters{.strength = 1.0F, .dither = dither}, {{.index = 2, .texture = palette}}, palette.width * palette.height)
-                          : diffuse("uniform_diffusion_kernel", Uniform_parameters{.max_code = 15.0F, .amount = 1.0F, .dither = dither}, {}, 1U);
+                          : diffuse("uniform_diffusion_kernel", Uniform_parameters{.max_code = 15.0F, .amount = 1.0F, .evenness = 0.0F, .curve = {.kind = code_curve_code_power, .exponent = 2.4F, .offset = 0.055F}, .dither = dither}, {}, 1U);
 }
 
 auto diffusion(const Compute_harness& harness, const benchmark::State& state, bool palette) -> std::expected<Gpu_workload, Compute_error> {
@@ -94,69 +95,46 @@ auto palette_blue_noise(const Compute_harness& harness, const benchmark::State& 
     const Extent extent = extent_of(state);
     const auto colors = static_cast<std::uint32_t>(state.range(2));
     return lift(
-        [&](id<MTLTexture> thresholds, id<MTLTexture> entries, id<MTLBuffer> origin) {
-            const Palette_parameters settings{.strength = 0.85F, .dither = {.thresholds = table_handle(thresholds), .weights = {}, .offset = 0, .period = 0U}};
+        [&](id<MTLTexture> thresholds, id<MTLTexture> entries) {
+            const Palette_parameters settings{.strength = 0.85F, .dither = {.thresholds = table_handle(thresholds), .weights = {}, .offset = 0, .period = 0U, .frames = 1U, .reserved = 0U}};
             return harness.upload(std::views::single(settings)).and_then([&](id<MTLBuffer> record) {
                 return filter_of(harness,
                     extent,
-                    {.entry = "palette_blue_noise",
-                        .buffers = {{.index = 0, .buffer = record}, {.index = 1, .buffer = origin}},
-                        .textures = {{.index = 2, .texture = entries}},
-                        .indirect_resources = {thresholds}},
+                    {.entry = "palette_blue_noise", .buffers = {{.index = 0, .buffer = record}}, .textures = {{.index = 2, .texture = entries}}, .indirect_resources = {thresholds}},
                     {.iterations = entries.width * entries.height, .alpha = metal_pixel_alpha_premultiplied});
             });
         },
         threshold_tile_of(harness),
-        ramp_of(harness, colors, 0U),
-        harness.upload(std::views::single(metal_grid_origin{})));
+        ramp_of(harness, colors, 0U));
 }
 
-auto damage_marks(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+auto picture_damage(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+    struct Worn_print {
+        Picture_damage picture;
+        std::array<uint32_t, 3> padding;
+        std::array<Film_marks, 4> marks;
+    };
+    static_assert(offsetof(Worn_print, marks) % sizeof(metal_step_header) == 0U);
     const Extent extent = extent_of(state);
-    constexpr Spot_parameters spot{
-        .elements =
-            {.density = uniform_varying(0.25F),
-                .size = uniform_varying(0.002F),
-                .gain = uniform_varying(1.0F),
-                .seed = default_seed(0U),
-                .spacing = 0.08F,
-                .evenness = 0.0F,
-                .growth = 1.0F,
-                .rise = 0.0F,
-                .lifetime = 0.0F,
-                .onset = 0.5F,
-                .time = 0.0F,
-                .zoom = 0.0F,
-                .parallax = 0.0F,
-                .fade = 0.0F,
-                .levels = 1U,
-                .flying = 0U,
-                .travel = {}},
-        .mark = {.likelihood = 1.0F, .white = 0.35F, .seed = default_seed(0U)},
-        .softness = 0.2F
+    constexpr float pixel = 24'890.0F / 3840.0F;
+    const Worn_print worn{
+        .picture = {.damage = {.format = {.pixel = pixel, .stage = film_stage_code_print},
+                        .origin = {},
+                        .frame = {pixel * static_cast<float>(extent.width), pixel * static_cast<float>(extent.height)},
+                        .pitch = 19'000.0F,
+                        .index = 0U,
+                        .defocus = 0.3F,
+                        .lamp = {0.6F, 0.4F},
+                        .fading = {},
+                        .unevenness = 0.02F,
+                        .unevenness_size = 9000.0F,
+                        .seed = default_seed(0U),
+                        .populations = 4U},
+            .stock = film_stock_code_vision_2383},
+        .padding = {},
+        .marks = {film_marks_dust, film_marks_lint, film_marks_scratches, film_marks_abrasion}
     };
-    const Damage_marks marks{
-        .specks = spot,
-        .dirt = spot,
-        .blotches = spot,
-        .scratches = {.likelihood = 1.0F, .white = 0.4F, .seed = default_seed(1U)},
-        .scratch_count = 6.0F,
-        .scratch_width = 1.5F,
-        .scratch_drift = 0.2F,
-        .hairs = {.likelihood = 1.0F, .white = 0.2F, .seed = default_seed(2U)},
-        .hair_count = 3.0F,
-        .hair_width = 1.2F,
-        .hair_length = 48.0F,
-        .hair_curl = 0.35F,
-        .hair_drift = 0.1F,
-        .strand_octaves = {.detail = 3.0F, .roughness = 0.5F, .lacunarity = 2.0F},
-        .wander = 0.002F * static_cast<float>(std::min(extent.width, extent.height)),
-        .scratch_run = 0.5F,
-        .opacity = 0.22F,
-        .gate = 0.0F,
-        .window = {}
-    };
-    return stitched_of(harness, extent, std::array{step("damage_marks", marks)}, {.alpha = metal_pixel_alpha_premultiplied});
+    return stitched_of(harness, extent, std::array{step("picture_damage", worn)}, {.alpha = metal_pixel_alpha_premultiplied});
 }
 
 auto jpeg(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
@@ -165,20 +143,16 @@ auto jpeg(const Compute_harness& harness, const benchmark::State& state) -> std:
     const Jpeg_parameters settings{
         .quality = 25, .color = jpeg_color_code_ratio420, .generations = static_cast<std::int32_t>(state.range(2)), .has_coded = 1U, .width = coded.width, .height = coded.height
     };
-    return lift(
-        [&](id<MTLBuffer> record, id<MTLBuffer> origin) {
-            return filter_of(harness,
-                extent,
-                {.entry = "jpeg", .buffers = {{.index = 0, .buffer = record}, {.index = 1, .buffer = origin}}},
-                {.iterations = static_cast<std::size_t>(settings.generations), .alpha = metal_pixel_alpha_premultiplied});
-        },
-        harness.upload(std::views::single(settings)),
-        harness.upload(std::views::single(metal_grid_origin{})));
+    return harness.upload(std::views::single(settings)).and_then([&](id<MTLBuffer> record) {
+        return filter_of(harness,
+            extent,
+            {.entry = "jpeg", .buffers = {{.index = 0, .buffer = record}}},
+            {.iterations = static_cast<std::size_t>(settings.generations), .alpha = metal_pixel_alpha_premultiplied});
+    });
 }
 
-auto video(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+auto camera_noise(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
-    constexpr std::int32_t video_lines = 480;
     auto grain_draws = lift(
         [&](id<MTLTexture> draws, id<MTLBuffer> settings) {
             return harness.run(std::array<test::metal::Step, 1>{kernel({.entry = "normals"}, extent, draws, {}, {settings})}).transform([draws](const test::metal::Commit_timing&) { return draws; });
@@ -186,7 +160,7 @@ auto video(const Compute_harness& harness, const benchmark::State& state) -> std
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
         harness.upload(std::views::single(metal_normals_parameters{.seed = default_seed(2U), .has_lines = 0U, .lines = 0})));
     return lift(
-        [&](id<MTLTexture> draws, id<MTLTexture> lowpass) {
+        [&](id<MTLTexture> draws) {
             return stitched_of(harness,
                 extent,
                 std::array{
@@ -205,59 +179,27 @@ auto video(const Compute_harness& harness, const benchmark::State& state) -> std
                             .defect_softness = 0.0F,
                             .window = {}
                         }),
-                    step("grain",
-                        Grain_parameters{
-                            .draws = table_handle(draws),
-                            .mix = {0.06F, 0.06F, 0.06F, 0.08F},
-                            .luminance = rec709_luminance,
-                            .shadows = 0.6F,
-                            .midtones = 1.0F,
-                            .highlights = 0.4F,
-                            .slopes = {2.5F, 2.5F},
-                            .onset = 0.5F,
-                            .sizes = {.x = 0.0007F, .y = 0.0008F, .z = 0.001F},
-                            .seed = default_seed(0U),
-                            .window = {}
+                    step("picture_grain",
+                        Picture_grain{
+                            .scan = table_handle(draws),
+                            .grain = {.format = {.pixel = 6.5F, .stage = film_stage_code_camera}, .origin = {}, .seed = default_seed(0U), .amount = {.x = 1.0F, .y = 1.0F, .z = 1.0F}},
+                            .stock = film_stock_code_vision3_250d,
+                            .chroma = 1.0F
                         },
-                        {draws}),
-                    step("raster",
-                        Raster_parameters{
-                            .lines = video_lines,
-                            .interlaced = 1U,
-                            .count = 1,
-                            .beam = {1.0F, 0.7F},
-                            .mask = {.gap = 0.15F, .period = {3.0F, 3.0F}},
-                            .pitch = 3.0F,
-                            .strength = 0.55F,
-                            .depth = 0.45F,
-                            .misalignment = {},
-                            .fade = 0.0F,
-                            .sweep = 0.0F
-                        }),
-                    step("snow",
-                        Snow_parameters{
-                            .density = uniform_varying(0.08F),
-                            .lines = video_lines,
-                            .length = 12.0F,
-                            .amount = 0.25F,
-                            .hum = 0.05F,
-                            .hum_phase = 0.2F,
-                            .luma = rec709_luminance,
-                            .seed = default_seed(1U),
-                            .start = 1.0F
-                        }),
-                    step("unpremultiply"),
-                    step("cross_color",
-                        Cross_color_parameters{
-                            .lowpass = table_handle(lowpass), .subcarrier = 227.5F, .phase = 0.0F, .advance = 0.5F, .lines = video_lines, .alternates = 1U, .odd = 0U, .amount = 0.35F
-                        },
-                        {lowpass}),
-                    step("premultiply")
+                        {draws})
                 },
-                {.reads = 3U, .alpha = metal_pixel_alpha_premultiplied});
+                {.reads = 2U, .alpha = metal_pixel_alpha_premultiplied});
         },
-        std::move(grain_draws),
-        image_of(harness, extent, 3U));
+        std::move(grain_draws));
+}
+
+auto signal(std::string entry) {
+    return [entry = std::move(entry)](const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+        const Extent extent = extent_of(state);
+        return harness.upload(std::views::single(video_path_vhs)).and_then([&](id<MTLBuffer> record) {
+            return filter_of(harness, extent, {.entry = entry, .buffers = {{.index = 0, .buffer = record}}}, {.alpha = metal_pixel_alpha_opaque});
+        });
+    };
 }
 
 }
@@ -269,9 +211,11 @@ auto register_finish(const std::expected<std::shared_ptr<Bench_context>, std::st
     register_workload(context, "imaging/finish/uniform_diffusion", std::bind_back(diffusion, false));
     register_workload(context, "imaging/finish/palette/diffusion", std::bind_back(diffusion, true), colors);
     register_workload(context, "imaging/finish/palette/blue_noise", palette_blue_noise, colors);
-    register_workload(context, "imaging/finish/damage_marks", damage_marks);
+    register_workload(context, "imaging/media/picture_damage", picture_damage);
     register_workload(context, "imaging/finish/jpeg", jpeg, Parameter{.name = "generations", .values = jpeg_generations});
-    register_workload(context, "imaging/finish/video", video);
+    register_workload(context, "imaging/finish/camera_noise", camera_noise);
+    register_workload(context, "imaging/media/tape_play", signal("tape_play"));
+    register_workload(context, "imaging/media/video_demodulate", signal("video_demodulate"));
 }
 
 }

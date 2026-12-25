@@ -39,7 +39,7 @@ private let mediaCatalog: KeyValuePairs<String, MediaEffect> = [
     "mosaic": .mosaic(), "asciiMosaic": .asciiMosaic()
 ]
 
-private let ditherModes: KeyValuePairs<String, MediaEffect.DitherMode> = ["bayer4x4": .bayer4x4, "interleavedGradientNoise": .interleavedGradientNoise, "pcgWhiteNoise": .pcgWhiteNoise]
+private let ditherModes: KeyValuePairs<String, MediaEffect.DitherMode> = ["dispersed": .dispersed(), "blueNoise": .blueNoise, "whiteNoise": .whiteNoise]
 
 private let gainChannels: KeyValuePairs<String, FinishingGainMap.Channels> = ["rgb": .rgb, "luminance": .luminance]
 
@@ -94,14 +94,12 @@ internal enum FinishingSuite {
             registerEffect("FinishingGuidedFilter.encode", tags: ["radius": "\(radius)"]) { _ throws(RenderingError) in try FinishingGuidedFilter(radius: radius, edgeTolerance: 0.08) }
         }
 
-        registerEffect("FinishingDetail.encode") { _ throws(RenderingError) in try FinishingDetail(gains: [1.3, 1.15, 0.95, 1.05], edgeThreshold: 0.12, shadows: 0.3, highlights: 0.3) }
+        registerEffect("FinishingLocalTone.encode") { _ throws(RenderingError) in FinishingLocalTone(ImageLocalTone(gains: [0.3, 0.15, 0.05])) }
 
-        [("darkChannel", false), ("depth", true)].forEach { haze, measured in
-            registerEffect("FinishingDehaze.encode", tags: ["haze": haze]) { surfaces throws(RenderingError) in
-                try FinishingDehaze(
-                    haze: measured ? .depth(depth(surfaces).texture, density: 0.8) : .darkChannel(radius: 7), air: SIMD3(0.85, 0.88, 0.92), strength: 0.85, minimumTransmission: 0.15,
-                    refinement: FinishingGuidedFilter(radius: 8, edgeTolerance: 0.06))
-            }
+        registerEffect("FinishingLocalTone.encode", tags: ["haze": "measured"]) { _ throws(RenderingError) in FinishingLocalTone(ImageLocalTone(haze: .init(strength: 0.85))) }
+        registerEffect("FinishingDepthHaze.encode") { surfaces throws(RenderingError) in
+            try FinishingDepthHaze(
+                depth: depth(surfaces).texture, density: 0.8, air: SIMD3(0.85, 0.88, 0.92), strength: 0.85, minimumTransmission: 0.15, refinement: FinishingGuidedFilter(radius: 8, edgeTolerance: 0.06))
         }
 
         registerEffect("FinishingContours.encode") { _ throws(RenderingError) in try FinishingContours(sharpness: 2.5, threshold: 0.08, lineWidth: 1.8, ink: .black, paper: .white) }
@@ -175,7 +173,7 @@ internal enum FinishingSuite {
                     return WorkloadDescriptor(label: "Finishing.colorMatch", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
                         let source = frame == 0 ? surfaces.naturalA : surfaces.naturalB
                         let reference = frame == 0 ? surfaces.naturalB : surfaces.naturalA
-                        try FinishingColorMatch.fit(source: source, reference: reference, rounds: 8, size: lattice, session: session, into: &graph).encode(
+                        try FinishingColorMatch.fit(source: source, references: [reference], rounds: 8, side: Int(lattice), into: &graph).encode(
                             source: source, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
                     }
                 }

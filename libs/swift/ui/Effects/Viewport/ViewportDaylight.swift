@@ -101,7 +101,7 @@ public struct ViewportDaylight: Sendable {
             return simd_dot(direction, vertical) > 0 && weight > 0 ? SIMD4(direction, weight) : nil
         }
         let positions = weighted.compactMap(\.self)
-        try RenderingError.require(positions.count <= Int(UInt32.max), .capacity(positions.count, limit: Int(UInt32.max)))
+        try RenderingError.require(positions.count <= Int(shader_sun_most_positions), .capacity(positions.count, limit: Int(shader_sun_most_positions)))
         let settings = SunlightRecord(tracing: options.uniforms(sequence: 0, scene: scene), count: UInt32(positions.count))
         try graph.encode(
             viewportComputePass(

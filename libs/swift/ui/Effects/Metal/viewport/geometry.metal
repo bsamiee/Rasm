@@ -3,6 +3,7 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/lines.h"
 #include "graphics/shading/noise.h"
+#include "graphics/shading/random/sequences.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -149,7 +150,7 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const float edge = pen.cap == shader_draft_cap_round ? metal::fast::length(segment_offset(pixel, start, end)) - radius : rectangular();
     const float coverage = metal::saturate(0.5F - edge) * metal::saturate(width);
     const float dash = dash_coverage(float2(in.arc.x, arc), pen.phase, arc_aa, pen.first, pen.second);
-    const float grain = pencil_line ? metal::mix(1.0F, shading::random_pixel(uint2(pixel), branch(seed, 1U)).x, pencil.w) : 1.0F;
+    const float grain = pencil_line ? metal::mix(1.0F, sample_sequence(uint2(pixel), 0U, branch(seed, 1U))(0U).scalar(), pencil.w) : 1.0F;
     const float fade = hidden ? 1.0F - visibility.y * metal::smoothstep(0.0F, visibility.z, depth_delta) : 1.0F;
     return shading::with_coverage(stroke, coverage * dash * grain * fade);
 }

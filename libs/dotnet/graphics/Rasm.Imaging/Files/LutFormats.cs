@@ -52,8 +52,7 @@ public sealed partial class LutFormat {
                 $"{Lut1DSize} {curve.Length}\n{Bounded(Some(Lut1DInputRange).Filter(_ => both), curve.DomainMinimum, curve.DomainMaximum)}")).IfNone(""),
             parts.Lattice.Map(lattice => string.Create(CultureInfo.InvariantCulture,
                 $"{Lut3DSize} {lattice.Size}\n{Bounded(Some(Lut3DInputRange).Filter(_ => both), lattice.DomainMinimum, lattice.DomainMaximum)}")).IfNone(""))
-        select parts.Curve.Map(curve => new Section(head, curve.Data.Length, 3, at => curve.Data[at])).ToSeq()
-            + parts.Lattice.Map(lattice => new Section(both ? "" : head, lattice.Data.Length, 3, at => lattice.Data[at])).ToSeq(), shaped: true);
+        select parts.Curve.Map(curve => Section.Of(head, curve)).ToSeq() + parts.Lattice.Map(lattice => Section.Of(both ? "" : head, lattice)).ToSeq(), shaped: true);
     public static readonly LutFormat Spi1d = Text("spi1d", ParseSpi1d, RenderSpi1d);
     public static readonly LutFormat Spi3d = Text("spi3d", static text =>
         from scan in Scan.Of(text, [SpiLut])
@@ -67,7 +66,7 @@ public sealed partial class LutFormat {
         from scan in Scan.Of(text, [])
         from _ in Fault.Unless(scan.Keywords.IsEmpty, ImagingReason.Malformed, scan.Keywords.Count)
         from values in scan.Table(0, 4, 3)
-        let matrix = Homogeneous(values, 4)
+        let matrix = Gamut.Homogeneous(values, 4)
         select (ColorTransform)new ColorTransform.Affine(matrix with { Translation = matrix.Translation / ushort.MaxValue }), RenderSpiMatrix);
     public static readonly LutFormat Autodesk = Text("3dl", static text =>
         from scan in Scan.Of(text, [])
@@ -100,10 +99,8 @@ public sealed partial class LutFormat {
                 new Section(string.Create(CultureInfo.InvariantCulture, $"{(channel is 0 ? head : "")}{inputs.Length}\n"), inputs.Length, inputs.Length, at => inputs[at]),
                 new Section("", outputs.Length, outputs.Length, at => outputs[at]));
         })
-        + (parts.Lattice.Map(static lattice => new Section(string.Create(CultureInfo.InvariantCulture, $"\n{lattice.Size} {lattice.Size} {lattice.Size}\n"),
-                lattice.Data.Length, 3, at => lattice.Data[at]))
-            | parts.Curve.Map(static curve => new Section(string.Create(CultureInfo.InvariantCulture, $"\n{curve.Length}\n"), curve.Data.Length, 3,
-                at => curve.Data[at]))).ToSeq(), shaped: true);
+        + (parts.Lattice.Map(static lattice => Section.Of(string.Create(CultureInfo.InvariantCulture, $"\n{lattice.Size} {lattice.Size} {lattice.Size}\n"), lattice))
+            | parts.Curve.Map(static curve => Section.Of(string.Create(CultureInfo.InvariantCulture, $"\n{curve.Length}\n"), curve))).ToSeq(), shaped: true);
     public static readonly LutFormat Clf = ProcessList(ProcessLists.Dialect.Clf);
     public static readonly LutFormat Ctf = ProcessList(ProcessLists.Dialect.Ctf);
     public static readonly LutFormat ColorCorrection = Correction("cc", []);
@@ -204,7 +201,7 @@ public sealed partial class LutFormat {
 
     private static Option<Seq<Section>> RenderSpi1d(ColorTransform table, string name)
         => from curve in Parts(table).Bind(static parts => parts.Curve.Filter(held => parts.Lattice.IsNone && Uniform(held.DomainMinimum, held.DomainMaximum)))
-           let width = Enumerable.Range(0, curve.Length).All(row => curve.Data.Slice(3 * row, 3) is [var red, var green, var blue] && red == green && red == blue) ? 1 : 3
+           let width = Neutral(curve) ? 1 : 3
            select Seq(
                new Section(
                    string.Create(CultureInfo.InvariantCulture,
@@ -260,9 +257,7 @@ public sealed partial class LutFormat {
         => from parts in Parts(table)
            from lattice in parts.Lattice
            where (lattice.DomainMinimum, lattice.DomainMaximum) == s_unitDomain && !lattice.Data.ContainsAnyExceptInRange(0f, 1f)
-           where parts.Curve.ForAll(static curve => (curve.DomainMinimum, curve.DomainMaximum) == s_unitDomain
-               && !curve.Data.ContainsAnyExceptInRange(0f, 1f) && Enumerable.Range(0, curve.Length).All(row =>
-                   curve.Data.Slice(3 * row, 3) is [var red, var green, var blue] && red == green && green == blue))
+           where parts.Curve.ForAll(static curve => (curve.DomainMinimum, curve.DomainMaximum) == s_unitDomain && !curve.Data.ContainsAnyExceptInRange(0f, 1f) && Neutral(curve))
            from mesh in (parts.Curve.IsSome ? OutputDepth.UInt16 : OutputDepth.UInt10).Levels
            let peak = TensorPrimitives.Max(lattice.Data)
            let depths = Seq(OutputDepth.UInt12, OutputDepth.UInt16).Choose(static depth => depth.Levels.Map(levels => (depth.Bits, Levels: levels)))
@@ -412,14 +407,15 @@ public sealed partial class LutFormat {
     private static Option<(Option<Lut1D> Curve, Option<Lut3D> Lattice)> Parts(ColorTransform table)
         => table.Steps switch {
             [ColorTransform.ChannelCurve { Inversion.IsNone: true, HueAdjust: false, Table: { HalfDomain: false } curve }] => (Some(curve), Option<Lut3D>.None),
-            [ColorTransform.Cube { Lattice: var lattice }] => (Option<Lut1D>.None, Some(lattice)),
-            [ColorTransform.ChannelCurve { Inversion.IsNone: true, HueAdjust: false, Table: { HalfDomain: false } curve }, ColorTransform.Cube { Lattice: var lattice }]
+            [ColorTransform.Cube { KeptTone: 0f, KeptColor: 0f, Lattice: var lattice }] => (Option<Lut1D>.None, Some(lattice)),
+            [ColorTransform.ChannelCurve { Inversion.IsNone: true, HueAdjust: false, Table: { HalfDomain: false } curve },
+                ColorTransform.Cube { KeptTone: 0f, KeptColor: 0f, Lattice: var lattice }]
                 => (Some(curve), Some(lattice)),
             _ => None,
         };
 
     private static Option<Lut3D> UnitLattice(ColorTransform table)
-        => table.Steps is [ColorTransform.Cube { Lattice: var lattice }] && (lattice.DomainMinimum, lattice.DomainMaximum) == s_unitDomain ? Some(lattice) : None;
+        => Parts(table).Filter(static parts => parts.Curve.IsNone).Bind(static parts => parts.Lattice).Filter(static lattice => (lattice.DomainMinimum, lattice.DomainMaximum) == s_unitDomain);
 
     internal static Fin<ColorTransform> Curve(ReadOnlyMemory<float> rows, (Vector3 Low, Vector3 High) domain, bool halfDomain = false, bool hueAdjust = false)
         => Lut1D.From(rows, domain.Low, domain.High, halfDomain).Map(curve => (ColorTransform)new ColorTransform.ChannelCurve(curve, hueAdjust));
@@ -435,16 +431,13 @@ public sealed partial class LutFormat {
     internal static Option<int> Sized(ReadOnlySpan<float> row, int axes)
         => row is [>= 2f and var size, ..] && row.Length == axes && !row.ContainsAnyExcept(size) && float.IsInteger(size) ? Some(int.CreateSaturating(size)) : None;
 
+    private static bool Neutral(Lut1D curve) => Enumerable.Range(0, curve.Length).All(row => curve.Data.Slice(3 * row, 3) is [var red, var green, var blue] && red == green && red == blue);
+
     internal static bool Uniform(Vector3 minimum, Vector3 maximum) => minimum == new Vector3(minimum.X) && maximum == new Vector3(maximum.X);
 
     internal static Vector3 Across<T>(Seq<T> channels, Func<T, float> channel) => new(channel(channels[0]), channel(channels[1]), channel(channels[2]));
 
     internal static float[] Rows(int length, Func<int, int, float> value) => [.. Enumerable.Range(0, 3 * length).Select(at => value(at / 3, at % 3))];
-
-    internal static Matrix4x4 Homogeneous(float[] values, int columns) {
-        Vector4 Row(int row) => new(new Vector3(values.AsSpan(row * columns, 3)), columns is 4 ? values[4 * row + 3] : 0f);
-        return Matrix4x4.Transpose(Matrix4x4.Create(Row(0), Row(1), Row(2), Vector4.UnitW));
-    }
 
     internal static float[] Transposed(float[] values, int edge, float scale) {
         float[] reordered = GC.AllocateUninitializedArray<float>(values.Length);
@@ -452,13 +445,6 @@ public sealed partial class LutFormat {
             .CopyTo(MemoryMarshal.Cast<float, Vector3>(reordered.AsSpan(3 * run * edge, 3 * edge))));
         TensorPrimitives.Multiply(reordered, scale, reordered);
         return reordered;
-    }
-
-    internal static int TransposedIndex(int index, int edge) {
-        (int vertex, int component) = int.DivRem(index, 3);
-        (int outer, int other) = int.DivRem(vertex, edge * edge);
-        (int middle, int inner) = int.DivRem(other, edge);
-        return 3 * ((inner * edge + middle) * edge + outer) + component;
     }
 
     // --- [TEXT]
@@ -554,6 +540,10 @@ public sealed partial class LutFormat {
 
     internal sealed record Section(string Head, int Count, int Width, Func<int, float> Value) {
         private const int ValuesPerBlock = 3 << 10;
+
+        public static Section Of(string head, Lut1D curve) => new(head, curve.Data.Length, 3, at => curve.Data[at]);
+
+        public static Section Of(string head, Lut3D lattice) => new(head, lattice.Data.Length, 3, at => lattice.Data[at]);
 
         public static IO<Unit> Written(Seq<Section> sections, Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> write) {
             (Section Section, int First)[] blocks = [.. sections.AsEnumerable().SelectMany(static section =>

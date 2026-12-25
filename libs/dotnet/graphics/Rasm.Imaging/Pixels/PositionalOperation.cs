@@ -88,25 +88,15 @@ public closed record PositionalOperation {
         public Option<HotPixelResponse> Response { get; init; }
         public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     }
-    public sealed record Grain(
-        Option<PixelPass> Draws, Vector3 Sizes, HashSeed Seed, Vector4 Mix, Gamut Working,
-        (float Shadows, float Midtones, float Highlights) Weights, Vector2 Slopes, float Onset) : PositionalOperation {
-        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    public sealed record PictureGrain(FilmStock Stock, Length Pixel, float Amount, float Chroma, HashSeed Seed) : PositionalOperation {
+        public Option<PixelPass> Scan { get; init; }
+        public Point Origin { get; init; }
+    }
+    public sealed record PictureDamage(FilmStock Stock, FilmWear Wear, FilmFrame Frame, PixelExtent Extent) : PositionalOperation {
+        public Point Origin { get; init; }
     }
     public sealed record BrightPass(float Threshold, float Knee) : PositionalOperation;
-    public sealed record DamageMarks(
-        SpotMarks Specks, SpotMarks Dirt, SpotMarks Blotches, FilmMark Scratches, float ScratchCount,
-        float ScratchWidth, float ScratchDrift, float Wander, float Run, float Opacity,
-        FilmMark Hairs, float HairCount, float HairWidth, float HairLength, float HairCurl, float HairDrift, Octaves CurlOctaves, float Gate) : PositionalOperation {
-        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
-    }
     public sealed record FlickerGain(float Depth, float Position, Octaves Flutter, HashSeed Seed) : PositionalOperation;
-    public sealed record VideoNoise(float Length, int Lines, float Luma, float Chroma, float Link, HashSeed Seed) : PositionalOperation;
-    public sealed record Raster(int Lines, bool Interlaced, long Count, Vector2 Beam, PhosphorMask Mask, double Pitch, float Strength,
-        double Depth, float Fade, float Sweep, Vector3 Misalignment) : PositionalOperation;
-    public sealed record Snow(int Lines, double Length, float Amount, VaryingNumber Density, float Hum,
-        double HumPhase, Vector3 Luma, HashSeed Seed, float Start = 0f) : PositionalOperation;
-    public sealed record CrossColor(PixelPass Lowpass, TelevisionSystem Standard, int Lines, long Count, float Amount) : PositionalOperation;
     public sealed record Channels(PixelPass Source, ChannelSource Red, ChannelSource Green, ChannelSource Blue, ChannelSource Alpha) : PositionalOperation;
     public sealed record Opaque : PositionalOperation;
     public sealed record Unpremultiply : PositionalOperation;

@@ -1,5 +1,5 @@
 #include "graphics/imaging/finish/restoration.h"
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -26,7 +26,8 @@ constexpr metal::sampler restoration_uv(metal::coord::normalized, metal::address
                      [&](const float3 rgb) { return metal::dot(settings.encoded != 0U ? rgb : srgb_encoded(rgb), float3(settings.luminance)); },
                      float2(pixel) + 0.5F,
                      1.0F,
-                     settings),
+                     settings,
+                     {settings.encoded != 0U}),
         pixel);
 }
 

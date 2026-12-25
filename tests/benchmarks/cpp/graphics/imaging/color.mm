@@ -10,7 +10,6 @@
 #include <expected>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -178,16 +177,12 @@ auto cube_of(const Compute_harness& harness, const benchmark::State& state, Lut_
 auto composite_of(const Compute_harness& harness, const benchmark::State& state, Composited_parameters composition) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const auto storage = harness.device().supports32BitFloatFiltering ? Sample_storage::float32 : Sample_storage::float16;
-    const auto matte_of = [&] -> std::expected<std::optional<id<MTLTexture>>, Compute_error> {
-        return composition.masks == 0U
-                   ? std::expected<std::optional<id<MTLTexture>>, Compute_error>{std::in_place}
-                   : image_of(harness, extent, 3U, Content::natural, metal_pixel_alpha_premultiplied, storage).transform([](id<MTLTexture> matte) static { return std::optional{matte}; });
-    };
+    const auto matted = composition.masks == 0U ? Extent{.width = 1U, .height = 1U} : extent;
     return lift(
-        [&](id<MTLTexture> layer, const std::optional<id<MTLTexture>>& matte, id<MTLBuffer> origin, id<MTLTexture> output) {
+        [&](id<MTLTexture> ground, id<MTLTexture> matte, id<MTLBuffer> size, id<MTLTexture> output) {
             const auto masks = std::views::indices(composition.masks) | std::views::transform([&](std::uint32_t at) {
                 return record_bytes(Mask_parameters{
-                    .matte = table_handle(*matte),
+                    .matte = table_handle(matte),
                     .operation = at == 0U ? mask_operation_code_multiply : mask_operation_code_add,
                     .inverted = at % 2U,
                     .key = mask_key_code_luminance,
@@ -195,20 +190,28 @@ auto composite_of(const Compute_harness& harness, const benchmark::State& state,
                     .luminance = rec709_luminance
                 });
             });
+            composition.ground = table_handle(ground);
             const auto record = std::views::concat(std::as_bytes(std::span{&composition, 1U}), masks | std::views::join) | std::ranges::to<std::vector>();
-            const auto reads = matte ? std::vector<id<MTLAllocation>>{*matte} : std::vector<id<MTLAllocation>>{};
             const auto matte_bytes = storage == Sample_storage::float32 ? texel_bytes : half_texel_bytes;
             return harness.upload(record).and_then([&](id<MTLBuffer> settings) {
                 return sampled_workload(
-                    harness, extent, output, extent.pixels() * (2U * texel_bytes + composition.masks * matte_bytes), {.alpha = metal_pixel_alpha_premultiplied}, [&](id<MTLTexture> backdrop) {
-                        return kernel({.entry = "composited", .indirect_resources = reads}, extent, output, {backdrop, layer}, {settings, origin});
+                    harness, extent, output, extent.pixels() * (2U * texel_bytes + composition.masks * matte_bytes), {.alpha = metal_pixel_alpha_premultiplied}, [=](id<MTLTexture> layer) {
+                        return test::metal::Render_pass{
+                            .label = "composited",
+                            .colors = {{.texture = output, .load = MTLLoadActionDontCare}},
+                            .draws = {{.vertex_entry = "present_vertex",
+                                .fragment_entry = "composited",
+                                .fragment_buffers = {{.buffer = settings}, {.index = 1U, .buffer = size}},
+                                .fragment_textures = {{.index = 1U, .texture = layer}},
+                                .indirect_resources = {ground, matte}}}
+                        };
                     });
             });
         },
         image_of(harness, extent, 2U, Content::natural, metal_pixel_alpha_premultiplied),
-        matte_of(),
-        harness.upload(std::views::single(metal_grid_origin{})),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float));
+        image_of(harness, matted, 3U, Content::natural, metal_pixel_alpha_premultiplied, storage),
+        harness.upload(std::array{static_cast<std::uint32_t>(extent.width), static_cast<std::uint32_t>(extent.height)}),
+        plane_of(harness, extent, MTLPixelFormatRGBA32Float, render_usage));
 }
 
 }
@@ -217,7 +220,16 @@ auto composite_of(const Compute_harness& harness, const benchmark::State& state,
 
 auto register_color(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     const auto composite = [](Blending_mode_code mode, Pixel_alpha_composition_mode_code alpha = pixel_alpha_composition_mode_code_src_over, std::uint32_t masks = 0U) static {
-        return std::bind_back(composite_of, Composited_parameters{.mode = mode, .opacity = 0.78F, .alpha = alpha, .masks = masks});
+        return std::bind_back(composite_of,
+            Composited_parameters{
+                .ground = {},
+                .transmission = {},
+                .blending = {.mode = mode, .space = blending_space_code_scene_linear, .white = 1.0F, .grey = 0.18F, .latitude = 0.0F, .luminance = rec709_luminance},
+                .opacity = 0.78F,
+                .alpha = alpha,
+                .masks = masks,
+                .seed = 0U
+            });
     };
     constexpr Parameter lattice{.name = "lattice", .values = lattice_sizes};
     register_workload(context, "imaging/color/grade_chain", grade_chain);

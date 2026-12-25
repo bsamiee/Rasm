@@ -41,7 +41,6 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
 
     public const int MaximumExtent = 16_384;
     private const long SpareReleases = 1L << 4;
-    private const MTLTextureUsage Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget;
 
     private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> s_memo = [];
 
@@ -189,16 +188,16 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
     internal static Fin<PixelExtent> Bounded(PixelExtent extent)
         => Fault.Unless(extent.Width <= MaximumExtent && extent.Height <= MaximumExtent, MetalReason.Oversize, (extent.Width, extent.Height)).Map(_ => extent);
 
-    internal static MPSTemporaryImage Temporary(MPSCommandBuffer buffer, PixelExtent extent, int readers, int channels) {
-        using MPSImageDescriptor descriptor = Describe(extent, channels);
+    internal static MPSTemporaryImage Temporary(MPSCommandBuffer buffer, PixelExtent extent, int readers, int channels, TargetKind kind) {
+        using MPSImageDescriptor descriptor = Describe(extent, channels, kind);
         MPSTemporaryImage image = MPSTemporaryImage.GetTemporaryImage(buffer, descriptor);
         image.ReadCount = (nuint)readers;
         return image;
     }
 
-    internal Fin<IMTLTexture> Persistent(PixelExtent extent, int channels)
+    internal Fin<IMTLTexture> Persistent(PixelExtent extent, int channels, TargetKind kind)
         => WithImage(extent, channels, MTLStorageMode.Private, descriptor =>
-            Spare<IMTLTexture>(SpareShape.Of(descriptor)).Match(Some: Fin.Succ, None: () => Allocated(descriptor)));
+            Spare<IMTLTexture>(SpareShape.Of(descriptor)).Match(Some: Fin.Succ, None: () => Allocated(descriptor)), kind);
 
     public Fin<TextureLease> Leased(TextureShape shape) => Leased(shape, MTLStorageMode.Private);
 
@@ -306,9 +305,10 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
     internal Fin<IMTLBuffer> Private(nuint length)
         => Optional(device.CreateBuffer(length, MTLResourceOptions.StorageModePrivate | MTLResourceOptions.HazardTrackingModeTracked)).ToFin(Fault.Of(MetalReason.Refused, length));
 
-    internal static Fin<IMTLTexture> WithImage(PixelExtent extent, int channels, MTLStorageMode storage, Func<MTLTextureDescriptor, Fin<IMTLTexture>> allocate)
+    internal static Fin<IMTLTexture> WithImage(PixelExtent extent, int channels, MTLStorageMode storage, Func<MTLTextureDescriptor, Fin<IMTLTexture>> allocate,
+        TargetKind kind = TargetKind.Written)
         => Bounded(extent).Bind(bounded => {
-            using MPSImageDescriptor layout = Describe(bounded, channels);
+            using MPSImageDescriptor layout = Describe(bounded, channels, kind);
             int layers = (channels + 3) / 4;
             using MTLTextureDescriptor descriptor = new() {
                 TextureType = layers > 1 ? MTLTextureType.k2DArray : MTLTextureType.k2D, PixelFormat = layout.PixelFormat,
@@ -317,9 +317,13 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
             return allocate(descriptor);
         });
 
-    private static MPSImageDescriptor Describe(PixelExtent extent, int channels)
+    private static MPSImageDescriptor Describe(PixelExtent extent, int channels, TargetKind kind)
         => MPSImageDescriptor.GetImageDescriptor(
-            MPSImageFeatureChannelFormat.Float32, (nuint)extent.Width, (nuint)extent.Height, (nuint)channels, 1, Usage);
+            MPSImageFeatureChannelFormat.Float32, (nuint)extent.Width, (nuint)extent.Height, (nuint)channels, 1,
+            MTLTextureUsage.ShaderRead | MTLTextureUsage.RenderTarget | kind switch {
+                TargetKind.Written => MTLTextureUsage.ShaderWrite,
+                TargetKind.Drawn => MTLTextureUsage.Unknown,
+            });
 
     internal Fin<IMTLTexture> Allocated(MTLTextureDescriptor descriptor)
         => Optional(device.CreateTexture(descriptor)).ToFin(Fault.Of(MetalReason.Refused, (descriptor.Width, descriptor.Height, descriptor.ArrayLength, descriptor.PixelFormat)));

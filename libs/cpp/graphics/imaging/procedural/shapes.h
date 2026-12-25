@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../shading/blend.h"
+#include "../../shading/color.h"
 #include "../../shading/fields.h"
 #include "../../shading/hash.h"
 #include "../../shading/noise.h"
@@ -51,12 +53,14 @@ typedef struct Shape_copies {
     float radius;
     float turn;
     float size_spread;
+    float thinness;
+    uint32_t reserved;
 } Shape_copies;
 
 static_assert(sizeof(Bolt_path) == 52U && alignof(Bolt_path) == 4U);
 static_assert(sizeof(Bolt_field) == 32U && alignof(Bolt_field) == 4U);
 static_assert(sizeof(Shape_layer) == 164U && alignof(Shape_layer) == 4U);
-static_assert(sizeof(Shape_copies) == 304U && alignof(Shape_copies) == 8U);
+static_assert(sizeof(Shape_copies) == 496U && alignof(Shape_copies) == 8U);
 static_assert(__builtin_offsetof(Bolt_path, depth) == 28U && __builtin_offsetof(Bolt_path, seed) == 32U);
 static_assert(__builtin_offsetof(Shape_layer, gate) == 24U && __builtin_offsetof(Shape_layer, band) == 140U);
 
@@ -183,7 +187,6 @@ static inline auto shape_coverages(const Shape_layer style, const Field_sample f
 }
 
 static inline auto shape_paint(const float2 coverage, const float4 fill, const float4 ink) -> float4 {
-    const float4 stroke = coverage.y * premultiply(ink);
-    return coverage.x * premultiply(fill) * (1.0F - stroke.a) + stroke;
+    return blend_normal_premul(premultiply(fill, coverage.x), premultiply(ink, coverage.y));
 }
 #endif

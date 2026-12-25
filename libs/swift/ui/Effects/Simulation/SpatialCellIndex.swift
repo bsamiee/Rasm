@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
@@ -10,7 +11,7 @@ public struct SpatialCellIndex: Sendable {
     public let size: SIMD2<UInt32>
     public let count: Int
 
-    private static let kernels = (count: "cell_sort_count", reduce: "cell_sort_reduce", scan: "cell_sort_scan", scatter: "cell_sort_scatter")
+    private static let kernels = (count: "neighbor_grid_count", reduce: "prefix_reduce", scan: "prefix_scan", scatter: "neighbor_grid_scatter")
     internal static let pipelines: [EffectLibrary.Pipeline] = [kernels.count, kernels.reduce, kernels.scan, kernels.scatter].map { .compute($0) }
 
     public static func encode(points: any MTLBuffer, count: Int, cellSize: Float, size: SIMD2<UInt32>, into graph: inout PassGraph, session: ComputeEffectSession? = nil) throws(RenderingError) -> Self
@@ -41,11 +42,17 @@ public struct SpatialCellIndex: Sendable {
             let start = index == 0 ? 0 : level.entries * MemoryLayout<UInt32>.stride
             return start < level.sums.length ? Pass.fill(level.sums, range: start..<level.sums.length, value: 0) : nil
         }
-        let tally = EffectLibrary.pass(kernels.count, buffers: [.buffer(points), .buffer(offsets), .buffer(slots), .value(cellSize), .value(size)], grid: pointGrid)
-        let reductions = levels.adjacentPairs().map { lower, upper in EffectLibrary.pass(kernels.reduce, buffers: [.buffer(lower.sums), .buffer(upper.sums)], grid: lower.grid) }
+        let cells = NeighborGrid(
+            lower: .init(x: 0, y: 0, z: 0), reach: cellSize, cells: (size.x, size.y, 1), stride: UInt32(SIMD2<Float>.scalarCount))
+        func pass(_ kernel: String, buffers: [Pass.Argument], grid: Pass.Grid) -> Pass {
+            let origin = [Pass.Binding.buffer(Int(grid_origin_slot)): Pass.Argument.value(SIMD3<UInt32>.zero)]
+            return Pass(kernel, bindings: Pass.bindings(buffers: buffers).merging(origin) { bound, _ in bound }, library: .bundle(EffectLibrary.bundle), grid: grid)
+        }
+        let tally = pass(kernels.count, buffers: [.buffer(points), .buffer(offsets), .buffer(slots), .value(cells)], grid: pointGrid)
+        let reductions = levels.adjacentPairs().map { lower, upper in pass(kernels.reduce, buffers: [.buffer(lower.sums), .buffer(upper.sums)], grid: lower.grid) }
         let carries = levels.dropFirst().map { level in Pass.Argument.buffer(level.sums) } + [.value(UInt32.zero)]
-        let scans = zip(levels, carries).reversed().map { level, carry in EffectLibrary.pass(kernels.scan, buffers: [.buffer(level.sums), carry], grid: level.grid) }
-        let scatter = EffectLibrary.pass(kernels.scatter, buffers: [.buffer(offsets), .buffer(slots), .buffer(indices)], grid: pointGrid)
+        let scans = zip(levels, carries).reversed().map { level, carry in pass(kernels.scan, buffers: [.buffer(level.sums), carry], grid: level.grid) }
+        let scatter = pass(kernels.scatter, buffers: [.buffer(offsets), .buffer(slots), .buffer(indices)], grid: pointGrid)
         try EffectLibrary.encode(clear + [tally] + reductions + scans + [scatter], into: &graph)
         return Self(offsets: offsets, indices: indices, size: size, count: count)
     }

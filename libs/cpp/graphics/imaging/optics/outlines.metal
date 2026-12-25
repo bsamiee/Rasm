@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/imaging/optics/edges.h"
 #include "graphics/imaging/optics/outlines.h"
 #include "graphics/shading/blend.h"
@@ -66,9 +66,8 @@ INSTANTIATE_KERNEL("outlines_int_identity", outlines_identity, int);
     metal::texture2d<float, metal::access::read> guide [[texture(1)]],
     metal::texture2d<float, metal::access::read> depth [[texture(2)]],
     metal::texture2d<float, metal::access::read> prior [[texture(3)]],
-    constant Outlines_silhouette_parameters& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 position = grid_position(origin);
+    constant Outlines_silhouette_parameters& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const int2 at = int2(position);
     constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
     const auto tap = [&](const int2 offset) { return guide.read(edge, at, offset).r; };

@@ -138,31 +138,59 @@ auto starfield_layer_workload(const Compute_harness& harness, const benchmark::S
     const auto layer = [&](std::uint32_t frame) {
         return Starfield_layer{
             .stars =
-                {.elements =
+                {.population = {.elements =
                         {.density = uniform_varying(0.35F),
                             .size = uniform_varying(0.0009F),
                             .gain = uniform_varying(0.018F),
+                            .attractor = {},
+                            .size_spread = {.table = {}, .law = metal_distribution_code_fixed, .location = 0.0F, .spread = 0.0F, .least = 0.0F, .most = 1.0F, .reserved = 0U},
+                            .gain_spread = {.table = {}, .law = metal_distribution_code_power, .location = 0.0F, .spread = 1.5F, .least = 1.0F, .most = 1625.5F, .reserved = 0U},
+                            .sites = {},
+                            .stream = {},
+                            .attitude = {},
+                            .ranks = {1.0F, 1.0F, 0.0F, 0.0F},
                             .seed = default_seed(0U),
+                            .variation = {},
+                            .travel = {},
+                            .fall = {},
                             .spacing = 1.0F / 130.0F,
+                            .separation = 0.0F,
                             .evenness = 0.0F,
-                            .growth = 0.0F,
-                            .rise = 4.0F / 3.0F,
+                            .attraction = 0.0F,
+                            .alignment = 0.0F,
+                            .launch = 0.0F,
+                            .wander = 0.0F,
+                            .wander_rate = 0.0F,
                             .lifetime = 0.0F,
                             .onset = 0.5F,
                             .time = 0.25F + (1.5F * static_cast<float>(frame)),
+                            .fade = 0.0F,
                             .zoom = 0.0F,
                             .parallax = 0.0F,
-                            .fade = 0.0F,
+                            .recession = 1.0F,
                             .levels = 8U,
-                            .flying = 0U,
-                            .travel = {}},
+                            .layers = 1U,
+                            .flying = 0U}, .clusters = {}, .cluster = {}},
+                    .instrument = {},
                     .streak = {},
+                    .zenith = {},
+                    .extinction = {},
                     .flight = 0.0F,
+                    .instrument_radius = 0.0F,
                     .halo = 0.02F,
+                    .halo_radius = 0.0018F,
+                    .halo_falloff = 1.5F,
                     .spikes = 0.0F,
-                    .points = 4.0F,
+                    .spike_length = 0.006F,
+                    .spike_width = 1.0F,
+                    .spike_count = 4.0F,
+                    .spike_angle = 0.0F,
                     .twinkle = 0.35F,
-                    .rate = 3.0F},
+                    .twinkle_rate = 3.0F,
+                    .twinkle_color = 0.3F,
+                    .shutter = 0.0F,
+                    .floor = 1e-4F,
+                    .crowding = 4.0F},
             .nebula = default_noise(),
             .frame = {.rows = {{1.0F / side, 0.0F}, {0.0F, 1.0F / side}, {-0.5F * width / side, -0.5F * height / side}}},
             .within = {.rows = {{side / width, 0.0F}, {0.0F, side / height}, {0.5F, 0.5F}}},
@@ -171,7 +199,6 @@ auto starfield_layer_workload(const Compute_harness& harness, const benchmark::S
             .nebula_gain = 0.45F,
             .dust = 0.6F,
             .dimming = 0.97F,
-            .jitter = -1.0F,
             .dust_noise = default_noise(),
             .nebula_mask = {},
             .dust_mask = {},
@@ -180,9 +207,7 @@ auto starfield_layer_workload(const Compute_harness& harness, const benchmark::S
             .nebula_power = 2.0F,
             .nebula_alignment = 1.0F,
             .dust_alignment = 1.0F,
-            .variation = {},
-            .spike_rotation = 0.0F,
-            .spike_width = 1.0F
+            .reserved = 0U
         };
     };
     return ramp_of(harness, 32U, 0U).and_then([&](id<MTLTexture> colors) {
@@ -251,7 +276,8 @@ auto halftone_plates_workload(const Compute_harness& harness, const benchmark::S
         .black_replacement = 0.0F,
         .ink_limit = 4.0F,
         .ink_gamma = 1.0F,
-        .center_offset = {}
+        .center_offset = {},
+        .inks = {.cyan = {0.0015F, 0.3535F, 0.772F}, .magenta = {0.7977F, 0.004F, 0.2162F}, .yellow = {1.0F, 0.8512F, 0.0015F}}
     };
     return lift(
         [&](auto record, auto inks) { return filter_of(harness, extent, {.entry = "halftone_plates", .buffers = {{.index = 0, .buffer = record}}, .textures = {{.index = 2, .texture = inks}}}); },
@@ -296,9 +322,7 @@ auto focus_workload(const Compute_harness& harness, const benchmark::State& stat
     const auto record = [&program](float feather, float cap) { return record_bytes(metal_focus_parameters{.program = program.layout, .feather = feather, .power = 2, .cap = cap}, program.steps); };
     const std::array records{record(64.0F, 32.0F), record(96.0F, 40.0F)};
     const auto upload = [&harness](std::span<const std::byte> bytes) { return harness.upload(bytes.subspan(sizeof(metal_step_header))); };
-    return harness.upload(std::views::single(metal_grid_origin{})).and_then([&](id<MTLBuffer> origin) {
-        return generator_of(harness, extent, {.entry = "focus", .buffers = {{.index = 1, .buffer = origin}}}, upload(records[0]), upload(records[1]), program.layout.count);
-    });
+    return generator_of(harness, extent, {.entry = "focus"}, upload(records[0]), upload(records[1]), program.layout.count);
 }
 
 auto noise_workload(const Compute_harness& harness, const benchmark::State& state, const Noise_row& row) -> std::expected<Gpu_workload, Compute_error> {
@@ -317,14 +341,7 @@ auto noise_workload(const Compute_harness& harness, const benchmark::State& stat
             .fourth_coordinate = 0.0F
         };
     };
-    return harness.upload(std::views::single(metal_grid_origin{})).and_then([&](id<MTLBuffer> origin) {
-        return generator_of(harness,
-            extent,
-            {.entry = "noise", .buffers = {{.index = 1, .buffer = origin}}},
-            harness.upload(std::views::single(settings(0U))),
-            harness.upload(std::views::single(settings(1U))),
-            octaves);
-    });
+    return generator_of(harness, extent, {.entry = "noise"}, harness.upload(std::views::single(settings(0U))), harness.upload(std::views::single(settings(1U))), octaves);
 }
 
 auto particle_layer_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
@@ -349,20 +366,35 @@ auto particle_layer_workload(const Compute_harness& harness, const benchmark::St
                 {.density = uniform_varying(0.65F),
                     .size = uniform_varying(0.007F),
                     .gain = uniform_varying(0.7F),
+                    .attractor = {},
+                    .size_spread = {.table = {}, .law = metal_distribution_code_power, .location = 0.0F, .spread = 2.0F, .least = 1.0F, .most = 2.0F, .reserved = 0U},
+                    .gain_spread = {.table = {}, .law = metal_distribution_code_power, .location = 0.0F, .spread = 4.0F, .least = 1.0F, .most = 1.41421F, .reserved = 0U},
+                    .sites = {},
+                    .stream = {},
+                    .attitude = {},
+                    .ranks = {1.0F, 1.0F, 0.0F, 0.0F},
                     .seed = default_seed(frame),
+                    .variation = {},
+                    .travel = {},
+                    .fall = {},
                     .spacing = 0.08F,
+                    .separation = 0.0F,
                     .evenness = 0.0F,
-                    .growth = 1.0F,
-                    .rise = 0.5F,
+                    .attraction = 0.0F,
+                    .alignment = 0.0F,
+                    .launch = 0.0F,
+                    .wander = 0.0F,
+                    .wander_rate = 0.0F,
                     .lifetime = 0.0F,
                     .onset = 0.5F,
                     .time = 1.0F + (0.5F * static_cast<float>(frame)),
+                    .fade = 0.0F,
                     .zoom = 0.0F,
                     .parallax = 0.0F,
-                    .fade = 0.0F,
+                    .recession = 1.0F,
                     .levels = 1U,
-                    .flying = 0U,
-                    .travel = {}},
+                    .layers = 1U,
+                    .flying = 0U},
             .scene = {},
             .disc = disc_iris,
             .velocity = {0.08F, -0.04F},
@@ -400,7 +432,6 @@ auto particle_layer_workload(const Compute_harness& harness, const benchmark::St
     return lift(
         [&](id<MTLBuffer> first,
             id<MTLBuffer> second,
-            id<MTLBuffer> origin,
             id<MTLBuffer> network,
             id<MTLTexture> lattice,
             id<MTLTexture> colors,
@@ -414,15 +445,14 @@ auto particle_layer_workload(const Compute_harness& harness, const benchmark::St
             const auto order = row_sort_passes(sorted, network, stages.size(), field, pair);
             const auto motes = pair[(order.size() - 1U) % pair.size()];
             const auto frame = [&](id<MTLBuffer> record) {
-                const auto placed = kernel({.entry = "dust_field"}, candidates, field, {lattice}, {record, origin});
-                const auto drawn = kernel({.entry = "particle_layer"}, extent, output, {motes, colors, field, shutter, aperture_rule}, {record, origin});
+                const auto placed = kernel({.entry = "dust_field"}, candidates, field, {lattice}, {record});
+                const auto drawn = kernel({.entry = "particle_layer"}, extent, output, {motes, colors, field, shutter, aperture_rule}, {record});
                 return std::views::concat(std::views::single(placed), order, std::views::single(drawn)) | std::ranges::to<std::vector<Step>>();
             };
             return workload_of(extent, output, extent.pixels() * texel_bytes, samples, std::array{first, second}, frame);
         },
         harness.upload(std::views::single(Dust_field{.particles = layer(0U), .width = extent.width, .height = extent.height})),
         harness.upload(std::views::single(Dust_field{.particles = layer(1U), .width = extent.width, .height = extent.height})),
-        harness.upload(std::views::single(metal_grid_origin{})),
         harness.upload(stages),
         texels_of(harness, MTLSizeMake(lattice_entries.size(), 1U, 1U), lattice_entries),
         ramp_of(harness, 24U, 0U),

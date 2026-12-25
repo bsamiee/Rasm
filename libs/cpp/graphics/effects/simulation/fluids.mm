@@ -1,0 +1,418 @@
+#include "graphics/effects/simulation/fluids.hpp"
+
+#include <functional>
+#include <iterator>
+#include <limits>
+#include <numbers>
+#include <numeric>
+
+#include "graphics/effects/simulation/pressure.h"
+
+namespace {
+
+using graphics::scheduling::Argument;
+using graphics::scheduling::bytes;
+using graphics::scheduling::Cause;
+using graphics::scheduling::contain;
+using graphics::scheduling::each;
+using graphics::scheduling::Failure;
+using graphics::scheduling::failure;
+using graphics::scheduling::Outcome;
+using graphics::scheduling::Pass;
+using graphics::scheduling::Range;
+using graphics::scheduling::required;
+using graphics::scheduling::Schedule;
+using graphics::simulation::along;
+using graphics::simulation::borrowed;
+using graphics::simulation::bounded;
+using graphics::simulation::buffer;
+using graphics::simulation::Checkpoint;
+using graphics::simulation::cleared;
+using graphics::simulation::dimensions;
+using graphics::simulation::each_axis;
+using graphics::simulation::extent;
+using graphics::simulation::Level;
+using graphics::simulation::Line;
+using graphics::simulation::reported;
+using graphics::simulation::resolved;
+using graphics::simulation::Rule;
+using graphics::simulation::Scene;
+using graphics::simulation::Shapes;
+using graphics::simulation::shapes;
+using graphics::simulation::Spectrum;
+using graphics::simulation::valid;
+using graphics::simulation::viewed;
+using graphics::simulation::Volume;
+using graphics::simulation::volumes;
+using graphics::simulation::walled;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto bottom_side = 16UZ;
+constexpr auto bottom_lanes = 512UZ;
+constexpr auto bundle = 4UZ;
+constexpr auto line_elements = 1024UZ;
+constexpr auto line_radix = 16UZ;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto count_of(MTLSize cells) -> std::size_t { return cells.width * cells.height * cells.depth; }
+
+constexpr auto longest_of(MTLSize cells) -> std::size_t { return std::max({cells.width, cells.height, cells.depth}); }
+
+auto hierarchy(MTLSize finest) -> std::vector<MTLSize> {
+    const auto halved = [finest](std::size_t level) {
+        return each_axis(finest, [level](std::size_t length) { return length >> std::min(level, static_cast<std::size_t>(std::max(std::countr_zero(length), 1) - 1)); });
+    };
+    const auto bottom = [&](std::size_t level) { return count_of(halved(level)) <= pressure_bottom_cells && longest_of(halved(level)) <= bottom_side; };
+    const auto last = *std::ranges::find_if(std::views::indices(static_cast<std::size_t>(std::bit_width(longest_of(finest)))), bottom);
+    return std::views::indices(last + 1U) | std::views::transform(halved) | std::ranges::to<std::vector>();
+}
+
+auto run(Schedule& schedule, const std::vector<Pass>& passes) -> Outcome<> {
+    return each(passes, [&](const Pass& pass) { return schedule.run(pass); });
+}
+
+auto joined(std::ranges::input_range auto&& parts) -> std::vector<Pass> { return std::forward<decltype(parts)>(parts) | std::views::join | std::ranges::to<std::vector>(); }
+
+auto copied(Schedule& schedule, const std::array<id<MTLTexture>, 4>& from, const std::array<id<MTLTexture>, 4>& into) -> Outcome<> {
+    return each(std::views::indices(from.size()), [&](std::size_t at) { return schedule.copy(from[at], into[at]); });
+}
+
+}
+
+// --- [SCENE]
+
+auto simulation_fluid::change(const simulation_scene& next) -> Outcome<> {
+    const auto& [flow, air, _, sources, source_count, obstacles, obstacle_count, fuel, force] = next;
+    const id<MTLTexture> pushing = borrowed<id<MTLTexture>>(force);
+    const auto fed = viewed(sources, source_count);
+    const auto patchy = [](const fluid_source& source) static { return !(source.variation > 0.0F) || (source.patch > 0.0F && source.patch_life > 0.0F); };
+    return valid({
+                     {force == nullptr || (pushing.textureType == MTLTextureType3D && flow.density > 0.0F), "a force is a volume texture on a fluid with density"},
+                     {!(flow.turbulence > 0.0F) || (flow.eddy > 0.0F && flow.eddy_life > 0.0F), "turbulence states the size and life of its eddies"},
+                     {std::ranges::all_of(fed, patchy), "a source that varies states the size and life of its patches"},
+                     {fuel == nullptr || (fuel->heat_capacity > 0.0F && fuel->ignition > 0.0F && air.temperature > 0.0F && air.density > 0.0F && air.oxygen > 0.0F),
+                         "fuel burns with a heat capacity and an ignition temperature, in air with temperature, density and oxygen"},
+                 })
+        .and_then([&] { return shapes(fed); })
+        .and_then([&](Shapes feeding) {
+            return shapes(viewed(obstacles, obstacle_count)).and_then([&](Shapes standing) {
+                return valid({{resolution.solver != simulation_solver_transform || direct(standing), "the transform solves a flow without obstacles, on lines of at most 1,024 cells, 512 where one end alone is open"}}).transform([&] {
+                    scenes.insert_or_assign(frame,
+                        std::make_shared<const Scene>(Scene{
+                            .fluid = flow, .air = air, .fuel = fuel != nullptr ? std::optional{*fuel} : std::nullopt, .force = pushing, .sources = std::move(feeding), .obstacles = std::move(standing)
+                        }));
+                    scenes.erase(scenes.upper_bound(frame), scenes.end());
+                    history.erase(history.upper_bound(frame), history.end());
+                });
+            });
+        });
+}
+
+auto simulation_fluid::entered(Schedule& schedule) -> Outcome<> {
+    const auto next = std::prev(scenes.upper_bound(frame))->second;
+    const auto& finest = levels.front();
+    const auto coarser = std::views::zip_transform([](const Level& coarse, const Level& fine) static { return Pass{.kernel = {"pressure_faces"}, .grid = coarse.cells, .textures = {coarse.faces, fine.faces}}; }, levels | std::views::drop(1), levels);
+    const auto fenced = [&] { return joined(std::array{std::vector{walled(domain, next->obstacles, finest.faces, walls)}, coarser | std::ranges::to<std::vector>()}); };
+    const auto entering = [&] {
+        return joined(std::array{next->obstacles.count > 0U ? fenced() : std::vector<Pass>{}, next->fuel ? std::vector<Pass>{} : std::vector{cleared(reaction)}});
+    };
+    return std::exchange(scene, next) != next ? run(schedule, entering()) : Outcome<>{};
+}
+
+// --- [PRESSURE]
+
+auto simulation_fluid::lines() const -> std::vector<Line> {
+    const std::span lower{domain.lower};
+    const std::span upper{domain.upper};
+    const auto& cells = levels.front().cells;
+    return std::views::indices(3UZ) | std::views::filter([&](std::size_t axis) { return along(cells, axis) > 1U || lower[axis] == simulation_side_open || upper[axis] == simulation_side_open; })
+           | std::views::transform([&](std::size_t axis) { return Line{.axis = axis, .length = along(cells, axis) * (lower[axis] == upper[axis] ? 1U : 2U)}; }) | std::ranges::to<std::vector>();
+}
+
+auto simulation_fluid::direct(const Shapes& obstacles) const -> bool {
+    const auto solved = lines();
+    return obstacles.count == 0U && !solved.empty() && std::ranges::max(solved | std::views::transform(&Line::length)) <= line_elements;
+}
+
+auto simulation_fluid::cycled(std::size_t level, bool guessed) const -> std::vector<Pass> {
+    const auto& [cells, held, wanted, faces] = levels[level];
+    const auto below = level + 1U;
+    const auto sweep = [&](std::uint32_t parity, bool blank, bool corrected) {
+        return Pass{
+            .kernel = {"pressure_relax", {{pressure_constant_blank, blank}, {pressure_constant_corrected, corrected}}},
+            .grid = {(cells.width + 1U) / 2U, cells.height, cells.depth},
+            .textures = {held, wanted, open(level), corrected ? levels[below].pressure : nil},
+            .arguments = {{0U, bytes(pressure_sweep{.domain = domain, .parity = parity})}}
+        };
+    };
+    const auto bottom = [&] {
+        const auto longest = longest_of(cells);
+        const auto slowest = std::sin(std::numbers::pi / static_cast<double>(longest + 1U));
+        const pressure_bottom_solve solve{.domain = domain, .sweeps = static_cast<std::uint32_t>(2U * longest), .relaxation = static_cast<float>(2.0 / (1.0 + slowest))};
+        const MTLSize lanes{std::min(bottom_lanes, count_of(cells)), 1U, 1U};
+        return std::vector{Pass{.kernel = {"pressure_bottom"}, .grid = lanes, .textures = {held, wanted, open(level)}, .arguments = {{0U, bytes(solve)}}, .group = lanes, .whole = true}};
+    };
+    const auto descend = [&] {
+        const Pass restriction{.kernel = {"pressure_restrict"}, .grid = levels[below].cells, .textures = {levels[below].source, held, wanted, open(level)}, .arguments = {{0U, bytes(domain)}}};
+        return joined(std::array{std::vector{sweep(0U, !guessed, false), sweep(1U, false, false), restriction}, cycled(below, false), std::vector{sweep(0U, false, true), sweep(1U, false, false)}});
+    };
+    return below == levels.size() ? bottom() : descend();
+}
+
+auto simulation_fluid::transformed() const -> std::vector<Pass> {
+    const auto& [cells, held, wanted, faces] = levels.front();
+    const auto forward = lines();
+    const auto legs = 2U * forward.size() - 1U;
+    const auto place = [&](std::size_t leg) { return (legs - leg) % 2U == 0U ? held : wanted; };
+    return std::views::indices(legs) | std::views::transform([&](std::size_t leg) {
+        const auto [axis, length] = forward[std::min(leg, legs - 1U - leg)];
+        const auto rows = (along(cells, axis == 0U ? 1U : 0U) + bundle - 1U) / bundle * along(cells, axis == 2U ? 1U : 2U);
+        const auto lanes = std::max(length / line_radix, 1UZ);
+        const auto grouped = std::clamp(line_elements / std::max(length, line_radix), 1UZ, rows);
+        return Pass{
+            .kernel = {"pressure_transform",
+                {{pressure_constant_axis, static_cast<std::uint32_t>(axis)},
+                    {pressure_constant_cells, static_cast<std::uint32_t>(along(cells, axis))},
+                    {pressure_constant_forward, leg < forward.size()},
+                    {pressure_constant_inverse, leg + 1U >= forward.size()}}},
+            .grid = {lanes, rows, 1U},
+            .textures = {place(leg + 1U), place(leg)},
+            .arguments = {{0U, bytes(domain)}},
+            .group = MTLSize{lanes, grouped, 1U},
+            .scratch = 2U * length * grouped * sizeof(simd_float4)
+        };
+    }) | std::ranges::to<std::vector>();
+}
+
+// --- [STEPS]
+
+auto simulation_fluid::stepped(Schedule& schedule, double time, float interval) -> Outcome<> {
+    const auto& [coarse, pressure, divergence, faces] = levels.front();
+    const auto& [fluid, air, fuel, force, sources, obstacles] = *scene;
+    const auto fine = extent(quantity);
+    const auto fence = open(0U);
+    const Argument placed{0U, bytes(fluid_step{.domain = domain, .fluid = fluid, .time = static_cast<float>(time), .interval = interval, .sources = sources.count, .obstacles = obstacles.count})};
+    const auto pass = [&](const char* kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures) { return Pass{.kernel = {kernel}, .grid = grid, .textures = std::move(textures), .arguments = {placed}}; };
+    const auto fed = [&](Pass fields) {
+        fields.arguments.emplace_back(1U, sources.records);
+        fields.reached = sources.fields;
+        return fields;
+    };
+    const auto burned = [&](const combustion_fuel& burning) {
+        const combustion_step step{.fuel = burning, .ambient_temperature = air.temperature, .ambient_density = air.density, .ambient_oxygen = air.oxygen, .interval = interval};
+        return std::vector{Pass{.kernel = {"combustion"}, .grid = fine, .textures = {quantity, reaction, quantity_next}, .arguments = {{0U, bytes(step)}}}};
+    };
+    const std::vector moved{
+        fed(pass("fluid_forces", coarse, {acceleration, velocity, vorticity, quantity, fuel ? reaction : nil, force})),
+        pass("fluid_velocity_predict", coarse, {velocity_draft, velocity, fence}),
+        pass("fluid_velocity", coarse, {projected, velocity, fence, velocity_draft, acceleration}),
+        pass("fluid_divergence", coarse, {divergence, projected, fence, walls, acceleration})
+    };
+    const std::vector carried{
+        pass("fluid_project", coarse, {velocity, projected, pressure, fence, walls}),
+        pass("fluid_quantity_predict", fine, {quantity_draft, quantity, velocity, fence}),
+        fed(pass("fluid_quantity", fine, {quantity_next, quantity, velocity, fence, quantity_draft}))
+    };
+    const auto turned = fluid.confinement > 0.0F ? std::vector{pass("fluid_vorticity", coarse, {vorticity, velocity})} : std::vector<Pass>{};
+    const auto solved = resolution.solver != simulation_solver_multigrid && direct(obstacles)
+                            ? transformed()
+                            : joined(std::views::indices(resolution.cycles) | std::views::transform([&](std::uint32_t) { return cycled(0U, true); }));
+    return run(schedule, joined(std::array{turned, moved, solved, carried, fuel.transform(burned).value_or(std::vector<Pass>{})})).transform([&] {
+        std::swap(quantity, fuel ? quantity : quantity_next);
+    });
+}
+
+auto simulation_fluid::framed(Schedule& schedule) -> Outcome<> {
+    const auto steps = static_cast<std::uint32_t>(std::clamp(std::ceil(speed * resolution.frame / resolution.courant), 1.0F, static_cast<float>(resolution.steps)));
+    const auto interval = resolution.frame / static_cast<float>(steps);
+    const auto start = static_cast<double>(frame) * static_cast<double>(resolution.frame);
+    const auto spare = spared(frame + 1U);
+    return entered(schedule)
+        .and_then([&] { return each(std::views::indices(steps), [&](std::uint32_t step) { return stepped(schedule, start + step * static_cast<double>(interval), interval); }); })
+        .and_then([&] { return schedule.fill(Range{fastest}); })
+        .and_then([&] { return schedule.run(Pass{.kernel = {"fluid_speed"}, .grid = levels.front().cells, .textures = {velocity}, .arguments = {{0U, bytes(domain)}, {1U, Range{fastest}}}}); })
+        .and_then([&] { return spare ? copied(schedule, state(), *spare) : Outcome<>{}; })
+        .and_then([&] { return schedule.finish(); })
+        .and_then([&]() -> Outcome<> {
+            speed = *static_cast<const float*>(fastest.contents);
+            return std::isfinite(speed) ? Outcome<>{} : failure(Cause::failed, "the flow grew without bound");
+        })
+        .transform([&] {
+            ++frame;
+            std::ranges::for_each(spare, [&](const std::array<id<MTLTexture>, 4>& kept) { history.emplace(frame, Checkpoint{.speed = speed, .state = kept}); });
+        });
+}
+
+// --- [HISTORY]
+
+auto simulation_fluid::spared(std::uint64_t next) -> std::optional<std::array<id<MTLTexture>, 4>> {
+    const auto kept = state();
+    const auto room = resolution.history / std::ranges::fold_left(kept | std::views::transform([](id<MTLTexture> texture) static { return texture.allocatedSize; }), 1UZ, std::plus{});
+    const bool full = room > 0U && history.size() >= room && next % spacing == 0U && !history.contains(next);
+    spacing *= full ? 2U : 1U;
+    std::erase_if(history, [&](const auto& held) { return held.first % spacing != 0U; });
+    const auto made = [&] {
+        std::array<Volume, 4> wanted{};
+        std::ranges::transform(kept, wanted.begin(), [](id<MTLTexture> texture) static { return Volume{.format = texture.pixelFormat, .cells = extent(texture)}; });
+        const auto copies = volumes(library.machine->device(), wanted);
+        return copies ? std::optional{*copies} : std::nullopt;
+    };
+    return history.size() < room && next % spacing == 0U && !history.contains(next) ? made() : std::nullopt;
+}
+
+auto simulation_fluid::recalled(Schedule& schedule, std::uint64_t target) -> Outcome<> {
+    const auto later = history.upper_bound(target);
+    const auto kept = later != history.begin() ? std::optional{*std::prev(later)} : std::nullopt;
+    const auto nearest = kept ? kept->first : 0U;
+    const bool stands = scene != nullptr && nearest <= frame && frame <= target;
+    const auto restored = [&] {
+        frame = nearest;
+        speed = kept ? kept->second.speed : 0.0F;
+        return kept ? copied(schedule, kept->second.state, state()) : each(state(), [&](id<MTLTexture> cells) { return schedule.run(cleared(cells)); });
+    };
+    return stands ? Outcome<>{} : restored();
+}
+
+auto simulation_fluid::advance(id<MTL4CommandQueue> queue, double time) -> Outcome<> {
+    const auto wanted = std::round(std::max(time, 0.0) / static_cast<double>(resolution.frame));
+    const auto reached = [&]() -> Outcome<> {
+        const auto target = static_cast<std::uint64_t>(wanted);
+        Schedule schedule{*library.machine, queue, library.pace};
+        return recalled(schedule, target)
+            .and_then([&] { return each(std::views::iota(frame, target), [&](std::uint64_t) { return framed(schedule); }); })
+            .and_then([&] { return entered(schedule); })
+            .and_then([&] { return schedule.finish(); });
+    };
+    return valid({{wanted < std::exp2(std::numeric_limits<double>::digits), "a time is a finite number of frames"}}).and_then([&] { return contain(reached); }).transform_error([&](Failure cause) {
+        scene.reset();
+        return cause;
+    });
+}
+
+// --- [DRAWING]
+
+auto simulation_fluid::draw(id<MTL4CommandQueue> queue, const fire_layer& layer, const simulation_drawing& drawing) -> Outcome<> {
+    const auto device = library.machine->device();
+    const auto image = [](void* _Nullable held) static { return borrowed<id<MTLTexture>>(held); };
+    const auto radiance = image(drawing.radiance);
+    const auto table = [&](Schedule& schedule) -> Outcome<id<MTLTexture>> {
+        const auto made = [&] {
+            MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:fire_spectrum_temperatures height:2U mipmapped:NO];
+            descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+            descriptor.storageMode = MTLStorageModePrivate;
+            return required([device newTextureWithDescriptor:descriptor], nil, "the spectrum of the flame does not fit in memory", Cause::out_of_memory).and_then([&](id<MTLTexture> rows) {
+                return schedule.run(Pass{.kernel = {"fire_spectrum"}, .grid = {fire_spectrum_temperatures, 2U, 1U}, .textures = {rows}, .arguments = {{0U, bytes(layer.medium)}}}).transform([&] { return rows; });
+            });
+        };
+        return spectrum && bytes(spectrum->medium) == bytes(layer.medium) ? Outcome<id<MTLTexture>>{spectrum->table} : made();
+    };
+    const auto drawn = [&] {
+        const auto fine = extent(quantity);
+        const auto block = std::bit_ceil(std::max(longest_of(fine) / drawing.light_cells, 1UZ));
+        const auto coarse = each_axis(fine, [&](std::size_t length) { return length / std::gcd(length, block); });
+        const Volume light{.format = MTLPixelFormatRGBA32Float, .cells = coarse};
+        return volumes(device, std::array{light, light, Volume{.format = MTLPixelFormatRGBA16Float, .cells = coarse}}).and_then([&](const auto& made) {
+            const auto& [blocks, fluence, depths] = made;
+            Schedule schedule{*library.machine, queue, library.pace};
+            return table(schedule).and_then([&](id<MTLTexture> rows) {
+                auto placed = layer;
+                placed.domain = domain;
+                const MTLSize picture{radiance.width, radiance.height, 1U};
+                const auto hot = scene->fuel ? reaction : nil;
+                const auto pass = [&](const char* kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, std::optional<MTLSize> group) {
+                    return Pass{.kernel = {kernel}, .grid = grid, .textures = std::move(textures), .arguments = {{0U, bytes(placed)}}, .group = group};
+                };
+                const std::vector lit{
+                    pass("fire_radiance", coarse, {blocks, quantity, hot, rows}, std::nullopt),
+                    pass("fire_illumination", coarse, {fluence, depths, blocks, quantity, hot, rows}, MTLSize{4U, 4U, 2U}),
+                    pass("fire_volume", picture, {radiance, image(drawing.transmission), image(drawing.depth), quantity, hot, rows, fluence, depths}, std::nullopt)
+                };
+                const auto haze = drawing.deflection != nullptr ? std::vector{pass("fire_haze", picture, {image(drawing.deflection), nil, image(drawing.depth), quantity}, std::nullopt)} : std::vector<Pass>{};
+                return run(schedule, joined(std::array{lit, haze})).and_then([&] { return schedule.finish(); }).transform([&] { spectrum = Spectrum{.medium = layer.medium, .table = rows}; });
+            });
+        });
+    };
+    return valid({
+                     {scene != nullptr, "a fluid is drawn after it advanced"},
+                     {drawing.light_cells > 0U && drawing.light_cells <= simulation_most_light_cells, "light crosses 1 to 128 cells along the longest side"},
+                 })
+        .and_then(drawn);
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+auto simulation_fluid_create(simulation_library* library, const simulation_domain* domain, const simulation_resolution* resolution, const simulation_scene* scene, simulation_fluid** fluid, const simulation_error** error) noexcept
+    -> simulation_status {
+    return reported(error, [&] {
+        constexpr auto carried = MTLPixelFormatRGBA16Float;
+        constexpr auto exact = MTLPixelFormatR32Float;
+        const auto device = library->machine->device();
+        const auto within = [](std::uint32_t value, std::uint32_t most) static { return value > 0U && value <= most; };
+        const auto make = [&] {
+            const auto coarse = resolved(*domain, resolution->cell);
+            const auto fine = each_axis(coarse, [&](std::size_t length) { return length > 1U ? length * resolution->refinement : length; });
+            const Volume flow{.format = carried, .cells = coarse};
+            const Volume matter{.format = carried, .cells = fine};
+            std::vector<Level> levels{};
+            return each(hierarchy(coarse), [&](MTLSize cells) {
+                const Volume level{.format = exact, .cells = cells};
+                return volumes(device, std::array{level, level, Volume{.format = carried, .cells = cells}}).transform([&](const auto& made) {
+                    levels.push_back({.cells = cells, .pressure = made[0], .source = made[1], .faces = made[2]});
+                });
+            }).and_then([&] { return volumes(device, std::array{flow, flow, flow, flow, flow, flow, matter, matter, matter, Volume{.format = MTLPixelFormatRG16Float, .cells = fine}}); }).and_then([&](const auto& made) {
+                return buffer(device, sizeof(float), MTLResourceStorageModeShared).and_then([&](id<MTLBuffer> fastest) {
+                    auto created = std::make_unique<simulation_fluid>(simulation_fluid{
+                        .library = *library,
+                        .domain = *domain,
+                        .resolution = *resolution,
+                        .levels = std::move(levels),
+                        .velocity = made[0],
+                        .velocity_draft = made[1],
+                        .projected = made[2],
+                        .acceleration = made[3],
+                        .vorticity = made[4],
+                        .walls = made[5],
+                        .quantity = made[6],
+                        .quantity_draft = made[7],
+                        .quantity_next = made[8],
+                        .reaction = made[9],
+                        .fastest = fastest
+                    });
+                    return created->change(*scene).transform([&] { *fluid = created.release(); });
+                });
+            });
+        };
+        return valid({
+                         bounded(*domain),
+                         {resolution->cell > 0.0F && resolution->frame > 0.0F && std::isfinite(resolution->frame) && resolution->courant > 0.0F, "the cell, frame and Courant number are above zero"},
+                         {within(resolution->refinement, simulation_most_refinement) && within(resolution->steps, simulation_most_steps) && within(resolution->cycles, simulation_most_cycles),
+                             "a resolution takes 1 to 8 refinements, 1 to 256 steps and 1 to 32 cycles"},
+                         {resolution->solver <= simulation_solver_transform, "a resolution names a solver simulation_solver lists"},
+                     })
+            .and_then(make);
+    });
+}
+
+auto simulation_fluid_change(simulation_fluid* fluid, const simulation_scene* scene, const simulation_error** error) noexcept -> simulation_status {
+    return reported(error, [&] { return fluid->change(*scene); });
+}
+
+auto simulation_fluid_advance(simulation_fluid* fluid, void* metal4_queue, double time, const simulation_error** error) noexcept -> simulation_status {
+    const auto status = reported(error, [&] { return fluid->advance(borrowed<id<MTL4CommandQueue>>(metal4_queue), time); });
+    return status == simulation_status_failed && !std::isfinite(fluid->speed) ? simulation_status_diverged : status;
+}
+
+auto simulation_fluid_time_read(const simulation_fluid* fluid) noexcept -> double { return static_cast<double>(fluid->frame) * static_cast<double>(fluid->resolution.frame); }
+
+auto simulation_fluid_field_read(const simulation_fluid* fluid, simulation_field field) noexcept -> void* _Nullable {
+    const auto fields = [&] { return std::array<id<MTLTexture> _Nullable, 5>{fluid->velocity, fluid->levels.front().pressure, fluid->quantity, fluid->reaction, fluid->open(0U)}; };
+    return fluid->scene != nullptr && field <= simulation_field_openness ? (__bridge void*)fields()[field] : nullptr;
+}
+
+auto simulation_fluid_draw(simulation_fluid* fluid, void* metal4_queue, const fire_layer* layer, const simulation_drawing* drawing, const simulation_error** error) noexcept -> simulation_status {
+    return reported(error, [&] { return fluid->draw(borrowed<id<MTL4CommandQueue>>(metal4_queue), *layer, *drawing); });
+}
+
+auto simulation_fluid_destroy(simulation_fluid* _Nullable fluid) noexcept -> void { delete fluid; }

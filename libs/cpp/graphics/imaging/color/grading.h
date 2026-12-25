@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "transfers.h"
 #ifdef __METAL_VERSION__
@@ -88,6 +89,24 @@ typedef struct Hue_range_parameters {
     uint32_t isolated;
 } Hue_range_parameters;
 
+typedef struct Ink_change {
+    packed_float3 ink MEANING("Density of cyan, magenta and yellow added, where 1 passes a tenth of the light and a negative value takes ink away");
+    float black MEANING("Density added to every channel");
+} Ink_change;
+
+typedef struct Selective_color_parameters {
+    metal_table_texture families MEANING("One texel for each hue family, its ink change, and in the second row its center in turns, ascending from 0");
+    uint32_t count MEANING("Hue families, 0 to change neutrals alone");
+    Ink_change whites;
+    Ink_change neutrals;
+    Ink_change blacks;
+    packed_float3 luminance MEANING("Share of each channel in luminance");
+    float middle MEANING("Light the neutral family is centered on");
+    float reach MEANING("Stops from the middle to full white or black");
+    packed_float3 response MEANING("Share of each channel in a black-and-white picture, from the film's sensitivity behind its filter");
+    float monochrome MEANING("Share of black and white, 0 keeps the color");
+} Selective_color_parameters;
+
 typedef struct Wheels_parameters {
     packed_float3 global;
     packed_float3 shadows;
@@ -114,6 +133,8 @@ static_assert(sizeof(Rgb_curve_parameters) == 96U && alignof(Rgb_curve_parameter
 static_assert(sizeof(Hue_curve_parameters) == 104U && alignof(Hue_curve_parameters) == 8U);
 static_assert(sizeof(Hue_weight_parameters) == 132U && alignof(Hue_weight_parameters) == 4U);
 static_assert(sizeof(Hue_range_parameters) == 148U && alignof(Hue_range_parameters) == 4U);
+static_assert(sizeof(Ink_change) == 16U && alignof(Ink_change) == 4U);
+static_assert(sizeof(Selective_color_parameters) == 96U && alignof(Selective_color_parameters) == 8U);
 static_assert(sizeof(Wheels_parameters) == 84U && alignof(Wheels_parameters) == 4U);
 static_assert(sizeof(Ramp_parameters) == 32U && alignof(Ramp_parameters) == 8U);
 
@@ -259,7 +280,7 @@ template <typename Lanes>
 [[gnu::always_inline]] inline auto tone_applied(const float3 color, const Tone_parameters parameters) -> float3 {
     const auto graded = [&] {
         const float3 encoded = styled<false>(parameters.style, color);
-        const float3 result = fold(0U, parameters.zone_count, 1U, encoded, [&](const uint zone, const float3 held) {
+        const float3 result = fold(0U, metal::min(parameters.zone_count, parameters.zones.get_height() / 4U), 1U, encoded, [&](const uint zone, const float3 held) {
             const uint row = 4U * zone;
             return zone_curve(zone_curve(held, table_lanes(parameters.zones, row + uint3(0U, 1U, 2U))), table_lanes(parameters.zones, uint3(row + 3U)));
         });
@@ -345,6 +366,38 @@ inline auto hue_weight_applied(const float3 color, const Hue_weight_parameters p
         return metal::mix(color, parameters.gain * graded, weight);
     };
     return parameters.isolated != 0U ? metal::mix(float3(hsy.z), color, weight) : weight > 0.0F ? adjusted() : color;
+}
+
+template <typename Center>
+static inline auto hue_families(const float hue, const uint count, const Center center) {
+    struct Neighbors {
+        uint2 index;
+        float share;
+    };
+    const uint above = partition_point(0U, count, [&](const uint family) { return center(family) <= hue; });
+    const uint2 near((above + count - 1U) % count, above % count);
+    const float span = center(near.y) - center(near.x) + float(near.y <= near.x);
+    const float place = hue - center(near.x) + float(above == 0U);
+    return Neighbors{near, metal::smoothstep(0.0F, 1.0F, place / span)};
+}
+
+inline auto selective_color_applied(const float3 color, const Selective_color_parameters parameters) -> float3 {
+    const float3 light = metal::max(color, 0.0F);
+    const float high = metal::max3(light.r, light.g, light.b);
+    const float low = metal::min3(light.r, light.g, light.b);
+    const float purity = high > 0.0F ? 1.0F - low / high : 0.0F;
+    const float stops = metal::log2(metal::max(metal::dot(light, float3(parameters.luminance)), FLT_MIN) / parameters.middle) / parameters.reach;
+    const auto density = [](const Ink_change change) { return float3(change.ink) + change.black; };
+    const float2 ends = metal::smoothstep(0.0F, 1.0F, float2(stops, -stops));
+    const float3 neutral = metal::mix(metal::mix(density(parameters.neutrals), density(parameters.whites), ends.x), density(parameters.blacks), ends.y);
+    const auto hued = [&] {
+        const auto family = hue_families(hexcone_hue(light), parameters.count, [&](const uint index) { return parameters.families.read(uint2(index, 1U)).r; });
+        const float4 change = metal::mix(parameters.families.read(uint2(family.index.x, 0U)), parameters.families.read(uint2(family.index.y, 0U)), family.share);
+        return change.rgb + change.a;
+    };
+    const float3 ink = metal::mix(neutral, parameters.count > 0U && purity > 0.0F ? hued() : neutral, purity);
+    const float3 printed = metal::all(ink == 0.0F) ? color : color * metal::exp2(-M_LN10_F * M_LOG2E_F * ink);
+    return parameters.monochrome == 0.0F ? printed : metal::mix(printed, float3(metal::dot(printed, float3(parameters.response))), parameters.monochrome);
 }
 
 inline auto primary_applied(const float3 color, const Primary_parameters parameters) -> float3 {

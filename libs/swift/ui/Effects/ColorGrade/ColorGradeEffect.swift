@@ -88,7 +88,7 @@ public enum ColorGradeEffect: DrawnEffect {
     case film(FilmStock)
     case clarity(
         radius: CGFloat = 8, clarity: CGFloat = 0.4, spatialSigma: Float = 0.55, rangeSigmaStops: Float = 0.75, shadows: ClosedRange<Float>? = -6 ... -2.5, highlights: ClosedRange<Float>? = 0.5...3)
-    case blend(color: Color? = nil, opacity: CGFloat = 0.5, mode: ShaderBlendMode = .normal, seed: UInt32 = 1)
+    case blend(color: Color? = nil, opacity: CGFloat = 0.5, mode: ShaderBlendMode = .normal, space: BlendingSpace = .display(), seed: UInt32 = 1)
     case gradientMapping(GradientRamp, mixAmount: CGFloat = 1, lightness: ClosedRange<Float> = 0...1)
     case chromaKey(
         keyColor: Color? = nil, tolerance: CGFloat = 0.22, softness: CGFloat = 0.12, chroma: ClosedRange<Float> = 0.005...0.2, spill: CGFloat = 0.5, spillWidth: CGFloat = 0.08,
@@ -131,7 +131,7 @@ public enum ColorGradeEffect: DrawnEffect {
     public var authoredColors: Set<Color> {
         switch self {
         case .colorMixer(_, _, _, let tint, _, _, _, _, _): Set([tint].compactMap(\.self))
-        case .blend(let color, _, _, _): Set([color].compactMap(\.self))
+        case .blend(let color, _, _, _, _): Set([color].compactMap(\.self))
         case .chromaKey(let key, _, _, _, _, _, _): [key ?? Self.greenScreen]
         case .vignette(_, _, _, _, let color, _): [color]
         case .threshold(_, _, _, let foreground, let background, _): Set([foreground, background].compactMap(\.self))
@@ -202,15 +202,15 @@ public enum ColorGradeEffect: DrawnEffect {
                 return source > 0 && peak > 0 && white > 0 ? draw(.bt2390, Data(elements: [parameters]), 1) : .unchanged
             }
         case .toneMap: return .unchanged
-        case .film(let stock): return EffectDraw(ColorFunction.film, stock.parameters)
+        case .film(let stock): return EffectDraw(ColorFunction.film, UInt32.zero, payload: stock.texels)
         case .clarity(let radius, let clarity, let spatialSigma, let rangeSigma, let shadows, let highlights):
             let record = ClarityRecord(
                 tone: SIMD4(shadows?.lowerBound ?? -.infinity, shadows?.upperBound ?? -.infinity, highlights?.lowerBound ?? .infinity, highlights?.upperBound ?? .infinity),
                 radius: radius.isFinite ? Float(max(0, radius * budget.sampleScale)) : 0, amount: held(clarity, -1...2), spatialSigma: spatialSigma > .ulpOfOne ? spatialSigma : .ulpOfOne,
                 rangeSigma: rangeSigma > .ulpOfOne ? rangeSigma : .ulpOfOne)
             return EffectDraw(ColorFunction.clarity, record, reach: CGSize(width: CGFloat(record.radius), height: CGFloat(record.radius)))
-        case .blend(let color, let opacity, let mode, let seed):
-            return EffectDraw(ColorFunction.blend, ColorBlendRecord(seed: seed, mode: mode), colors: [context.resolveColor(color, fallback: \.accent, opacity: min(max(opacity, 0), 1))])
+        case .blend(let color, let opacity, let mode, let space, let seed):
+            return EffectDraw(ColorFunction.blend, ColorBlendRecord(seed: seed, blending: space.parameters(mode)), colors: [context.resolveColor(color, fallback: \.accent, opacity: min(max(opacity, 0), 1))])
         case .gradientMapping(let ramp, let mixAmount, let lightness):
             let span = lightness.upperBound - lightness.lowerBound
             return ramp.stops > 0 && mixAmount > 0 && span.isNormal && span > 0

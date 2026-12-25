@@ -22,8 +22,8 @@ typedef struct Glitch_corruption {
     float stops;
 } Glitch_corruption;
 
-static_assert(sizeof(Glitch_offsets) == 144U && alignof(Glitch_offsets) == 8U);
-static_assert(sizeof(Glitch_corruption) == 136U && alignof(Glitch_corruption) == 8U);
+static_assert(sizeof(Glitch_offsets) == 328U && alignof(Glitch_offsets) == 8U);
+static_assert(sizeof(Glitch_corruption) == 320U && alignof(Glitch_corruption) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

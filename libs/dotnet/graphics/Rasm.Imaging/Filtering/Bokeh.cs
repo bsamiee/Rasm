@@ -44,41 +44,42 @@ public sealed partial class Iris {
                 : Fault.Of(ImagingReason.Range, (blades, rotation, roundness, obstruction, squeeze));
 }
 
+public sealed record BokehShape(Iris Iris, double Fringe = 0d, float CatEye = 0f, float Swirl = 0f, float Highlights = 0f) {
+    internal Fin<Unit> Valid
+        => Fault.Unless(float.IsFinite((float)Fringe) && CatEye is >= 0f and <= 1f && float.IsFinite(Swirl) && Highlights >= 0f && float.IsFinite(float.Exp2(Highlights)),
+            ImagingReason.Range, (Fringe, CatEye, Swirl, Highlights));
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Bokeh {
     public static Fin<int> Taps(ImageFilter.BokehGather gather) {
         Vector4 scale = gather.ChannelScale.IfNone(Vector4.One);
-        return from optics in Validated(gather.Fringe, gather.CatEye, gather.Swirl, gather.Highlights)
+        return from optics in new BokehShape(gather.Iris, gather.Fringe, gather.CatEye, gather.Swirl, gather.Highlights).Valid
                from size in Fault.Unless(Vector4.GreaterThanOrEqualAll(scale, Vector4.Zero) && gather.Cap is >= 0d and <= float.MaxValue
                        && gather.Smoothing is >= 0d and < double.PositiveInfinity, ImagingReason.Range, gather)
                from span in Gaussian.Taps(gather.Cap * gather.Iris.Reach * TensorPrimitives.Max([scale.X, scale.Y, scale.Z, scale.W]))
                select span;
     }
 
-    public static Fin<PixelPass> Uniform(
-        PixelPass input, PixelExtent extent, Iris iris, double fringe, VaryingNumber radius, WrapMode border,
-        Option<Vector4> channels = default, float catEye = 0f, float swirl = 0f, float highlights = 0f)
+    public static Fin<PixelPass> Uniform(PixelPass input, PixelExtent extent, BokehShape shape, VaryingNumber radius, WrapMode border, Option<Vector4> channels = default)
         => radius.Coverage.Match(
                 Some: coverage => Varied(coverage, extent, radius.Least, radius.Value),
                 None: () => PixelPass.Table([new Vector4(new Vector3(radius.Value), 1f)])
                     .Map(PixelPass (plane) => new PixelPass.Filtered(plane, new ImageFilter.Scale(extent, Sampling.Linear))))
-            .Bind(radii => Gathered(input, new ImageFilter.BokehGather(
-                iris, fringe, radii, 0d, radius.Magnitude, channels, catEye, swirl, highlights) { Border = border }));
+            .Bind(radii => Gathered(input, shape, radii, radius.Magnitude, gather => gather with { ChannelScale = channels, Border = border }));
 
     public static Fin<Option<PixelPass>> Depth(
-        PixelPass input, PixelPass depth, Iris iris, double fringe, Camera camera, VaryingNumber radius,
-        Option<UnitsNet.Length> focusDistance = default, Option<LensFocus> lens = default,
-        float catEye = 0f, float swirl = 0f, float highlights = 0f) {
+        PixelPass input, PixelPass depth, BokehShape shape, Camera camera, VaryingNumber radius,
+        Option<UnitsNet.Length> focusDistance = default, Option<LensFocus> lens = default) {
         double reach = radius.Magnitude;
-        return from valid in Validated(fringe, catEye, swirl, highlights)
+        return from valid in shape.Valid
                from validFocus in Fault.Unless(focusDistance.ForAll(static d => d > UnitsNet.Length.Zero && double.IsFinite((double)d.Meters)), ImagingReason.Range, focusDistance)
                from optical in lens.Traverse(Optical).As()
                let resolved = optical || (focusDistance || camera.Focus.Map(static held => held.FocusDistance))
                    .Map(focus => new PositionalOperation.BokehDepth((double)focus.Meters, 1.5d * reach, radius))
-               from pass in resolved.Traverse(operation => Gathered(input, new ImageFilter.BokehGather(
-                   iris, fringe, new PixelPass.Positional(depth, operation), double.Min(operation.Cap / 6d, 2.5d), operation.Cap,
-                   CatEye: catEye, Swirl: swirl, Highlights: highlights, Depth: Some(depth)))).As()
+               from pass in resolved.Traverse(operation => Gathered(input, shape, new PixelPass.Positional(depth, operation), operation.Cap,
+                   gather => gather with { Smoothing = double.Min(operation.Cap / 6d, 2.5d), Depth = Some(depth) })).As()
                select pass;
 
         Fin<PositionalOperation.BokehDepth> Optical(LensFocus optical)
@@ -90,21 +91,18 @@ public static class Bokeh {
     }
 
     public static Fin<PixelPass> Focal(
-        PixelPass input, Iris iris, double fringe, PixelExtent extent, DistanceField region, Matrix3x2 frame, float feather, int power, VaryingNumber cap,
-        float catEye = 0f, float swirl = 0f, float highlights = 0f)
-        => from shape in Fault.Unless(feather is > 0f and < float.PositiveInfinity && power > 0, ImagingReason.Range, (feather, power))
+        PixelPass input, BokehShape shape, PixelExtent extent, DistanceField region, Matrix3x2 frame, float feather, int power, VaryingNumber cap)
+        => from falloff in Fault.Unless(feather is > 0f and < float.PositiveInfinity && power > 0, ImagingReason.Range, (feather, power))
            let radius = new PixelPass.Generated(extent, new ProceduralField.Focus(region, frame, feather, power, cap.Value))
            let varied = cap.Coverage.Fold<PixelPass>(radius, (plane, coverage) => plane.Times(Varied(coverage, extent, cap.Least, 1f)))
-           from gathered in Gathered(input, new ImageFilter.BokehGather(iris, fringe, varied, 0d, cap.Magnitude, CatEye: catEye, Swirl: swirl, Highlights: highlights))
+           from gathered in Gathered(input, shape, varied, cap.Magnitude, identity)
            select gathered;
 
     private static PixelPass.Point Varied(PixelPass coverage, PixelExtent extent, float least, float value)
         => new(new PixelPass.Filtered(coverage, new ImageFilter.Scale(extent, Sampling.Linear)).Opaque, new ColorTransform.Range(Some((0f, least * value)), Some((1f, value))));
 
-    private static Fin<Unit> Validated(double fringe, float catEye, float swirl, float highlights)
-        => Fault.Unless(float.IsFinite((float)fringe) && catEye is >= 0f and <= 1f && float.IsFinite(swirl) && highlights >= 0f && float.IsFinite(float.Exp2(highlights)),
-            ImagingReason.Range, (fringe, catEye, swirl, highlights));
-
-    private static Fin<PixelPass> Gathered(PixelPass input, ImageFilter.BokehGather gather)
-        => Taps(gather).Map(PixelPass (span) => span is 1 || gather.Iris.Obstruction is 1d ? input : new PixelPass.Filtered(input, gather));
+    private static Fin<PixelPass> Gathered(PixelPass input, BokehShape shape, PixelPass radii, double cap, Func<ImageFilter.BokehGather, ImageFilter.BokehGather> varied) {
+        ImageFilter.BokehGather gather = varied(new(shape.Iris, shape.Fringe, radii, 0d, cap, CatEye: shape.CatEye, Swirl: shape.Swirl, Highlights: shape.Highlights));
+        return Taps(gather).Map(PixelPass (span) => span is 1 || shape.Iris.Obstruction is 1d ? input : new PixelPass.Filtered(input, gather));
+    }
 }

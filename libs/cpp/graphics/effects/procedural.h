@@ -13,6 +13,7 @@
 #include "../shading/hash.h"
 #include "../shading/noise.h"
 #include "../shading/primitives.h"
+#include "../shading/stars.h"
 #include "coverage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -27,22 +28,12 @@ typedef struct shader_reaction_diffusion_uniforms {
 
 typedef struct shader_starfield {
     shader_scatter stars;
+    metal_star_parameters light;
     metal_noise_source_parameters clouds;
-    simd_float2 streak;
-    float flight;
-    float halo;
-    float spikes;
-    float points;
-    float twinkle;
-    float rate;
     float nebula;
     float density;
     float dust;
     float warm;
-    simd_float2 variation;
-    float jitter;
-    float rotation;
-    float ray_width;
     float margin;
     simd_float3 extinction;
     simd_float2 dust_range;
@@ -149,12 +140,12 @@ typedef struct shader_alpha_outline {
 } shader_alpha_outline;
 
 static_assert(sizeof(shader_reaction_diffusion_uniforms) == 144U && alignof(shader_reaction_diffusion_uniforms) == 16U);
-static_assert(sizeof(shader_starfield) == 480U && alignof(shader_starfield) == 16U);
+static_assert(sizeof(shader_starfield) == 1408U && alignof(shader_starfield) == 16U);
 static_assert(sizeof(shader_noise_field) == 208U && alignof(shader_noise_field) == 16U);
 static_assert(sizeof(shader_plasma_bands) == 40U && alignof(shader_plasma_bands) == 8U);
 static_assert(sizeof(shader_plasma_field) == 32U && alignof(shader_plasma_field) == 16U);
 static_assert(sizeof(shader_lightning) == 108U && alignof(shader_lightning) == 4U);
 static_assert(sizeof(shader_pattern_grid) == 52U && alignof(shader_pattern_grid) == 4U);
-static_assert(sizeof(shader_shape_composer) == 432U && alignof(shader_shape_composer) == 16U);
-static_assert(sizeof(shader_bokeh_field) == 352U && alignof(shader_bokeh_field) == 16U);
+static_assert(sizeof(shader_shape_composer) == 656U && alignof(shader_shape_composer) == 16U);
+static_assert(sizeof(shader_bokeh_field) == 576U && alignof(shader_bokeh_field) == 16U);
 static_assert(sizeof(shader_alpha_outline) == 80U && alignof(shader_alpha_outline) == 16U);

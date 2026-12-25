@@ -17,7 +17,7 @@ namespace Rasm.Imaging.Effects.Optics;
 public sealed record LensDirt(float Coverage = 0.2f, int Seed = 0) {
     public ShortSideLength Scale { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.05f));
 
-    public PixelPass Soil(PixelExtent extent) => new PixelPass.Generated(extent, new ProceduralField.Spectral(2d, Scale.Pixels(extent), Coverage, HashSeed.Of(NoiseSequence.StarGlare, Seed)));
+    public PixelPass Soil(PixelExtent extent) => new PixelPass.Generated(extent, new ProceduralField.Spectral(2d, Scale.Pixels(extent), Coverage, HashSeed.Of<LensDirt>(Seed)));
 }
 
 public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float DirtGain = 1f) : IEffect<Bloom>, IDomains<Bloom> {
@@ -166,7 +166,7 @@ public sealed record Ghosts(
             from masks in From.Masks(input, context)
             let bright = Glare.Bright(input, Threshold, Knee, masks)
             let radius = (float)Softness.Pixels(context.Extent)
-            from narrow in Bokeh.Uniform(bright, context.Extent, Aperture, 0d, new VaryingNumber(radius), WrapMode.Black)
-            from wide in Copies is 1 || Spread is 1f ? narrow : Bokeh.Uniform(bright, context.Extent, Aperture, 0d, new VaryingNumber(radius * Spread), WrapMode.Black)
+            from narrow in Bokeh.Uniform(bright, context.Extent, new BokehShape(Aperture), new VaryingNumber(radius), WrapMode.Black)
+            from wide in Copies is 1 || Spread is 1f ? narrow : Bokeh.Uniform(bright, context.Extent, new BokehShape(Aperture), new VaryingNumber(radius * Spread), WrapMode.Black)
             select Some<EffectResult>(new EffectResult.Light(new PixelPass.Filtered(narrow, new ImageFilter.Ghosts(wide, Copies, First, Last, Modulation, ColorShift))));
 }

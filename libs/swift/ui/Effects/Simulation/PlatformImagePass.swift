@@ -1,19 +1,30 @@
 internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 public import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum PlatformImagePass: Sendable {
-    public enum PyramidReduction: UInt32, Sendable {
+    public enum PyramidReduction: Sendable {
         case average
         case minimum
         case maximum
+
+        fileprivate var kernel: String {
+            switch self {
+            case .average: "pyramid_mean"
+            case .minimum: "pyramid_minimum"
+            case .maximum: "pyramid_maximum"
+            }
+        }
     }
 
     private struct BounceHistory: Sendable {
         let previous: any MTLTexture
+        let state: any MTLTexture
+        let resolvedState: any MTLTexture
         let position: any MTLTexture
         let sample: any MTLTexture
         let resolved: any MTLTexture
@@ -26,12 +37,31 @@ public enum PlatformImagePass: Sendable {
         let pyramid = try session.pyramid(of: Self.self, width: source.width, height: source.height, pixelFormat: pixelFormat, levels: levels, in: &graph)
         let base = pyramid.levels[0]
         try base.validateField(inputs: [source], device: graph.commandQueue.device)
-        let reduce = pyramid.levels.indices.dropFirst().map { index in
-            EffectLibrary.pass("image_pyramid", textures: [pyramid.levels[index], pyramid.levels[index - 1]], buffers: [.value(reduction.rawValue)])
-        }
-        let importBase = source.pixelFormat.proceduralDepth ? "image_pyramid_depth" : "field_copy"
-        try EffectLibrary.encode([EffectLibrary.pass(importBase, textures: [base, source])] + reduce, into: &graph)
+        try EffectLibrary.encode(pyramidPasses(source: source, levels: pyramid.levels, reduction: reduction), into: &graph)
         return pyramid.texture
+    }
+
+    internal static func pyramidPasses(
+        source: any MTLTexture, levels: [(any MTLTexture)?], reduction: PyramidReduction, kernel: String? = nil, settings: [Pass.Argument] = []
+    ) throws(RenderingError) -> [Pass] {
+        let (slots, threads, reach, texel) = (13, 16, 31, MemoryLayout<SIMD4<Float>>.stride)
+        let tiles = MTLSize(width: max(1, source.width >> 6), height: max(1, source.height >> 6), depth: 1)
+        let scratch = try source.device.buffer(of: SIMD4<Float>.self, count: 1 + tiles.width * tiles.height, options: .storageModePrivate, label: "Effects.Pyramid")
+        let images: [(any MTLTexture)?] = levels.prefix(slots) + Array(repeating: nil, count: max(0, slots - levels.count))
+        let bindings = Pass.bindings(buffers: [.buffer(scratch)] + settings).merging([
+            .texture(0): .textures(images), .texture(slots): .texture(source), .threadgroupMemory(0): .threadgroupMemory(texel * (reach * reach + threads * threads + 1))
+        ]) { _, bound in bound }
+        let coarser: [Pass] =
+            switch levels.count > slots ? levels[slots - 1] : nil {
+            case let last?: try pyramidPasses(source: last, levels: [nil] + levels.dropFirst(slots), reduction: reduction)
+            case nil: []
+            }
+        return [
+            Pass.fill(scratch, range: 0..<texel, value: 0),
+            Pass(
+                kernel ?? (source.pixelFormat.proceduralDepth ? "native_\(reduction.kernel)" : reduction.kernel), bindings: bindings, library: .bundle(EffectLibrary.bundle),
+                grid: .threadgroups(tiles, threadsPerThreadgroup: MTLSize(width: threads, height: threads, depth: 1)))
+        ] + coarser
     }
 
     public static func frameInputs(
@@ -86,6 +116,8 @@ public enum PlatformImagePass: Sendable {
         let cache = try session.resources(of: BounceHistory.self, for: (width, height, radiusPixels, radiusWorld), in: graph) { allocator throws(RenderingError) in
             BounceHistory(
                 previous: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.History"),
+                state: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.State"),
+                resolvedState: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.ResolvedState"),
                 position: try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Bounce.WorldPosition"),
                 sample: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Sample"),
                 resolved: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Resolve"),
@@ -95,11 +127,15 @@ public enum PlatformImagePass: Sendable {
             EffectLibrary.seed("field_zero", arguments: cache.seeds, textures: [cache.position]),
             EffectLibrary.pass("bounce_light", textures: [cache.sample, lighting, position, normals], buffers: [.value(SIMD2(radiusPixels, radiusWorld)), .value(frame)]),
             EffectLibrary.pass(
-                "bounce_light_resolve", textures: [destination, cache.resolved, cache.sample, motion, position, cache.previous, cache.position, reprojection?.objectIDs],
-                buffers: [.value(SIMD2(min(max(0, historyWeight), 1), positionTolerance)), .array(transforms.isEmpty ? [matrix_identity_float4x4] : transforms), .value(UInt32(transforms.count))]),
+                "bounce_light_resolve",
+                textures: [destination, cache.resolved, cache.resolvedState, cache.sample, motion, position, cache.previous, cache.state, cache.position, reprojection?.objectIDs],
+                buffers: [
+                    .value(AccumulationParameters(historyWeight: historyWeight, response: 3)), .array(transforms.isEmpty ? [matrix_identity_float4x4] : transforms),
+                    .value(UInt32(transforms.count)), .value(positionTolerance)
+                ]),
             EffectLibrary.pass("field_copy", textures: [cache.position, position])
         ]
-        try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds, preserving: [(cache.resolved, cache.previous)])
+        try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds, preserving: [(cache.resolved, cache.previous), (cache.resolvedState, cache.state)])
     }
 
     public static var learnedToneWeightCount: Int { MemoryLayout<LearnedToneModelRecord>.size / MemoryLayout<Float>.stride }
@@ -132,6 +168,12 @@ public enum PlatformImagePass: Sendable {
             strength: min(max(0, strength), 1), gainStops: .init(x: stops.lowerBound, y: stops.upperBound), luminance: .init(x: luminance.lowerBound, y: luminance.upperBound))
         let apply = EffectLibrary.pass("learned_tone", textures: [destination, source, gain, bias], buffers: [.value(grade)])
         try EffectLibrary.encode([prediction, apply], into: &graph)
+    }
+}
+
+extension AccumulationParameters {
+    internal init(historyWeight: Float, response: Float = 0, clip: Float = 1.25) {
+        self.init(interval: 1, halfLife: historyWeight < 1 ? -1 / log2(max(0, historyWeight)) : .infinity, response: response, clip: clip, certainty: 3, separation: 0, turn: .infinity)
     }
 }
 

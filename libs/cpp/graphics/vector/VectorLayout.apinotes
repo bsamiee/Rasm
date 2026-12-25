@@ -7,71 +7,110 @@ Tags:
 
     # --- [ENUMERATIONS]
 
+    - { Name: vector_cap, SwiftName: VectorCap, EnumKind: CFClosedEnum }
+    - { Name: vector_join, SwiftName: VectorJoin, EnumKind: CFClosedEnum }
+    - { Name: vector_width_space, SwiftName: VectorWidthSpace, EnumKind: CFClosedEnum }
     - { Name: vector_fill_rule, SwiftName: VectorFillRule, EnumKind: CFClosedEnum }
     - { Name: vector_length_unit, SwiftName: VectorLengthUnit, EnumKind: CFClosedEnum }
+    - { Name: vector_paint_kind, SwiftName: VectorPaintKind, EnumKind: CFClosedEnum }
+    - { Name: vector_interpolation, SwiftName: VectorInterpolation, EnumKind: CFClosedEnum }
 
     # --- [STRUCTURES]
 
-    - Name: vector_tile_uniforms
-      SwiftName: VectorTileUniforms
+    - Name: vector_curve
+      SwiftName: VectorCurve
       Fields:
-          - { Name: background_color, SwiftName: backgroundColor }
-          - { Name: viewport_width, SwiftName: viewportWidth }
-          - { Name: viewport_height, SwiftName: viewportHeight }
-          - { Name: tile_size, SwiftName: tileSize }
-          - { Name: primitive_count, SwiftName: primitiveCount }
-    - Name: vector_primitive
-      SwiftName: VectorPrimitive
+          - { Name: start_control, SwiftName: startControl }
+          - { Name: end_control, SwiftName: endControl }
+    - Name: vector_contour
+      SwiftName: VectorContour
       Fields:
-          - { Name: fill_color, SwiftName: fillColor }
-          - { Name: stroke_color, SwiftName: strokeColor }
-          - { Name: point_offset, SwiftName: pointOffset }
-          - { Name: quad_count, SwiftName: quadCount }
-          - { Name: stroke_width, SwiftName: strokeWidth }
+          - { Name: first_curve, SwiftName: firstCurve }
+          - { Name: curve_count, SwiftName: curveCount }
+    - { Name: vector_station, SwiftName: VectorStation }
+    - { Name: vector_width, SwiftName: VectorWidth }
+    - Name: vector_stroke
+      SwiftName: VectorStroke
+      Fields:
+          - { Name: miter_limit, SwiftName: miterLimit }
+          - { Name: start_taper, SwiftName: startTaper }
+          - { Name: end_taper, SwiftName: endTaper }
+          - { Name: bristle_width, SwiftName: bristleWidth }
+          - { Name: bristle_length, SwiftName: bristleLength }
+          - { Name: dash_phase, SwiftName: dashPhase }
+          - { Name: first_dash, SwiftName: firstDash }
+          - { Name: dash_count, SwiftName: dashCount }
+          - { Name: first_width, SwiftName: firstWidth }
+          - { Name: width_count, SwiftName: widthCount }
+          - { Name: start_cap, SwiftName: startCap }
+          - { Name: end_cap, SwiftName: endCap }
+    - Name: vector_shape
+      SwiftName: VectorShape
+      Fields:
+          - { Name: first_curve, SwiftName: firstCurve }
+          - { Name: curve_count, SwiftName: curveCount }
           - { Name: fill_rule, SwiftName: fillRule }
           - { Name: blend_mode, SwiftName: blendMode }
-          - { Name: fill_image, SwiftName: fillImage }
-          - { Name: stroke_image, SwiftName: strokeImage }
-    - Name: vector_clip
-      SwiftName: VectorClipRecord
+    - Name: vector_view
+      SwiftName: VectorView
       Fields:
-          - { Name: point_offset, SwiftName: pointOffset }
-          - { Name: quad_count, SwiftName: quadCount }
-          - { Name: fill_rule, SwiftName: fillRule }
-    - { Name: vector_clip_span, SwiftName: VectorClipSpan }
+          - { Name: tile_size, SwiftName: tileSize }
+          - { Name: shape_count, SwiftName: shapeCount }
+          - { Name: segment_capacity, SwiftName: segmentCapacity }
+    - { Name: vector_distance_request, SwiftName: VectorDistanceRequest }
     - { Name: vector_tile_range, SwiftName: VectorTileRange }
+    - Name: vector_placement
+      SwiftName: VectorPlacement
+      Fields:
+          - { Name: first_tile, SwiftName: firstTile }
+          - { Name: preceding_curves, SwiftName: precedingCurves }
+    - { Name: vector_tile, SwiftName: VectorTile }
     - { Name: vector_tile_bin, SwiftName: VectorTileBin }
+    - { Name: vector_tile_reference, SwiftName: VectorTileReference }
+    - { Name: vector_segment, SwiftName: VectorTileSegment }
+    - { Name: vector_storage, SwiftName: VectorStorage }
+    - Name: vector_paint
+      SwiftName: VectorPaintRecord
+      Fields:
+          - { Name: focus_radius, SwiftName: focusRadius }
+    - { Name: vector_stop, SwiftName: VectorGradientStop }
+    - { Name: vector_mesh_point, SwiftName: VectorMeshPoint }
+    - Name: vector_field_view
+      SwiftName: VectorFieldView
+      Fields:
+          - { Name: level_count, SwiftName: levelCount }
+    - { Name: vector_field_cell, SwiftName: VectorFieldCell }
+    - Name: vector_contour_piece
+      SwiftName: VectorContourPiece
+      Fields:
+          - { Name: entry_edge, SwiftName: entryEdge }
+          - { Name: exit_edge, SwiftName: exitEdge }
 
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 
 Enumerators:
 
-    # --- [FILL_RULES]
+    # --- [FILL_RULE]
 
     - { Name: vector_fill_rule_non_zero, SwiftName: nonZero }
     - { Name: vector_fill_rule_even_odd, SwiftName: evenOdd }
 
-    # --- [LENGTH_UNITS]
+    # --- [LENGTH_UNIT]
 
     - { Name: vector_length_unit_viewport_width, SwiftName: viewportWidth }
     - { Name: vector_length_unit_viewport_height, SwiftName: viewportHeight }
     - { Name: vector_length_unit_viewport_short_side, SwiftName: viewportShortSide }
     - { Name: vector_length_unit_viewport_long_side, SwiftName: viewportLongSide }
 
-    # --- [COVERAGE]
+    # --- [REFERENCES]
 
-    - { Name: vector_coverage_samples_per_axis_index, SwiftName: VectorTileUniforms.coverageSamplesPerAxisIndex }
-    - { Name: vector_coverage_error_pixels_index, SwiftName: VectorTileUniforms.coverageErrorPixelsIndex }
-    - { Name: vector_coverage_default_samples_per_axis, SwiftName: VectorTileUniforms.defaultCoverageSamplesPerAxis }
-    - { Name: vector_coverage_max_samples_per_axis, SwiftName: VectorTileUniforms.maximumCoverageSamplesPerAxis }
+    - { Name: vector_none, SwiftName: VectorShape.absentIndex }
 
 # --- [FUNCTIONS] ------------------------------------------------------------------------
 
 Functions:
-    - { Name: vector_stroke_radius, SwiftName: 'VectorPrimitive.strokeRadius(width:)' }
-    - { Name: vector_pad, SwiftName: 'VectorPrimitive.padding(strokeWidth:)' }
-    - { Name: vector_padded_bounds, SwiftName: 'VectorPrimitive.paddedBounds(_:strokeWidth:)' }
-    - { Name: vector_tile_grid, SwiftName: 'getter:VectorTileUniforms.tileGrid(self:)' }
+    - { Name: vector_tile_grid, SwiftName: 'getter:VectorView.tileGrid(self:)' }
+    - { Name: vector_cubic, SwiftName: 'VectorCurve.init(from:startControl:endControl:to:)' }
+    - { Name: vector_quadratic, SwiftName: 'VectorCurve.init(from:control:to:)' }
+    - { Name: vector_line, SwiftName: 'VectorCurve.init(from:to:)' }
     - { Name: vector_length_in_pixels, SwiftName: 'VectorLengthUnit.pixelLength(of:self:in:)' }
-    - { Name: vector_tiles_intersecting, SwiftName: 'VectorTileRange.init(bounds:padding:uniforms:)' }
-    - { Name: vector_tiles_covered, SwiftName: 'VectorTileRange.init(bounds:strokeWidth:uniforms:)' }

@@ -14,9 +14,11 @@ public static class MetalTextures {
             => texture.Supports(device.Handle, required, type);
 
         public bool Supports(NativeHandle device, MTLTextureUsage required, MTLTextureType type = MTLTextureType.k2D)
-            => texture.Device.Handle == device && texture.TextureType == type && !texture.FramebufferOnly
+            => texture.Device.Handle == device && texture.TextureType == type && (!texture.FramebufferOnly || required is MTLTextureUsage.RenderTarget)
             && texture.StorageMode is MTLStorageMode.Shared or MTLStorageMode.Managed or MTLStorageMode.Private
             && (texture.Usage is MTLTextureUsage.Unknown || texture.Usage.HasFlag(required));
+
+        internal bool Drawn => texture.Usage.HasFlag(MTLTextureUsage.RenderTarget) && !texture.Usage.HasFlag(MTLTextureUsage.ShaderWrite);
 
         internal MTLSize DispatchSize => new((nint)texture.Width, (nint)texture.Height, (nint)nuint.Max(texture.Depth, texture.ArrayLength));
 
@@ -35,6 +37,14 @@ public static class MetalTextures {
                     : HeapOverlaps((IMTLResource?)readBuffer ?? read, (IMTLResource?)writeBuffer ?? write))
                 || (read.IOSurface is { } surface && write.IOSurface?.SurfaceId == surface.SurfaceId && read.IOSurfacePlane == write.IOSurfacePlane);
         }
+    }
+
+    extension(IMTLResource resource) {
+        internal bool SharesMemory(IMTLResource other)
+            => (resource, other) switch {
+                (IMTLTexture read, IMTLTexture write) => read.SharesStorage(write),
+                _ => resource.Handle == other.Handle || HeapOverlaps(resource, other),
+            };
     }
 
     private static bool HeapOverlaps(IMTLResource read, IMTLResource write)

@@ -31,7 +31,7 @@ internal static partial class ProcessLists {
                 ([3f, 4f] or [3f, 4f, 3f], 12) => 4,
                 _ => Malformed(node),
             }
-            select (ColorTransform)new ColorTransform.Affine(Matrix4x4.CreateScale(scales.In) * LutFormat.Homogeneous(array.Values, columns)
+            select (ColorTransform)new ColorTransform.Affine(Matrix4x4.CreateScale(scales.In) * Gamut.Homogeneous(array.Values, columns)
                 * Matrix4x4.CreateScale(1f / scales.Out)));
         public static readonly ClfNode Lut1D = new("LUT1D", static (node, scales) => ReadCurve(node, scales, static curve => curve));
         public static readonly ClfNode InverseLut1D = new("InverseLUT1D", static (node, scales) => ReadCurve(node, (scales.Out, scales.In), static curve
@@ -380,11 +380,12 @@ internal static partial class ProcessLists {
 
     private static Option<Seq<XElement>> Nodes(ColorTransform step, Dialect dialect)
         => step switch {
-            ColorTransform.Cube cube =>
+            ColorTransform.Cube { KeptTone: 0f, KeptColor: 0f } cube =>
                 from interpolation in s_interpolations.Of(Interpolation, cube.Interpolation)
                 let edge = cube.Lattice.Size
+                let samples = LutFormat.Transposed(cube.Lattice.Data.ToArray(), edge, 1f)
                 select Normalized(cube.Lattice.DomainMinimum, cube.Lattice.DomainMaximum).Add(Node(ClfNode.Lut3D.Key, interpolation,
-                    Grid([edge, edge, edge, 3], at => cube.Lattice.Data[LutFormat.TransposedIndex(at, edge)]))),
+                    Grid([edge, edge, edge, 3], at => samples[at]))),
             ColorTransform.ChannelCurve curve => (curve.Inversion.IsSome, dialect == Dialect.Ctf) switch {
                 _ when !TensorPrimitives.IsFiniteAll(curve.Table.Data) => None,
                 (false, _) when curve.HueAdjust && !LutFormat.Uniform(curve.Table.DomainMinimum, curve.Table.DomainMaximum) => None,
@@ -426,8 +427,8 @@ internal static partial class ProcessLists {
                 _ => None,
             },
             ColorTransform.Sequence sequence => Nodes(sequence.Steps, dialect),
-            ColorTransform.Transfer or ColorTransform.GamutCheck or ColorTransform.Primary or ColorTransform.Tone or ColorTransform.RgbCurve
-                or ColorTransform.HueCurve or ColorTransform.HueRange or ColorTransform.HueWeight or ColorTransform.Wheels or ColorTransform.Ramp
+            ColorTransform.Cube or ColorTransform.Transfer or ColorTransform.GamutCheck or ColorTransform.Primary or ColorTransform.Tone or ColorTransform.RgbCurve
+                or ColorTransform.HueCurve or ColorTransform.HueRange or ColorTransform.HueWeight or ColorTransform.SelectiveColor or ColorTransform.Wheels or ColorTransform.Ramp
                 or ColorTransform.ToneCurve or ColorTransform.Aces or ColorTransform.AcesFitted or ColorTransform.Eetf or ColorTransform.NegativeDesaturation
                 or ColorTransform.PbrNeutral or ColorTransform.Photoreceptor or ColorTransform.Film => None,
         };

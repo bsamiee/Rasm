@@ -1,14 +1,17 @@
 #pragma once
 
+#include "parameter.h"
 #include "primitives.h"
 #ifdef __METAL_VERSION__
 #include "color.h"
 #include "geometry.h"
-#include "hash.h"
+#include "random/sequences.h"
 #include "sampling.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
+
+enum { metal_motion_most_taps = 256, metal_motion_most_tile = 64, metal_motion_most_neighbors = 32 };
 
 #ifdef __METAL_VERSION__
 namespace shading {
@@ -31,26 +34,55 @@ typedef struct metal_depth_range {
     float direction;
 } metal_depth_range;
 
-typedef struct metal_flow_parameters {
-    float shutter;
-    float reach;
-    uint32_t taps;
-    uint32_t tile;
-} metal_flow_parameters;
+typedef struct metal_shutter {
+    float exposure MEANING("Seconds from the first light to the last");
+    float interval MEANING("Seconds between the two moments a motion vector joins");
+    float opening MEANING("Share of the exposure the blades take to open, 0 for an electronic shutter");
+    float closing MEANING("Share of the exposure the blades take to close");
+    float phase MEANING("Exposures from the pictured moment to the middle of the exposure, -0.5 to end on it");
+    packed_float2 readout MEANING("Seconds from the first column and row to the last, 0 for a global shutter");
+
+#ifdef __METAL_VERSION__
+    auto opened(const float light) const -> float {
+        const float2 ramps = metal::saturate(float2(opening, closing));
+        const float2 blades = ramps / metal::max(ramps.x + ramps.y, 1.0F);
+        const float2 gathered = (1.0F - 0.5F * (blades.x + blades.y)) * float2(light, 1.0F - light);
+        return gathered.x < 0.5F * blades.x   ? metal::sqrt(2.0F * blades.x * gathered.x)
+               : gathered.y < 0.5F * blades.y ? 1.0F - metal::sqrt(2.0F * blades.y * gathered.y)
+                                              : gathered.x + 0.5F * blades.x;
+    }
+
+    auto operator()(const float light, const float2 place) const -> float {
+        return (exposure * (opened(light) - 0.5F + phase) + metal::dot(float2(readout), place - 0.5F)) / interval;
+    }
+
+    auto reach() const -> float { return (exposure * (0.5F + metal::abs(phase)) + 0.5F * (metal::abs(readout[0]) + metal::abs(readout[1]))) / interval; }
+#endif
+} metal_shutter;
+
+typedef struct metal_motion_blur {
+    metal_shutter shutter;
+    float reach PARAMETER("px", 0.0F, INFINITY, "Farthest a point moves from its pictured place, at most 32 tiles");
+    uint32_t taps PARAMETER("1", 1, metal_motion_most_taps, "Most moments of the exposure a pixel looks at") USUAL(8, 64);
+    uint32_t tile PARAMETER("px", 1, metal_motion_most_tile, "Side of the tiles that hold the fastest motion") USUAL(8, 64);
+    uint32_t frame;
+} metal_motion_blur;
 
 static_assert(sizeof(metal_depth_range) == 12U && alignof(metal_depth_range) == 4U);
 static_assert(__builtin_offsetof(metal_depth_range, discontinuity) == 0U && __builtin_offsetof(metal_depth_range, direction) == 8U);
-static_assert(sizeof(metal_flow_parameters) == 16U && alignof(metal_flow_parameters) == 4U);
-static_assert(__builtin_offsetof(metal_flow_parameters, shutter) == 0U && __builtin_offsetof(metal_flow_parameters, tile) == 12U);
+static_assert(sizeof(metal_shutter) == 28U && alignof(metal_shutter) == 4U);
+static_assert(__builtin_offsetof(metal_shutter, exposure) == 0U && __builtin_offsetof(metal_shutter, readout) == 20U);
+static_assert(sizeof(metal_motion_blur) == 44U && alignof(metal_motion_blur) == 4U);
+static_assert(__builtin_offsetof(metal_motion_blur, reach) == 28U && __builtin_offsetof(metal_motion_blur, frame) == 40U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
 #endif
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
 namespace shading {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Depth>
 static inline auto flow_distance(const Depth depth, const float2 at) -> float {
@@ -58,60 +90,26 @@ static inline auto flow_distance(const Depth depth, const float2 at) -> float {
     return depth.metric() && !depth.covers(distance) ? INFINITY : distance;
 }
 
-// --- [HISTORY]
-
-static inline auto ycocg_encode(const float3 rgb) -> float3 {
-    const float co = rgb.r - rgb.b;
-    const float temp = rgb.b + 0.5F * co;
-    const float cg = rgb.g - temp;
-    return float3(temp + 0.5F * cg, co, cg);
-}
-
-static inline auto ycocg_decode(const float3 ycocg) -> float3 {
-    const float temp = ycocg.x - 0.5F * ycocg.z;
-    const float g = ycocg.z + temp;
-    const float b = temp - 0.5F * ycocg.y;
-    return float3(b + ycocg.y, g, b);
-}
-
-static inline auto clamp_history_aabb(const float3 history, const float3 low, const float3 high) -> float3 {
-#pragma METAL fp math_mode(safe)
-    const float3 center = 0.5F * low + 0.5F * high;
-    const float3 extent = 0.5F * high - 0.5F * low;
-    const float3 offset = history - center;
-    const bool3 open = extent > 0.0F;
-    const float3 limit = metal::select(metal::select(float3(INFINITY), float3(0.0F), offset == 0.0F), metal::abs(offset) / metal::select(float3(1.0F), extent, open), open);
-    const float reach = metal::max3(limit.x, limit.y, limit.z);
-    return reach > 1.0F ? metal::clamp(center + offset / reach, low, high) : history;
-}
-
 // --- [VELOCITY]
 
-template <typename Motion>
-static inline auto flow_velocity(const float2 offset, const Motion record) -> float4 {
-    const float scale = metal::max(metal::abs(offset.x), metal::abs(offset.y));
-    const float2 direction = offset / metal::max(scale, FLT_MIN);
-    return float4(direction * metal::min(scale * record.shutter, record.reach / metal::max(metal::length(direction), FLT_MIN)), 1.0F, 0.0F);
-}
-
-template <typename Depth, typename Motion, typename Project>
-static inline auto flow_camera_velocity(const Depth depth, const Motion record, const uint2 id, const Project projected) -> float4 {
+template <typename Depth, typename Project>
+static inline auto flow_camera_velocity(const Depth depth, const uint2 id, const Project projected) -> float4 {
 #pragma METAL fp math_mode(safe)
     const float2 at = sample_position(id);
     const float center = depth(at);
     const auto motion = [&] {
-        const float2 previous = projected(depth.extent(), at, center);
-        return present(previous) ? flow_velocity(previous - at, record) : float4(0.0F);
+        const float3 previous = projected(depth.extent(), at, center);
+        return present(previous) ? float4(previous.xy - at, 1.0F, previous.z) : float4(0.0F);
     };
     return depth.covers(center) || depth.metric() ? motion() : float4(0.0F);
 }
 
 static inline auto flow_tile_position(const uint2 tile, const uint index, const uint side) -> uint2 { return tile * side + uint2(index % side, index / side); }
 
-template <typename Motion>
-static inline auto flow_camera_maximum(const metal::texture2d<float, metal::access::read> velocity, const Motion record, const uint2 id, const uint lane, const uint lanes) -> float4 {
+static inline auto flow_camera_maximum(const metal::texture2d<float, metal::access::read> velocity, const metal_motion_blur record, const uint2 id, const uint lane, const uint lanes) -> float4 {
     const uint2 extent = texture_extent(velocity);
-    return fold(lane, record.tile * record.tile, lanes, float4(0.0F), [&](const uint step, const float4 held) __attribute__((always_inline)) {
+    const uint side = metal::min(record.tile, uint(metal_motion_most_tile));
+    return fold(lane, side * side, lanes, float4(0.0F), [&](const uint step, const float4 held) __attribute__((always_inline)) {
         const uint2 at = flow_tile_position(id, step, record.tile);
         const float4 candidate = metal::all(at < extent) ? float4(velocity.read(at).xyz, float(step)) : float4(0.0F);
         return candidate.z > 0.0F && metal::length_squared(candidate.xy) > metal::length_squared(held.xy) ? candidate : held;
@@ -125,73 +123,93 @@ static inline auto flow_camera_peak(const Depth depth, const uint2 id, const uin
 
 // --- [RECONSTRUCTION]
 
-template <typename Depth, typename Motion>
+struct Seen {
+    float4 color;
+    float distance;
+    float share;
+};
+
+template <typename Depth>
+struct Moving_picture {
+    metal::texture2d<float> source;
+    metal::texture2d<float, metal::access::read> velocity;
+    metal::texture2d<float, metal::access::read> maximum;
+    Depth depth;
+    float reach;
+    float span;
+    uint tile;
+
+    auto farthest() const -> float { return metal::min(reach, float(tile * uint(metal_motion_most_neighbors))); }
+
+    auto bounded(const float2 motion) const -> float2 { return motion * metal::min(1.0F, farthest() / metal::max(metal::length(motion) * span, FLT_MIN)); }
+
+    auto nearer(const float first, const float second) const -> int {
+        const float gap = metal::isfinite(first) || metal::isfinite(second) ? (second - first) * depth.range.direction : 0.0F;
+        return int(gap > depth.range.discontinuity) - int(gap < -depth.range.discontinuity);
+    }
+
+    auto fastest(const float2 at) const -> float2 {
+        const uint2 id = uint2(at);
+        const float2 own = bounded(velocity.read(id).xy);
+        const float center = flow_distance(depth, at);
+        const float2 last = float2(texture_extent(maximum) - 1U);
+        const auto tile_at = [&](const float2 p) { return uint2(metal::clamp(metal::floor(p / float(tile)), float2(0.0F), last)); };
+        constexpr uint widest = 2U * uint(metal_motion_most_neighbors) + 4U;
+        const uint2 first = tile_at(at - farthest() - 1.0F);
+        const uint2 window = tile_at(at + farthest() + 1.0F) - first + 1U;
+        return fold(Steps<widest * widest>(window.x * window.y), own, [&](const uint index, const float2 held) {
+            const uint2 place = first + uint2(index % window.x, index / window.x);
+            const float4 candidate = maximum.read(place);
+            const float2 moved = bounded(candidate.xy);
+            const float2 low = float2(place * tile);
+            const float2 beyond = metal::abs(at - metal::clamp(at, low, low + float(tile)));
+            const bool crosses = metal::all(beyond <= metal::abs(moved) * span + 1.0F);
+            return candidate.w > 0.0F && crosses && metal::length_squared(moved) > metal::length_squared(held) && nearer(center, candidate.z) <= 0 ? moved : held;
+        });
+    }
+
+    auto along(const float2 at, const float2 motion, const float moment) const -> Seen {
+        const float2 p = metal::clamp(at + motion * moment, 0.5F, float2(texture_extent(velocity)) - 0.5F);
+        const float3 moved = velocity.read(uint2(p)).xyz;
+        const float miss = metal::length(p - bounded(moved.xy) * moment - at);
+        return {source.sample(flow_linear, p), flow_distance(depth, p), moved.z * (1.0F - metal::smoothstep(0.5F, 1.5F, miss))};
+    }
+
+    auto seen(const float2 at, const float2 own, const float2 faster, const float moment) const -> Seen {
+        const Seen moving = along(at, faster, moment);
+        const Seen still = along(at, own, moment);
+        const bool hidden = nearer(moving.distance, still.distance) < 0;
+        const Seen over = hidden ? still : moving;
+        const Seen under = hidden ? moving : still;
+        return {metal::mix(under.color, over.color, over.share), over.share > 0.5F ? over.distance : under.distance, metal::max(over.share, under.share)};
+    }
+
+    auto seen(const float2 at, const float moment) const -> Seen { return seen(at, bounded(velocity.read(uint2(at)).xy), fastest(at), moment); }
+};
+
+template <typename Depth>
 static inline auto flow_camera_blur(const metal::texture2d<float> source,
     const metal::texture2d<float, metal::access::read> velocity,
     const metal::texture2d<float, metal::access::read> maximum,
     const Depth depth,
-    const Motion record,
+    const metal_motion_blur record,
     const uint2 id) -> float4 {
 #pragma METAL fp math_mode(safe)
-    const float3 center = velocity.read(id).xyz;
+    const Moving_picture<Depth> picture{source, velocity, maximum, depth, record.reach, record.shutter.reach(), record.tile};
     const float2 at = sample_position(id);
-    const float4 original = source.sample(flow_nearest, at);
+    const float2 place = at / float2(texture_extent(velocity));
+    const float2 faster = picture.fastest(at);
     const auto blurred = [&] {
-        constexpr float2 reconstruction(0.5F, 1.5F);
-        const uint2 extent = depth.extent();
-        const float center_depth = flow_distance(depth, at);
-        const auto tolerance = [&](const float other) {
-            const float near = metal::min(center_depth, other);
-            return metal::max(depth.range.discontinuity, depth.metric() && metal::isfinite(near) ? 0.08F * near : 0.0F);
-        };
-        const auto separation = [&](const float other) { return depth.metric() && !metal::isfinite(center_depth) && !metal::isfinite(other) ? 0.0F : (other - center_depth) * depth.range.direction; };
-        const float2 last_tile = float2(texture_extent(maximum) - 1U);
-        const float reach = record.reach * (0.5F + 0.25F * float(HALF_EPSILON)) + reconstruction.y;
-        const auto tile_at = [&](const float2 p) { return uint2(metal::clamp(metal::floor(p / float(record.tile)), float2(0.0F), last_tile)); };
-        const uint2 first = tile_at(at - reach);
-        const uint2 window = tile_at(at + reach) - first + 1U;
-        const float2 strongest = fold(0U, window.x * window.y, 1U, center.xy, [&](const uint index, const float2 held) {
-            const uint2 tile = first + uint2(index % window.x, index / window.x);
-            const float4 candidate = maximum.read(tile);
-            const float2 low = float2(tile * record.tile);
-            const float2 high = metal::min(low + float(record.tile), float2(extent));
-            const float2 support = 0.5F * metal::abs(candidate.xy) + reconstruction.y;
-            const bool overlaps = metal::all(metal::abs(at - metal::clamp(at, low, high)) <= support);
-            return candidate.w > 0.0F && overlaps && metal::length_squared(candidate.xy) > metal::length_squared(held) && separation(candidate.z) <= tolerance(candidate.z) ? candidate.xy : held;
+        const float2 own = picture.bounded(velocity.read(id).xy);
+        const float path = record.shutter.exposure / record.shutter.interval * metal::length(faster);
+        const Steps<metal_motion_most_taps> taps(metal::clamp(metal::ceil(path), 1.0F, float(record.taps)));
+        const float offset = sample_sequence(id, record.frame, 0U)(0U).square.x;
+        const float4 sum = fold(taps, float4(0.0F), [&](const uint step, const float4 held) {
+            return held + picture.seen(at, own, faster, record.shutter((float(step) + offset) / float(taps.count), place)).color;
         });
-        const float2 aligned = metal::dot(strongest, center.xy) < 0.0F ? -strongest : strongest;
-        const float divergence = metal::saturate(metal::length(aligned - center.xy) / metal::max(metal::length(strongest), FLT_MIN));
-        const float2 streak = metal::mix(aligned, center.xy, divergence * metal::smoothstep(reconstruction.x * 0.5F, reconstruction.y, metal::length(center.xy)));
-        const float length = metal::length(streak);
-        const float desired = depth.metric() ? metal::max(8.0F, 2.0F * metal::ceil(length)) : 1.0F + metal::ceil(length);
-        const uint count = desired < float(record.taps) ? uint(desired) : record.taps;
-        const float jitter = depth.metric() ? unit_draws(int4(int2(id), 0, 0), 0x4D6F7469U).x : ign_dither(float2(id));
-        const auto tap = [&](const float2 p, const float t) {
-            const float3 sampled = velocity.read(uint2(p)).xyz;
-            const float other = flow_distance(depth, p);
-            const float gap = separation(other);
-            const float limit = tolerance(other);
-            const float occlusion = gap <= 0.0F ? 1.0F : limit > 0.0F ? 1.0F - metal::smoothstep(0.25F * limit, limit, gap) : 0.0F;
-            const float2 half_path = 0.5F * sampled.xy;
-            const float supported = 1.0F - metal::smoothstep(reconstruction.x, reconstruction.y, metal::length(segment_offset(at - p, -half_path, half_path)));
-            const float coverage = gap < 0.0F ? supported : metal::max(supported, 1.0F - divergence);
-            return sampled.z * occlusion * coverage * (1.0F - metal::abs(2.0F * t - 1.0F) * (depth.metric() ? 0.35F : 0.5F));
-        };
-        const float center_weight = depth.metric() ? 1.0F / metal::max(length, 1.0F) : 1.0F;
-        const auto accumulated = [&] {
-            const auto sum = fold(0U, count, 1U, metal::float2x4(original * center_weight, float4(center_weight)), [&](const uint step, const metal::float2x4 held) {
-                const uint opposite = count - 1U - step;
-                const float offset = step < opposite ? jitter : step > opposite ? 1.0F - jitter : 0.5F;
-                const float t = (float(step) + offset) / float(count);
-                const float2 p = at + (t - 0.5F) * streak;
-                const float weight = inside_extent(p, extent) ? tap(p, t) : 0.0F;
-                return weight > 0.0F ? metal::float2x4(held[0] + source.sample(flow_linear, p) * weight, held[1] + weight) : held;
-            });
-            return sum[0] / sum[1].x;
-        };
-        return length > (depth.metric() ? 0.25F : 0.0F) ? accumulated() : original;
+        return sum / float(taps.count);
     };
-    return record.reach > 0.0F && record.shutter > 0.0F && record.taps > 1U ? blurred() : original;
+    return record.taps > 1U && picture.span > 0.0F && metal::any(faster != 0.0F) ? blurred() : source.sample(flow_nearest, at);
 }
 
 }

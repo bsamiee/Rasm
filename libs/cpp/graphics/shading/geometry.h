@@ -142,13 +142,6 @@ static inline auto cone_offset(const metal::float3x3 frame, const float offset, 
 
 static inline auto cone_sample(const metal::float3x3 frame, const float cosine, const float azimuth) -> float3 { return cone_offset(frame, 1.0F - cosine, azimuth); }
 
-static inline auto progressive_sample(const uint index, const float2 scramble) -> float2 {
-    const uint2 sequence(index * 0x9E3779B9U, metal::reverse_bits(index));
-    return metal::fract(scramble + unit_draws(sequence));
-}
-
-static inline auto random_pixel(const uint2 position, const uint sequence) -> float2 { return unit_draws(int4(int2(position), 0, 0), sequence).xy; }
-
 }
 
 #endif

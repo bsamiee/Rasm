@@ -44,11 +44,23 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/procedural/shapes.h;$(NativeIncludeRoot)graphics/shading/fields.h;$(NativeIncludeRoot)graphics/shading/gradient_noise.h;$(NativeIncludeRoot)graphics/shading/hash.h;$(NativeIncludeRoot)graphics/shading/noise.h;$(NativeIncludeRoot)graphics/shading/primitives.h;$(NativeIncludeRoot)graphics/shading/scatter.h;$(NativeIncludeRoot)graphics/shading/varying.h" MethodClassName="ProceduralNative" Namespace="$(RootNamespace).Procedural" IncludeDirectory="$(NativeIncludeRoot)" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/shading/*.h;$(NativeIncludeRoot)graphics/shading/random/draws.h" MethodClassName="ShadingTypes" Namespace="$(RootNamespace).Shading" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/relief/domain.h;$(NativeIncludeRoot)graphics/imaging/relief/weathering.h;$(NativeIncludeRoot)graphics/materials/**/*.h" Exclude="$(NativeIncludeRoot)graphics/materials/lighting.h;$(NativeIncludeRoot)graphics/materials/materials.h;$(NativeIncludeRoot)graphics/materials/preview.h;$(NativeIncludeRoot)graphics/materials/stage.h"
+            MethodClassName="MaterialTypes" Namespace="$(RootNamespace).Materials" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/procedural/shapes.h" MethodClassName="ProceduralTypes" Namespace="$(RootNamespace).Procedural" IncludeDirectory="$(NativeIncludeRoot)" Using="$(RootNamespace).Shading" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/media/displays.h;$(NativeIncludeRoot)graphics/imaging/media/video_signals.h;$(NativeIncludeRoot)graphics/imaging/print/*.h" MethodClassName="MediaTypes" Namespace="$(RootNamespace).Media" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" />
+    </ItemGroup>
+
+    <ItemGroup Label="Material Listing">
+        <_MaterialShader Include="$(NativeIncludeRoot)graphics/materials/**/*.metal" />
+        <_MaterialListingInput Include="@(_MaterialShader);$(NativeIncludeRoot)graphics/materials/**/*.h;$(NativeIncludeRoot)graphics/materials/listing.*;$(NativeIncludeRoot)graphics/materials/*.jq" />
+        <EmbeddedResource Include="$(IntermediateOutputPath)materials.json" LogicalName="materials.json" WithCulture="false" />
+        <FileWrites Include="$(IntermediateOutputPath)materials.json" />
+        <UpToDateCheckInput Include="@(_MaterialListingInput)" />
+        <NxRuntimeInput Include="clang -dumpversion;jq --version" />
     </ItemGroup>
 
     <ItemGroup Label="Tables">
-        <FetchedResource Include="https://raw.githubusercontent.com/Calinou/free-blue-noise-textures/a64e300dcd96b5f8c42494c5e452c1eb409b0efb/256_256/HDR_RGBA_4.png" Sha256="bf9a2b89b097f441f2aba243a6a99be203109b31cb9ac8644e13bef9b61556d7" />
         <FetchedResource Include="$(BlenderColorManagement)/luts/AgX_Base_P3.cube" Sha256="6075ac4726cc41ca2d36de65782959d060d20cc9306202c02395796d3b3f7328" />
         <FetchedResource Include="$(BlenderColorManagement)/luts/AgX_Base_Rec2020.cube" Sha256="e0ea8fcba273798517baa5ee877197b36cb471fefab188756815af82e8424a3a" />
         <FetchedResource Include="$(BlenderColorManagement)/luts/AgX_Base_sRGB.cube" Sha256="e707a36f3e90ee79bc342332febf91334c02ce3974cac700ece00ca9d4507491" />
@@ -67,4 +79,13 @@
         <FetchedResource Include="$(CieDatasets)/CIE_xyz_1931_2deg.csv" Sha256="fa663e3535a7e0763a745993a1f0a192eb0275ac46ad2d1befd7626841e713c1" />
         <FetchedResource Include="$(CieDatasets)/CIE_xyz_1964_10deg.csv" Sha256="1b27fd4e8ca1167b47c3a6aee3aafe56abc57eae51fa20032cb83704224a27dc" />
     </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="ListMaterials" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(_MaterialListingInput)" Outputs="$(IntermediateOutputPath)materials.json">
+        <ItemGroup>
+            <_MaterialStage Include="@(_MaterialShader)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(FullPath)')), '(?m)^MATERIAL_(STAGE|JOIN)\('))" />
+        </ItemGroup>
+        <Exec Command="&quot;$(NativeIncludeRoot)graphics/materials/listing.sh&quot; &quot;$(IntermediateOutputPath)materials.json&quot; &quot;$(NativeIncludeRoot)&quot; @(_MaterialStage->'&quot;%(FullPath)&quot;', ' ')" />
+    </Target>
 </Project>

@@ -40,6 +40,21 @@ public static partial class ShaderTypes {
             dissolve: Blending_mode_code.dissolve, linearBurn: Blending_mode_code.linear_burn, darkerColor: Blending_mode_code.darker_color, lighterColor: Blending_mode_code.lighter_color,
             vividLight: Blending_mode_code.vivid_light, pinLight: Blending_mode_code.pin_light, hardMix: Blending_mode_code.hard_mix);
 
+    internal static Blending_parameters Parameters(this BlendingSpace space, BlendingMode mode)
+        => space switch {
+            BlendingSpace.SceneLinear scene => new Blending_parameters { space = Blending_space_code.scene_linear, grey = scene.Grey },
+            BlendingSpace.Logarithmic log => new Blending_parameters { space = Blending_space_code.logarithmic, grey = log.Grey, latitude = log.Latitude },
+            BlendingSpace.Display => new Blending_parameters { space = Blending_space_code.display },
+            BlendingSpace.Signal => new Blending_parameters { space = Blending_space_code.signal },
+        } with { mode = mode.Code(), white = space.White, luminance = space.Working.Luminance };
+
+    internal static film_stock_code Code(this FilmStock item)
+        => item.Map(vision3Tungsten500: film_stock_code.vision3_500t, vision3Daylight250: film_stock_code.vision3_250d, ektachrome100: film_stock_code.ektachrome_100d,
+            portra400: film_stock_code.portra_400, ektar100: film_stock_code.ektar_100, triX400: film_stock_code.tri_x_400, vision2383: film_stock_code.vision_2383);
+
+    internal static film_mark_code Code(this FilmMarkShape item)
+        => item.Map(stroke: film_mark_code.stroke, particle: film_mark_code.particle, fiber: film_mark_code.fiber, mold: film_mark_code.mold, water: film_mark_code.water);
+
     internal static Channel_source_code Code(this ChannelSource item) => (Channel_source_code)item.Key;
 
     internal static Hue_curve_kind_code Code(this HueCurveKind item)
@@ -256,11 +271,6 @@ public static partial class ShaderTypes {
 
     internal static partial Primary_parameters Parameters(this PrimaryCorrection source, Vector3 luminance);
 
-    [MapProperty(nameof(ColorTransform.Film.Return), nameof(Film_parameters.returned))]
-    internal static partial Film_parameters Parameters(this ColorTransform.Film source);
-
-    internal static partial Match_apply Parameters(this Matching.Apply source);
-
     internal static partial Gain_decode Parameters(this Gain_encode source, float weight, uint channels);
 
     internal static partial Deband Parameters(this Finishing.Debanding source);
@@ -276,20 +286,48 @@ public static partial class ShaderTypes {
 
     internal static partial Bright_pass_parameters Parameters(this PositionalOperation.BrightPass source);
 
-    internal static partial Mark_parameters Parameters(this FilmMark source);
+    internal static metal_distribution_parameters Parameters(this Distribution source, Func<PixelPass, metal_table_texture> bind)
+        => source switch {
+            Distribution.Fixed => new metal_distribution_parameters { law = metal_distribution_code.@fixed },
+            Distribution.Uniform => new metal_distribution_parameters { law = metal_distribution_code.uniform },
+            Distribution.Normal(var mean, var deviation) => new metal_distribution_parameters { law = metal_distribution_code.normal, location = mean, spread = deviation },
+            Distribution.LogNormal(var median, var width) => new metal_distribution_parameters { law = metal_distribution_code.log_normal, location = median, spread = width },
+            Distribution.Power { Exponent: var exponent } => new metal_distribution_parameters { law = metal_distribution_code.power, spread = exponent },
+            Distribution.Gamma(var shape, var scale) => new metal_distribution_parameters { law = metal_distribution_code.gamma, location = scale, spread = shape },
+            Distribution.Poisson { Mean: var mean } => new metal_distribution_parameters { law = metal_distribution_code.poisson, location = mean },
+            Distribution.MarshallPalmer(var rainfall, var unit) => new metal_distribution_parameters { law = metal_distribution_code.marshall_palmer, location = rainfall, spread = unit },
+            Distribution.Tabulated { Shares: var rows } => new metal_distribution_parameters {
+                law = metal_distribution_code.tabulated, table = bind(PixelPass.Table([.. rows.Map(static row => new Vector4(row, 0f, 0f))]).ThrowIfFail()),
+            },
+        } with { least = source.Least, most = source.Most.IfNone(float.PositiveInfinity) };
 
-    [MapProperty(nameof(PointScatter.Levels), nameof(metal_scatter_parameters.levels), Use = nameof(UnsignedCount))]
-    internal static partial metal_scatter_parameters Parameters(this PointScatter source,
-        metal_varying_parameters density, metal_varying_parameters size, metal_varying_parameters gain, uint flying);
+    private static partial metal_attitude_parameters Parameters(this Attitude source);
+
+    [MapProperty(nameof(ClusterShape.KnotCount), nameof(metal_cluster_parameters.knot_count), Use = nameof(UnsignedCount))]
+    private static partial metal_cluster_parameters Parameters(this ClusterShape source);
+
+    internal static metal_scatter_parameters Parameters(this PointScatter source, Func<PixelPass, metal_table_texture> bind) {
+        Scatter places = source.Places;
+        return new() {
+            density = source.Density.Parameters(bind), size = source.Size.Parameters(bind), gain = source.Gain.Parameters(bind), attractor = source.Attractor.Parameters(bind),
+            size_spread = places.Sizes.Parameters(bind), gain_spread = places.Lights.Parameters(bind),
+            sites = source.Sites.Map(bind).IfNone(default(metal_table_texture)), stream = source.Stream.Map(bind).IfNone(default(metal_table_texture)),
+            attitude = places.Attitude.Parameters(), ranks = new Vector4(places.SizeByRank, places.LightByRank, places.TintByRank, places.PhaseByRank),
+            seed = source.Seed.Parameters(), variation = new Vector2(places.SizeVariation, places.BrightnessVariation), travel = source.Travel, fall = places.Fall,
+            spacing = places.Spacing, separation = places.Separation.Map(static length => (float)length).IfNone(places.Evenness * places.Spacing), evenness = places.Evenness,
+            attraction = places.Attraction, alignment = places.Alignment, launch = places.Launch, wander = places.Wander, wander_rate = places.WanderRate,
+            lifetime = (float)places.Life.Map(static life => life.TotalSeconds).IfNone(0d), onset = places.Onset, time = (float)source.Time,
+            fade = places.Fade.IfNone(places.Density.Needs.Time ? 0.1f : 0f), zoom = source.Zoom.IfNone(0f), parallax = source.Parallax, recession = places.Recession,
+            levels = (uint)places.Levels, layers = (uint)places.Layers, flying = source.Zoom.IsSome.Flag,
+        };
+    }
+
+    internal static metal_population_parameters Parameters(this PointPopulation source, Func<PixelPass, metal_table_texture> bind)
+        => source.Clusters.Fold(new metal_population_parameters { elements = source.Elements.Parameters(bind) },
+            (held, clusters) => held with { clusters = clusters.Places.Parameters(bind), cluster = clusters.Shape.Parameters() });
 
     [UserMapping(Default = false)]
     private static uint UnsignedCount(int value) => uint.CreateSaturating(value);
-
-    [MapProperty(nameof(PositionalOperation.DamageMarks.CurlOctaves), nameof(Damage_marks.strand_octaves))]
-    [MapProperty(nameof(PositionalOperation.DamageMarks.Run), nameof(Damage_marks.scratch_run))]
-    internal static partial Damage_marks Parameters(this PositionalOperation.DamageMarks source, Spot_parameters specks, Spot_parameters dirt, Spot_parameters blotches, Vector4 window);
-
-    internal static partial Raster_parameters Parameters(this PositionalOperation.Raster source, uint interlaced);
 
     internal static partial Grid_layer Parameters(this BrickPattern source, Matrix3x2 frame, metal_seed_parameters seed, Grid_pattern_code pattern, float color_spread);
 
@@ -300,15 +338,11 @@ public static partial class ShaderTypes {
 
     internal static partial Glitch_corruption Parameters(this ProceduralField.GlitchCorruption source, metal_scatter_parameters blocks);
 
-    internal static partial Video_sync Parameters(this ProceduralField.VideoSync source);
-
     internal static partial Shape_layer Parameters(this ProceduralField.ShapeLayer source, metal_noise_source_parameters gate, uint inverted);
 
     internal static partial Shape_layer Parameters(this ProceduralField.ShapeCopies source, Matrix3x2 frame, metal_noise_source_parameters gate, uint inverted);
 
     internal static partial Reference_scene Parameters(this ReferenceLighting source);
-
-    internal static partial Snow_parameters Parameters(this PositionalOperation.Snow source, metal_varying_parameters density);
 
     internal static partial Pose_shake_parameters Parameters(this PoseShake source);
 
@@ -317,8 +351,6 @@ public static partial class ShaderTypes {
     internal static partial Bulge_parameters Parameters(this Displacement.Bulge source);
 
     internal static partial Kaleidoscope_parameters Parameters(this Displacement.Kaleidoscope source);
-
-    internal static partial Phosphor_mask_parameters Parameters(this PhosphorMask source);
 
     internal static partial Lines_parameters Parameters(this ImageFilter.Lines source, metal_varying_parameters width);
 

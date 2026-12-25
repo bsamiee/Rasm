@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/grid.h"
+#include "graphics/shading/grid.h"
 #include "graphics/imaging/optics/bloom.h"
 #include "graphics/imaging/optics/bokeh.h"
 #include "graphics/shading/aperture.h"
@@ -106,10 +106,9 @@ inline auto reduce_bokeh(const metal::texture2d<float, metal::access::write> out
     metal::texture2d<float, metal::access::read> radii [[texture(2)]],
     metal::texture2d<float, metal::access::read> extremes [[texture(3)]],
     constant metal_bokeh_gather_parameters& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
     const uint lane [[thread_index_in_simdgroup]],
     const uint lanes [[threads_per_simdgroup]]) {
-    const uint2 position = grid_position(origin);
+    const uint2 position = grid_position();
     const float own = focus_radius(radii.read(position).r);
     const float closest = focus_radius(extremes.read(uint2(0U)).r);
     const float radius = metal::min(metal::max(metal::abs(own), -closest), parameters.cap);

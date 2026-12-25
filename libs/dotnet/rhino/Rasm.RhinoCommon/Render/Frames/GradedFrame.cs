@@ -257,7 +257,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             from backdrop in under.Traverse(picture => Pictured(frame, picture, extent, Some(linear))).As()
             let combined = backdrop.Match<PixelPass>(
                 Some: held => BlendingMode.Normal.Composite(held, root, 1f, [mask]),
-                None: () => BlendingMode.Normal.Composite(root, root, 1f, [mask], AlphaComposition.DestIn))
+                None: () => BlendingMode.Normal.Composite(root, root.Opaque, 1f, [mask], AlphaComposition.DestIn))
             select combined.Converted(linear, target), size, measurements, format, crop);
 
     public IO<TextureLease> Shown(RenderChannel channel, PixelExtent size, MTLPixelFormat format = MTLPixelFormat.RGBA16Float,

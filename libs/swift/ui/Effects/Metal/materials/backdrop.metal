@@ -3,11 +3,12 @@
 #include "effect.h"
 #include "graphics/effects/background.h"
 #include "graphics/imaging/procedural/patterns.h"
-#include "graphics/shading/brdf.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/perceptual.h"
+#include "graphics/shading/random/sequences.h"
+#include "graphics/shading/surface_layers.h"
 #include "materials/surface_words.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,7 +23,7 @@ struct Backdrop_site {
 
     auto aspect() const -> float { return extent.x / extent.y; }
 
-    auto grain(const float2 shift = 0.0F) const -> float { return (ign_dither(metal::floor(position / footprint) + shift) - 0.5F) / 255.0F; }
+    auto grain(const uint seed = 0U) const -> float { return (sample_sequence(as_type<uint2>(int2(metal::floor(position / footprint))), 0U, seed)(0U).scalar() - 0.5F) / float(UCHAR_MAX); }
 
     template <typename T>
     auto items() const -> const device T* {
@@ -67,7 +68,7 @@ struct Color_field {
             const shader_color_point point = points[index];
             return float4(point.lightness, point.chroma, point.turn, point.opacity);
         };
-        const float noise = record.grain > 0.0F ? record.grain * at.grain(float2(float(record.seed & 0xFFFFU), float(record.seed >> 16U))) : 0.0F;
+        const float noise = record.grain > 0.0F ? record.grain * at.grain(record.seed) : 0.0F;
         return color_field_shade(at.uv(), float2(at.aspect(), 1.0F), record.falloff, record.hue, noise, record.points, position, color);
     }
 };
@@ -169,9 +170,15 @@ struct Silk {
         const float3 normal = safe_normalize(float3(-gradient, 1.0F));
         const float4 shade = perceptual_mix(record.shadow, record.light, 0.5F + 0.4F * height);
         const float3 tangent = safe_normalize(float3(fiber, metal::dot(gradient, fiber)));
-        const auto silk = shading::make_brdf_lobes(
-            normal, tangent, float3(0.0F, 0.0F, 1.0F), {.base_color = packed_float3(shade.rgb), .roughness = record.roughness, .anisotropy = record.anisotropy, .sheen = record.sheen});
-        const float3 glint = shading::evaluate_brdf_lobe(silk, record.lamp);
+        const auto woven = [&] {
+            auto surface = dielectric_surface(shade.rgb, record.roughness);
+            surface.anisotropy = slope_moment(metal::abs(record.anisotropy), record.anisotropy < 0.0F ? M_PI_2_F : 0.0F);
+            return surface;
+        };
+        const auto threads = shading::basis(normal, tangent);
+        const shading::Fuzz sheen{record.sheen, metal::sqrt(shade.rgb), shading::Microflakes::upright(record.roughness), threads};
+        const auto silk = shading::Over{sheen, shading::Base{woven(), threads}};
+        const float3 glint = shading::viewed(silk, float3(0.0F, 0.0F, 1.0F), normal)(record.lamp);
         return float4(shade.rgb * record.ambient + metal::min(glint * record.highlight, record.limit), shade.a);
     }
 };
@@ -292,10 +299,10 @@ struct Ridges {
                     return perceptual_mix(lit_rock, record.sky, haze);
                 };
                 const float4 ridge_color = coverage > 0.0F ? rock() : float4(0.0F);
-                return gathered + premultiply(ridge_color, (1.0F - gathered.a) * coverage);
+                return blend_normal_premul(premultiply(ridge_color, coverage), gathered);
             },
             [](const float4 accumulated) { return accumulated.a < 1.0F; });
-        return unpremultiply(terrain + premultiply(record.sky, 1.0F - terrain.a));
+        return unpremultiply(blend_normal_premul(premultiply(record.sky), terrain));
     }
 };
 

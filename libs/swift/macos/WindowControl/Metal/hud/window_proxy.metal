@@ -103,7 +103,7 @@ static inline auto proxy_phase(const float progress, const float2 interval) -> f
         const float at = threshold(feather);
         return feather > 0.0F ? half(metal::smoothstep(at - feather, at + feather, field)) : half(metal::step(at, field));
     };
-    const auto grain = [&] { return ign_dither(metal::floor(offset / metal::max(uniforms.grain_size, in.points_per_pixel))); };
+    const auto grain = [&] { return sample_sequence(as_type<uint2>(int2(metal::floor(offset / metal::max(uniforms.grain_size, in.points_per_pixel)))), 0U, 0U)(0U).scalar(); };
     const auto burned = [&] {
         const float field = metal::mix(grain(), 1.0F - metal::saturate(along(uv)), uniforms.burn_directional_share);
         const float ember_width = inst.feather * uniforms.burn_ember_width;

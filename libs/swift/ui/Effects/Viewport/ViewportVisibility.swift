@@ -1,4 +1,3 @@
-internal import Algorithms
 internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -9,7 +8,6 @@ public struct ViewportVisibility: Sendable {
     public enum History: Sendable {
         case reset
         case resting(color: any MTLTexture, positions: any MTLTexture, accumulatedSamples: UInt32)
-        case moving(color: any MTLTexture, positions: any MTLTexture, camera: ViewportCamera, currentWeight: Float)
     }
 
     private let occlusion: any MTLComputePipelineState
@@ -18,11 +16,7 @@ public struct ViewportVisibility: Sendable {
     private let eyeDome: any MTLComputePipelineState
     private let contact: any MTLComputePipelineState
     private let ghost: any MTLComputePipelineState
-    private let historyReset: any MTLComputePipelineState
-    private let historyResting: any MTLComputePipelineState
-    private let historyMoving: any MTLComputePipelineState
-    private let depthBase: any MTLComputePipelineState
-    private let depthReduction: any MTLComputePipelineState
+    private let accumulation: any MTLComputePipelineState
     private let reflection: any MTLComputePipelineState
 
     public static func prepare(using library: PipelineLibrary) async throws(RenderingError) -> Self {
@@ -33,11 +27,7 @@ public struct ViewportVisibility: Sendable {
             eyeDome: library.computePipeline(functionName: "viewport_eye_dome_shade", reflection: PipelineLibrary.bindingReflection),
             contact: library.computePipeline(functionName: "viewport_contact_shadow", reflection: PipelineLibrary.bindingReflection),
             ghost: library.computePipeline(functionName: "viewport_occluded_ghost", reflection: PipelineLibrary.bindingReflection),
-            historyReset: library.computePipeline(functionName: "viewport_history_resolve", constantValues: [0: .bool(false), 1: .bool(false)], reflection: PipelineLibrary.bindingReflection),
-            historyResting: library.computePipeline(functionName: "viewport_history_resolve", constantValues: [0: .bool(true), 1: .bool(true)], reflection: PipelineLibrary.bindingReflection),
-            historyMoving: library.computePipeline(functionName: "viewport_history_resolve", constantValues: [0: .bool(false), 1: .bool(true)], reflection: PipelineLibrary.bindingReflection),
-            depthBase: library.computePipeline(functionName: "viewport_depth_base", reflection: PipelineLibrary.bindingReflection),
-            depthReduction: library.computePipeline(functionName: "viewport_depth_reduction", reflection: PipelineLibrary.bindingReflection),
+            accumulation: library.computePipeline(functionName: "viewport_history_resolve", reflection: PipelineLibrary.bindingReflection),
             reflection: library.computePipeline(functionName: "viewport_ground_reflection", reflection: PipelineLibrary.bindingReflection))
     }
 
@@ -98,20 +88,19 @@ public struct ViewportVisibility: Sendable {
     }
 
     public func resolveHistory(
-        color: any MTLTexture, positions: any MTLTexture, camera: ViewportCamera, history: History, disocclusionDistance: Float, to target: any MTLTexture, into graph: inout PassGraph
+        color: any MTLTexture, positions: any MTLTexture, history: History, disocclusionDistance: Float, to target: any MTLTexture, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let (pipeline, prior, previousCamera, weight): (any MTLComputePipelineState, [any MTLTexture], ViewportCamera, Float) =
+        let (prior, weight): ([any MTLTexture], Float) =
             switch history {
-            case .reset: (historyReset, [], camera, 1)
+            case .reset: ([color, positions], 1)
             case .resting(let previous, _, _) where previous.pixelFormat != .rgba32Float: throw RenderingError(.unmet(.pixelFormat(previous.pixelFormat)))
             case .resting where target.pixelFormat != .rgba32Float: throw RenderingError(.unmet(.pixelFormat(target.pixelFormat)))
-            case .resting(let previous, let previousPositions, let samples): (historyResting, [previous, previousPositions], camera, 1 / (1 + Float(samples)))
-            case .moving(let previous, let previousPositions, let oldCamera, let weight): (historyMoving, [previous, previousPositions], oldCamera, min(max(0, weight), 1))
+            case .resting(let previous, let previousPositions, let samples): ([previous, previousPositions], 1 / (1 + Float(samples)))
             }
-        let settings = ViewHistoryRecord(previous: previousCamera.clipFromWorld, settings: SIMD4(max(1e-6, disocclusionDistance), weight, 0, 0))
+        let settings = ViewHistoryRecord(tolerance: max(1e-6, disocclusionDistance), currentWeight: weight)
         try graph.encode(
-            viewportComputePass(pipeline, to: target, from: [color, positions], uniforms: .value(settings), device: graph.commandQueue.device, optionalScreen: prior), label: "viewport_history_resolve"
-        )
+            viewportComputePass(accumulation, to: target, from: [color, positions] + prior, uniforms: .value(settings), device: graph.commandQueue.device),
+            label: "viewport_history_resolve")
     }
 
     public func buildDepthPyramid(positions: any MTLTexture, camera: ViewportCamera, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
@@ -125,13 +114,9 @@ public struct ViewportVisibility: Sendable {
                 .texture(width: max(1, positions.width >> index), height: max(1, positions.height >> index)))
         }
         graph.residency.retain(pyramid)
-        let device = graph.commandQueue.device
-        let base = try viewportResource(levels.first, .texture(width: positions.width, height: positions.height))
-        let seed = try viewportComputePass(depthBase, to: base, from: [positions], uniforms: .value(camera.uniforms), device: device)
-        let reductions = try levels.adjacentPairs().map { source, target throws(RenderingError) in
-            try viewportComputePass(depthReduction, to: target, from: [], uniforms: nil, device: device, tables: [source])
-        }
-        try graph.encode([seed] + reductions, label: "viewport_depth_pyramid")
+        try EffectLibrary.encode(
+            PlatformImagePass.pyramidPasses(source: positions, levels: levels, reduction: .minimum, kernel: "viewport_depth_pyramid", settings: [.value(camera.uniforms)]), into: &graph,
+            label: "viewport_depth_pyramid")
         return pyramid
     }
 

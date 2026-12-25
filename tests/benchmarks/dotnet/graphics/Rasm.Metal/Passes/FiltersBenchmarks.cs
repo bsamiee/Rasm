@@ -36,9 +36,9 @@ public class FiltersBenchmarks : FramePassBenchmarks {
         => Regime switch {
             FilterRegime.GaussianPyramid => new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.Gaussian(24d, WrapMode.Clamp)),
             FilterRegime.BloomPyramid => new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.Bloom(6)),
-            FilterRegime.LocalToneSurrounds => new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.LocalTone(0.75f, 1.15f, 1.1f, 64d, 160d, Gamut.Acescg)),
+            FilterRegime.LocalToneSurrounds => new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.LocalTone([0.1f], Gamut.Acescg) { Lift = new Vector2(1.5f, -2f) }),
             FilterRegime.BokehGather => Bokeh.Focal(
-                new PixelPass.Frame(), Iris.Create(6, 0d, 0.2d, 0d, 1d), 0.05d, Extent,
+                new PixelPass.Frame(), new BokehShape(Iris.Create(6, 0d, 0.2d, 0d, 1d), 0.05d), Extent,
                 new DistanceField.Box(new Vector2(0.25f, 0.125f), 0.25f), FieldPlacement.Default.Frame(Extent), 0.25f, 2, new VaryingNumber(16f)).ThrowIfFail(),
         };
 
