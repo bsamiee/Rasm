@@ -281,8 +281,12 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
 
     private func isEmptyCanvas(at point: CGPoint) -> Bool {
         let concealed = model.concealedNodeIDs
-        let touched = model.nodeIndex.entries(containing: point.applying(viewport.viewportToWorld))
-        return EventModifiers(appKitFlags: NSEvent.modifierFlags).contains(.shift) && touched.allSatisfy { concealed.contains($0.id) }
+        let port = graphStyle.port
+        let place = point.applying(viewport.viewportToWorld)
+        let touched = model.nodeIndex.entries(containing: place).map(\.id)
+        let ports = model.portIndex.matches(within: (max(port.minimumDiameter, port.diameter) / 2 + port.hitTargetOutset) / viewport.scale, of: place)
+        let owners = ports.compactMap { match in model.ownerNodeID(for: match.entry.id) }
+        return EventModifiers(appKitFlags: NSEvent.modifierFlags).contains(.shift) && concealed.isSuperset(of: touched + owners)
     }
 
     private func commands(on canvas: some View) -> some View {
