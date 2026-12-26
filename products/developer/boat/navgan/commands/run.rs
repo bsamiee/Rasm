@@ -4,14 +4,13 @@ use std::io;
 
 use itertools::Itertools as _;
 use jiff::Timestamp;
-use rasm_boat::HostedPort;
+use rasm_boat::access::HostedPort;
 use rasm_processes::stdio::is_file_or_pipe;
-use rasm_worktrees::Worktree;
 use tokio::time::Instant;
 
 use super::forward::desktop_link;
 use super::route::opens_with;
-use super::session::{Connection, source};
+use super::session::Connection;
 use super::{env, shards};
 use crate::base::member_warning;
 use crate::cli::{Invocation, RunArgs, ServeArgs};
@@ -19,11 +18,11 @@ use crate::errors::{AppError, EXIT_TOOL_FAILURE, Failure};
 use crate::output::Seconds;
 use crate::pool::{OVERLOADED_PERCENT, Pool, Want, lease};
 use crate::project::{Definition, Workspace};
-use crate::runner::{Finished, RouteError, Spec};
+use crate::runner::{Finished, Spec};
 use crate::runs::{self, Allocation, Call, End, Outcome, Phases, Record, Started};
 use crate::state::{Lease, LeaseKind, ServiceSpec};
 use crate::stream::Stream;
-use crate::sync::{self, Caller, Held, RunCredentials};
+use crate::sync::{self, Caller, MirrorState, RunCredentials};
 use crate::transport::{TransferError, shell_quote};
 use crate::{Context, system, telemetry};
 
@@ -49,7 +48,6 @@ struct Run<'context> {
 struct Ran {
     mirrored: sync::Outcome<Option<Finished>>,
     outcome: Outcome,
-    info: Worktree,
     interrupted: Option<u8>,
 }
 
@@ -64,14 +62,13 @@ impl Run<'_> {
         *phase(&mut self.record.phases) += lap;
     }
 
-    fn perform(&mut self, kind: LeaseKind, invocation: &Invocation<'_>, initial: Result<(Workspace, Definition, Option<Worktree>), AppError>) -> Result<u8, AppError> {
+    fn perform(&mut self, kind: LeaseKind, invocation: &Invocation<'_>, initial: Result<(Workspace, Definition), AppError>) -> Result<u8, AppError> {
         let ctx = self.ctx;
-        let (workspace, stated, committed) = initial?;
-        self.record.commit = committed.as_ref().map(|info| info.head.clone());
-        let info = committed.map_or_else(|| Worktree::read(&workspace.root), Ok)?;
+        let (workspace, stated) = initial?;
+        self.record.commit = workspace.commit.map(|commit| commit.to_string());
         self.record.caller.beside = invocation.words().is_some_and(|words| stated.config.run.own.iter().any(|row| opens_with(words, row)));
         (self.record.call.project, self.record.call.workspace) = (Some(stated.name.clone()), Some(workspace.key()));
-        self.stream.relocate(&stated.checkout, &workspace.root);
+        self.stream.relocate(&stated.checkout, &workspace.worktree.root);
         self.serve
             .iter()
             .flat_map(ServeArgs::bindings)
@@ -90,7 +87,7 @@ impl Run<'_> {
         held.base
             .as_ref()
             .filter(|_| own.is_none() && self.record.commit.is_none())
-            .map(|base| base.definition_warning(&info, project))
+            .map(|base| base.definition_warning(&pool.workspace, project))
             .transpose()?
             .flatten()
             .into_iter()
@@ -105,7 +102,7 @@ impl Run<'_> {
         let mut connection = opened?;
 
         let spec = Spec::with_env(project, self.serve.iter().flat_map(ServeArgs::environment));
-        let attempt = self.attempt(&spec, &mut connection, info);
+        let attempt = self.attempt(&spec, &mut connection);
         let Connection { taken, start, .. } = &connection;
         let id = taken.target.alias();
         self.record.sandbox = Some(Allocation {
@@ -117,16 +114,30 @@ impl Run<'_> {
             slow_machine: project.settings.is_slow(taken.member.thread_mib_per_second),
             start: start.as_ref().map_or_default(Started::from),
         });
-        let spent = match &attempt {
-            Err(error) if let Failure::Route(RouteError::Degraded { .. }) | Failure::Transfer(TransferError::PackRefused | TransferError::RunnerMissing) = error.cause.as_ref() =>
-                Some(error.message()),
-            Err(error)
-                if let Failure::Transfer(TransferError::Ssh { status, .. }) = error.cause.as_ref()
-                    && status.code() != Some(255) =>
-                Some(error.message()),
-            Ok(ran) if ran.outcome.resources.disk_free_bytes == Some(0) => Some("its disk held no free space after a command"),
-            Ok(_) | Err(_) => None,
-        };
+        let spent = attempt.as_ref().map_or_else(
+            |error| match error.cause.as_ref() {
+                Failure::Transfer(TransferError::DegradedTimeout { .. } | TransferError::PackRefused | TransferError::RunnerMissing) => Some(error.message()),
+                Failure::Transfer(TransferError::Ssh { status, .. }) => (status.code() != Some(255)).then(|| error.message()),
+                Failure::Command(_)
+                | Failure::Connection(_)
+                | Failure::Git(_)
+                | Failure::Pool(_)
+                | Failure::Provider(_)
+                | Failure::Settings(_)
+                | Failure::State(_)
+                | Failure::Transfer(
+                    TransferError::StepTimeout { .. }
+                    | TransferError::Io { .. }
+                    | TransferError::PortInUse { .. }
+                    | TransferError::Connection
+                    | TransferError::Incomplete { .. }
+                    | TransferError::NoResult { .. }
+                    | TransferError::Cleanup { .. }
+                    | TransferError::CommandLost,
+                ) => None,
+            },
+            |ran| (ran.outcome.resources.disk_free_bytes == Some(0)).then_some("its disk held no free space after a command"),
+        );
         spent.into_iter().for_each(|reason| {
             lease::mark_broken(store, id, reason).unwrap_or_else(|error| self.stream.note(format_args!("could not record that the sandbox serves no later command: {error}")));
         });
@@ -136,7 +147,7 @@ impl Run<'_> {
         let prepared = self.launched.is_some() && outcome.is_none_or(|end| end.failed_step.is_none());
         let changed = self.record.steps.values().any(|step| step.why.is_some());
         let refresh = prepared && (changed || (taken.member.steps.is_none() && !self.record.caller.beside));
-        let steps = refresh.then(|| match project.step_digests(&pool.workspace.root, self.record.tree.as_deref()?) {
+        let steps = refresh.then(|| match project.step_digests(&pool.workspace.worktree, self.record.tree?) {
             Ok(digests) => Some(digests),
             Err(error) => {
                 self.stream.note(format_args!("could not record preparation steps: {error}"));
@@ -152,18 +163,14 @@ impl Run<'_> {
         ended
     }
 
-    fn attempt(&mut self, spec: &Spec, connection: &mut Connection<'_>, info: Worktree) -> Result<Ran, AppError> {
+    fn attempt(&mut self, spec: &Spec, connection: &mut Connection<'_>) -> Result<Ran, AppError> {
         let Pool { workspace, project, .. } = connection.pool;
-        let info = match &self.record.commit {
-            Some(_) => info,
-            None => Worktree::read(&workspace.root)?,
-        };
         let (member, pool) = (&connection.taken.member, connection.pool.store.load()?);
         self.base_warning = member_warning(member, pool.base_chosen.as_deref());
         let renewed = env::renewed(connection, &pool);
         renewed.into_iter().for_each(|note| self.stream.note(format_args!("{}: {note}", member.name)));
 
-        let credentials = RunCredentials::gather(&workspace.root, &project.config.run, project.passed_env());
+        let credentials = RunCredentials::gather(&workspace.worktree, &project.config.run, project.passed_env());
         let lacks_token = project.config.run.github_token && credentials.github_token.is_none();
         lacks_token.then(|| self.stream.note("[run] github_token is on but no GitHub token was found (set GH_TOKEN or run `gh auth login`); the command runs without one"));
         self.record.passed_env = credentials.passed.iter().map(|(variable, _)| variable.clone()).collect();
@@ -172,10 +179,10 @@ impl Run<'_> {
         self.exposed = self.serve.as_ref().map(|serve| serve.exposed(connection)).transpose()?.unwrap_or_default();
         self.exposed.iter().for_each(|HostedPort { port, url }| self.stream.note(format_args!("port {port} is open at {url}")));
         self.serve.as_ref().filter(|serve| serve.desktop).map(|_| desktop_link(connection)).transpose()?;
-        dispatch::drive(self, info, spec, &credentials, connection)
+        dispatch::drive(self, spec, &credentials, connection)
     }
 
-    fn ended(&mut self, connection: &Connection<'_>, ran: Ran) -> (u8, Option<Held>) {
+    fn ended(&mut self, connection: &Connection<'_>, ran: Ran) -> (u8, Option<MirrorState>) {
         let status = ran.mirrored.end.as_ref().map(|finished| finished.exit_code);
         let copy_back = outcome::copied_back(self, connection, &ran);
         let brought = super::fetch::bring_back(&connection.taken.target, &self.record.caller.paths);
@@ -196,37 +203,31 @@ impl Run<'_> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn run(ctx: &Context, args: &RunArgs) -> Result<u8, AppError> {
-    let prepare = || {
-        let workspace = Workspace::current()?;
-        let committed = args.commit.as_deref().map(|revision| source(&workspace, Some(revision))).transpose()?;
-        let project = match &committed {
-            Some(info) => Definition::committed(&ctx.paths, info)?,
-            None => workspace.load_project(&ctx.paths)?,
-        };
-        Ok::<_, AppError>((workspace, project, committed))
-    };
     match args.line.invocation() {
         Invocation::Sync => super::sync::run(ctx, args.commit.as_deref()),
         invocation @ (Invocation::Arguments(_) | Invocation::Routed(_) | Invocation::Shell(_)) => {
-            let prepared = prepare();
-            match (&prepared, invocation.words()) {
-                (Ok((workspace, project, _)), Some(words)) if let Some(split) = shards::of(ctx, workspace, project, words) =>
-                    shards::run(ctx, std::env::args_os().count() - words.len() + split.length, &split),
-                _ => Ok(execute(ctx, &invocation, None, Caller { input: is_file_or_pipe(io::stdin()).map_err(TransferError::io("reading standard input"))?, ..Caller::default() }, prepared).0),
+            let prepared = Workspace::open(&ctx.paths, args.commit.as_deref());
+            let sharding = match (&prepared, invocation.words()) {
+                (Ok((workspace, project)), Some(words)) => shards::of(ctx, workspace, project, words).map(|split| (words.len(), split)),
+                _ => None,
+            };
+            match sharding {
+                Some((count, split)) => shards::run(ctx, std::env::args_os().count() - count + split.length, &split),
+                None => Ok(execute(ctx, &invocation, None, Caller { input: is_file_or_pipe(io::stdin()).map_err(TransferError::io("reading standard input"))?, ..Caller::default() }, prepared).0),
             }
         }
     }
 }
 
-pub(super) fn execute(ctx: &Context, invocation: &Invocation<'_>, serve: Option<ServeArgs>, caller: Caller, prepared: Result<(Workspace, Definition, Option<Worktree>), AppError>) -> (u8, Record) {
+pub(super) fn execute(ctx: &Context, invocation: &Invocation<'_>, serve: Option<ServeArgs>, caller: Caller, prepared: Result<(Workspace, Definition), AppError>) -> (u8, Record) {
     let (started, began) = (Timestamp::now(), Instant::now());
     let kind = serve.as_ref().map_or(LeaseKind::Run, |_| LeaseKind::Serve);
-    let command = match invocation {
-        Invocation::Sync => String::new(),
-        Invocation::Shell(line) => (*line).to_owned(),
-        Invocation::Routed(words) if let Ok((_, project, _)) = &prepared => project.routed_command(words),
-        Invocation::Routed(words) => words.join(" "),
-        Invocation::Arguments(arguments) => arguments.iter().map(|word| shell_quote(word)).join(" "),
+    let command = match (invocation, &prepared) {
+        (Invocation::Sync, _) => String::new(),
+        (Invocation::Shell(line), _) => (*line).to_owned(),
+        (Invocation::Routed(words), Ok((_, project))) => project.routed_command(words),
+        (Invocation::Routed(words), Err(_)) => words.join(" "),
+        (Invocation::Arguments(arguments), _) => arguments.iter().map(|word| shell_quote(word)).join(" "),
     };
     let call = Call { kind: kind.into_str(), command, ..Call::default() };
     let record = Record { at: runs::rfc3339(system::milliseconds(started)), call, caller, ..Record::default() };

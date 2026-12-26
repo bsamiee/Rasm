@@ -8,11 +8,10 @@ pub(crate) mod starts;
 pub(crate) mod supply;
 pub(crate) mod wait;
 
-use core::ops::ControlFlow::{Break, Continue};
 use core::time::Duration;
-use std::thread;
 
-use rasm_boat::{Deletion, DeletionStatus, ErrorKind, Provider, ProviderError, Sandbox, SandboxState};
+use rasm_boat::lifecycle::Deletion;
+use rasm_boat::{Client, ErrorKind, Sandbox};
 use rasm_ssh::Target;
 use tokio::runtime::Handle;
 use tokio::task::JoinSet;
@@ -52,15 +51,14 @@ impl Taken {
 pub(crate) struct Pool<'host> {
     pub(crate) paths: &'host Paths,
     pub(crate) store: Store,
-    pub(crate) provider: Provider,
+    pub(crate) provider: Client,
     pub(crate) project: Definition,
     pub(crate) workspace: Workspace,
 }
 
 impl<'host> Pool<'host> {
     pub(crate) fn open(ctx: &'host Context) -> Result<Self, AppError> {
-        let workspace = Workspace::current()?;
-        let project = workspace.load_project(&ctx.paths)?;
+        let (workspace, project) = Workspace::open(&ctx.paths, None)?;
         Self::of(ctx, workspace, project)
     }
 
@@ -106,16 +104,22 @@ impl<'host> Pool<'host> {
         })?;
         let name = &selected.name;
         let delete = |id: &str| {
-            self.ask_deletion(id)?.map_or_else(
-                || {
+            let target = transport::sandbox(self.paths, id);
+            let policy = wait::policy(DELETION_LIMIT);
+            let timeout = || PoolError::DeletionTimeout { name: name.clone(), id: id.to_owned(), waited: wait::seconds(DELETION_LIMIT) };
+            _ = target.close_master();
+            let accepted = policy.retry_if(|| self.provider.delete(id), |error| *error.kind() == ErrorKind::RequestRateLimited)?;
+            _ = target.remove_files();
+            match accepted {
+                None => {
                     output::note(format_args!("{name} ({id}) was already gone at the provider"));
                     Ok(None)
-                },
-                |deletion| {
+                }
+                Some(deletion) => {
                     output::note(format_args!("deleting {name} ({id})"));
-                    self.await_deletion(name, id, deletion).map(Some)
-                },
-            )
+                    deletion.wait(&self.provider, policy)?.map(Some).ok_or_else(timeout)
+                }
+            }
         };
         let deletion = selected.id.as_deref().map(delete).transpose()?.flatten();
         self.removed(&selected, reason)?;
@@ -148,43 +152,11 @@ impl<'host> Pool<'host> {
     }
 
     pub(crate) fn release(&self) -> Result<(), PoolError> { self.store.update(|pool| pool.drop_leases_of(std::process::id())).map_err(PoolError::from) }
-
-    fn await_deletion(&self, name: &str, id: &str, deletion: Deletion) -> Result<Deletion, PoolError> {
-        let end = Instant::now() + DELETION_LIMIT;
-        wait::settle(deletion, &mut |pending| {
-            let current = match pending.status {
-                DeletionStatus::Completed => Ok(pending),
-                DeletionStatus::Pending | DeletionStatus::Processing | DeletionStatus::Blocked => wait::retry(|| self.provider.deletion(&pending.operation_id)),
-            }?;
-            match current.status {
-                DeletionStatus::Completed if wait::retry(|| self.provider.get(id))?.state == SandboxState::Gone => Ok(Break(current)),
-                DeletionStatus::Completed => self.ask_deletion(id)?.map_or_else(|| Ok(Break(current)), |again| wait_for_deletion(name, id, end, again)),
-                DeletionStatus::Pending | DeletionStatus::Processing | DeletionStatus::Blocked => wait_for_deletion(name, id, end, current),
-            }
-        })
-    }
-
-    fn ask_deletion(&self, id: &str) -> Result<Option<Deletion>, ProviderError> {
-        let target = transport::sandbox(self.paths, id);
-        _ = target.close_master();
-        let deletion = match wait::retry(|| self.provider.delete(id)) {
-            Err(error) if *error.kind() == ErrorKind::NotFound => None,
-            deletion => Some(deletion?),
-        };
-        _ = target.remove_files();
-        Ok(deletion)
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn stale_start(sandbox: &Sandbox, now: u64) -> bool { sandbox.created_at.is_some_and(|at| now.saturating_sub(system::milliseconds(at)) >= millis(START_LIMIT)) }
-
-fn wait_for_deletion(name: &str, id: &str, end: Instant, deletion: Deletion) -> Result<core::ops::ControlFlow<Deletion, Deletion>, PoolError> {
-    (Instant::now() < end).ok_or_else(|| PoolError::DeletionTimeout { name: name.to_owned(), id: id.to_owned(), waited: wait::seconds(DELETION_LIMIT) })?;
-    thread::sleep(wait::poll_interval());
-    Ok(Continue(deletion))
-}
 
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 

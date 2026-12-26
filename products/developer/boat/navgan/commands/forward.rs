@@ -5,7 +5,8 @@ use std::io;
 use std::process::{ExitStatus, Stdio};
 
 use backon::{BackoffBuilder as _, ExponentialBuilder};
-use rasm_boat::{BusyReason, ErrorKind, HostedPort};
+use rasm_boat::ProviderError;
+use rasm_boat::access::HostedPort;
 use rasm_processes::Group;
 use rasm_processes::streams::visit_lines;
 use serde::Serialize;
@@ -15,7 +16,7 @@ use tokio::time;
 use tokio::time::Instant;
 
 use super::CommandError;
-use super::serve::CapProbe;
+use super::serve::ServiceMonitor;
 use super::session::{Connection, RECONNECT_FOR, with_session};
 use crate::Context;
 use crate::cli::ServeArgs;
@@ -63,8 +64,8 @@ pub(super) fn hold(ctx: &Context, pool: &Pool<'_>, mut serve: ServeArgs) -> Resu
 }
 
 pub(super) fn desktop_link(held: &Connection<'_>) -> Result<String, AppError> {
-    let starting = |kind: &ErrorKind| wait::transient(kind) || [ErrorKind::NotRunning, ErrorKind::Busy { reason: BusyReason::Starting }].contains(kind);
-    let url = wait::retry_for(Duration::from_mins(3), starting, || held.pool.provider.desktop_link(held.taken.target.alias()))?;
+    let sandbox = held.pool.provider.sandbox(held.taken.target.alias());
+    let url = wait::policy(Duration::from_mins(3)).retry_if(|| sandbox.desktop_link(), ProviderError::can_retry_access)?;
     output::note(format_args!("the desktop of {} is open at its signed link", Named::from(&held.taken.member)));
     Ok(url)
 }
@@ -81,16 +82,18 @@ fn hold_forwards(ctx: &Context, held: &Connection<'_>, interrupts: &Interrupts, 
     let (store, key, name) = (&held.pool.store, held.taken.target.alias(), &held.taken.member.name);
     let published = |started| lease::set_started(store, key, started);
     lease::serve(store, key, serve.service())?;
-    let probe = CapProbe::new(interrupts, None);
+    let probe = ServiceMonitor::new(interrupts, None);
     let executor = Handle::current();
     wait::settle((Some(first), pauses(), Instant::now()), &mut |(mut announce, attempts, lost_at)| {
-        let (ready, end) = executor.block_on(connect(held, interrupts, serve, || {
+        let connected = executor.block_on(probe.while_running(connect(held, interrupts, serve, || {
             published(true)?;
             probe.arm(held);
             announce.take().map_or_else(|| output::note("reconnected; forwarding again"), |announce| announce());
             Ok(())
-        }))?;
-        published(false)?;
+        })));
+        let cleared = published(false);
+        let (ready, end) = connected?;
+        cleared?;
         let ended = core::fmt::from_fn(|out| match end {
             Continue(status) if let Some(code) = status.code() => write!(out, "exit {code}"),
             _ => out.write_str("a signal"),
@@ -114,7 +117,8 @@ fn hold_forwards(ctx: &Context, held: &Connection<'_>, interrupts: &Interrupts, 
                 let lost_at = lost.unwrap_or(lost_at);
                 let (failures, pause) = attempts.next().unwrap_or_default();
                 (failures > 0 && failures.is_multiple_of(3)).then(|| bring_up_again(held)).transpose()?;
-                Ok(match executor.block_on(time::timeout(pause, interrupts.raised_status())) {
+                let waiting = async { Ok(time::timeout(pause, interrupts.raised_status()).await) };
+                Ok(match executor.block_on(probe.while_running(waiting))? {
                     Ok(status) => Break(status),
                     Err(time::error::Elapsed { .. }) => Continue((announce, attempts, lost_at)),
                 })

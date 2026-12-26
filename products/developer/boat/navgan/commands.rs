@@ -1,4 +1,5 @@
 pub(crate) use errors::CommandError;
+use rasm_boat::SandboxClient;
 use rasm_ssh::Target;
 use rasm_ssh::forward::Forward;
 use rustix::process;
@@ -8,8 +9,8 @@ use crate::account::Account;
 use crate::cli::{Command, Task};
 use crate::errors::AppError;
 use crate::pool::Pool;
-use crate::project::{Definition, Workspace};
-use crate::runner::{Host, SignedUpload, Spec};
+use crate::project::Workspace;
+use crate::runner::{Host, Spec};
 use crate::state::{Member, Refusal, Store};
 use crate::{Context, account, output, system};
 
@@ -70,10 +71,10 @@ fn active(ctx: &Context) -> Result<Option<(Workspace, Account)>, AppError> {
 }
 
 impl Pool<'_> {
-    fn signed(&self, member: &Member) -> Option<SignedUpload> { member.id.as_ref().map(|id| SignedUpload { provider: self.provider.clone(), sandbox_id: id.clone() }) }
+    fn sandbox(&self, member: &Member) -> Option<SandboxClient> { member.id.as_ref().map(|id| self.provider.sandbox(id.clone())) }
 
     fn host(&self, target: &Target, member: &Member, spec: Option<Spec>, dedicated: Option<Vec<Forward>>) -> Host {
-        Host { target: target.clone(), upload: self.signed(member), spec, dedicated, member: Some(member.name.clone()) }
+        Host { target: target.clone(), sandbox: self.sandbox(member), spec, dedicated, member: Some(member.name.clone()) }
     }
 }
 
@@ -84,14 +85,8 @@ fn supply(ctx: &Context, project: &str, revision: Option<&str>) -> Result<u8, Ap
 }
 
 fn supplied(ctx: &Context, project: &str, revision: Option<&str>, alone: std::fs::File) -> Result<(), AppError> {
-    let pool = match revision {
-        None => Pool::open(ctx)?,
-        Some(head) => {
-            let workspace = Workspace::current()?;
-            let definition = Definition::at(&ctx.paths, &workspace.root, head)?;
-            Pool::of(ctx, workspace, definition)?
-        }
-    };
+    let (workspace, definition) = Workspace::open(&ctx.paths, revision)?;
+    let pool = Pool::of(ctx, workspace, definition)?;
     match pool.project.name.as_str() {
         name if name == project => {
             env::expected_version(&pool)?;

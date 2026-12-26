@@ -9,6 +9,7 @@ use rasm_processes::capture;
 use rasm_ssh::forward::{Direction, Forward, PortInUse};
 use rasm_ssh::{Configuration, HostKeys, KeyError, Multiplexing, Target, ed25519};
 
+use crate::errors::AppError;
 use crate::paths::Paths;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -18,6 +19,8 @@ use crate::paths::Paths;
 pub(crate) enum TransferError {
     #[error("{step} timed out after {}s", limit.as_secs())]
     StepTimeout { step: String, limit: Duration },
+    #[error("{timeout}; {condition}")]
+    DegradedTimeout { timeout: AppError, condition: String },
     #[error("{step} failed")]
     Io { step: String, source: io::Error },
     #[error("{step} failed ({status}): {stderr}")]
@@ -26,6 +29,8 @@ pub(crate) enum TransferError {
     PortInUse { address: SocketAddr, error: io::Error },
     #[error("the SSH connection to the sandbox failed before the sync finished")]
     Connection,
+    #[error("the download held {received} bytes, expected {expected}")]
+    Incomplete { received: u64, expected: u64 },
     #[error("the runner or the project's spec is still missing on the sandbox after uploading them")]
     #[strum(serialize = "sync_failed")]
     RunnerMissing,

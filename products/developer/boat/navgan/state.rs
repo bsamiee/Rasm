@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
-use rasm_boat::EnvironmentPin;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -9,8 +8,8 @@ use uuid::Uuid;
 use crate::base::BaseRecord;
 use crate::pool::OVERLOADED_PERCENT;
 use crate::pool::starts::LimitsCache;
-use crate::provider::environment_warning;
-use crate::sync::Held;
+use crate::provider::ObservedEnvironment;
+use crate::sync::MirrorState;
 use crate::system;
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -109,7 +108,7 @@ pub(crate) enum Role {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Member {
-    pub(crate) environment: Option<EnvironmentPin>,
+    pub(crate) environment: Option<ObservedEnvironment>,
     pub(crate) id: Option<String>,
     pub(crate) create_key: Creation,
     pub(crate) name: String,
@@ -120,7 +119,7 @@ pub(crate) struct Member {
     pub(crate) cpu_steal_percent: Option<u8>,
     pub(crate) leases: Vec<Lease>,
     pub(crate) bringing_up: Option<BringingUp>,
-    pub(crate) sync: Held,
+    pub(crate) sync: MirrorState,
     pub(crate) created_at: u64,
     pub(crate) last_used_at: u64,
     pub(crate) commands: usize,
@@ -176,7 +175,7 @@ impl Member {
 
     pub(crate) fn is_ready_spare(&self, now: u64) -> bool { self.is_unowned() && self.is_idle(now) }
 
-    pub(crate) fn serves(&self, environment: Option<&str>) -> bool { self.environment.as_ref().is_none_or(|pin| environment_warning(pin, environment, None).is_none()) }
+    pub(crate) fn serves(&self, environment: Option<&str>) -> bool { self.environment.as_ref().is_none_or(|pin| pin.matches(environment, None)) }
 
     pub(crate) fn drop_dead_leases(&mut self) {
         let mut runs_since = system::liveness();

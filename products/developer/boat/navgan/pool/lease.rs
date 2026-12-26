@@ -5,7 +5,7 @@ use std::env;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use rasm_boat::{Provider, ProviderError, Sandbox};
+use rasm_boat::{Client, ProviderError, Sandbox};
 
 use super::{Pool, PoolError, supply, wait};
 use crate::account::Settings;
@@ -24,9 +24,9 @@ pub(super) fn stop_time(sandbox: &Sandbox, ttl_seconds: u64, now: u64) -> AutoSt
     AutoStop { at_ms, ttl_seconds }
 }
 
-pub(crate) fn set_ttl(provider: &Provider, store: &Store, id: &str, ttl_seconds: Option<u64>) -> Result<Sandbox, ProviderError> {
-    provider.set_auto_stop(id, ttl_seconds).inspect(|sandbox| {
-        let stop = ttl_seconds.map(|ttl| stop_time(sandbox, ttl, system::now_ms()));
+pub(crate) fn set_ttl(provider: &Client, store: &Store, id: &str, ttl_seconds: Option<u64>, extend_only: bool) -> Result<Sandbox, ProviderError> {
+    provider.set_auto_stop(id, ttl_seconds.into(), extend_only).inspect(|sandbox| {
+        let stop = sandbox.auto_stop_at.map(system::milliseconds).map(|at_ms| AutoStop { at_ms, ttl_seconds: ttl_seconds.unwrap_or_else(|| at_ms.saturating_sub(system::now_ms()) / 1000) });
         store.member(id, |member| member.auto_stop = stop).map_or_else(|error| output::note(format_args!("could not record the stop time of {id}: {error}")), drop);
     })
 }
@@ -64,16 +64,14 @@ fn change_own(store: &Store, key: &str, change: impl FnOnce(&mut Lease)) -> Resu
 
 pub(crate) fn check_ports(member: &Member, ports: &[u16]) -> Result<(), PoolError> {
     let pid = std::process::id();
-    let serving = member.live_leases().filter(|lease| lease.pid != pid).filter_map(|lease| Some((lease, lease.service.as_ref()?)));
-    match serving.into_iter().find_map(|(lease, service)| Some((lease, service, *ports.iter().find(|port| service.ports.contains(port))?))) {
-        None => Ok(()),
-        Some((lease, service, port)) => Err(PoolError::AlreadyServing {
-            port,
-            url: service.forwards.iter().find(|forward| forward.remote_port == port && service.started).map(|forward| forward.url.clone()),
-            pid: lease.pid,
-            age: wait::seconds(Duration::from_millis(system::now_ms().saturating_sub(lease.started_at))),
-        }),
-    }
+    let conflict = member.live_leases().filter(|lease| lease.pid != pid).find_map(|lease| {
+        let service = lease.service.as_ref()?;
+        let port = ports.iter().copied().find(|port| service.ports.contains(port))?;
+        let url = service.forwards.iter().find(|forward| service.started && forward.remote_port == port).map(|forward| forward.url.clone());
+        let age = wait::seconds(Duration::from_millis(system::now_ms().saturating_sub(lease.started_at)));
+        Some(PoolError::AlreadyServing { port, url, pid: lease.pid, age })
+    });
+    conflict.map_or(Ok(()), Err)
 }
 
 pub(crate) fn serve(store: &Store, key: &str, service: Service) -> Result<(), PoolError> {
@@ -100,7 +98,7 @@ pub(crate) fn cancel_orphaned_runs(store: &Store, held: &Member, host: &Host, pr
     let id = held.id.as_deref().ok_or(PoolError::NoLease)?;
     let nonces = (!held.orphaned_runs.is_empty()).then(|| store.member(id, |member| mem::take(&mut member.orphaned_runs))).transpose()?.flatten().unwrap_or_default();
     nonces.iter().for_each(|nonce| {
-        sync::invoke(host, &["cancel-run", project, &format!("nonce={nonce}")].map(str::to_owned), &[], Duration::from_mins(1))
+        sync::invoke(host, &["cancel-run", project, &format!("nonce={nonce}")].map(str::to_owned), None, Duration::from_mins(1))
             .map_or_else(|error| output::note(format_args!("could not cancel the orphaned command: {error}")), drop)
     });
     Ok(nonces.len())

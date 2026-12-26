@@ -107,16 +107,16 @@ impl Linked {
         match shards::of(ctx, &workspace, &project, &words) {
             Some(split) => shards::run(ctx, split.length, &split),
             None => {
-                let below = cwd.strip_prefix(&workspace.root).ok().filter(|below| !below.is_empty());
+                let below = cwd.strip_prefix(&workspace.worktree.root).ok().filter(|below| !below.is_empty());
                 let caller = Caller {
                     directory: below.map(|below| below.display().to_string()),
                     input: stdio::is_file_or_pipe(io::stdin()).map_err(TransferError::io("reading standard input"))?,
                     root: Some(workspace.key()),
-                    paths: outside(&words[1..], &workspace.root, cwd),
+                    paths: outside(&words[1..], &workspace.worktree.root, cwd),
                     ..Caller::default()
                 };
                 let routed = CommandLine::routed(words);
-                let (status, Record { end, hand_back, sandbox, call, exit_code, .. }) = super::run::execute(ctx, &routed.invocation(), None, caller, Ok((workspace, project, None)));
+                let (status, Record { end, hand_back, sandbox, call, exit_code, .. }) = super::run::execute(ctx, &routed.invocation(), None, caller, Ok((workspace, project)));
                 let handed = end
                     .filter(|finished| !finished.outcome.cancelled)
                     .and(exit_code)

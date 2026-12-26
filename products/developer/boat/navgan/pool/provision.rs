@@ -1,16 +1,17 @@
-use core::ops::ControlFlow::{Break, Continue};
 use core::time::Duration;
-use std::thread;
 
 use backon::{BlockingRetryable as _, ExponentialBuilder};
-use rasm_boat::{BusyReason, CreateSandbox, ErrorKind, Provider, ProviderError, Sandbox, SandboxState};
+use rasm_boat::errors::BusyReason;
+use rasm_boat::lifecycle::StartOutcome;
+use rasm_boat::{Client, CreateSandbox, ErrorKind, ProviderError, Sandbox};
 use rasm_ssh::Target;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use super::{LABEL_PROJECT, LABEL_ROLE, Pool, PoolError, START_LIMIT, lease, millis, stale_start, starts, supply, wait};
+use super::{LABEL_PROJECT, LABEL_ROLE, Pool, PoolError, START_LIMIT, lease, millis, starts, supply, wait};
 use crate::base::BaseRecord;
 use crate::paths::Paths;
+use crate::provider::{LABEL_NO_ENVIRONMENT, ObservedEnvironment};
 use crate::state::{BasePin, Creation, Member, Role, Start, StateError, Step};
 use crate::transport::{self, TransferError, text};
 use crate::{output, system};
@@ -44,11 +45,6 @@ pub(super) fn provision(pool: &Pool<'_>, found: &Member) -> Result<Option<Provis
             }
         }))
     };
-    let refresh = |id: &str| {
-        thread::sleep(wait::poll_interval());
-        let latest = wait::retry(|| requested(demand(id), || pool.provider.get(id)))??;
-        Ok::<_, PoolError>(latest.map_or(Break(None), Continue))
-    };
     let reserve = || {
         let claim = pool.store.update(|state| {
             let now = system::now_ms();
@@ -58,18 +54,17 @@ pub(super) fn provision(pool: &Pool<'_>, found: &Member) -> Result<Option<Provis
         })?;
         Ok::<_, StateError>(claim.is_some())
     };
-    let arrived = |(created, paid)| {
-        let running = wait::settle(created, &mut |sandbox: Sandbox| match sandbox.state {
-            SandboxState::Running => Ok(Break(Some(sandbox))),
-            SandboxState::Starting if began.elapsed() >= START_LIMIT || stale_start(&sandbox, system::now_ms()) => Err(PoolError::StartTimeout { id: sandbox.id, waited: wait::seconds(START_LIMIT) }),
-            SandboxState::Starting => refresh(&sandbox.id),
-            SandboxState::Error => Err(PoolError::MemberFailed { name: found.name.clone(), id: sandbox.id, message: sandbox.error }),
-            SandboxState::Stopping | SandboxState::Stopped | SandboxState::Gone => Err(PoolError::Disappeared { id: sandbox.id }),
-        })?;
-        Ok::<_, PoolError>(match running {
-            Some(sandbox) if found.role == Role::Builder || reserve()? => Some((sandbox, paid)),
-            Some(_) | None => None,
-        })
+    let arrived = |(created, paid): (Sandbox, bool)| {
+        let age = created.created_at.map_or(Duration::ZERO, |created_at| Duration::from_millis(system::now_ms().saturating_sub(system::milliseconds(created_at))));
+        let policy = wait::policy(START_LIMIT.saturating_sub(age.max(began.elapsed())));
+        let id = created.id.clone();
+        match created.wait_for_start(&pool.provider, policy, |candidate| demand(candidate).map_err(PoolError::from))? {
+            StartOutcome::Running(sandbox) => Ok((found.role == Role::Builder || reserve()?).then_some((sandbox, paid))),
+            StartOutcome::Failed(sandbox) => Err(PoolError::MemberFailed { name: found.name.clone(), id, message: sandbox.setup_error.or(sandbox.error) }),
+            StartOutcome::Stopped(_) | StartOutcome::Missing => Err(PoolError::Disappeared { id }),
+            StartOutcome::Abandoned => Ok(None),
+            StartOutcome::TimedOut => Err(PoolError::StartTimeout { id, waited: wait::seconds(START_LIMIT) }),
+        }
     };
     let arrival = create(pool, found)?.map(arrived).transpose()?.flatten();
     let establish = |(sandbox, paid): (Sandbox, bool)| {
@@ -90,7 +85,7 @@ pub(super) fn provision(pool: &Pool<'_>, found: &Member) -> Result<Option<Provis
                 .store
                 .member(&sandbox.id, |held| {
                     (held.thread_mib_per_second, held.start) = (speed, Some(start));
-                    held.environment = Some(sandbox.environment.clone());
+                    held.environment = Some(ObservedEnvironment::from(&sandbox));
                     held.clone()
                 })?
                 .ok_or(PoolError::NoLease)?;
@@ -107,20 +102,16 @@ fn requested<T, E>(demand: Result<bool, StateError>, call: impl FnOnce() -> Resu
 }
 
 fn create(pool: &Pool<'_>, member: &Member) -> Result<Option<(Sandbox, bool)>, PoolError> {
-    const LABEL_NO_ENVIRONMENT: &str = "boatparty.no-env";
     const LABEL_BASE: &str = "boatparty.base";
     const NO_BASE: &str = "blank";
     const BUILDER_TTL_SECONDS: u64 = Duration::from_hours(1).as_secs();
     let builder = member.role == Role::Builder;
     let project = &pool.project;
-    let base = (!builder)
-        .then(|| {
-            let name = project.base_name();
-            wait::retry(|| pool.provider.saved_snapshot(&name))
-        })
-        .transpose()?
-        .flatten()
-        .filter(|saved| saved.artifact.is_some());
+    let saved_base = || {
+        let name = project.base_name();
+        wait::retry(|| pool.provider.saved_snapshot(&name))
+    };
+    let base = (!builder).then(saved_base).transpose()?.flatten().filter(|saved| saved.artifact.is_some());
     let record = match &base {
         Some(saved) => BaseRecord::of(pool.store.load()?.base, &pool.provider, saved)?,
         None => None,
@@ -142,13 +133,14 @@ fn create(pool: &Pool<'_>, member: &Member) -> Result<Option<(Sandbox, bool)>, P
     ];
     let request = CreateSandbox {
         name: Some(&member.name),
-        size,
-        ttl_seconds,
+        size: Some(size),
+        ttl_seconds: Some(ttl_seconds.into()),
         labels: labels.into_iter().flatten().collect(),
-        environment: environment.into(),
+        environment,
+        no_env: Some(environment.is_none()),
         from,
-        snapshots: builder,
-        fail_fast: true,
+        snapshots: Some(builder),
+        fail_fast: Some(true),
         ..CreateSandbox::default()
     };
     let initial = match &member.create_key {
@@ -162,9 +154,9 @@ fn create(pool: &Pool<'_>, member: &Member) -> Result<Option<(Sandbox, bool)>, P
     let retry = |key, error: &ProviderError| {
         let kind = error.kind();
         let busy = *kind == ErrorKind::Busy { reason: BusyReason::IdempotencyInProgress };
-        (*kind == ErrorKind::AtCapacity).then(Uuid::new_v4).or_else(|| (busy || wait::transient(kind)).then_some(key)).map(|next| (next, error.retry_after()))
+        error.is_unallocated().then(Uuid::new_v4).or_else(|| (busy || error.is_transient()).then_some(key))
     };
-    let (created, paid) = starts::start(&pool.store, &pool.provider, || wait::retry_with(Duration::from_mins(3), initial, send, retry))?;
+    let (created, paid) = starts::start(&pool.store, &pool.provider, || wait::policy(Duration::from_mins(3)).retry_with(initial, send, retry))?;
     created?
         .map(|sandbox| {
             let now = system::now_ms();
@@ -200,7 +192,7 @@ fn thread_speed(target: &Target) -> Option<u32> {
     }
 }
 
-pub(crate) fn connect(paths: &Paths, provider: &Provider, id: &str, force: bool) -> Result<Target, PoolError> {
+pub(crate) fn connect(paths: &Paths, provider: &Client, id: &str, force: bool) -> Result<Target, PoolError> {
     let target = transport::sandbox(paths, id);
     match target {
         ready if !force && ready.reachable() => Ok(ready),
@@ -208,14 +200,12 @@ pub(crate) fn connect(paths: &Paths, provider: &Provider, id: &str, force: bool)
     }
 }
 
-fn configure(paths: &Paths, provider: &Provider, id: &str, target: Target, demand: impl Fn() -> Result<bool, StateError>) -> Result<Option<Target>, PoolError> {
+fn configure(paths: &Paths, provider: &Client, id: &str, target: Target, demand: impl Fn() -> Result<bool, StateError>) -> Result<Option<Target>, PoolError> {
     const SSH_KEY_LIMIT: Duration = Duration::from_mins(3);
     const CONNECT_RETRIES: usize = 5;
     let public_key = transport::ensure_key(paths)?;
-    let authorizing = |kind: &ErrorKind| {
-        wait::transient(kind) || *kind == ErrorKind::NotRunning || [BusyReason::Preparing, BusyReason::Starting, BusyReason::Resuming].into_iter().any(|reason| *kind == ErrorKind::Busy { reason })
-    };
-    let access = wait::retry_for(SSH_KEY_LIMIT, authorizing, || requested(demand(), || provider.authorize_ssh_key(id, &public_key)))??;
+    let sandbox = provider.sandbox(id);
+    let access = wait::policy(SSH_KEY_LIMIT).retry_if(|| requested(demand(), || sandbox.authorize_ssh_key(&public_key)), ProviderError::can_retry_access)??;
     let prepare = || {
         let output = transport::run_quiet(&target, &format!("mkdir -p {}", crate::runner::REMOTE_STATE_DIR))?;
         match output.status.code() {
@@ -231,7 +221,7 @@ fn configure(paths: &Paths, provider: &Provider, id: &str, target: Target, deman
             .retry(ExponentialBuilder::new().with_min_delay(interval).with_max_delay(interval.saturating_mul(5)).with_max_times(CONNECT_RETRIES))
             .notify(|_, _| output::note(format_args!("SSH to {id} is not ready yet; retrying")))
             .call()
-            .map_err(|source| PoolError::SshUnreachable { id: id.to_owned(), source, condition: provider.get(id).map(|sandbox| sandbox.condition().to_string()) })?
+            .map_err(|source| PoolError::SshUnreachable { id: id.to_owned(), source, condition: provider.require(id).map(|current| current.condition().to_string()).map_err(Box::new) })?
             .map_err(PoolError::from)
     };
     match access.map(open).transpose()?.flatten() {

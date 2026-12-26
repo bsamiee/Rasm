@@ -69,17 +69,18 @@ impl Want {
             _ => {
                 let eligible =
                     state.pool().filter(|member| member.is_idle(now)).map(|member| (member, member.is_unowned())).filter(|&(member, spare)| no_start || spare && serves(member)).collect_vec();
-                let steps =
-                    eligible.iter().any(|(member, _)| member.steps.is_some()).then(|| caller.steps.get_or_try_init(|| project.step_digests(&caller.pool.workspace.root, "HEAD"))).transpose()?;
+                let checkout = &caller.pool.workspace;
+                let load_steps = || project.step_digests(&checkout.worktree, checkout.head()?);
+                let steps = eligible.iter().any(|(member, _)| member.steps.is_some()).then(|| caller.steps.get_or_try_init(load_steps)).transpose()?;
                 let rank = |&(member, spare): &(&Member, bool)| {
                     let fast = spare && project.settings.is_slow(member.thread_mib_per_second) != Some(true) && !member.is_overloaded();
-                    let prepared = member.steps.as_ref().zip(steps).map_or(0, |(done, wanted)| done.intersection(wanted).count());
+                    let matching_steps = member.steps.as_ref().zip(steps).map_or(0, |(done, wanted)| done.intersection(wanted).count());
                     let last = member.last_workspace.as_deref() == Some(workspace);
                     let recency = match member.last_workspace.as_deref() {
                         Some(previous) if spare && previous == workspace => member.last_used_at,
                         _ => u64::MAX - member.last_used_at,
                     };
-                    (spare, fast, last, prepared, member.last_workspace.is_none(), recency)
+                    (spare, fast, last, matching_steps, member.last_workspace.is_none(), recency)
                 };
                 Ok(match eligible.into_iter().max_by_key(rank) {
                     Some((member, true)) => Choice::Take(member, How::Spare),
@@ -231,26 +232,24 @@ impl Acquisition<'_, '_> {
         let pool = self.pool;
         let target = transport::sandbox(pool.paths, id);
         let now = system::now_ms();
-        let ttl = lease::idle_ttl(&pool.project.settings, pool.store.load()?.has_no_start(now));
+        let idle_seconds = lease::idle_ttl(&pool.project.settings, pool.store.load()?.has_no_start(now));
         let remaining = member.auto_stop.map(|stop| stop.at_ms.saturating_sub(now));
-        let renewal = match ttl {
-            Some(seconds) => remaining.is_none_or(|left| left < millis(Duration::from_secs(seconds) / 2)),
-            None => member.auto_stop.is_some(),
-        }
-        .then_some(ttl);
+        let renewal = idle_seconds
+            .map_or(remaining.is_some(), |seconds| remaining.is_none_or(|left| left < millis(Duration::from_secs(seconds) / 2)))
+            .then_some((idle_seconds, idle_seconds.is_some() && remaining.is_some()));
         let reachable = target.reachable();
         let urgent = remaining.is_some_and(|left| left < millis(Duration::from_mins(2)));
         let warm = reachable && (!urgent || renewal.is_none());
         let mut tasks = JoinSet::new();
-        match renewal {
-            Some(seconds) if warm => {
+        match (renewal, warm) {
+            (Some((ttl, extend_only)), true) => {
                 let (provider, store, sandbox) = (pool.provider.clone(), pool.store.clone(), id.to_owned());
                 tasks.spawn_blocking(move || {
-                    lease::set_ttl(&provider, &store, &sandbox, seconds).map_or_else(|error| output::note(format_args!("could not renew the stop time of {sandbox}: {error}")), drop);
+                    lease::set_ttl(&provider, &store, &sandbox, ttl, extend_only).map_or_else(|error| output::note(format_args!("could not update the stop time of {sandbox}: {error}")), drop);
                 });
             }
-            Some(seconds) => drop(lease::set_ttl(&pool.provider, &pool.store, id, seconds)?),
-            None => {}
+            (Some((ttl, extend_only)), false) => drop(lease::set_ttl(&pool.provider, &pool.store, id, ttl, extend_only)?),
+            (None, _) => {}
         }
         let connected = reachable.then_some(target).map_or_else(|| connect(pool.paths, &pool.provider, id, false), Ok)?;
         Ok((connected, warm, tasks))
@@ -258,8 +257,8 @@ impl Acquisition<'_, '_> {
 
     fn recover(&self, member: &Member, id: &str, error: PoolError) -> Result<(), PoolError> {
         self.pool.release()?;
-        let ended = matches!(&error, PoolError::Provider(refused) if [ErrorKind::NotFound, ErrorKind::NotRunning].contains(refused.kind()));
-        let passes = (ended || error.is_unusable()) && self.began.elapsed() < self.pool.project.settings.acquire_wait();
+        let ended = error.try_as_provider_ref().is_some_and(|refused| refused.is_missing() || *refused.kind() == ErrorKind::NotRunning);
+        let passes = (ended || error.is_ssh_unreachable() || error.is_ssh()) && self.began.elapsed() < self.pool.project.settings.acquire_wait();
         let (unreachable, tried) = (!ended && passes).then(|| self.other_connections(id)).transpose()?.unwrap_or_default();
         match self.want {
             _ if !passes => Err(error),

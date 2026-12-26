@@ -3,12 +3,11 @@ use core::mem::DropGuard;
 use core::time::Duration;
 use std::io::{self, Write as _};
 
-use rasm_worktrees::{Snapshot, Worktree, commit};
+use rasm_worktrees::Snapshot;
 
 use super::CommandError;
 use crate::errors::{AppError, Failure};
 use crate::pool::{Pool, PoolError, Taken, Want, lease};
-use crate::project::Workspace;
 use crate::runner::Spec;
 use crate::signals::Interrupts;
 use crate::state::{Lease, LeaseKind, Member, Start};
@@ -53,9 +52,9 @@ impl<'context> Connection<'context> {
         Ok(())
     }
 
-    pub(super) fn request<'run>(&'run self, info: &'run Worktree, snapshot: &'run Snapshot) -> sync::MirrorRequest<'run> {
+    pub(super) fn request<'run>(&'run self, snapshot: &'run Snapshot<'run>) -> sync::MirrorRequest<'run> {
         let project = &self.pool.project;
-        sync::MirrorRequest { project: &project.name, info, snapshot, history: project.config.sync.history, held: &self.taken.member.sync }
+        sync::MirrorRequest { project: &project.name, snapshot, history: project.config.sync.history, held: &self.taken.member.sync }
     }
 
     pub(super) fn finish(mut self, change: impl FnOnce(&mut Member)) {
@@ -69,14 +68,6 @@ impl<'context> Connection<'context> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub(super) fn source(workspace: &Workspace, revision: Option<&str>) -> Result<Worktree, AppError> {
-    let info = Worktree::read(&workspace.root)?;
-    match revision {
-        None => Ok(info),
-        Some(rev) => commit(&info.root, rev)?.map(|head| info.at_commit(head)).ok_or_else(|| CommandError::NoCommit { revision: rev.to_owned() }.into()),
-    }
-}
 
 pub(super) fn with_session<T>(
     pool: &Pool<'_>,
@@ -98,7 +89,7 @@ pub(super) fn with_session<T>(
 fn set_up(Connection { pool, taken, .. }: &Connection<'_>, label: &str) -> Result<(), AppError> {
     let spec = Spec::new(&pool.project);
     let args = ["setup".to_owned(), pool.project.name.clone(), format!("spec={}", spec.hash)];
-    let (ran, _) = sync::invoke(&pool.host(&taken.target, &taken.member, Some(spec), None), &args, &[], Duration::MAX)?;
+    let ran = sync::invoke(&pool.host(&taken.target, &taken.member, Some(spec), None), &args, None, Duration::MAX)?;
     io::stderr().lock().write_all(&ran.stderr).map_err(crate::transport::TransferError::io("writing setup output"))?;
     Ok(ran.status.success().ok_or_else(|| CommandError::SetupFailed { member: taken.member.name.clone(), status: ran.status, label: label.to_owned() })?)
 }

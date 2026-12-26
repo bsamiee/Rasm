@@ -1,16 +1,19 @@
 use core::time::Duration;
 
+use gix_hash::ObjectId;
 use itertools::Itertools as _;
 use jiff::Timestamp;
-use rasm_boat::{Provider, ProviderError, SavedSnapshot, SnapshotStatus};
-use rasm_worktrees::{GitError, TreeChanges, Worktree, changes, commit, commits_between};
+use rasm_boat::snapshots::{SavedSnapshot, SnapshotStatus};
+use rasm_boat::{Client, ProviderError};
+use rasm_worktrees::{GitError, TreeChanges};
 use serde::{Deserialize, Serialize};
+use serde_with::{DisplayFromStr, serde_as};
 
 use crate::config;
-use crate::project::{DEFINITION, Definition};
+use crate::project::{DEFINITION, Definition, Workspace};
 use crate::runner::{REMOTE_HOME, REMOTE_STATE_DIR};
 use crate::state::{BasePin, Member, Role};
-use crate::sync::Held;
+use crate::sync::MirrorState;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -18,12 +21,14 @@ const SAVED_EVERY: Duration = Duration::from_mins(20);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct BaseRecord {
     pub(crate) snapshot: String,
-    pub(crate) commit: String,
+    #[serde_as(as = "DisplayFromStr")]
+    pub(crate) commit: ObjectId,
     #[serde(flatten)]
-    pub(crate) sync: Held,
+    pub(crate) sync: MirrorState,
     pub(crate) built_at: u64,
     pub(crate) builder_id: String,
     pub(crate) artifact: Option<String>,
@@ -31,10 +36,12 @@ pub(crate) struct BaseRecord {
     pub(crate) recipe: Option<Recipe>,
 }
 
+#[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Recipe {
     pub(crate) digest: String,
-    pub(crate) head: String,
+    #[serde_as(as = "DisplayFromStr")]
+    pub(crate) head: ObjectId,
 }
 
 impl Recipe {
@@ -50,21 +57,21 @@ impl Recipe {
 }
 
 impl BaseRecord {
-    pub(crate) fn of(held: Option<Self>, provider: &Provider, saved: &SavedSnapshot) -> Result<Option<Self>, ProviderError> {
+    pub(crate) fn of(held: Option<Self>, client: &Client, saved: &SavedSnapshot) -> Result<Option<Self>, ProviderError> {
         match (held.filter(|record| record.artifact.is_some() && record.artifact == saved.artifact), &saved.artifact) {
             (None, Some(artifact)) => {
                 let path = record_path();
-                let file = provider.snapshot_file(artifact, path.trim_start_matches(REMOTE_HOME).trim_start_matches('/'))?;
-                file.map(|response| Ok(Self { artifact: Some(artifact.clone()), ..response.json::<Self>()? })).transpose()
+                let relative = path.strip_prefix(REMOTE_HOME).unwrap_or(&path).trim_start_matches('/');
+                Ok(client.snapshot_json(artifact, relative)?.map(|record| Self { artifact: Some(artifact.clone()), ..record }))
             }
             (held, _) => Ok(held),
         }
     }
 
-    pub(crate) fn stale_reasons(&self, info: &Worktree, settings: &config::Base, now: u64) -> Result<Vec<String>, GitError> {
+    pub(crate) fn stale_reasons(&self, workspace: &Workspace, settings: &config::Base, now: u64) -> Result<Vec<String>, GitError> {
         let age = Duration::from_millis(now.saturating_sub(self.built_at));
-        let held = commit(&info.root, &self.commit)?.is_some();
-        let delta = held.then(|| changes(&info.root, &self.commit, &info.head, Some(&settings.stale_inputs))).transpose()?;
+        let held = workspace.worktree.has_commit(self.commit)?;
+        let delta = held.then(|| workspace.worktree.changes(Some(self.commit), workspace.head()?, Some(&settings.stale_inputs))).transpose()?;
         let changed = delta.iter().flat_map(TreeChanges::paths).map(String::from_utf8_lossy).join(", ");
         Ok([
             (!changed.is_empty()).then(|| format!("{changed} changed since the base")),
@@ -76,20 +83,17 @@ impl BaseRecord {
         .collect())
     }
 
-    pub(crate) fn definition_warning(&self, info: &Worktree, project: &Definition) -> Result<Option<String>, GitError> {
-        self.recipe
-            .as_ref()
-            .map(|saved| {
-                let own = project.base_recipe(&info.root, &self.commit, &info.head)?;
-                let distance = (own.digest != saved.digest).then(|| commits_between(&info.root, &info.head, &self.commit)).transpose()?.flatten();
-                Ok(distance.and_then(|behind| {
-                    (behind > 0).then(|| {
-                        format!("this checkout is {behind} behind commit {:.12}, where the base {} was saved, and its {DEFINITION} states other steps than that base holds", self.commit, self.snapshot)
-                    })
-                }))
-            })
-            .transpose()
-            .map(Option::flatten)
+    pub(crate) fn definition_warning(&self, workspace: &Workspace, project: &Definition) -> Result<Option<String>, GitError> {
+        let worktree = &workspace.worktree;
+        let ahead = |saved: &Recipe| {
+            let changed = worktree.has_commit(self.commit)? && project.base_digest(worktree, self.commit)? != saved.digest;
+            changed.then(|| Ok::<_, GitError>(worktree.repo.to_thread_local().ahead_behind_counts(self.commit, workspace.head()?)?.ahead)).transpose()
+        };
+        let distance = self.recipe.as_ref().map_or(Ok(None), ahead)?;
+        Ok(distance.filter(|&count| count > 0).map(|count| {
+            let commit = self.commit.to_hex_with_len(12);
+            format!("this checkout is {count} behind commit {commit}, where the base {} was saved, and its {DEFINITION} states other steps than that base holds", self.snapshot)
+        }))
     }
 }
 

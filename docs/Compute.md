@@ -150,15 +150,16 @@ A base is the named Boat snapshot `bp-<project>`, shared by the machine pools of
 
 ## [05]-[TRANSFERS]
 
-1. A private Git index snapshots the working tree. Head-only sync carries the current commit and its working tree snapshot. Full history adds ancestry for HEAD, tags and the default remote branch used by operations such as `nx affected`.
+1. Navgan captures the working tree through a temporary Git index. Clean trees reuse HEAD. Head-only sync sends the current commit and any uncommitted changes. Full history adds available ancestors, tags and the default remote branch for commands such as `nx affected`. Shallow checkouts carry their history boundaries to the sandbox.
 2. The client sends missing Git objects using a thin pack. Large packs can use a signed upload, with SSH as fallback. If the receiver lacks a required base object, the client retries once with a full pack. A fresh sandbox needs no GitHub clone.
 3. The runner applies changed files, leaves identical paths with their existing modification times, runs preparation and starts the command in the caller's relative working directory.
-4. Output streams back with the sandbox checkout path mapped to the caller's. Tracked changes return as a Git patch. On conflicts the runner applies independent paths and leaves conflicting local edits and their patch.
+4. Navgan maps the sandbox checkout path in command output to the local checkout. Tracked changes return as a Git patch. Navgan applies independent changes and leaves conflicting files untouched.
 5. For linked calls, an emitted `BOATPARTY_HAND_BACK` command runs locally after edits return, with `BOATPARTY_MEMBER` naming the sandbox. The local status wins when the remote status is zero.
 
 - Git's ignored paths stay where they are written, including local exclude rules. Sync includes non-ignored untracked files and removes files deleted on the caller.
 - Changes staged as new return as intent-to-add. Files marked `-diff` can return as binary patches. A remote commit, tag or stash stays on the sandbox.
-- A conflicting or interrupted run can leave `boatparty-pullback-<id>.patch` in the worktree's Git directory. A successful command with a failed or incomplete pullback ends with status 122.
+- Navgan keeps `boatparty-<id>.patch` in the worktree's Git directory for conflicts, interrupted commands and `--commit` runs.
+- When a command succeeds but Navgan cannot retrieve or fully apply its changes, the local exit status is 122.
 - Linked calls resolve absolute paths under the caller's checkout through a sandbox symlink. Eligible paths outside the checkout travel when named by an argument. The directory transfer limit is 64 MiB. Copy ignored build outputs explicitly with `fetch`.
 - A dropped connection can reattach to a started command and resume its output. Reconnection after launch never runs the command a second time. Pipe or file input uses an attached connection, and terminal input is omitted.
 - The SSH control socket is named by sandbox ID under a short per-user directory. An absolute `BOATPARTY_CONTROL_DIR` overrides that directory. Dedicated serve connections own their forwards.

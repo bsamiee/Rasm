@@ -7,7 +7,8 @@ use std::process::Stdio;
 use futures::future::join_all;
 use itertools::Itertools as _;
 use jiff::{SignedDuration, Timestamp};
-use rasm_boat::{Health, Hydration, MachineSize, Sandbox, SandboxState};
+use rasm_boat::lifecycle::{Health, Hydration};
+use rasm_boat::{MachineSize, Sandbox, SandboxState};
 use rasm_processes::capture_async;
 use rasm_ssh::Multiplexing;
 use serde::Serialize;
@@ -19,9 +20,10 @@ use crate::errors::AppError;
 use crate::paths::Paths;
 use crate::pool::starts::{self, LimitsCache};
 use crate::pool::{BUILDER_ENVIRONMENT, LABEL_PROJECT, Pool, wait};
+use crate::provider::ObservedEnvironment;
 use crate::runner::remote_invocation;
 use crate::state::{BringingUp, Lease, LeaseKind, Member, ProjectState, Role, ServiceState};
-use crate::{Context, base, output, provider, system, transport};
+use crate::{Context, base, output, system, transport};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -79,7 +81,7 @@ enum MemberState {
     #[strum(transparent)]
     Recorded(SandboxState),
     Pending,
-    Unknown,
+    Gone,
 }
 
 #[derive(Serialize)]
@@ -98,7 +100,7 @@ impl<'state> MemberStatus<'state> {
             services: &member.services,
             state: match (sandbox, &member.id) {
                 (Some(sandbox), _) => MemberState::Recorded(sandbox.state),
-                (None, Some(_)) => MemberState::Unknown,
+                (None, Some(_)) => MemberState::Gone,
                 (None, None) => MemberState::Pending,
             },
             hydration: sandbox.map(|sandbox| sandbox.hydration),
@@ -203,28 +205,28 @@ async fn services(paths: &Paths, project: &str, member: &Member, sandbox: Option
 pub(crate) fn run(ctx: &Context) -> Result<u8, AppError> {
     let pool = Pool::open(ctx)?;
     let (project, workspace) = (pool.project.name.as_str(), pool.workspace.key());
-    let mut listed: BTreeMap<String, Sandbox> = wait::retry(|| pool.provider.list(Some((LABEL_PROJECT, project))))?.into_iter().map(|sandbox| (sandbox.id.clone(), sandbox)).collect();
+    let mut listed: BTreeMap<String, Sandbox> = wait::retry(|| pool.provider.sandboxes([(LABEL_PROJECT, project)], None).map_ok(|sandbox| (sandbox.id.clone(), sandbox)).collect())?;
     let latest = env::expected_version(&pool).inspect_err(|error| output::note(format_args!("cannot verify latest environment version: {error}"))).ok().flatten();
     let held = pool.store.load()?;
-    let mut fetch = |id: &str| listed.remove(id).map_or_else(|| wait::retry(|| pool.provider.get(id)), Ok);
-    let found = held.members.iter().map(|stored| Ok((stored, stored.id.as_deref().map(&mut fetch).transpose()?))).collect::<Result<Vec<_>, AppError>>()?;
+    let mut fetch = |id: &str| listed.remove(id).map_or_else(|| wait::retry(|| pool.provider.get(id)), |sandbox| Ok(Some(sandbox)));
+    let found = held.members.iter().map(|stored| Ok((stored, stored.id.as_deref().map(&mut fetch).transpose()?.flatten()))).collect::<Result<Vec<_>, AppError>>()?;
     let reads = Handle::current().block_on(join_all(found.iter().map(|(stored, sandbox)| services(&ctx.paths, project, stored, sandbox.as_ref()))));
-    let members = iter::zip(found, reads).map(|((stored, sandbox), read)| Ok((stored, sandbox, read?))).collect::<Result<Vec<_>, CommandError>>()?;
+    let members = iter::zip(found, reads).map(|((stored, sandbox), read)| Ok((stored, sandbox.as_ref().map(ObservedEnvironment::from), sandbox, read?))).collect::<Result<Vec<_>, CommandError>>()?;
     let learned = members
         .iter()
-        .filter_map(|(member, sandbox, services)| {
-            let environment = sandbox.as_ref().map(|sandbox| &sandbox.environment).filter(|next| member.environment.as_ref() != Some(next));
+        .filter_map(|(member, observed, _, services)| {
+            let environment = observed.as_ref().filter(|next| member.environment.as_ref() != Some(next));
             let changes = services.as_ref().filter(|&next| next != &member.services);
             let apply = move |stored: &mut Member| {
                 environment.into_iter().for_each(|pin| stored.environment = Some(pin.clone()));
-                changes.filter(|_| stored.service_spec == member.service_spec).into_iter().for_each(|observed| stored.services.clone_from(observed));
+                changes.filter(|_| stored.service_spec == member.service_spec).into_iter().for_each(|reported| stored.services.clone_from(reported));
             };
             (environment.is_some() || changes.is_some()).then_some((member.id.as_deref()?, apply))
         })
         .collect_vec();
     let remember = |state: &mut ProjectState| learned.iter().for_each(|(id, apply)| state.find_mut(id).into_iter().for_each(apply));
     (!learned.is_empty()).then(|| pool.store.update(remember)).transpose()?;
-    let rows = members.iter().map(|(member, sandbox, services)| {
+    let rows = members.iter().map(|(member, observed, sandbox, services)| {
         let stated = pool.project.config.sandbox.environment.as_deref();
         let (expected, version) = match member.role {
             Role::Builder => (stated.map(|_| BUILDER_ENVIRONMENT), None),
@@ -232,7 +234,7 @@ pub(crate) fn run(ctx: &Context) -> Result<u8, AppError> {
         };
         Row {
             member: MemberStatus { services: services.as_deref().unwrap_or(&member.services), ..MemberStatus::of(&ctx.paths, member, sandbox.as_ref(), &workspace) },
-            environment_warning: sandbox.as_ref().and_then(|sandbox| provider::environment_warning(&sandbox.environment, expected, expected.and(version))),
+            environment_warning: observed.as_ref().and_then(|environment| environment.warning(expected, version)),
             base_warning: base::member_warning(member, held.base_chosen.as_deref()),
         }
     });
@@ -259,8 +261,7 @@ fn print(status: &Status<'_>, base_note: Option<String>, now: u64) {
     status.base.refresh.lines().chain(base_note).for_each(output::text);
     status.base.definition_warning.iter().for_each(output::text);
     status.account.iter().for_each(|account| {
-        let windows = [("minute", account.minute), ("hour", account.hour), ("day", account.day)];
-        let mut starts = windows.into_iter().filter_map(|(name, window)| window.map(|window| (name, window))).peekable();
+        let mut starts = account.starts.windows().peekable();
         let report = fmt::from_fn(|formatter| write!(formatter, "account: {} of at most {} sandboxes running; starts left:", account.running, account.max_running));
         match starts.peek() {
             Some(_) => output::text(format_args!("{report} {}", starts.format_with(", ", |(name, window), print| print(&format_args!("{} of {} a {name}", window.remaining, window.limit))))),

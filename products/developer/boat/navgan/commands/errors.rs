@@ -14,6 +14,9 @@ pub(crate) enum CommandError {
     NoProgram { program: OsString },
     #[error("cannot run {}", program.display())]
     NotStarted { program: PathBuf, source: std::io::Error },
+    #[strum(serialize = "workspace")]
+    #[error("{} is not inside a Git working tree", .0.display())]
+    NoWorktree(PathBuf),
     #[strum(serialize = "config")]
     #[error("{revision:?} does not name a local commit")]
     NoCommit { revision: String },
@@ -82,11 +85,9 @@ pub(crate) enum CommandError {
     #[strum(serialize = "base_build_failed")]
     #[error("settling the builder failed ({0}); the base was not changed")]
     Unsettled(ExitStatus),
-    #[error("saving {snapshot} failed{}; the previous base, if any, is still in use", core::fmt::from_fn(|out| message.as_ref().map_or(Ok(()), |detail| write!(out, ": {detail}"))))]
-    BaseSaveFailed { snapshot: String, message: Option<String> },
     #[strum(serialize = "base_save_failed")]
-    #[error("{snapshot} was not ready within {} minutes; the previous base, if any, is still in use", waited.as_secs() / 60)]
+    #[error("{snapshot} was not ready within {} minutes. A pending save may still finish", waited.as_secs() / 60)]
     SaveTimeout { snapshot: String, waited: Duration },
-    #[error("the base build was interrupted; the base was not changed")]
+    #[error("the base build was interrupted. A pending save may still finish")]
     Interrupted,
 }

@@ -10,7 +10,6 @@ use crate::commands::CommandError;
 use crate::config::SettingsError;
 use crate::pool::PoolError;
 use crate::provider::ConnectionError;
-use crate::runner::RouteError;
 use crate::state::StateError;
 use crate::transport::TransferError;
 
@@ -27,7 +26,6 @@ pub(crate) enum Failure {
     Git(GitError),
     Pool(PoolError),
     Provider(ProviderError),
-    Route(RouteError),
     Settings(SettingsError),
     State(StateError),
     Transfer(TransferError),
@@ -38,12 +36,11 @@ impl Failure {
         match self {
             Self::Command(error) => error.into(),
             Self::Connection(error) => error.into(),
-            Self::Git(GitError::NoWorktree(_) | GitError::NoCommit { .. }) => "workspace",
+            Self::Git(GitError::NoCommit(_)) => "workspace",
             Self::Git(GitError::Io { .. }) => "io",
-            Self::Git(GitError::Rejected { .. }) => "sync_failed",
+            Self::Git(GitError::Rejected { .. } | GitError::Repository(_)) => "sync_failed",
             Self::Pool(error) => error.into(),
             Self::Provider(error) => error.into(),
-            Self::Route(error) => error.into(),
             Self::Settings(error) => error.into(),
             Self::State(error) => error.into(),
             Self::Transfer(error) => error.into(),

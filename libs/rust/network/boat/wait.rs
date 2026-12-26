@@ -1,0 +1,58 @@
+use core::iter;
+use core::ops::ControlFlow::{Break, Continue};
+use core::time::Duration;
+use std::thread;
+
+use backon::{BackoffBuilder as _, ExponentialBuilder};
+use tokio::time::Instant;
+
+use crate::ProviderError;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+pub struct Wait {
+    pub timeout: Duration,
+    pub interval: Duration,
+    pub max_interval: Duration,
+}
+
+impl Wait {
+    pub(super) fn remaining(self, started: Instant) -> Self { Self { timeout: self.timeout.saturating_sub(started.elapsed()), ..self } }
+
+    pub fn until<T, E>(self, mut observe: impl FnMut(Self) -> Result<Option<T>, E>) -> Result<Option<T>, E> {
+        let started = Instant::now();
+        iter::chain([self], iter::from_fn(|| self.pause(started, self.interval))).find_map(|budget| observe(budget).transpose()).transpose()
+    }
+
+    fn pause(self, started: Instant, delay: Duration) -> Option<Self> {
+        (delay < self.remaining(started).timeout).then(|| thread::sleep(delay))?;
+        Some(self.remaining(started)).filter(|budget| !budget.timeout.is_zero())
+    }
+
+    pub fn retry<T>(self, call: impl FnMut() -> Result<T, ProviderError>) -> Result<T, ProviderError> { self.retry_if(call, ProviderError::is_transient) }
+
+    pub fn retry_if<T>(self, mut call: impl FnMut() -> Result<T, ProviderError>, retry: impl Fn(&ProviderError) -> bool) -> Result<T, ProviderError> {
+        self.retry_with((), |()| call(), |(), error| retry(error).then_some(()))
+    }
+
+    pub fn retry_with<S, T>(self, initial: S, mut call: impl FnMut(&S) -> Result<T, ProviderError>, retry: impl Fn(S, &ProviderError) -> Option<S>) -> Result<T, ProviderError> {
+        let start = Instant::now();
+        let mut pauses = ExponentialBuilder::new().with_min_delay(self.interval).with_max_delay(self.max_interval).without_max_times().build();
+        let mut attempt = |state| {
+            let result = call(&state);
+            (state, result)
+        };
+        let first = attempt(initial);
+        let step = |(state, result): (S, Result<T, ProviderError>), backoff: Duration| match result {
+            Ok(ready) => Break(Ok(ready)),
+            Err(error) => {
+                let delay = backoff.max(ProviderError::retry_after(&error).unwrap_or_default());
+                let next = retry(state, &error).filter(|_| self.pause(start, delay).is_some());
+                next.map_or_else(|| Break(Err(error)), |key| Continue(attempt(key)))
+            }
+        };
+        let (Break(result) | Continue((_, result))) = pauses.try_fold(first, step);
+        result
+    }
+}

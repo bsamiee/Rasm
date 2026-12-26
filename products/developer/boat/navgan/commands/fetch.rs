@@ -6,8 +6,10 @@ use std::process::{Command, Output, Stdio};
 
 use camino::Utf8Path;
 use fs_err::File;
+use rasm_boat::SandboxClient;
 use rasm_ssh::{Multiplexing, Target};
 use serde::Serialize;
+use serde_with::{DisplayFromStr, serde_as};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -18,7 +20,7 @@ use crate::cli::FetchArgs;
 use crate::errors::AppError;
 use crate::output::{self, Named, Seconds};
 use crate::pool::Pool;
-use crate::runner::{EXIT_MISSING, REMOTE_STATE_DIR, SignedUpload, upload_threshold};
+use crate::runner::{EXIT_MISSING, REMOTE_STATE_DIR, signed_transfer_minimum};
 use crate::sync::PackRoute;
 use crate::transport::{self, TransferError, shell_quote, text};
 
@@ -37,6 +39,7 @@ struct Copied<'copy> {
     seconds: Seconds,
 }
 
+#[serde_as]
 #[derive(Serialize)]
 struct Fetched {
     local_path: String,
@@ -45,7 +48,8 @@ struct Fetched {
     bytes: u64,
     archive_bytes: u64,
     route: PackRoute,
-    download_fallback: Option<String>,
+    #[serde_as(as = "Option<DisplayFromStr>")]
+    download_fallback: Option<AppError>,
 }
 
 #[derive(PartialEq, Eq, Serialize)]
@@ -61,7 +65,7 @@ pub(crate) fn run(ctx: &Context, args: &FetchArgs) -> Result<u8, AppError> {
     let began = Instant::now();
     let (interrupted, copied) = with_session(&Pool::open(ctx)?, args.member.as_deref(), format_args!("fetch {}", args.path), |held, _| {
         let remote = Path::new(&held.pool.project.checkout).join(&args.path).display().to_string();
-        let fetched = transfer(&held.taken.target, held.pool.signed(&held.taken.member).as_ref(), &remote, &args.dest, args.merge)?;
+        let fetched = transfer(&held.taken.target, held.pool.sandbox(&held.taken.member).as_ref(), &remote, &args.dest, args.merge)?;
         Ok((remote, fetched, held.taken.member.clone()))
     })?;
     match interrupted {
@@ -129,7 +133,7 @@ pub(super) fn bring_back(target: &Target, paths: &[PathBuf]) -> Result<(), AppEr
     })
 }
 
-fn transfer(target: &Target, signed: Option<&SignedUpload>, source: &str, dest: &Path, merge: bool) -> Result<Fetched, AppError> {
+fn transfer(target: &Target, sandbox: Option<&SandboxClient>, source: &str, dest: &Path, merge: bool) -> Result<Fetched, AppError> {
     fn install(entry: &Path, local: &Path) -> io::Result<()> {
         match fs_err::symlink_metadata(entry)? {
             source if source.is_dir() && existing(fs_err::symlink_metadata(local))?.is_some_and(|held| held.is_dir()) =>
@@ -165,7 +169,7 @@ fn transfer(target: &Target, signed: Option<&SignedUpload>, source: &str, dest: 
         }
     };
     let quoted = shell_quote(&archive);
-    let (route, download_fallback) = match signed.filter(|_| archive_bytes > upload_threshold()).map(|signed| signed.provider.download_file(&signed.sandbox_id, &archive, &local_archive)) {
+    let (route, download_fallback) = match sandbox.filter(|_| archive_bytes > signed_transfer_minimum()).map(|sandbox| sandbox.download_file(&archive, &local_archive)) {
         Some(Ok(())) => {
             transport::run(target, &format!("rm -f {quoted}"), Stdio::null(), &[], "removing the archive", Duration::MAX)?;
             (PackRoute::SignedUrl, None)
@@ -175,7 +179,7 @@ fn transfer(target: &Target, signed: Option<&SignedUpload>, source: &str, dest: 
             succeeded(transport::run(target, &format!("cat {quoted}; rc=$?; rm -f {quoted}; exit $rc"), file.into_file().into(), &[], "reading the archive", Duration::MAX)?, || {
                 format!("reading {source}")
             })?;
-            (PackRoute::Ssh, refused.and_then(Result::err).map(|error| AppError::from(error).message().to_owned()))
+            (PackRoute::Ssh, refused.and_then(Result::err).map(AppError::from))
         }
     };
 
