@@ -51,7 +51,7 @@ inline auto material_joint::bedded(const Surface_state unit) const -> Surface_st
 
 static inline auto rimmed(const Surface_state unit) -> Surface_state {
     const Dual<2> sunk = swept([depth = unit.gap_depth](const float at) { return at > 0.0F ? depth : 0.0F; }, unit.edge);
-    return unit.raised(with<&Dual<2>::slope_variance>(sunk, -metal::min(sunk.slope_variance, unit.height.slope_variance))).with<&Surface_state::gap_depth>(0.0F);
+    return unit.raised(with<&Dual<2>::slope_variance>(sunk, -metal::min3(sunk.slope_variance, unit.height.slope_variance, unit.coat.slope_variance))).with<&Surface_state::gap_depth>(0.0F);
 }
 
 static inline auto pointed(const Surface_state unit, const Surface_state filling) -> Surface_state {
