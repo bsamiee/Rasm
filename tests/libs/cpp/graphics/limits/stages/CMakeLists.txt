@@ -34,6 +34,7 @@ foreach(source IN LISTS stages)
         COMMAND "${jq}" -r --argjson cases false -f "${CMAKE_CURRENT_SOURCE_DIR}/controls.jq" "${listing}" > "${rows}"
         COMMAND "${jq}" -r --argjson cases true -f "${CMAKE_CURRENT_SOURCE_DIR}/controls.jq" "${listing}" > "${cases}"
         DEPENDS "${source}" controls.jq ${listers} ${records}
+        CODEGEN
         VERBATIM
     )
     add_executable(${tests} stages_test.cpp "${cases}")

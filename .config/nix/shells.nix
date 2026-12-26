@@ -157,7 +157,7 @@
             ];
             environmentIdentity = [ pkgs.local.ctcache ] ++ lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
           };
-          packages = [ pkgs.local.ctcache ];
+          packages = [ pkgs.local.ctcache ] ++ lib.optional isDarwin pkgs.gnused;
           variables = lib.optionalAttrs isDarwin { RHINO_SDK_CPP_ROOT = "${pkgs.local.rhino-sdk-cpp}"; };
         };
 
@@ -270,6 +270,15 @@
           ];
           variables = lib.optionalAttrs isDarwin {
             METAL_ANALYZER_CACHE_DIR = "$PRJ_ROOT/.cache/.build/metal-analyzer";
+          };
+          setup = lib.optionalAttrs isDarwin {
+            clangd = {
+              needs = [
+                "pnpm"
+                "vcpkg"
+              ];
+              run = "nx configure rasm -c xcode-lint";
+            };
           };
         };
 

@@ -244,8 +244,9 @@ static inline auto beveled(const Field_contour contour, const float bezel, const
     };
     const Lens_surface inner = across(-0.5F);
     const Lens_surface outer = across(0.5F);
-    const Lens_surface mean{safe_normalize(float3(0.5F * (lean(inner) + lean(outer)), 1.0F)), 0.5F * (inner.height + outer.height)};
-    return {contour.distance, contour.slope, mean, metal::length_squared(lean(outer) - lean(inner)) / 12.0F, field_coverage(contour.distance, metal::max(feather, pixel))};
+    const float share = metal::saturate(bezel / pixel);
+    const Lens_surface mean{safe_normalize(float3(0.5F * share * (lean(inner) + lean(outer)), 1.0F)), metal::mix(thickness, 0.5F * (inner.height + outer.height), share)};
+    return {contour.distance, contour.slope, mean, share * metal::length_squared(lean(outer) - lean(inner)) / 12.0F, field_coverage(contour.distance, metal::max(feather, pixel))};
 }
 
 // --- [RIBS]

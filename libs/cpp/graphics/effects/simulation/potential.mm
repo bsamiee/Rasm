@@ -9,6 +9,7 @@ using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::Shape;
+using graphics::scheduling::target_of;
 using graphics::scheduling::texture;
 using graphics::simulation::borrowed;
 using graphics::simulation::hierarchy;
@@ -27,8 +28,6 @@ constexpr auto padded(std::size_t length) -> std::size_t {
     const auto cells = ((length - 1U) >> level) + 1U;
     return (cells + cells % 2U) << level;
 }
-
-auto image(void* _Nullable held) -> id<MTLTexture> _Nullable { return borrowed<id<MTLTexture>>(held); }
 
 auto solved(const simulation_library& library, const simulation_potential& potential, id<MTLTexture> result) -> std::expected<void, Failure> {
     const auto& problem = potential.problem;
@@ -58,7 +57,7 @@ auto solved(const simulation_library& library, const simulation_potential& poten
     const auto other = [&](id<MTLTexture> _Nullable __strong& held) { return cells(MTLPixelFormatR32Float, finest).transform([&](id<MTLTexture> made) { held = made; }); };
     id<MTLTexture> _Nullable way{};
     id<MTLTexture> _Nullable curved{};
-    const auto mask = image(potential.mask);
+    const auto mask = borrowed<id<MTLTexture>>(potential.mask);
     const bool steered = mask != nil;
     const auto stated = [&](std::size_t at) {
         return bytes(
@@ -70,7 +69,7 @@ auto solved(const simulation_library& library, const simulation_potential& poten
             auto& finer = levels.front();
             const auto solution = channels[at];
             finer.pressure = steered ? finer.pressure : solution;
-            const Multigrid grid{.domain = domain, .levels = levels, .fenced = true};
+            const Multigrid grid{.domain = domain, .fenced = true, .levels = levels};
             const auto flat = [&](const char* kernel, std::vector<id<MTLTexture> _Nullable> textures) {
                 return Pass{.kernel = {.name = kernel}, .grid = finest, .textures = std::move(textures), .arguments = {{.slot = 0U, .value = Range{.buffer = sums}}}};
             };
@@ -90,7 +89,16 @@ auto solved(const simulation_library& library, const simulation_potential& poten
             const Pass prepare{
                 .kernel = {.name = "potential_prepare"},
                 .grid = finest,
-                .textures = {finer.source, finer.faces, finer.drains, solution, image(potential.source), image(potential.slopes), image(potential.guide), mask, image(potential.held)},
+                .textures =
+                    {finer.source,
+                        finer.faces,
+                        finer.drains,
+                        solution,
+                        borrowed<id<MTLTexture>>(potential.source),
+                        borrowed<id<MTLTexture>>(potential.slopes),
+                        borrowed<id<MTLTexture>>(potential.guide),
+                        mask,
+                        borrowed<id<MTLTexture>>(potential.held)},
                 .arguments = {{.slot = 0U, .value = stated(at)}}
             };
             return schedule.run(joined(std::array{std::vector{prepare}, at == 0U ? grid.coarsened() : std::vector<Pass>{}}))
@@ -100,7 +108,7 @@ auto solved(const simulation_library& library, const simulation_potential& poten
         const Pass compose{
             .kernel = {.name = "potential_compose"},
             .grid = {.width = result.width, .height = result.height, .depth = 1U},
-            .textures = {result, channels[0], channels[1], channels[2], channels[3], mask, image(potential.held)},
+            .textures = {result, channels[0], channels[1], channels[2], channels[3], mask, borrowed<id<MTLTexture>>(potential.held)},
             .arguments = {{.slot = 0U, .value = stated(0U)}}
         };
         return each(indices, channel).and_then([&] { return schedule.run(compose); }).and_then([&] { return schedule.finish(); });
@@ -117,10 +125,16 @@ auto solved(const simulation_library& library, const simulation_potential& poten
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto simulation_potential_solve(simulation_library* library, const simulation_potential* potential, const simulation_error** error) noexcept -> simulation_status {
-    return reported(error, [&] {
+    return reported(target_of(error), [&] {
         const auto& problem = potential->problem;
-        const id<MTLTexture> result = image(potential->result);
-        const std::array inputs{image(potential->source), image(potential->slopes), image(potential->guide), image(potential->mask), image(potential->held)};
+        const id<MTLTexture> result = borrowed<id<MTLTexture>>(potential->result);
+        const std::array inputs{
+            borrowed<id<MTLTexture>>(potential->source),
+            borrowed<id<MTLTexture>>(potential->slopes),
+            borrowed<id<MTLTexture>>(potential->guide),
+            borrowed<id<MTLTexture>>(potential->mask),
+            borrowed<id<MTLTexture>>(potential->held)
+        };
         const auto fits = [&](id<MTLTexture> _Nullable held) { return held == nil || (held.width == result.width && held.height == result.height && held.textureType == MTLTextureType2D); };
         return valid({
                          {.holds = result.textureType == MTLTextureType2D && std::ranges::all_of(inputs, fits), .reason = "every picture has the pixels of the result"},

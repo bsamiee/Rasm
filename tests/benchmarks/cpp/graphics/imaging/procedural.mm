@@ -204,6 +204,7 @@ auto starfield_layer_workload(const Compute_harness& harness, const benchmark::S
             .star_colors = 16U,
             .nebula_density = 0.65F,
             .nebula_gain = 0.45F,
+            .nebula_power = 2.0F,
             .dust = 0.6F,
             .dimming = 0.97F,
             .dust_noise = default_noise(),
@@ -211,7 +212,6 @@ auto starfield_layer_workload(const Compute_harness& harness, const benchmark::S
             .dust_mask = {},
             .dust_band = {0.42F, 0.68F},
             .extinction = {.x = 0.8F, .y = 1.0F, .z = 1.3F},
-            .nebula_power = 2.0F,
             .nebula_alignment = 1.0F,
             .dust_alignment = 1.0F,
             .reserved = 0U

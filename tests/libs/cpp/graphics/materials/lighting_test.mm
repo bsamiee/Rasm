@@ -44,8 +44,8 @@ struct Substance {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-template <typename Made>
-auto made(auto create) -> Made* {
+template <typename Made, auto Destroy>
+auto made(auto create) -> std::unique_ptr<Made, std::constant_wrapper<Destroy>> {
     Made* value = nullptr;
     const material_error* error = nullptr;
     const auto status = create(&value, &error);
@@ -53,12 +53,12 @@ auto made(auto create) -> Made* {
     material_error_destroy(error);
     INFO(message);
     REQUIRE(status == material_status_done);
-    return value;
+    return std::unique_ptr<Made, std::constant_wrapper<Destroy>>{value};
 }
 
 struct Bench {
     id<MTLDevice> device{MTLCreateSystemDefaultDevice()};
-    std::unique_ptr<material_library, std::constant_wrapper<material_library_destroy>> library{made<material_library>([&](auto value, auto error) {
+    std::unique_ptr<material_library, std::constant_wrapper<material_library_destroy>> library{made<material_library, material_library_destroy>([&](auto value, auto error) {
         const auto path = std::string{MATERIAL_SHADERS};
         const material_shaders shaders{.path = path.c_str(), .bytes = nullptr, .size = 0U, .listing = nullptr, .listing_size = 0U};
         return material_library_open(material_interface_digest(), (__bridge void*)device, &shaders, 1U, nullptr, value, error);
@@ -70,20 +70,18 @@ struct Bench {
         lighting.size = 1;
         lighting.side = 128;
         lighting.filtered_side = 64;
-        return std::unique_ptr<material_studio, std::constant_wrapper<material_studio_destroy>>{made<material_studio>(
-            [&](auto value, auto error) { return material_studio_create(library.get(), &lighting, value, error); })};
+        return made<material_studio, material_studio_destroy>([&](auto value, auto error) { return material_studio_create(library.get(), &lighting, value, error); });
     }
 
     auto scene(const material_body& body) const -> std::unique_ptr<material_scene, std::constant_wrapper<material_scene_destroy>> {
-        return std::unique_ptr<material_scene, std::constant_wrapper<material_scene_destroy>>{made<material_scene>(
-            [&](auto value, auto error) { return material_scene_create(library.get(), &body, value, error); })};
+        return made<material_scene, material_scene_destroy>([&](auto value, auto error) { return material_scene_create(library.get(), &body, value, error); });
     }
 
-    auto texture(NSUInteger side) const -> id<MTLTexture> {
-        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:side height:side mipmapped:NO];
+    auto texture(NSUInteger width, NSUInteger height) const -> id<MTLTexture> {
+        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:width height:height mipmapped:NO];
         descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
         descriptor.storageMode = MTLStorageModeShared;
-        return [device newTextureWithDescriptor:descriptor];
+        return test::metal::checked(test::metal::present([device newTextureWithDescriptor:descriptor], test::metal::Compute_failure::texture, "picture"));
     }
 
     static auto pixels(id<MTLTexture> texture) -> std::vector<std::array<float, 4>> {
@@ -95,7 +93,7 @@ struct Bench {
     auto lit(std::initializer_list<material_shape> shapes, const std::unique_ptr<material_studio, std::constant_wrapper<material_studio_destroy>>& studio, const material_shot& shot) const
         -> std::vector<std::array<float, 4>> {
         constexpr NSUInteger side = 48;
-        const auto gathered = texture(side);
+        const auto gathered = texture(side, side);
         const auto held = scene({.shapes = shapes.begin(), .shape_count = shapes.size()});
         const material_picture picture{.radiance = (__bridge void*)gathered, .normals = nullptr, .diffuse = nullptr, .specular = nullptr, .depths = nullptr, .motions = nullptr, .roughness = nullptr};
         const material_error* error = nullptr;
@@ -239,8 +237,7 @@ TEST_CASE("A preview shows every view of a formed material, and refuses a pictur
     REQUIRE(stage.preset_count > 0);
     const material_node node{.stage = stage.name, .record = stage.presets[0].record, .size = stage.size, .varying = nullptr, .varying_count = 0, .before = 0, .second = 0};
     const material_graph graph{.nodes = &node, .count = 1, .formed = 0};
-    const std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>> program{made<material_program>(
-        [&](auto value, auto error) { return material_program_create(bench.library.get(), &graph, value, error); })};
+    const auto program = made<material_program, material_program_destroy>([&](auto value, auto error) { return material_program_create(bench.library.get(), &graph, value, error); });
     constexpr std::size_t side = 48;
     const material_sheet_layer layer{.program = program.get(), .center = {}, .turn = {}};
     auto sheet = material_sheet_quick;
@@ -253,10 +250,7 @@ TEST_CASE("A preview shows every view of a formed material, and refuses a pictur
         material_error_destroy(error);
         return status;
     };
-    MTLTextureDescriptor* const wide = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:4 * side height:side mipmapped:NO];
-    wide.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-    wide.storageMode = MTLStorageModeShared;
-    const auto picture = [bench.device newTextureWithDescriptor:wide];
+    const auto picture = bench.texture(4 * side, side);
     REQUIRE(preview(picture) == material_status_done);
     const auto seen = Bench::pixels(picture);
     CHECK(std::ranges::all_of(seen | std::views::join, [](float value) static { return std::isfinite(value); }));
@@ -265,7 +259,7 @@ TEST_CASE("A preview shows every view of a formed material, and refuses a pictur
         const auto covered = std::ranges::count_if(std::views::indices(seen.size()), [&](std::size_t at) { return at % (4 * side) / side == view && seen[at][3] > 0.5F; });
         CHECK(covered > std::ptrdiff_t{side * side / 4});
     });
-    CHECK(preview(bench.texture(side)) == material_status_invalid);
+    CHECK(preview(bench.texture(side, side)) == material_status_invalid);
 }
 
 }

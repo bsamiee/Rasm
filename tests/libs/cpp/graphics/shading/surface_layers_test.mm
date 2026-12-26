@@ -249,7 +249,7 @@ TEST_CASE_METHOD(shading::Probes, "Sampling and brute force integrate the same l
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Random stacks reflect the same light with view and lamp exchanged and never more than arrives", "[gpu][shading][reflectance]") {
+TEST_CASE_METHOD(shading::Probes, "Random stacks reflect the same light with view and lamp exchanged and never more than arrives", "[native][gpu][shading][reflectance]") {
     constexpr std::size_t count = 512;
     constexpr std::uint32_t repeats = 64;
     std::mt19937 engine{7};

@@ -311,7 +311,7 @@ struct metal_denoiser {
 
     auto drained() -> std::expected<void, Failure> {
         return complete().transform_error([&](Failure cause) {
-            completion_error = completion_error || submission == Submission::endless ? std::move(completion_error) : std::optional{cause};
+            completion_error = std::move(completion_error).or_else([&] { return submission == Submission::endless ? std::nullopt : std::optional{cause}; });
             return cause;
         });
     }
@@ -333,8 +333,7 @@ struct metal_denoiser {
         };
         const auto recover = [&](Failure cause) {
             submission = Submission::invalidated;
-            std::ignore = drained();
-            return cause;
+            return drained().transform([&] { return cause; }).value_or(cause);
         };
         const bool wait = submission == Submission::pending ? !filter.committed || !request.same_model(*filter.committed) : submission != Submission::idle;
         return (wait ? drained() : std::expected<void, Failure>{}).and_then([&] {
@@ -511,7 +510,7 @@ extern "C" void metal_error_destroy(const metal_error* _Nullable error) noexcept
 
 extern "C" metal_status metal_denoiser_create(
     uint64_t interface_digest, void* _Nullable command_queue, metal_denoiser* _Nullable* _Nullable denoiser, const metal_error* _Nullable* _Nullable error) noexcept {
-    return answered(error, [&] -> std::expected<void, Failure> {
+    return answered(target_of(error), [&] -> std::expected<void, Failure> {
         std::ranges::for_each(target_of(denoiser), [](metal_denoiser* _Nullable& into) static { into = nullptr; });
         return denoiser == nullptr                              ? invalid("missing denoiser output")
                : command_queue == nullptr                       ? invalid("missing Metal command queue")
@@ -534,7 +533,7 @@ extern "C" void metal_denoiser_destroy(metal_denoiser* _Nullable denoiser) noexc
 }
 
 extern "C" metal_status metal_denoiser_execute(metal_denoiser* _Nullable denoiser, const metal_denoise_request* _Nullable request, const metal_error* _Nullable* _Nullable error) noexcept {
-    return answered(error, [&] -> std::expected<void, Failure> {
+    return answered(target_of(error), [&] -> std::expected<void, Failure> {
         return denoiser == nullptr  ? invalid("missing denoiser")
                : request == nullptr ? invalid("missing denoise request")
                                     : request_of(*request).and_then([denoiser](Request&& job) { return denoiser->serialized<&metal_denoiser::execute>(std::move(job)); });
@@ -542,7 +541,7 @@ extern "C" metal_status metal_denoiser_execute(metal_denoiser* _Nullable denoise
 }
 
 extern "C" metal_status metal_denoiser_sync(metal_denoiser* _Nullable denoiser, const metal_error* _Nullable* _Nullable error) noexcept {
-    return answered(error, [denoiser] { return denoiser != nullptr ? denoiser->serialized<&metal_denoiser::sync>() : invalid("missing denoiser"); });
+    return answered(target_of(error), [denoiser] { return denoiser != nullptr ? denoiser->serialized<&metal_denoiser::sync>() : invalid("missing denoiser"); });
 }
 
 extern "C" const metal_denoiser_interface* metal_denoiser_interface_read() noexcept {

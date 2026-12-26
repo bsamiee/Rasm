@@ -34,6 +34,7 @@ typedef struct Starfield_layer {
     uint32_t star_colors;
     float nebula_density;
     float nebula_gain;
+    float nebula_power;
     float dust;
     float dimming;
     metal_noise_source_parameters dust_noise;
@@ -41,7 +42,6 @@ typedef struct Starfield_layer {
     metal_table_texture dust_mask;
     packed_float2 dust_band;
     packed_float3 extinction;
-    float nebula_power;
     float nebula_alignment;
     float dust_alignment;
     uint32_t reserved;
@@ -50,7 +50,7 @@ typedef struct Starfield_layer {
 static_assert(sizeof(Fog_layer) == 408U && alignof(Fog_layer) == 8U);
 static_assert(__builtin_offsetof(Fog_layer, density) == 0U && __builtin_offsetof(Fog_layer, view) == 16U);
 static_assert(__builtin_offsetof(Fog_layer, variation) == 368U && __builtin_offsetof(Fog_layer, falloff) == 372U);
-static_assert(sizeof(Starfield_layer) == 1128U && alignof(Starfield_layer) == 8U);
+static_assert(sizeof(Starfield_layer) == 1120U && alignof(Starfield_layer) == 8U);
 
 #ifdef __METAL_VERSION__
 #include "../../shading/scatter.h"

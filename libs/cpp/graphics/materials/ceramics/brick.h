@@ -51,8 +51,8 @@ typedef struct ROLE(substance, 1.0F) material_brick {
     material_matrix clay;
     material_forming forming;
     material_firing firing;
-    material_units units;
     material_pointing pointing;
+    material_units units;
     STAGE
 } material_brick;
 

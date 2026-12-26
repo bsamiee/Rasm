@@ -14,16 +14,18 @@ struct Streak {
     float radius;
     float share;
 
+    static constexpr constant float edge = 1.5F;
+
     static auto of(const float2 from, const float2 to, const float radius) -> Streak {
         constexpr float widest = 0.5F * float(picture_widest_grain);
-        constexpr float narrowest = 0.5F;
-        constexpr float edge_variance = 1.0F / 12.0F;
+        constexpr float narrowest = 0.5F * edge;
+        constexpr float edge_variance = edge * edge / 20.0F;
         const float drawn = metal::clamp(radius, narrowest, widest);
         const float held = metal::min(radius, widest);
         return {from, to, drawn, M_PI_F * held * held / (2.0F * drawn * metal::distance(from, to) + M_PI_F * (drawn * drawn + edge_variance))};
     }
 
-    auto covered(const float2 pixel) const -> float { return share * metal::saturate(0.5F + radius - metal::length(segment_offset(pixel, from, to))); }
+    auto covered(const float2 pixel) const -> float { return share * metal::smoothstep(-0.5F * edge, 0.5F * edge, radius - metal::length(segment_offset(pixel, from, to))); }
 
     template <typename Mark>
     auto over(const float2 size, const Mark mark) const -> void {
@@ -34,7 +36,7 @@ struct Streak {
         const float2 travel = ordered(to) - start;
         const float2 bounds = ordered(size);
         const float slope = safe_div(travel.y, travel.x);
-        const float reach = radius + 0.5F;
+        const float reach = radius + 0.5F * edge;
         const float beside = reach * metal::sqrt(1.0F + slope * slope);
         const float first = metal::floor(metal::max(metal::min(start.x, start.x + travel.x) - reach, 0.0F));
         const float last = metal::min(metal::max(start.x, start.x + travel.x) + reach, bounds.x);

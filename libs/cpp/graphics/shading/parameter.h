@@ -1,12 +1,14 @@
 #pragma once
 
 #include "primitives.h" // IWYU pragma: export
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+#ifndef __METAL_VERSION__
+#ifdef __cplusplus
 #include <cmath> // IWYU pragma: export
-#elif !defined(__METAL_VERSION__) && __STDC_HOSTED__ && __has_include(<math.h>)
+#elif __STDC_HOSTED__ && __has_include(<math.h>)
 #include <math.h> // IWYU pragma: export
-#elif !defined(__METAL_VERSION__)
+#else
 #include <float.h> // IWYU pragma: export
+#endif
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -44,7 +46,7 @@ typedef enum parameter_unit : uint32_t {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #if !defined(__METAL_VERSION__) && __STDC_HOSTED__
-static inline const char* parameter_unit_code(const parameter_unit unit) {
+static inline const char* _Nonnull parameter_unit_code(const parameter_unit unit) {
     switch (unit) {
     case parameter_unit_one:
         return "1";

@@ -1,7 +1,6 @@
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
-#include "graphics/shading/transport.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/blend.h"
@@ -13,6 +12,7 @@
 #include "graphics/shading/projections.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surface_properties.h"
+#include "graphics/shading/transport.h"
 #include "graphics/vector/bezier.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -21,8 +21,8 @@ typedef struct ROLE(finish, 0.1F) material_sequins {
     float lean PARAMETER(parameter_unit_radian, 0.0F, 1.0F, "Standard deviation of the lean of a disc, which makes each flash alone") USUAL(0.03F, 0.3F);
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of tone between discs") USUAL(0.0F, 0.2F);
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Thickness of a disc") USUAL(0.00005F, 0.0003F);
-    material_weave_figure figure MEANING("Area the discs are sewn in, all over without one");
     uint32_t seed MEANING("Draw of the discs");
+    material_weave_figure figure MEANING("Area the discs are sewn in, all over without one");
     STAGE
 } material_sequins;
 

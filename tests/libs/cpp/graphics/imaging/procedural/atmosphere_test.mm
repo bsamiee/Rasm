@@ -21,7 +21,7 @@ namespace imaging {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Fog integrates extinction between start and cutoff and holds transmission past the medium", "[gpu][procedural]") {
+TEST_CASE("Fog integrates extinction between start and cutoff and holds transmission past the medium", "[native][gpu][procedural]") {
     constexpr unsigned width = 5U;
     constexpr unsigned height = 1U;
     constexpr auto intervals = static_cast<int>(width - 1U);

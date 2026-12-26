@@ -80,4 +80,5 @@ set(precompiled_headers
 list(TRANSFORM precompiled_headers REPLACE "^(.+)$" "$<$<COMPILE_LANGUAGE:OBJCXX>:<\\1$<ANGLE-R>>")
 target_precompile_headers(rasm-imaging-shader-tests PRIVATE ${precompiled_headers})
 target_metallib(rasm-imaging-shader-tests INCLUDE_TARGETS rasm-imaging-shaders)
-catch2_suite(rasm-imaging-shader-tests GPU TIMEOUT 60)
+catch2_suite(rasm-imaging-shader-tests GPU TIMEOUT 60 SPEC "~[native]")
+catch2_suite(rasm-imaging-shader-tests GPU TIMEOUT 60 SPEC "[native]")

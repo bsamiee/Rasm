@@ -6,16 +6,18 @@ using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
+using graphics::scheduling::target_of;
 using graphics::simulation::bounded;
 using graphics::simulation::reported;
 using graphics::simulation::Shapes;
 using graphics::simulation::shapes;
 using graphics::simulation::valid;
+using graphics::simulation::viewed;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto simulation_particles_create(simulation_library* library, uint32_t capacity, simulation_particles** particles, const simulation_error** error) noexcept -> simulation_status {
-    return reported(error, [&] {
+    return reported(target_of(error), [&] {
         const auto stored = [&](std::size_t length) { return buffer(library->device(), length, MTLResourceStorageModeShared); };
         return valid({{.holds = capacity > 0U, .reason = "a particle store needs room for one particle"}})
             .and_then([&] { return stored(capacity * sizeof(particle)); })
@@ -32,8 +34,8 @@ auto simulation_particles_create(simulation_library* library, uint32_t capacity,
 auto simulation_particles_advance(
     simulation_particles* particles, const particle_step* step, const fluid_source* source, float births, const simulation_fluid* _Nullable air, const simulation_error** error) noexcept
     -> simulation_status {
-    return reported(error, [&] {
-        auto& [library, capacity, buffers, first, owed] = *particles;
+    return reported(target_of(error), [&] {
+        auto& [library, capacity, first, buffers, owed] = *particles;
         const auto& [grains, alive, count] = buffers;
         auto placed = *step;
         placed.domain = air != nullptr ? air->domain : step->domain;
@@ -42,7 +44,7 @@ auto simulation_particles_advance(
                          {.holds = births >= 0.0F && std::isfinite(births), .reason = "births are a finite number above or at zero"},
                          {.holds = air == nullptr || air->scene != nullptr, .reason = "a fluid carries particles after it advanced"},
                      })
-            .and_then([&] { return shapes(source, 1U); })
+            .and_then([&] { return shapes(viewed(source, 1U)); })
             .and_then([&](const Shapes& fed) {
                 auto schedule = library.schedule();
                 const auto due = owed + static_cast<double>(births);

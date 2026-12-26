@@ -63,7 +63,7 @@ auto emitted(const imaging::Image& image, const metal_population_parameters& pop
     const auto ranks = test::metal::checked(image.gpu.buffer((threads + 1) * sizeof(std::uint32_t)));
     const auto run = [&](std::string_view entry, MTLSize size, std::vector<test::metal::Buffer_binding> buffers) {
         const std::vector<test::metal::Step> steps{test::metal::Dispatch{.entry = std::string{entry}, .grid = size, .buffers = std::move(buffers)}};
-        test::metal::checked(image.gpu.run(steps));
+        test::metal::checked(image.gpu.run(steps).transform([](const auto&) static {}));
     };
     run("population_count", grid, {{.index = 0, .buffer = ranks}, {.index = 1, .buffer = emission}});
     const auto counts = test::metal::buffer_span<std::uint32_t>(ranks);
@@ -124,7 +124,7 @@ TEST_CASE("Elements kept in contact never overlap", "[gpu][effects][populations]
     });
 }
 
-TEST_CASE("Pixels carry the light of the stored elements at any resolution", "[gpu][effects][populations]") {
+TEST_CASE("Pixels carry the light of the stored elements at any resolution", "[native][gpu][effects][populations]") {
     const auto population = clustered(0.0015F);
     const auto stored = imaging::with_image(1, 1, [&](const imaging::Image& image) {
         const auto light = [](const population_element& element) static { return std::numbers::pi * double(element.size * element.size * element.gain * element.share); };

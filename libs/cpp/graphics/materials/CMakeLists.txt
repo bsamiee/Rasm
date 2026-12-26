@@ -8,6 +8,7 @@ include(GNUInstallDirs)
 # --- [PATHS] ----------------------------------------------------------------------------
 
 file(GLOB interface CONFIGURE_DEPENDS "*.h")
+list(FILTER interface EXCLUDE REGEX "/lit_texel\\.h$")
 file(GLOB private_headers CONFIGURE_DEPENDS "*.hpp")
 file(GLOB records CONFIGURE_DEPENDS "*/*.h")
 file(GLOB_RECURSE documents CONFIGURE_DEPENDS "*.json")
@@ -25,6 +26,7 @@ target_sources(
     PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES ${interface} FILE_SET records TYPE HEADERS BASE_DIRS ../.. FILES ${records}
     INTERFACE
         FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES ${kernels}
+        FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES lit_texel.h
         FILE_SET documents TYPE SOURCES BASE_DIRS ../.. FILES ${documents}
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap MaterialsLayout.apinotes
     PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES ${private_headers}
@@ -35,7 +37,7 @@ target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)
 
 # --- [SHADERS]
 
-target_metallib(${PROJECT_NAME} INTERFACE materials.h preview.h SOURCES ${kernels} ${relief} INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging-shaders)
+target_metallib(${PROJECT_NAME} INTERFACE materials.h preview.h SOURCES ${kernels} ${relief} INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging-shaders OPTIONS -mllvm -inline-threshold=1000000)
 
 # --- [INSTALL] --------------------------------------------------------------------------
 

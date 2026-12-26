@@ -151,8 +151,8 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
 
     @Test func aPipelineSupportsIndirectCommandsOnlyWhereAsked() async throws {
         let library = try PipelineLibrary(device: GPU.current.device)
-        let direct = try await library.pipeline(for: ComputeRequest("transport_accumulate"))
-        let indirect = try await library.pipeline(for: ComputeRequest("transport_accumulate", supportsIndirectCommands: true))
+        let direct = try await library.pipeline(for: ComputeRequest("row_runs"))
+        let indirect = try await library.pipeline(for: ComputeRequest("row_runs", supportsIndirectCommands: true))
         #expect([direct, indirect].map(\.supportIndirectCommandBuffers) == [false, true])
     }
 

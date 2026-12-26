@@ -4,6 +4,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 #include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_utility.hpp>
 
 #include <algorithm>
 #include <array>
@@ -99,7 +100,7 @@ constexpr std::array<double (*)(const Realised&), magic_enum::enum_count<shading
     [](const Realised& on) static { return (on.straight[0] * on.straight[1] * on.straight[2]) + on.wandered(on.straight, on.center, 3); },
 };
 
-auto differentiated(double (*form)(const Realised&), std::span<const shading_dual, 3> inputs) -> std::array<double, 8> {
+auto differentiated(const std::invocable<const Realised&> auto& form, std::span<const shading_dual, 3> inputs) -> std::array<double, 8> {
     constexpr double reach = 0x1p-12;
     constexpr std::array heading{0.6, 0.8};
     constexpr std::array nodes{-std::numbers::sqrt3, 0.0, std::numbers::sqrt3};
@@ -184,7 +185,7 @@ constexpr auto noise_input =
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "Scale and drift move every pattern, and a pixel wider than its cells sees its mean", "[gpu][shading][noise]") {
+TEST_CASE_METHOD(shading::Probes, "Scale and drift move every pattern, and a pixel wider than its cells sees its mean", "[native][gpu][shading][noise]") {
     const auto basis = GENERATE(from_range(magic_enum::enum_values<metal_noise_basis_code>()));
     const auto rank = GENERATE(1, 2, 3, 4);
     CAPTURE(basis, rank);
@@ -222,7 +223,7 @@ TEST_CASE_METHOD(shading::Probes, "Scale and drift move every pattern, and a pix
     CHECK_THAT(seen, WithinAbs(mean, 0.2 * deviation));
 }
 
-TEST_CASE_METHOD(shading::Probes, "One octave of each terrain is its closed form in the noise beneath it", "[gpu][shading][noise]") {
+TEST_CASE_METHOD(shading::Probes, "One octave of each terrain is its closed form in the noise beneath it", "[native][gpu][shading][noise]") {
     const auto [kind, offset, terrain] = GENERATE(table<metal_fractal_code, float, double (*)(double, double)>(
         {{metal_fractal_code_multifractal, 0.25F, [](double level, double lift) static { return 1 + level + lift; }},
             {metal_fractal_code_hetero_terrain, 0.5F, [](double level, double lift) static { return level + lift; }},
@@ -263,7 +264,7 @@ TEST_CASE_METHOD(shading::Probes, "Dual operations carry the slope, curvature an
         };
     }) | std::ranges::to<std::vector>();
     const auto samples = probe<shading_dual, operations>("dual_probe", count, inputs);
-    const auto examined = [&]<shading_dual_case Operation> {
+    const auto examined = [&]<shading_dual_case Operation>(magic_enum::enum_constant<Operation>) {
         CAPTURE(Operation);
         const auto found = samples.template values<Operation>();
         std::ranges::for_each(std::views::indices(lost < 1e-3F || std::ranges::contains(bilinear, Operation) ? count : 0U), [&](std::size_t row) {
@@ -277,7 +278,7 @@ TEST_CASE_METHOD(shading::Probes, "Dual operations carry the slope, curvature an
             agrees(std::array{found[row].variance, found[row].slope_variance}, std::array{variance, slope_variance}, {.relative = 0.03});
         });
     };
-    [&]<std::size_t... At>(std::index_sequence<At...>) { (examined.template operator()<operations[At]>(), ...); }(std::make_index_sequence<operations.size()>{});
+    magic_enum::enum_for_each<shading_dual_case>(examined);
 }
 
 TEST_CASE_METHOD(shading::Probes, "Patterns keep the mean, the variance and the energy of their slopes at any distance, and repeat over their period", "[gpu][shading][noise]") {
@@ -293,7 +294,7 @@ TEST_CASE_METHOD(shading::Probes, "Patterns keep the mean, the variance and the 
     const auto samples = probe<shading_pattern_sample, patterns>("pattern_probe", points.size(), points, pixel, std::array{step}, std::array{period});
     constexpr std::size_t taps = std::size_t{shading_pattern_taps} * shading_pattern_taps;
     const auto drawn = probe<float, patterns>("pattern_taps", points.size() * taps, points, pixel);
-    const auto examined = [&]<shading_pattern_case Pattern> {
+    const auto examined = [&]<shading_pattern_case Pattern>(magic_enum::enum_constant<Pattern>) {
         CAPTURE(Pattern);
         const auto values = samples.template values<Pattern>();
         const auto pixels = std::views::indices(points.size()) | std::views::transform([seen = drawn.template values<Pattern>()](std::size_t point) {
@@ -325,7 +326,7 @@ TEST_CASE_METHOD(shading::Probes, "Patterns keep the mean, the variance and the 
         CHECK(gathered([](const auto& item, double seen, double) static { return std::pow(double(item.value) - seen, 2); })
               <= 0.5 * gathered([](const auto&, double, double spread) static { return spread; }));
     };
-    [&]<std::size_t... At>(std::index_sequence<At...>) { (examined.template operator()<patterns[At]>(), ...); }(std::make_index_sequence<patterns.size()>{});
+    magic_enum::enum_for_each<shading_pattern_case>(examined);
 }
 
 TEST_CASE_METHOD(shading::Probes, "Cells keep one site per identity, unchanged by whole periods", "[gpu][shading][noise]") {
@@ -346,7 +347,7 @@ TEST_CASE_METHOD(shading::Probes, "Cells keep one site per identity, unchanged b
     CHECK(sites.size() >= 100U);
 }
 
-TEST_CASE_METHOD(shading::Probes, "Unjittered Voronoi distances and cell radii follow the unit lattice", "[gpu][shading][noise]") {
+TEST_CASE_METHOD(shading::Probes, "Unjittered Voronoi distances and cell radii follow the unit lattice", "[native][gpu][shading][noise]") {
     constexpr std::array features{metal_voronoi_feature_code_f1, metal_voronoi_feature_code_f2};
     constexpr std::array boundaries{metal_voronoi_feature_code_distance_to_edge, metal_voronoi_feature_code_n_sphere_radius};
     constexpr std::array powers{0.5F, 1.0F, 2.0F, 3.0F, inf};

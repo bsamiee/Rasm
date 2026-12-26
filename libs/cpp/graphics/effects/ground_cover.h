@@ -15,7 +15,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_ground_cover_capacity = 32, shader_ground_cover_most_patches = 1 << 16, shader_ground_cover_most_megafragments = 128000 };
+enum { shader_ground_cover_capacity = 32, shader_ground_cover_most_patches = 1U << 16U, shader_ground_cover_most_megafragments = 128000 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

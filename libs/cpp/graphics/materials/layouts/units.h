@@ -95,6 +95,7 @@ typedef struct ROLE(finish, 1.0F) material_units {
     material_cell cell MEANING("Pattern the units are laid in");
     simd_float2 scatter PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Departure of corners the units share, in lengths and heights, neighbors staying joined");
     float stagger PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Largest departure of a whole straight course along its line, over the length of a unit") USUAL(0.0F, 0.25F);
+    material_tessellation tessellation;
     material_tolerance tolerance;
     material_edge_section edge;
     material_crown crown MEANING("Shape of a face between its edges");
@@ -103,7 +104,6 @@ typedef struct ROLE(finish, 1.0F) material_units {
     packed_float3 cut PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Size of the raw block units are cut from, 0 leaving each where it lies");
     uint32_t turns PARAMETER(parameter_unit_one, 0, 4, "Ways a unit fits its place, each as likely");
     uint32_t divisions PARAMETER(parameter_unit_one, 0, material_unit_divisions, "Halvings of a block of random ashlar, 4 at most, or rings of setts in a fan");
-    material_tessellation tessellation;
     uint32_t seed MEANING("Draw of the units");
 #ifdef __METAL_VERSION__
     auto laid(const Surface_state held) const -> struct Laid_unit;

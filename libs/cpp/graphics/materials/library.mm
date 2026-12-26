@@ -67,20 +67,18 @@ auto listed(NSDictionary<NSString*, id>* stage) -> std::expected<std::unique_ptr
     const auto whole = [](NSDictionary<NSString*, id>* of, NSString* key) static { return static_cast<std::uint32_t>(number(of[key])); };
     auto made = std::make_unique<Listed>(
         Listed{.name = text(stage, @"name"), .size = whole(stage, @"size"), .surfaces = whole(stage, @"surfaces"), .role = coded(role_names, text(stage, @"role")), .width = number(stage[@"width"])});
-    std::unordered_map<std::string, std::size_t> places{};
     std::string stranger{};
-    const auto kept = [&](NSDictionary<NSString*, id>* of, NSString* key) { return made->text.emplace_back(text(of, key)).c_str(); };
+    const auto kept = [&](NSDictionary<NSString*, id>* of, NSString* key) -> const std::string& { return made->text.emplace_back(text(of, key)); };
     each_item(stage, @"parameters", [&](NSDictionary<NSString*, id>* parameter) {
         const auto least = number(parameter[@"least"], -INFINITY);
         const auto most = number(parameter[@"most"], INFINITY);
         auto& cases = made->cases.emplace_back();
-        each_item(parameter, @"cases", [&](NSDictionary<NSString*, id>* choice) { cases.push_back({.name = kept(choice, @"name"), .value = whole(choice, @"value")}); });
-        places.emplace(text(parameter, @"path"), made->parameters.size());
+        each_item(parameter, @"cases", [&](NSDictionary<NSString*, id>* choice) { cases.push_back({.name = kept(choice, @"name").c_str(), .value = whole(choice, @"value")}); });
         made->enumerations.push_back(text(parameter, @"enumeration"));
         made->parameters.push_back({
-            .path = kept(parameter, @"path"),
-            .meaning = kept(parameter, @"meaning"),
-            .code = kept(parameter, @"code"),
+            .path = kept(parameter, @"path").c_str(),
+            .meaning = kept(parameter, @"meaning").c_str(),
+            .code = kept(parameter, @"code").c_str(),
             .unit = static_cast<parameter_unit>(whole(parameter, @"unit")),
             .scalar = coded(scalar_names, text(parameter, @"scalar")),
             .offset = whole(parameter, @"offset"),
@@ -94,21 +92,22 @@ auto listed(NSDictionary<NSString*, id>* stage) -> std::expected<std::unique_ptr
             .color = whole(parameter, @"color"),
         });
     });
-    each_item(
-        stage, @"parts", [&](NSDictionary<NSString*, id>* member) { made->members.push_back({.path = kept(member, @"path"), .part = kept(member, @"part"), .offset = whole(member, @"offset")}); });
+    each_item(stage, @"parts", [&](NSDictionary<NSString*, id>* member) {
+        made->members.push_back({.path = kept(member, @"path").c_str(), .part = kept(member, @"part").c_str(), .offset = whole(member, @"offset")});
+    });
     each_item(stage, @"presets", [&](NSDictionary<NSString*, id>* preset) {
         auto& record = made->records.emplace_back(made->size);
         auto& entries = made->entries.emplace_back();
         NSDictionary<NSString*, id>* const values = preset[@"values"];
         NSDictionary<NSString*, id>* const names = preset[@"names"];
         [values enumerateKeysAndObjectsUsingBlock:[&](NSString* path, id value, BOOL*) {
-            const auto place = places.find(std::string{scheduling::text(path)});
-            place != places.end() ? written(record, made->parameters[place->second], numbers<double>(value)) : void(stranger = scheduling::text(path));
+            const auto place = std::ranges::find(made->parameters, scheduling::text(path), [](const material_parameter& parameter) static { return std::string_view{parameter.path}; });
+            place != made->parameters.end() ? written(record, *place, numbers<double>(value)) : void(stranger = scheduling::text(path));
         }];
         [names enumerateKeysAndObjectsUsingBlock:[&](NSString* place, id name, BOOL*) {
             entries.push_back({.place = made->text.emplace_back(scheduling::text(place)).c_str(), .name = made->text.emplace_back(scheduling::text(static_cast<NSString*>(name))).c_str()});
         }];
-        made->presets.push_back({.name = kept(preset, @"name"), .record = record.data(), .entries = entries.data(), .entry_count = entries.size()});
+        made->presets.push_back({.name = kept(preset, @"name").c_str(), .record = record.data(), .entries = entries.data(), .entry_count = entries.size()});
     });
     return stranger.empty() ? std::expected<std::unique_ptr<Listed>, Failure>{std::move(made)} : failure(Cause::invalid, made->name + ": a preset sets " + stranger + ", which is no control");
 }
@@ -117,13 +116,13 @@ auto listed(NSDictionary<NSString*, id>* stage) -> std::expected<std::unique_ptr
 
 // --- [RECORDS]
 
-auto Listed::preset(std::string_view wanted) const -> const material_preset* _Nullable {
+auto Listed::preset(std::string_view wanted) const -> std::optional<const material_preset&> {
     const auto found = std::ranges::find(presets, wanted, [](const material_preset& held) static { return std::string_view{held.name}; });
-    return found != presets.end() ? &*found : nullptr;
+    return found != presets.end() ? std::optional<const material_preset&>{*found} : std::nullopt;
 }
 
-auto named(const material_entry* _Nullable entries, std::size_t count) -> std::map<std::string, std::string> {
-    return viewed(entries, count)
+auto named(std::span<const material_entry> entries) -> std::map<std::string, std::string> {
+    return entries
            | std::views::transform([](const material_entry& entry) static { return std::pair{std::string{entry.place}, std::string{entry.name}}; })
            | std::ranges::to<std::map<std::string, std::string>>();
 }
@@ -138,7 +137,7 @@ auto kept(const material_node& node) -> Node {
         .second = node.second,
         .base = stated(node.base),
         .name = stated(node.name),
-        .names = named(node.entries, node.entry_count),
+        .names = named(viewed(node.entries, node.entry_count)),
     };
 }
 
@@ -146,19 +145,37 @@ auto loaded(std::span<const std::byte> record, const material_parameter& paramet
     const auto size = scalar_size(parameter.scalar);
     std::array<std::byte, sizeof(float)> word{};
     std::ranges::copy(record.subspan(parameter.offset + lane * size, size), word.begin());
-    return parameter.scalar == material_scalar_float32 ? double{std::bit_cast<float>(word)}
-           : parameter.scalar == material_scalar_int32 ? static_cast<double>(std::bit_cast<std::int32_t>(word))
-                                                       : static_cast<double>(std::bit_cast<std::uint32_t>(word));
+    switch (parameter.scalar) {
+    case material_scalar_float32:
+        return double{std::bit_cast<float>(word)};
+    case material_scalar_int32:
+        return std::bit_cast<std::int32_t>(word);
+    case material_scalar_uint32:
+    case material_scalar_uint16:
+    case material_scalar_uint8:
+        return std::bit_cast<std::uint32_t>(word);
+    }
+    __builtin_verbose_trap("material_scalar", "the scalar is no enumerator");
 }
 
 auto store(std::span<std::byte> record, material_scalar scalar, double value) -> void {
-    const auto word = scalar == material_scalar_float32 ? std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<float>(value))
-                      : scalar == material_scalar_int32 ? std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<std::int32_t>(value))
-                                                        : std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<std::uint32_t>(value));
-    std::ranges::copy(word | std::views::take(scalar_size(scalar)), record.begin());
+    const auto word = [&] {
+        switch (scalar) {
+        case material_scalar_float32:
+            return std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<float>(value));
+        case material_scalar_int32:
+            return std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<std::int32_t>(value));
+        case material_scalar_uint32:
+        case material_scalar_uint16:
+        case material_scalar_uint8:
+            return std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<std::uint32_t>(value));
+        }
+        __builtin_verbose_trap("material_scalar", "the scalar is no enumerator");
+    };
+    std::ranges::copy(word() | std::views::take(scalar_size(scalar)), record.begin());
 }
 
-auto broken(const Listed& stage, std::span<const std::byte> record, std::span<const material_varying> varying) -> const material_parameter* _Nullable {
+auto broken(const Listed& stage, std::span<const std::byte> record, std::span<const material_varying> varying) -> std::optional<const material_parameter&> {
     const auto absent = [&](const material_parameter& parameter) {
         const std::string_view path{parameter.path};
         const auto part = path.substr(0U, path.ends_with(']') ? path.size() : path.rfind('.') + 1U);
@@ -189,7 +206,7 @@ auto broken(const Listed& stage, std::span<const std::byte> record, std::span<co
         return !(fixed || absent(parameter)) || !driven;
     };
     const auto found = std::ranges::find_if(stage.parameters, outside);
-    return found != stage.parameters.end() ? &*found : nullptr;
+    return found != stage.parameters.end() ? std::optional<const material_parameter&>{*found} : std::nullopt;
 }
 
 }
@@ -228,13 +245,13 @@ auto material_library::open(const material_shaders& source) -> std::expected<voi
                                                                : keep();
     };
     const auto channelled = [&](NSDictionary<NSString*, id>* row) {
-        const auto kept = [&](NSString* key) { return names.emplace_back(text(row, key)).c_str(); };
+        const auto kept = [&](NSString* key) -> const std::string& { return names.emplace_back(text(row, key)); };
         const auto value = [&](NSString* key) { return number(row[key]); };
         channels.push_back({
-            .name = kept(@"name"),
-            .exchange = kept(@"exchange"),
-            .meaning = kept(@"meaning"),
-            .code = kept(@"code"),
+            .name = kept(@"name").c_str(),
+            .exchange = kept(@"exchange").c_str(),
+            .meaning = kept(@"meaning").c_str(),
+            .code = kept(@"code").c_str(),
             .property = static_cast<material_property>(value(@"property")),
             .unit = static_cast<parameter_unit>(value(@"unit")),
             .lanes = static_cast<std::uint32_t>(value(@"lanes")),
@@ -287,14 +304,14 @@ auto material_library::describe() -> void {
     parts.assign_range(components | described);
 }
 
-auto material_library::listing(std::string_view name) const -> const Listed* _Nullable {
+auto material_library::listing(std::string_view name) const -> std::optional<const Listed&> {
     const auto found = std::ranges::find(listings, name, [](const auto& stage) static -> std::string_view { return stage->name; });
-    return found != listings.end() ? found->get() : nullptr;
+    return found != listings.end() ? std::optional<const Listed&>{**found} : std::nullopt;
 }
 
-auto material_library::record(std::string_view name) const -> const Listed* _Nullable {
+auto material_library::record(std::string_view name) const -> std::optional<const Listed&> {
     const auto found = std::ranges::find(components, name, [](const auto& part) static -> std::string_view { return part->name; });
-    return found != components.end() ? found->get() : listing(name);
+    return found != components.end() ? std::optional<const Listed&>{**found} : listing(name);
 }
 
 auto material_library::lanes(std::uint32_t property) const -> std::uint32_t {

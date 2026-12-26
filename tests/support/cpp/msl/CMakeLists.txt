@@ -2,7 +2,7 @@ project(rasm-test-msl LANGUAGES CXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-find_program(sed sed REQUIRED)
+find_program(gnu_sed sed REQUIRED)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -29,7 +29,7 @@ function(target_metal_sources target)
             OUTPUT "${lowered}"
             BYPRODUCTS "${expanded}"
             COMMAND "${CMAKE_CXX_COMPILER}" -x c++ ${language} ${shader_DEFINITIONS} -isystem "${msl}" ${shader_INCLUDES} -MD -MF "${lowered}.d" -MQ "${lowered}" -E "${source}" -o "${expanded}"
-            COMMAND "${sed}" -E -f "${msl}/lower.sed" "${expanded}" > "${lowered}"
+            COMMAND "${gnu_sed}" -E -f "${msl}/lower.sed" "${expanded}" > "${lowered}"
             DEPENDS "${source}" "${msl}/lower.sed" ${shader_DEPENDS}
             DEPFILE "${lowered}.d"
             VERBATIM

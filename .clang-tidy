@@ -49,6 +49,8 @@ Checks:
 
     # `custom-throw-expression` reports each throw outside a program, where a test raises a foreign type to reach a catch-all arm
     - -bugprone-std-exception-baseclass
+    # `custom-fixed-member` reads fields of C++ types alone, where this check crashes on [an Objective-C instance variable](https://github.com/llvm/llvm-project/issues/65105)
+    - -cppcoreguidelines-avoid-const-or-ref-data-members
     # `libc++` hardening covers container subscripts, including `std::array`
     - -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access
     - -cppcoreguidelines-pro-bounds-constant-array-index
@@ -271,7 +273,7 @@ CustomChecks:
 
     # --- [DECLARATIONS]
 
-    # Clang attaches a loop pragma to its loop as a statement attribute, `musttail` marks a `return` of a call, and Swift imports a block parameter under `noescape` as a non-escaping closure
+    # Clang attaches a loop pragma to its loop as a statement attribute, `musttail` marks a `return` of a call, Swift imports a block parameter under `noescape` as a non-escaping closure, and an Objective-C method names every parameter
     - Name: attribute-ban
       Query: |-
           let known stmt(anyOf(expr(), compoundStmt(), declStmt(), nullStmt(), returnStmt(), ifStmt(), forStmt(), cxxForRangeStmt(), whileStmt(), doStmt(), switchStmt(), switchCase(), breakStmt(), continueStmt(), gotoStmt(), labelStmt(), cxxTryStmt(), cxxCatchStmt(), asmStmt(), coroutineBodyStmt(), coreturnStmt(), objcTryStmt(), objcCatchStmt(), objcFinallyStmt(), objcThrowStmt(), autoreleasePoolStmt(), ompExecutableDirective()))
@@ -280,7 +282,7 @@ CustomChecks:
           match callExpr(callee(functionDecl(hasAnyName("__builtin_expect", "__builtin_expect_with_probability")))).bind("expectation")
           match callExpr(callee(functionDecl(hasName("__builtin_assume")))).bind("assumption")
           match decl(unless(isImplicit()), hasAttr("attr::WarnUnusedResult")).bind("result")
-          match decl(unless(isImplicit()), hasAttr("attr::Unused")).bind("unused")
+          match decl(unless(isImplicit()), hasAttr("attr::Unused"), unless(parmVarDecl(hasDeclContext(objcMethodDecl())))).bind("unused")
           match decl(unless(isImplicit()), hasAttr("attr::Deprecated")).bind("deprecated")
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::Hot"), hasAttr("attr::NoInline"), hasAttr("attr::AlwaysInline"), hasAttr("attr::Flatten"), hasAttr("attr::OptimizeNone"))).bind("optimizer")
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::Pure"), hasAttr("attr::Const"))).bind("pure")
@@ -547,6 +549,15 @@ CustomChecks:
           let copies cxxRecordDecl(hasMethod(cxxConstructorDecl(isCopyConstructor(), isUserProvided())), unless(hasMethod(cxxConstructorDecl(isMoveConstructor()))))
           match callExpr(argumentCountIs(1), callee(functionDecl(hasName("::std::move"))), hasArgument(0, expr(hasType(copies))), unless(isExpansionInSystemHeader()), unless(isInTemplateInstantiation())).bind("call")
       Diagnostic: [{ BindName: call, Message: 'Type has no move constructor, so `std::move` copies it, remove the call or build the object in place' }]
+    # Types that delete both their copy and their move keep one identity, so a fixed member costs them nothing
+    - Name: fixed-member
+      Query: |-
+          let copied cxxConstructorDecl(isCopyConstructor())
+          let moved cxxConstructorDecl(isMoveConstructor(), unless(isDeleted()))
+          let pinned cxxRecordDecl(has(cxxConstructorDecl(copied, isDeleted())), unless(has(moved)))
+          let value cxxRecordDecl(unless(isLambda()), unless(isExpansionInSystemHeader()), unless(pinned))
+          match fieldDecl(hasType(qualType(anyOf(hasCanonicalType(referenceType()), isConstQualified()))), hasParent(value)).bind("member")
+      Diagnostic: [{ BindName: member, Message: 'Reference or `const` member of a copyable or movable type, hold a value, a `std::reference_wrapper` or a view' }]
     # Explicit object parameters carry the closure's value category into capture access
     - Name: lambda-state
       Query: |-

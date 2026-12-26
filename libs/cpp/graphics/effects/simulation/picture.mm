@@ -12,6 +12,7 @@ using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::Schedule;
 using graphics::scheduling::Shape;
+using graphics::scheduling::target_of;
 using graphics::scheduling::texture;
 using graphics::simulation::borrowed;
 using graphics::simulation::count_of;
@@ -43,8 +44,6 @@ struct Smoke {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto image(void* _Nullable held) -> id<MTLTexture> _Nullable { return borrowed<id<MTLTexture>>(held); }
 
 auto tabulated(const simulation_library& library, Schedule& schedule, const fire_medium& medium) -> std::expected<id<MTLTexture>, Failure> {
     const MTLSize cells{.width = fire_spectrum_temperatures, .height = fire_rows, .depth = 1U};
@@ -92,7 +91,7 @@ auto drawn(const simulation_library& library, const simulation_drawing& drawing,
     const auto grains = particles != nullptr ? simulation_particles_count_read(particles) : 0U;
     const auto device = library.device();
     auto layer = drawing.layer;
-    layer.domain = fluid != nullptr ? fluid->domain : layer.domain;
+    std::ranges::for_each(target_of(fluid), [&](const simulation_fluid& held) { layer.domain = held.domain; });
     auto held = images;
     const auto scratch = [&](id<MTLTexture> _Nullable __strong& slot, bool wanted, MTLPixelFormat format) {
         return wanted && slot == nil ? texture(device, Shape{.format = format, .extent = picture}).transform([&](id<MTLTexture> made) { slot = made; }) : std::expected<void, Failure>{};
@@ -146,17 +145,17 @@ auto drawn(const simulation_library& library, const simulation_drawing& drawing,
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto simulation_draw(simulation_library* library, const simulation_drawing* drawing, const simulation_error** error) noexcept -> simulation_status {
-    return reported(error, [&] {
+    return reported(target_of(error), [&] {
         const auto& layer = drawing->layer;
         const auto& lens = layer.view.camera.lens;
         const auto* const fluid = drawing->fluid;
         const Images images{
-            .target = image(drawing->target),
-            .background = image(drawing->background),
-            .depth = image(drawing->depth),
-            .radiance = image(drawing->radiance),
-            .transmission = image(drawing->transmission),
-            .deflection = image(drawing->deflection)
+            .target = borrowed<id<MTLTexture>>(drawing->target),
+            .background = borrowed<id<MTLTexture>>(drawing->background),
+            .depth = borrowed<id<MTLTexture>>(drawing->depth),
+            .radiance = borrowed<id<MTLTexture>>(drawing->radiance),
+            .transmission = borrowed<id<MTLTexture>>(drawing->transmission),
+            .deflection = borrowed<id<MTLTexture>>(drawing->deflection)
         };
         const auto fits = [&](id<MTLTexture> _Nullable held) { return held == nil || (held.width == lens.width && held.height == lens.height && held.textureType == MTLTextureType2D); };
         const bool lit = fluid == nullptr || longest_of(extent(fluid->quantity)) <= std::size_t{fire_most_light_block} * drawing->light_cells;

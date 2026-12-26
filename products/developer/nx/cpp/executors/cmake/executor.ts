@@ -79,7 +79,11 @@ const cmakeExecutor = executor.batch(
                     onEmpty: () => Effect.void,
                     onNonEmpty: (units) => {
                         const { task, step, commands } = Array.headNonEmpty(units);
-                        const configuring = new CMakeTree({ workspaceRoot: root, tree: task.options.tree }).configure(step.configure, task.options.__unparsed__).pipe(Effect.andThen(Effect.forEach(units, (unit) => settle(unit, Exit.succeed('')), { discard: true })), Effect.scoped);
+                        const configuring = new CMakeTree({ workspaceRoot: root, tree: task.options.tree }).configure(step.configure, task.options.__unparsed__).pipe(
+                            Effect.flatMap(({ presets, folder, commandOptions }) => (presets.tidy(step.configure).length === 0 ? Effect.void : runProcess(['cmake', '--build', folder, '--target', 'codegen'], commandOptions))),
+                            Effect.andThen(Effect.forEach(units, (unit) => settle(unit, Exit.succeed('')), { discard: true })),
+                            Effect.scoped,
+                        );
                         return (step.build === undefined && commands.length === 0 ? configuring : perform(units, step, task.options)).pipe(
                             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, task.launch.spawner),
                             Effect.catch((error) => Effect.forEach(units, (unit) => settle(unit, Exit.fail(error)), { discard: true })),

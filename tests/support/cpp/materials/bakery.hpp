@@ -63,7 +63,7 @@ class Bakery {
 public:
     static auto open(std::span<const std::filesystem::path> beside = {}) -> std::expected<Bakery, metal::Compute_error>;
 
-    auto library() const -> material_library* _Nonnull;
+    auto library() const [[clang::lifetimebound]] -> material_library&;
     auto stages() const [[clang::lifetimebound]] -> std::span<const material_stage>;
     auto channels() const [[clang::lifetimebound]] -> std::span<const material_channel>;
     auto usage() const -> material_usage;

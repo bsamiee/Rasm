@@ -135,10 +135,11 @@ function(target_metallib target)
     # --- [LINKING]
 
     set(output "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.metallib")
+    string(REGEX REPLACE "^.+$" CODEGEN codegen "${library_EMBEDDED_IN}")
     add_custom_command(
         OUTPUT "${output}"
         COMMAND "${xcrun}" --sdk macosx metal "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" "$<${debug_info}:-frecord-sources>" ${air_files} -o "${output}"
-        DEPENDS ${air_files}
+        DEPENDS ${air_files} ${codegen}
         COMMAND_EXPAND_LISTS
         VERBATIM
     )

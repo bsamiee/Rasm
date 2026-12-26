@@ -32,13 +32,13 @@ auto layered(MTLPixelFormat format, std::size_t side, std::size_t slices) -> Sha
 
 auto over(id<MTLTexture> target) -> MTLSize { return {.width = target.width, .height = target.height, .depth = target.arrayLength}; }
 
-auto transform(const char* kernel, id<MTLTexture> output, id<MTLTexture> input) -> Pass {
+auto transform(std::string kernel, id<MTLTexture> output, id<MTLTexture> input) -> Pass {
     constexpr auto lanes_in_group = 32UZ;
     const auto side = output.width;
     const auto lanes = side / ocean_radix;
     const auto lines = std::clamp(lanes_in_group / lanes, 1UZ, side);
     return {
-        .kernel = {.name = kernel, .constants = {{.index = ocean_constant_side, .value = static_cast<std::uint32_t>(side)}}},
+        .kernel = {.name = std::move(kernel), .constants = {{.index = ocean_constant_side, .value = static_cast<std::uint32_t>(side)}}},
         .grid = {.width = lanes, .height = side, .depth = output.arrayLength},
         .textures = {output, input},
         .group = MTLSize{.width = lanes, .height = lines, .depth = 1U},
@@ -51,7 +51,7 @@ auto transform(const char* kernel, id<MTLTexture> output, id<MTLTexture> input) 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto simulation_ocean_create(simulation_library* library, const ocean_sea* sea, uint32_t side, simulation_ocean** ocean, const simulation_error** error) noexcept -> simulation_status {
-    return reported(error, [&] {
+    return reported(target_of(error), [&] {
         const std::array sizes{sea->sizes.x, sea->sizes.y, sea->sizes.z};
         const std::array positive{sizes[0], sea->fetch, sea->depth, sea->minimum_wind_speed, sea->peak_enhancement};
         const bool sound =
@@ -74,7 +74,7 @@ auto simulation_ocean_create(simulation_library* library, const ocean_sea* sea, 
 }
 
 auto simulation_ocean_advance(simulation_ocean* ocean, double time, float choppiness, const simulation_foam* _Nullable foam, const simulation_error** error) noexcept -> simulation_status {
-    return reported(error, [&] {
+    return reported(target_of(error), [&] {
         const auto grown = [&](id<MTLTexture> _Nullable __strong& held) {
             return foam != nullptr && held == nil
                        ? texture(ocean->library.device(), layered(MTLPixelFormatR16Float, ocean->waves.width, ocean_bands)).transform([&](id<MTLTexture> made) { held = made; })

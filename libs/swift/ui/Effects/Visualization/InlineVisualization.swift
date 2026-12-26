@@ -126,20 +126,21 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
     }
 
     internal static func groupShader(phase: Float, radius: Float, grain: Float, vertical: Bool, softness: Float = 0.16) -> Shader {
-        Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "glyph_reveal_group"), arguments: [.float4(phase, radius, grain, vertical ? 1 : 0), .float(softness)])
+        Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "glyph_reveal_group"), arguments: [.data(Data(elements: [GroupReveal(phase: phase, blur: radius, grain: grain, softness: softness, vertical: vertical ? 1 : 0)]))])
     }
 
     public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
         let (distance, radius, grain, softness) = budget.prefersTransitionCrossfade ? Profile.fade.controls : profile.controls
         let reach = CGFloat(abs(distance) + radius)
         let offsets = lines.map(\.glyphs.count).reductions(0, +)
-        let rows = zip(lines, offsets.adjacentPairs()).flatMap { line, offset in [line.span.lowerBound, line.span.upperBound, Float(offset.0), Float(offset.1)] }
+        let rows = zip(lines, offsets.adjacentPairs()).map { line, offset in RevealLine(start: line.span.lowerBound, end: line.span.upperBound, first: UInt32(offset.0), last: UInt32(offset.1)) }
+        let slots = lines.flatMap(\.glyphs).map { glyph in RevealSlot(start: glyph.span.lowerBound, end: glyph.span.upperBound, rank: Float(glyph.index)) }
+        let record = GlyphReveal(
+            elapsed: elapsed, stagger: stagger, duration: duration, grain: grain > 0 ? max(grain, Float(context.pixelLength)) : 0, rise: distance, blur: radius, softness: softness,
+            vertical: axis == .vertical ? 1 : 0, lines: UInt32(rows.count))
         let shader = Shader(
             function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "glyph_reveal"),
-            arguments: [
-                .boundingRect, .floatArray(lines.flatMap { line in line.glyphs.flatMap { glyph in [glyph.span.lowerBound, glyph.span.upperBound, Float(glyph.index)] } }), .floatArray(rows),
-                .float4(elapsed, stagger, duration, grain > 0 ? max(grain, Float(context.pixelLength)) : 0), .float4(distance, radius, axis == .vertical ? 1 : 0, softness)
-            ])
+            arguments: [.boundingRect, .data(Data(elements: [record])), .data(Data(elements: rows)), .data(Data(elements: slots))])
         return .layer(shader, maxSampleOffset: axis == .vertical ? CGSize(width: reach, height: 0) : CGSize(width: 0, height: reach))
     }
 }

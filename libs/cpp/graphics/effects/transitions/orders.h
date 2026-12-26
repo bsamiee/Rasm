@@ -73,7 +73,7 @@ struct Turn_span {
         constexpr float margin = 1e-4F;
         const auto beside = [&](const float2 corner) {
             const float2 arm = half_size * corner - origin;
-            return metal::precise::atan2(origin.y * arm.x - origin.x * arm.y, -metal::dot(origin, arm));
+            return metal::all(arm == 0.0F) ? 0.0F : metal::precise::atan2(origin.y * arm.x - origin.x * arm.y, -metal::dot(origin, arm));
         };
         const auto outside = [&] {
             const float4 ends(beside(float2(1.0F, 1.0F)), beside(float2(-1.0F, 1.0F)), beside(float2(1.0F, -1.0F)), beside(float2(-1.0F, -1.0F)));

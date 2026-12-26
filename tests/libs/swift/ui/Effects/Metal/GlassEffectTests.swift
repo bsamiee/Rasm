@@ -93,7 +93,7 @@ import Testing
         let positions = try await Self.lens(radius: 32).sampledPositions(width: 64, height: 64)
         let radius: (Int, Int) -> Float = { x, y in hypot(Float(x) + 0.5 - 32, Float(y) + 0.5 - 32) }
         #expect(positions.farthest { x, y in radius(x, y) > 38 } < 0.05)
-        #expect(abs(positions.farthest { x, y in radius(x, y) < 30 } - 0.95) < 0.05)
+        #expect(abs(positions.farthest { x, y in radius(x, y) < 30 } - 1.02) < 0.05)
     }
 }
 

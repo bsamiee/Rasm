@@ -11,7 +11,6 @@
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <expected>
 #include <filesystem>
@@ -21,7 +20,6 @@
 #include <map>
 #include <numeric>
 #include <optional>
-#include <print>
 #include <ranges>
 #include <set>
 #include <span>
@@ -170,7 +168,17 @@ auto limits_of(const material_parameter& control) -> std::vector<std::optional<d
 }
 
 auto width_of(const material_parameter& control) -> std::size_t {
-    return control.scalar == material_scalar_uint8 ? sizeof(std::uint8_t) : control.scalar == material_scalar_uint16 ? sizeof(std::uint16_t) : sizeof(float);
+    switch (control.scalar) {
+    case material_scalar_uint8:
+        return sizeof(std::uint8_t);
+    case material_scalar_uint16:
+        return sizeof(std::uint16_t);
+    case material_scalar_float32:
+    case material_scalar_uint32:
+    case material_scalar_int32:
+        return sizeof(std::uint32_t);
+    }
+    __builtin_verbose_trap("Material tests", "Scalar holds no listed value");
 }
 
 auto beyond(const material_parameter& control) -> std::vector<double> {
@@ -209,10 +217,25 @@ auto rewritten(std::vector<Formed> chain, const material_parameter& control, std
     return chain;
 }
 
+auto nearest(std::vector<Formed> chain, const material_parameter& control) -> std::vector<Formed> {
+    return rewritten(
+        std::move(chain), control, control.case_count > 0U ? double(viewed(control.cases, control.case_count).front().value) : std::clamp(0.0, double(control.least), double(control.most)));
+}
+
+auto formed_part(std::vector<Formed> chain, const material_stage& stage, std::string_view control) -> std::vector<Formed> {
+    const auto part = control.substr(0U, control.ends_with(']') ? control.size() : control.rfind('.') + 1U);
+    const auto within = std::views::filter([part](const material_parameter& other) { return !part.empty() && std::string_view{other.path}.starts_with(part); });
+    const auto controls = viewed(stage.parameters, stage.parameter_count) | within | std::ranges::to<std::vector>();
+    const bool absent = std::ranges::all_of(controls, [&](const material_parameter& other) {
+        return std::ranges::all_of(std::span{chain.back().record}.subspan(other.offset, other.lanes * width_of(other)), [](std::byte held) static { return held == std::byte{}; });
+    });
+    return absent ? std::ranges::fold_left(controls, std::move(chain), nearest) : chain;
+}
+
 // --- [PICTURES]
 
-auto unindexed(const char* path) -> std::string {
-    NSString* const whole = @(path);
+auto unindexed(std::string_view path) -> std::string {
+    NSString* const whole = test::metal::ns_string(path);
     NSString* const named = [whole stringByReplacingOccurrencesOfString:@R"(\[\d+\])" withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0U, whole.length)];
     const auto bytes = [named dataUsingEncoding:NSUTF8StringEncoding];
     return {static_cast<const char*>(bytes.bytes), bytes.length};
@@ -274,10 +297,10 @@ auto level(const Baked& picture, std::size_t x, std::size_t y) -> float { return
 TEST_CASE("the first small squares of a material end, bare, weathered and sampled", "[.][first-run]") {
     std::ranges::for_each(cases(), [](const Case& tried) static {
         const auto runs = [&](const auto& work) {
-            std::print(stderr, "{}{}", tried.name, running);
+            test::metal::report(std::format("{}{}", tried.name, running));
             CHECK(spent(work).seconds > 0.0);
         };
-        std::println(stderr, "{} forms", tried.name);
+        test::metal::report(std::format("{} forms\n", tried.name));
         const auto program = checked(bakery().program(tried.chain));
         runs([&] { return bakery().bake(tried.chain, first_square); });
         runs([&] { return bakery().bake(tried.chain, first_tile, weather); });
@@ -317,7 +340,8 @@ TEST_CASE("a listing that differs from its shader library opens none", "[materia
     NSData* const beside = [NSData dataWithContentsOfFile:test::metal::ns_string(std::filesystem::path{path}.replace_extension("json").native())];
     REQUIRE(beside != nil);
     const auto opens = [&](std::string_view reason, material_status status, const auto& change) {
-        NSMutableDictionary* const listing = [NSJSONSerialization JSONObjectWithData:beside options:NSJSONReadingMutableContainers error:nil];
+        NSMutableDictionary* const listing =
+            checked(test::metal::present([NSJSONSerialization JSONObjectWithData:beside options:NSJSONReadingMutableContainers error:nil], test::metal::Compute_failure::library, "listing"));
         change(listing);
         NSData* const stated = [NSJSONSerialization dataWithJSONObject:listing options:0U error:nil];
         const material_shaders shaders{.path = path.c_str(), .listing = static_cast<const char*>(stated.bytes), .listing_size = stated.length};
@@ -340,10 +364,10 @@ TEST_CASE("a listing that differs from its shader library opens none", "[materia
 }
 
 TEST_CASE("every stage is listed once", "[materials]") {
-    std::set<std::string_view> names;
-    std::ranges::for_each(bakery().stages(), [&](const material_stage& stage) {
+    const auto listed = bakery().stages();
+    std::ranges::for_each(listed, [&](const material_stage& stage) {
         CAPTURE(stage.name);
-        CHECK(names.insert(stage.name).second);
+        CHECK(std::ranges::count(listed, std::string_view{stage.name}, [](const material_stage& other) static { return std::string_view{other.name}; }) == 1);
     });
 }
 
@@ -351,21 +375,16 @@ TEST_CASE("a control outside its limits forms no program", "[materials]") {
     std::size_t octaves = 0U;
     std::ranges::for_each(bakery().stages(), [&](const material_stage& stage) {
         const auto controls = viewed(stage.parameters, stage.parameter_count);
-        const auto legal = std::ranges::fold_left(
-            controls, chained(stage, {.stage = stage.name, .record = std::vector<std::byte>(stage.size)}), [](std::vector<Formed> chain, const material_parameter& control) static {
-                return rewritten(std::move(chain),
-                    control,
-                    control.case_count > 0U ? double(viewed(control.cases, control.case_count).front().value) : std::clamp(0.0, double(control.least), double(control.most)));
-            });
+        const auto neutral = std::ranges::fold_left(controls, chained(stage, {.stage = stage.name, .record = std::vector<std::byte>(stage.size)}), nearest);
         std::ranges::for_each(controls, [&](const material_parameter& control) {
             const auto outside = beyond(control);
             octaves += std::string_view{control.path}.ends_with("octaves") && !outside.empty() ? 1U : 0U;
             std::ranges::for_each(outside, [&](double value) {
-                const auto chain = rewritten(legal, control, value);
+                const auto chain = rewritten(neutral, control, value);
                 const auto nodes = test::material::nodes_of(chain);
                 const material_graph graph{.nodes = nodes.data(), .count = nodes.size(), .formed = 0U};
                 material_program* made = nullptr;
-                const auto given = answer([&](const material_error** error) { return material_program_create(bakery().library(), &graph, &made, error); });
+                const auto given = answer([&](const material_error** error) { return material_program_create(&bakery().library(), &graph, &made, error); });
                 const bool formed = made != nullptr;
                 material_program_destroy(made);
                 CAPTURE(stage.name, control.path, value, given.message);
@@ -380,7 +399,7 @@ TEST_CASE("a control outside its limits forms no program", "[materials]") {
 
 // --- [PROPERTIES]
 
-TEST_CASE("two threads of one library bake what one thread bakes alone", "[gpu][materials]") {
+TEST_CASE("two threads of one library bake what one thread bakes alone", "[native][gpu][materials]") {
     constexpr std::size_t stages = 8U;
     const auto tried = bakery().stages()
                        | std::views::filter([](const material_stage& stage) static { return stage.preset_count > 0U; })
@@ -415,7 +434,7 @@ TEST_CASE("two threads of one library bake what one thread bakes alone", "[gpu][
     });
 }
 
-TEST_CASE("a bake holds the same texels at any split and origin", "[gpu][materials]") {
+TEST_CASE("a bake holds the same texels at any split and origin", "[native][gpu][materials]") {
     constexpr Region whole{.texel = 0x1p-10F, .width = 160U, .height = 24U};
     constexpr std::uint32_t across = 120U;
     constexpr std::uint32_t down = 7U;
@@ -434,7 +453,7 @@ TEST_CASE("a bake holds the same texels at any split and origin", "[gpu][materia
     });
 }
 
-TEST_CASE("a tile closes without a seam", "[gpu][materials]") {
+TEST_CASE("a tile closes without a seam", "[native][gpu][materials]") {
     constexpr std::size_t side = 256U;
     constexpr Region tile{.texel = 0x1p-8F, .width = side, .height = side, .overlap = 0.125F, .tiles = true};
     each_case([&](const Case& tried) {
@@ -457,7 +476,7 @@ TEST_CASE("a tile closes without a seam", "[gpu][materials]") {
     });
 }
 
-TEST_CASE("a coarse bake is the mean of a fine one", "[gpu][materials]") {
+TEST_CASE("a coarse bake is the mean of a fine one", "[native][gpu][materials]") {
     constexpr std::uint32_t block = 8U;
     constexpr Region fine{.texel = 0x1p-11F, .width = 256U, .height = 256U};
     constexpr Region coarse{.texel = fine.texel * block, .width = fine.width / block, .height = fine.height / block};
@@ -487,7 +506,7 @@ TEST_CASE("a coarse bake is the mean of a fine one", "[gpu][materials]") {
     });
 }
 
-TEST_CASE("slopes are the change of the height", "[gpu][materials]") {
+TEST_CASE("slopes are the change of the height", "[native][gpu][materials]") {
     constexpr Region close{.texel = 0x1p-13F, .width = 128U, .height = 128U};
     constexpr std::size_t inner = close.width - 2U;
     each_case([&](const Case& tried) {
@@ -510,7 +529,7 @@ TEST_CASE("slopes are the change of the height", "[gpu][materials]") {
     });
 }
 
-TEST_CASE("every control stays physical to its limits and changes the picture", "[gpu][materials]") {
+TEST_CASE("every control stays physical to its limits and changes the picture", "[native][gpu][materials]") {
     constexpr std::array texels{0x1p-9F, 0x1p-6F, 0x1p-12F, 0x1p-4F};
     std::ranges::for_each(bakery().stages(), [&](const material_stage& stage) {
         DYNAMIC_SECTION(stage.name) {
@@ -532,7 +551,7 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
                 const auto changes = [&](std::size_t view) {
                     const Case& preset = tried[view % tried.size()];
                     return std::ranges::fold_left(limits_of(control), false, [&](bool held, std::optional<double> value) {
-                        const auto made = picture(view, rewritten(preset.chain, control, value));
+                        const auto made = picture(view, rewritten(formed_part(preset.chain, stage, control.path), control, value));
                         CAPTURE(preset.name, control.path, value.value_or(NAN), made.region.texel);
                         CHECK(violation(made) == "");
                         return differs(plain[view], made) || held;
@@ -548,7 +567,7 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
     });
 }
 
-TEST_CASE("no two units share an identity", "[gpu][materials]") {
+TEST_CASE("no two units share an identity", "[native][gpu][materials]") {
     constexpr std::size_t side = 512U;
     constexpr std::size_t smallest = 16U;
     constexpr Region wall{.texel = 0x1p-8F, .width = side, .height = side};

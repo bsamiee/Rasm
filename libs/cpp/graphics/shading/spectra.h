@@ -630,7 +630,9 @@ static inline auto dispersed(const uint count, const Tap tap, const metal_workin
         });
     });
     const float3 surface = safe_div(seen.rgb, float3(seen.a));
-    return safe_div(float4(seen.rgb + transform(gamut.from_xyz) * (color - whole * surface), seen.a), float4(weight));
+    const metal::float3x3 leaving = transform(gamut.from_xyz);
+    const float3 share = metal::saturate(safe_div(float3(seen.a), leaving * (whole * float3(1.0F)), float3(1.0F)));
+    return safe_div(float4(seen.rgb + share * (leaving * (color - whole * surface)), seen.a), float4(weight));
 }
 
 // --- [REFRACTION]

@@ -69,7 +69,7 @@ struct Sequence {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto texture(void* handle) -> id<MTLTexture> { return (__bridge id<MTLTexture>)handle; }
+constexpr auto texture = [](void* _Nullable handle) static { return (__bridge id<MTLTexture>)handle; };
 
 auto viewed(id<MTLTexture> source, MTLTextureSwizzleChannels order) -> id<MTLTexture> {
     return [source newTextureViewWithPixelFormat:source.pixelFormat textureType:MTLTextureType2D levels:NSMakeRange(0U, 1U) slices:NSMakeRange(0U, 1U) swizzle:order];
@@ -113,7 +113,7 @@ struct metal_illumination_filter {
         : device(owner), sum([[MPSImageAdd alloc] initWithDevice:owner]), quotient([[MPSImageDivide alloc] initWithDevice:owner]), product([[MPSImageMultiply alloc] initWithDevice:owner]) {}
 
     auto encode(const metal_illumination_request& request) -> std::expected<void, Failure> {
-        const auto commands = (__bridge id<MTLCommandBuffer>)request.commands;
+        const auto commands = (__bridge id<MTLCommandBuffer> _Nonnull)request.commands;
         const id<MTLTexture> output = texture(request.output);
         auto& [svgf, textures, denoisers, guides, units] = held && held->guides[0].width == output.width && held->guides[0].height == output.height ? *held : held.emplace(sequence(device, output));
         const auto layer = [&](const metal_light_layer& given, MPSSVGFDenoiser* denoiser) {
@@ -138,7 +138,10 @@ struct metal_illumination_filter {
             kernel.secondaryScale = arithmetic.right;
             kernel.minimumValue = arithmetic.least;
             kernel.maximumValue = arithmetic.most;
-            [kernel encodeToCommandBuffer:commands primaryTexture:left secondaryTexture:right destinationTexture:target];
+            [kernel encodeToCommandBuffer:commands
+                           primaryTexture:static_cast<id<MTLTexture> _Nonnull>(left)
+                         secondaryTexture:static_cast<id<MTLTexture> _Nonnull>(right)
+                       destinationTexture:static_cast<id<MTLTexture> _Nonnull>(target)];
         };
         const auto filtered = [&] -> std::expected<void, Failure> {
             const bool restarts = !units || request.renewal >= 1.0F;
@@ -179,7 +182,7 @@ struct metal_illumination_filter {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 extern "C" metal_illumination_filter* _Nullable metal_illumination_filter_create(void* _Nullable device, const metal_error* _Nullable* _Nullable error) noexcept {
-    return graphics::denoising::made(error, [&] -> std::expected<metal_illumination_filter*, Failure> {
+    return graphics::denoising::made(graphics::scheduling::target_of(error), [&] -> std::expected<metal_illumination_filter*, Failure> {
         const auto gpu = (__bridge id<MTLDevice>)device;
         return gpu != nil && MPSSupportsMTLDevice(gpu) ? std::expected<metal_illumination_filter*, Failure>{std::make_unique<metal_illumination_filter>(gpu).release()}
                                                        : failure(Cause::unsupported, "Metal Performance Shaders filter no light on this device");
@@ -190,7 +193,7 @@ extern "C" void metal_illumination_filter_destroy(metal_illumination_filter* _Nu
 
 extern "C" metal_status metal_illumination_filter_encode(
     metal_illumination_filter* _Nullable filter, const metal_illumination_request* _Nullable request, const metal_error* _Nullable* _Nullable error) noexcept {
-    return graphics::denoising::answered(error, [&] -> std::expected<void, Failure> {
+    return graphics::denoising::answered(graphics::scheduling::target_of(error), [&] -> std::expected<void, Failure> {
         return filter == nullptr || request == nullptr ? failure(Cause::invalid, "missing filter or request") : accepted(*request).and_then([&] { return filter->encode(*request); });
     });
 }

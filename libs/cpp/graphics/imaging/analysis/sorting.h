@@ -7,7 +7,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { sort_row_texels = 1 << 12, radix_digits = 1 << 8, radix_threads = 1 << 8, radix_block = 1 << 12 };
+enum { sort_row_texels = 1U << 12U, radix_digits = 1U << 8U, radix_threads = 1U << 8U, radix_block = 1U << 12U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

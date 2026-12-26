@@ -47,7 +47,7 @@ auto received(const Image& image, id<MTLTexture> picture, const Video_path& path
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Every color system and wiring returns a flat color it was sent", "[gpu][media]") {
+TEST_CASE("Every color system and wiring returns a flat color it was sent", "[native][gpu][media]") {
     const auto standard = GENERATE(video_standard_ntsc, video_standard_nes, video_standard_pal, video_standard_secam);
     const auto wiring = GENERATE(video_wiring_composite, video_wiring_separate, video_wiring_component);
     const auto color = GENERATE(std::array{0.5F, 0.5F, 0.5F, 1.0F}, std::array{0.5F, 0.2F, 0.1F, 1.0F}, std::array{0.1F, 0.25F, 0.5F, 1.0F});

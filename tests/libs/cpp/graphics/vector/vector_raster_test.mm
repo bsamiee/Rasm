@@ -48,9 +48,9 @@ constexpr metal_packed_float3x2 identity{.rows = {{1, 0}, {0, 1}, {0, 0}}};
 enum class Pipeline : std::uint8_t { compute, render };
 
 struct Outline {
+    simd_float4 bounds;
     std::uint32_t first;
     std::uint32_t count;
-    simd_float4 bounds;
     float longest;
 };
 
@@ -83,9 +83,9 @@ struct Drawing {
                    + simd_distance(simd_float2(piece.end_control), simd_float2(piece.end));
         };
         return {
+            .bounds = std::ranges::fold_left(pieces, simd_float4{limit, limit, -limit, -limit}, grown),
             .first = first,
             .count = count,
-            .bounds = std::ranges::fold_left(pieces, simd_float4{limit, limit, -limit, -limit}, grown),
             .longest = std::ranges::fold_left(pieces | std::views::transform(way), 0.0F, std::ranges::max)
         };
     }
@@ -363,7 +363,7 @@ auto rendered(const Drawing& drawing, Pipeline pipeline = Pipeline::compute) -> 
 template <int Side = 32, typename Inside>
 auto supersampled(simd_uint2 viewport, Inside inside) -> std::vector<double> {
     return std::views::indices(viewport.x * viewport.y) | std::views::transform([=](std::uint32_t pixel) {
-        const auto inked = std::ranges::count_if(std::views::indices(Side * Side), [=](int sample) {
+        const auto inked = std::ranges::count_if(std::views::indices(Side * Side), [&](int sample) {
             const double x = pixel % viewport.x + (sample % Side + 0.5) / Side;
             const auto row = pixel / viewport.x;
             const int lane = sample / Side;
@@ -661,9 +661,16 @@ TEST_CASE("Radial gradients take the larger circle through each point, focus ins
         const auto row = index / 40UZ;
         const simd_double2 at = (simd_double2{static_cast<double>(index % 40UZ), static_cast<double>(row)} + 0.5) * 0.0625 - 1.25;
         const auto outside = [&](double t) { return simd_distance(at, simd_double(focus) * (1 - t)) - (focus_radius + t * (1 - focus_radius)); };
-        const auto level = static_cast<double>(pixels[index][0]);
-        CAPTURE(index, level);
-        CHECK((pixels[index][3] < 0.999F || level <= 0.02 || level >= 0.98 || std::abs(outside(level)) < 0.01));
+        const auto level_at = [&](simd_int2 pixel) {
+            const simd_int2 held = simd_clamp(pixel, 0, 39);
+            return static_cast<double>(pixels[static_cast<std::size_t>(held.y) * 40UZ + static_cast<std::size_t>(held.x)][0]);
+        };
+        const simd_int2 pixel{static_cast<int>(index % 40UZ), static_cast<int>(row)};
+        const auto level = level_at(pixel);
+        const auto steepest = [&](simd_int2 step) { return std::max(std::abs(level_at(pixel + step) - level), std::abs(level - level_at(pixel - step))); };
+        const auto reach = 1e-5 + 0.5 * (steepest(simd_int2{1, 0}) + steepest(simd_int2{0, 1}));
+        CAPTURE(index, level, reach);
+        CHECK((pixels[index][3] < 0.999F || level <= reach || level >= 1.0 - reach || std::abs(outside(level)) < 0.01));
     });
 }
 

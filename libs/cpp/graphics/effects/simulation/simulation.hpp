@@ -81,9 +81,7 @@ struct Shapes {
 // --- [BOUNDARY]
 
 template <typename Object>
-auto borrowed(void* _Nullable object) -> Object {
-    return (__bridge Object)object;
-}
+inline constexpr auto borrowed = [](void* _Nullable object) static { return (__bridge Object)object; };
 
 template <typename Item>
 auto viewed(Item* _Nullable first [[clang::lifetimebound]], std::size_t length) -> std::span<Item> {
@@ -98,7 +96,7 @@ inline auto valid(std::initializer_list<Rule> rules) -> std::expected<void, sche
 }
 
 template <std::invocable Operation>
-auto reported(const simulation_error* _Nullable* _Nullable error, Operation operation) noexcept -> simulation_status {
+auto reported(std::optional<const simulation_error* _Nullable&> error, Operation operation) noexcept -> simulation_status {
     constexpr std::array statuses{
         simulation_status_done,
         simulation_status_failed,
@@ -174,9 +172,8 @@ auto volumes(id<MTLDevice> device, const std::array<scheduling::Shape, Count>& w
 // --- [SHAPES]
 
 template <typename Record>
-auto shapes(const Record* _Nullable first, std::size_t count) -> std::expected<Shapes, scheduling::Failure> {
+auto shapes(std::span<const Record> records) -> std::expected<Shapes, scheduling::Failure> {
     constexpr std::size_t most = std::same_as<Record, fluid_source> ? fluid_most_sources : fluid_most_obstacles;
-    const auto records = viewed(first, std::min(count, most));
     const auto field = [](const simulation_shape& shape) static->id<MTLTexture> _Nullable {
         return shape.kind != simulation_shape_kind_solid ? borrowed<id<MTLTexture>>(std::bit_cast<void*>(shape.field.handle)) : nil;
     };
@@ -188,14 +185,13 @@ auto shapes(const Record* _Nullable first, std::size_t count) -> std::expected<S
         return record;
     };
     return valid({
-                     {count <= most, std::format("a call takes at most {} sources and {} obstacles", +fluid_most_sources, +fluid_most_obstacles)},
+                     {records.size() <= most, std::format("a call takes at most {} sources and {} obstacles", +fluid_most_sources, +fluid_most_obstacles)},
                      {std::ranges::all_of(records, stated), "a shape of a stored field holds a volume texture"},
                  })
         .transform([&] {
             const auto encoded = records | std::views::transform(placed) | std::ranges::to<std::vector>();
-            auto fields = records | std::views::transform([&](const Record& record) { return field(record.shape); }) | std::views::filter([](id<MTLTexture> _Nullable held) static {
-                return held != nil;
-            }) | std::ranges::to<std::vector<id<MTLAllocation>>>();
+            auto fields =
+                records | std::views::transform([&](const Record& record) { return scheduling::filled(field(record.shape)); }) | std::views::join | std::ranges::to<std::vector<id<MTLAllocation>>>();
             return Shapes{.records = std::as_bytes(std::span{encoded}) | std::ranges::to<std::vector>(), .fields = std::move(fields), .count = static_cast<std::uint32_t>(records.size())};
         });
 }

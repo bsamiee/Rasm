@@ -4,7 +4,6 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
-#include <thread>
 
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/grid.h"
@@ -276,7 +275,7 @@ auto Schedule::run(std::span<const Pass> passes) -> std::expected<void, Failure>
 }
 
 auto Schedule::run(const Command& command) -> std::expected<void, Failure> {
-    const auto encode = [&]() -> std::expected<void, Failure> {
+    const auto encode = [&] -> std::expected<void, Failure> {
         frame_->order(command.touched);
         frame_->held.emplace_back(command);
         command.encode(frame_->encoder);
@@ -288,7 +287,7 @@ auto Schedule::run(const Command& command) -> std::expected<void, Failure> {
 }
 
 auto Schedule::run(const Framework& framework) -> std::expected<void, Failure> {
-    return alone([&]() -> std::expected<void, Failure> {
+    return alone([&] -> std::expected<void, Failure> {
         frame_->order(framework.touched);
         frame_->held.emplace_back(framework);
         [std::exchange(frame_->encoder, nil) endEncoding];
@@ -310,7 +309,7 @@ auto Schedule::fill(Range range, std::uint8_t value) -> std::expected<void, Fail
 
 auto Schedule::finish() -> std::expected<void, Failure> {
     const auto outcome = frame_ != nullptr ? submit(true) : claim().and_then([&] { return release(0UZ); });
-    std::ignore = machine_.pipelines().save();
+    machine_.pipelines().save();
     return outcome;
 }
 
@@ -320,11 +319,14 @@ auto Schedule::divided(const Pass& pass, Pipeline& pipeline, simd_ulong3 group, 
     return begin().and_then([&] {
         auto& cost = pipeline.cost;
         const auto work = pass.weight * static_cast<double>(count_of(extent));
-        const simd_ulong3 cuts = (extent - 1U) / group;
+        const bool chosen = pass.group || count_of(sides_of(pipeline.state.requiredThreadsPerThreadgroup)) > 0U;
+        const simd_ulong3 grain = chosen || simd_any(extent > group) ? group : simd_ulong3{pipeline.state.threadExecutionWidth, 1U, 1U};
+        const simd_ulong3 cuts = (extent - 1U) / grain;
         const auto axis = std::ranges::max(std::views::indices(3UZ), {}, [&](std::size_t side) { return cuts[side]; });
         const bool strided = std::ranges::any_of(pass.arguments, [](const Argument& argument) static {
-            const auto* const range = std::get_if<Range>(&argument.value);
-            return range != nullptr && range->stride > 0U;
+            return argument.value.visit(Overloaded{
+                [](const Range& range) static { return range.stride > 0U; }, [](const std::vector<std::byte>&) static { return false; }, [](id<MTLAccelerationStructure>) static { return false; }
+            });
         });
         const bool single = cuts[axis] == 0U;
         const bool parts = !pass.whole && !single && (pipeline.reads_origin || (strided && axis == 0U));
@@ -336,7 +338,7 @@ auto Schedule::divided(const Pass& pass, Pipeline& pipeline, simd_ulong3 group, 
         };
         const auto split = [&] {
             simd_ulong3 first{};
-            first[axis] = (cuts[axis] + 1U) / 2U * group[axis];
+            first[axis] = (cuts[axis] + 1U) / 2U * grain[axis];
             auto near = extent;
             near[axis] = first[axis];
             return divided(pass, pipeline, group, origin, near).and_then([&] { return divided(pass, pipeline, group, origin + first, extent - first); });
@@ -378,7 +380,7 @@ auto Schedule::claim() -> std::expected<void, Failure> {
 
 auto Schedule::begin() -> std::expected<void, Failure> {
     const auto opened = [&] {
-        std::this_thread::sleep_until(machine_.rested_);
+        dispatch_group_wait(machine_.resting_, DISPATCH_TIME_FOREVER);
         frame_ = machine_.frames_[machine_.begun_ % machine_.frames_.size()];
         frame_->fate = fate_;
         frame_->stored = 0U;
@@ -438,10 +440,14 @@ auto Schedule::settle(std::size_t remaining) -> std::expected<void, Failure> {
             cost->seconds = frame.shares.size() == 1U && unsettled(*cost, work) ? took / work : cost->seconds * change;
             cost->measured = std::max(cost->measured, work);
         };
-        frame.error == nil ? void(std::ranges::for_each(frame.shares, learn)) : void(*frame.fate = failure(frame.error, "the GPU stopped"));
+        std::ranges::for_each(frame.shares | std::views::filter([&](const auto&) { return frame.error == nil; }), learn);
+        std::ranges::for_each(filled(frame.error), [&](NSError* error) { *frame.fate = failure(error, "the GPU stopped"); });
         machine_.refused_ = machine_.refused_ || std::ranges::contains(faults_of(frame.error), std::to_underlying(Fault::submissions_refused));
-        const std::chrono::duration<double> rest{std::min(took * (1.0 / static_cast<double>(pace_.share) - 1.0), patience)};
-        machine_.rested_ = std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(rest);
+        const auto resting = machine_.resting_;
+        dispatch_group_enter(resting);
+        dispatch_after(after(std::min(took * (1.0 / static_cast<double>(pace_.share) - 1.0), patience)), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0U), ^{
+            dispatch_group_leave(resting);
+        });
         ++machine_.landed_;
         const std::unique_lock counting{machine_.counting_};
         const auto& [longest, seconds, peak] = machine_.usage_;

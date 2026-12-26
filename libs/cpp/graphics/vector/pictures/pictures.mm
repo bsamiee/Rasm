@@ -6,6 +6,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <numeric>
 
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
@@ -29,11 +30,24 @@ using graphics::scheduling::filled;
 using graphics::scheduling::Framework;
 using graphics::scheduling::Overloaded;
 using graphics::scheduling::Pass;
+using graphics::scheduling::Pipeline;
 using graphics::scheduling::Range;
 using graphics::scheduling::required;
 using graphics::scheduling::Schedule;
+using graphics::scheduling::target_of;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+namespace {
+
+struct Attached {
+    bool fourth;
+    std::array<std::uint32_t, sizeof(vector_attachments) / sizeof(std::uint32_t)> attachments;
+
+    auto operator<=>(const Attached&) const = default;
+};
+
+}
 
 struct vector_error {
     vector_status status;
@@ -51,7 +65,7 @@ struct vector_library {
     id<MTL4CommandQueue> queue;
     id<MTLDepthStencilState> untested;
     scheduling_pace pace;
-    std::map<std::pair<bool, std::array<std::uint32_t, sizeof(vector_attachments) / sizeof(std::uint32_t)>>, id<MTLRenderPipelineState>> drawn{};
+    std::map<Attached, id<MTLRenderPipelineState>> drawn{};
     std::mutex drawing{};
 
     auto device() const -> id<MTLDevice> { return machine->device(); }
@@ -65,35 +79,19 @@ constexpr auto lanes = 32UZ;
 constexpr auto tile_side = 16U;
 constexpr auto tile_pixels = std::size_t{tile_side} * tile_side;
 
-enum Slot : std::uint8_t {
-    slot_view,
-    slot_shapes,
-    slot_placements,
-    slot_tiles,
-    slot_segments,
-    slot_bins,
-    slot_references,
-    slot_paints,
-    slot_stops,
-    slot_mesh,
-    slot_hulls,
-    slot_areas,
-    slot_count,
-    slot_colors = slot_count,
-    slot_request
-};
+enum class Slot : std::uint8_t { view, shapes, placements, tiles, segments, bins, references, paints, stops, mesh, hulls, areas, colors, request };
 
 struct Outlines {
     vector_view view;
     vector_storage storage;
     vector_totals totals;
     std::uint32_t deepest;
+    bool stored{};
     id<MTLBuffer> placements;
     id<MTLBuffer> arcs;
     id<MTLBuffer> tiles;
     id<MTLBuffer> dense;
     id<MTLBuffer> segments;
-    bool stored{};
 };
 
 struct Resolve {
@@ -101,6 +99,7 @@ struct Resolve {
     std::uint32_t passes;
     id<MTLBuffer> requests;
     id<MTLBuffer> colors;
+    id<MTLBuffer> origin;
 
     auto request(std::uint32_t pass) const -> Range { return {.buffer = requests, .offset = pass * sizeof(vector_resolve_request)}; }
 };
@@ -108,13 +107,13 @@ struct Resolve {
 struct Prepared {
     vector_viewport viewport;
     Outlines outlines;
-    std::array<id<MTLBuffer>, slot_count> bound;
+    std::array<id<MTLBuffer>, std::to_underlying(Slot::colors)> bound;
     Resolve resolve;
     id<MTLResidencySet> resident;
     std::shared_ptr<std::atomic<MTLCommandBufferStatus>> status;
     bool painted{true};
 
-    auto pending() const -> bool { return status->load() < MTLCommandBufferStatusCompleted; }
+    auto pending() const -> bool { return status->load(std::memory_order_acquire) < MTLCommandBufferStatusCompleted; }
 };
 
 struct Storing {
@@ -128,12 +127,12 @@ struct Storing {
 
     template <typename Item>
     auto room(std::size_t count, MTLResourceOptions options = MTLResourceStorageModePrivate) -> id<MTLBuffer> {
-        return kept(buffer(device, count * sizeof(Item), options));
+        return kept(buffer(device, std::max(count, 1UZ) * sizeof(Item), options));
     }
 
     template <std::ranges::contiguous_range Items>
     auto copy(const Items& items) -> id<MTLBuffer> {
-        return kept(buffer(device, std::as_bytes(std::span{items})));
+        return std::ranges::empty(items) ? room<std::ranges::range_value_t<Items>>(1U, MTLResourceStorageModeShared) : kept(buffer(device, std::as_bytes(std::span{items})));
     }
 };
 
@@ -185,7 +184,7 @@ auto alike(const Record& first, const Record& second) -> bool {
 
 auto spans(std::size_t first, std::size_t count, std::size_t size) -> bool { return first <= size && count <= size - first; }
 
-auto answered(const vector_error* _Nullable* _Nullable error, std::expected<void, Failure> outcome) noexcept -> vector_status {
+auto answered(std::optional<const vector_error* _Nullable&> error, std::expected<void, Failure> outcome) noexcept -> vector_status {
     constexpr std::array statuses{
         vector_status_done, vector_status_failed, vector_status_invalid, vector_status_missing, vector_status_unsupported, vector_status_out_of_memory, vector_status_stalled
     };
@@ -228,16 +227,24 @@ auto painted(vector_picture& picture, const vector_palette& palette) -> std::exp
     const auto paints = viewed(palette.paints, palette.paint_count);
     const auto images = viewed(palette.images, palette.paint_count);
     const auto image = [&](std::size_t index) { return images.empty() ? nil : (__bridge id<MTLTexture>)images[index]; };
-    const auto filled = [&](std::size_t index) {
+    const auto stated = [&](std::size_t index) {
         const vector_paint& paint = paints[index];
-        const bool readable = image(index) != nil && (image(index).usage == MTLTextureUsageUnknown || (image(index).usage & MTLTextureUsageShaderRead) != 0U);
-        return paint.kind == vector_paint_kind_solid   ? true
-               : paint.kind == vector_paint_kind_image ? readable
-               : paint.kind == vector_paint_kind_mesh  ? spans(paint.first, paint.count, palette.mesh_point_count)
-                                                       : spans(paint.first, paint.count, palette.stop_count);
+        switch (paint.kind) {
+        case vector_paint_kind_solid:
+            return true;
+        case vector_paint_kind_image:
+            return image(index) != nil && (image(index).usage == MTLTextureUsageUnknown || (image(index).usage & MTLTextureUsageShaderRead) != 0U);
+        case vector_paint_kind_mesh:
+            return spans(paint.first, paint.count, palette.mesh_point_count);
+        case vector_paint_kind_linear:
+        case vector_paint_kind_radial:
+        case vector_paint_kind_conic:
+            return spans(paint.first, paint.count, palette.stop_count);
+        }
+        return false;
     };
     const bool inked = inks.size() == picture.shapes.size() && std::ranges::all_of(inks, [&](const vector_ink& ink) { return ink.paint == vector_none || ink.paint < paints.size(); });
-    const bool whole = std::ranges::all_of(std::views::indices(paints.size()), filled);
+    const bool whole = std::ranges::all_of(std::views::indices(paints.size()), stated);
     const auto store = [&] {
         Storing storing{.device = picture.library.get().device()};
         const auto stops = storing.copy(viewed(palette.stops, palette.stop_count));
@@ -247,8 +254,7 @@ auto painted(vector_picture& picture, const vector_palette& palette) -> std::exp
             picture.mesh = mesh;
             picture.stop_count = palette.stop_count;
             picture.mesh_count = palette.mesh_point_count;
-            picture.images =
-                std::views::indices(paints.size()) | std::views::transform(image) | std::views::filter([](id<MTLTexture> held) static { return held != nil; }) | std::ranges::to<std::vector>();
+            picture.images = std::views::indices(paints.size()) | std::views::transform([&](std::size_t index) { return filled(image(index)); }) | std::views::join | std::ranges::to<std::vector>();
             picture.paints = std::views::indices(paints.size()) | std::views::transform([&](std::size_t index) {
                 vector_paint paint = paints[index];
                 paint.image = std::bit_cast<metal_table_texture>(image(index).gpuResourceID);
@@ -273,11 +279,14 @@ auto assembled(vector_library& library, const vector_drawing& drawing) -> std::e
     const auto subpaths = viewed(drawing.subpaths, drawing.subpath_count);
     const auto strokes = viewed(drawing.strokes, drawing.stroke_count);
     const auto layers = viewed(drawing.layers, drawing.layer_count);
-    std::vector<vector_contour> contours{};
-    const auto taken = std::ranges::fold_left(subpaths, 0UZ, [&](std::size_t first, const vector_subpath& subpath) {
-        contours.push_back({.first_curve = static_cast<std::uint32_t>(first), .curve_count = subpath.curve_count, .closed = subpath.closed, .length = 0.0F});
-        return first + subpath.curve_count;
-    });
+    const auto curves_of = [](const vector_subpath& subpath) static { return std::size_t{subpath.curve_count}; };
+    const auto taken = std::ranges::fold_left(subpaths | std::views::transform(curves_of), 0UZ, std::plus{});
+    std::vector<std::size_t> firsts(subpaths.size());
+    std::transform_exclusive_scan(subpaths.begin(), subpaths.end(), firsts.begin(), 0UZ, std::plus{}, curves_of);
+    const auto placed = [](std::size_t first, const vector_subpath& subpath) static {
+        return vector_contour{.first_curve = static_cast<std::uint32_t>(first), .curve_count = subpath.curve_count, .closed = subpath.closed, .length = 0.0F};
+    };
+    const auto contours = std::views::zip_transform(placed, firsts, subpaths) | std::ranges::to<std::vector>();
     const auto earlier = [&](std::uint32_t named, std::size_t limit) { return named == vector_none || named < limit; };
     const bool stroked = std::ranges::all_of(
         strokes, [&](const vector_stroke& stroke) { return spans(stroke.first_dash, stroke.dash_count, drawing.dash_count) && spans(stroke.first_width, stroke.width_count, drawing.width_count); });
@@ -370,7 +379,7 @@ auto traced(vector_picture& picture, const vector_viewport& viewport) -> std::ex
         const std::array tracing{none, shapes, placed, totals, arcs, picture.curves, picture.contours, picture.stations, picture.stroke_records, picture.dashes, picture.widths};
         const std::array counting{none, none, placed, tiles, nothing, arcs, totals};
         const std::array ranking{none, none, placed, tiles, totals, dense};
-        const std::array views{Argument{.slot = slot_view, .value = bytes(view)}};
+        const std::array views{Argument{.slot = std::to_underlying(Slot::view), .value = bytes(view)}};
         const auto viewed_with = [&](std::span<const id<MTLBuffer>> buffers) {
             return std::array{bindings(buffers), views | std::ranges::to<std::vector>()} | std::views::join | std::ranges::to<std::vector>();
         };
@@ -444,19 +453,18 @@ auto recorded(vector_library& library, std::span<const Pass> passes, id<MTLComma
     return required<id<MTLComputeCommandEncoder>>([commands computeCommandEncoder], nil, "the command buffer opened no encoder").and_then([&](id<MTLComputeCommandEncoder> encoder) {
         constexpr simd_uint3 origin{};
         const auto outcome = each(passes, [&](const Pass& pass) {
-            return library.machine->pipelines().find(pass.kernel).transform([&](const auto* pipeline) {
-                const auto stated = pipeline->state.requiredThreadsPerThreadgroup;
-                [encoder setComputePipelineState:pipeline->state];
+            return library.machine->pipelines().find(pass.kernel).transform([&](const Pipeline& pipeline) {
+                const auto stated = pipeline.state.requiredThreadsPerThreadgroup;
+                [encoder setComputePipelineState:pipeline.state];
                 [encoder setBytes:&origin length:sizeof origin atIndex:grid_origin_slot];
                 std::ranges::for_each(pass.arguments, [&](const Argument& argument) {
-                    std::visit(Overloaded{
-                                   [&](const Range& range) { [encoder setBuffer:range.buffer offset:range.offset atIndex:argument.slot]; },
-                                   [&](const std::vector<std::byte>& value) { [encoder setBytes:value.data() length:value.size() atIndex:argument.slot]; },
-                                   [&](id<MTLAccelerationStructure> structure) { [encoder setAccelerationStructure:structure atBufferIndex:argument.slot]; }
-                               },
-                        argument.value);
+                    argument.value.visit(Overloaded{
+                        [&](const Range& range) { [encoder setBuffer:range.buffer offset:range.offset atIndex:argument.slot]; },
+                        [&](const std::vector<std::byte>& value) { [encoder setBytes:value.data() length:value.size() atIndex:argument.slot]; },
+                        [&](id<MTLAccelerationStructure> structure) { [encoder setAccelerationStructure:structure atBufferIndex:argument.slot]; }
+                    });
                 });
-                [encoder dispatchThreads:pass.grid threadsPerThreadgroup:stated.width > 0U ? stated : MTLSizeMake(pipeline->state.threadExecutionWidth, 1U, 1U)];
+                [encoder dispatchThreads:pass.grid threadsPerThreadgroup:stated.width > 0U ? stated : MTLSizeMake(pipeline.state.threadExecutionWidth, 1U, 1U)];
             });
         });
         [encoder endEncoding];
@@ -465,19 +473,30 @@ auto recorded(vector_library& library, std::span<const Pass> passes, id<MTLComma
 }
 
 auto resolving(Storing& storing, const vector_picture& picture, const Outlines& outlines) -> Resolve {
-    constexpr std::array<std::string_view, 3> kernels{"vector_resolve_plain", "vector_resolve_masked", "vector_resolve_nested"};
+    const auto kernel_of = [](vector_resolve_kind kind) static -> std::string_view {
+        switch (kind) {
+        case vector_resolve_kind_plain:
+            return "vector_resolve_plain";
+        case vector_resolve_kind_masked:
+            return "vector_resolve_masked";
+        case vector_resolve_kind_nested:
+            return "vector_resolve_nested";
+        }
+        __builtin_verbose_trap("vector_resolve_kind", "the kind is no enumerator");
+    };
     const bool meshed = std::ranges::any_of(picture.paints, [](const vector_paint& paint) static { return paint.kind == vector_paint_kind_mesh; });
     const auto kind = vector_resolve_kind_of(outlines.storage, meshed);
     const auto layers = vector_resolve_layers(kind);
     const auto passes = std::max((outlines.deepest + layers - 1U) / layers, 1U);
     const auto pixels = passes > 1U ? static_cast<std::size_t>(outlines.view.width) * outlines.view.height : 0UZ;
     return {
-        .kernel = kernels[kind],
+        .kernel = kernel_of(kind),
         .passes = passes,
         .requests = storing.copy(std::views::indices(passes) | std::views::transform([=](std::uint32_t pass) {
             return vector_resolve_request{.first = pass * layers, .last = pass + 1U == passes ? 1U : 0U};
         }) | std::ranges::to<std::vector>()),
         .colors = storing.room<simd_float4>(pixels),
+        .origin = storing.copy(std::array<std::uint32_t, 3>{}),
     };
 }
 
@@ -488,8 +507,7 @@ auto resident(id<MTLDevice> device, std::span<const id<MTLBuffer>> buffers, cons
         static constexpr char owner{};
         NSMutableArray<id<MTLAllocation>>* const owned = [NSMutableArray new];
         std::ranges::for_each(buffers, [&](id<MTLBuffer> held) { [owned addObject:held]; });
-        [owned addObject:resolve.requests];
-        [owned addObject:resolve.colors];
+        std::ranges::for_each(std::array{resolve.requests, resolve.colors, resolve.origin}, [&](id<MTLBuffer> held) { [owned addObject:held]; });
         std::ranges::for_each(images, [&](id<MTLTexture> held) { [owned addObject:held]; });
         [owned enumerateObjectsUsingBlock:^(id<MTLAllocation> held, NSUInteger, BOOL*) {
             [set addAllocation:held];
@@ -522,7 +540,7 @@ auto sorted(vector_picture& picture, const vector_viewport& viewport, Outlines o
     const auto resolve = resolving(storing, picture, outlines);
     const auto traced_totals = storing.copy(std::span{&outlines.totals, 1UZ});
     const id<MTLBuffer> none = nil;
-    const std::array<id<MTLBuffer>, slot_count> bound{views, shapes, outlines.placements, outlines.tiles, outlines.segments, bins, references, paints, stops, mesh, hulls, areas};
+    const std::array<id<MTLBuffer>, std::to_underlying(Slot::colors)> bound{views, shapes, outlines.placements, outlines.tiles, outlines.segments, bins, references, paints, stops, mesh, hulls, areas};
     const std::array storing_segments{views, none, outlines.placements, outlines.tiles, outlines.segments, outlines.arcs, traced_totals};
     const std::array covering{views, shapes, outlines.placements, outlines.tiles, outlines.segments, outlines.dense, areas};
     const std::array sorting{views, shapes, outlines.placements, outlines.tiles, none, bins, references, paints, crossing, row_shapes};
@@ -549,7 +567,7 @@ auto sorted(vector_picture& picture, const vector_viewport& viewport, Outlines o
         };
         const auto there = [&, status] {
             [commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
-                status->store(done.status);
+                status->store(done.status, std::memory_order_release);
             }];
             return recorded(library, needed, commands);
         };
@@ -564,7 +582,7 @@ auto sorted(vector_picture& picture, const vector_viewport& viewport, Outlines o
 auto prepared(vector_picture& picture, const vector_viewport& viewport, id<MTLCommandBuffer> _Nullable commands) -> std::expected<void, Failure> {
     const auto& held = picture.prepared;
     const bool pending = held && held->pending();
-    const bool reachable = held && held->status->load() != MTLCommandBufferStatusError && (commands != nil || !pending);
+    const bool reachable = held && held->status->load(std::memory_order_acquire) != MTLCommandBufferStatusError && (commands != nil || !pending);
     const bool traced_before = reachable && alike(held->viewport.transform, viewport.transform) && held->viewport.width == viewport.width && held->viewport.height == viewport.height
                                && alike(held->viewport.tolerance, viewport.tolerance);
     const bool ready = traced_before && held->painted && alike(held->viewport, viewport);
@@ -590,7 +608,7 @@ auto drawing(vector_library& library, const vector_attachments& attachments, boo
         NSString* const held = @(name.c_str());
         return held;
     };
-    const std::pair key{fourth, std::bit_cast<std::array<std::uint32_t, sizeof(vector_attachments) / sizeof(std::uint32_t)>>(attachments)};
+    const Attached key{.fourth = fourth, .attachments = std::bit_cast<std::array<std::uint32_t, sizeof(vector_attachments) / sizeof(std::uint32_t)>>(attachments)};
     auto& pipelines = library.machine->pipelines();
     const auto colored = [&](auto* descriptor) {
         std::ranges::for_each(std::views::indices(NSUInteger{vector_color_limit}), [&](NSUInteger index) {
@@ -637,13 +655,14 @@ auto drawing(vector_library& library, const vector_attachments& attachments, boo
 
 auto tabled(const Prepared& prepared, id<MTLTexture> _Nullable target) -> std::expected<id<MTL4ArgumentTable>, Failure> {
     MTL4ArgumentTableDescriptor* const slots = [MTL4ArgumentTableDescriptor new];
-    slots.maxBufferBindCount = slot_request + 1U;
+    slots.maxBufferBindCount = grid_origin_slot + 1U;
     slots.maxTextureBindCount = 1U;
     NSError* error = nil;
     const auto made = [prepared.resident.device newArgumentTableWithDescriptor:slots error:&error];
     return required<id<MTL4ArgumentTable>>(made, error, "no argument table", Cause::out_of_memory).transform([&](id<MTL4ArgumentTable> table) {
         std::ranges::for_each(std::views::indices(prepared.bound.size()), [&](std::size_t slot) { [table setAddress:prepared.bound[slot].gpuAddress atIndex:slot]; });
-        [table setAddress:prepared.resolve.colors.gpuAddress atIndex:slot_colors];
+        [table setAddress:prepared.resolve.colors.gpuAddress atIndex:std::to_underlying(Slot::colors)];
+        [table setAddress:prepared.resolve.origin.gpuAddress atIndex:grid_origin_slot];
         std::ranges::for_each(filled(target), [&](id<MTLTexture> held) { [table setTexture:held.gpuResourceID atIndex:0U]; });
         return table;
     });
@@ -685,19 +704,20 @@ auto blended(const vector_picture& picture, const Prepared& prepared, id<MTLRend
 auto written(vector_picture& picture, const Prepared& prepared, id<MTLTexture> target, id<NSObject> encoder) -> std::expected<void, Failure> {
     constexpr auto side = 8UZ;
     const auto grid = MTLSizeMake(target.width, target.height, 1U);
-    return picture.library.get().machine->pipelines().find({.name = std::string{prepared.resolve.kernel}}).and_then([&](const auto* pipeline) {
+    return picture.library.get().machine->pipelines().find({.name = std::string{prepared.resolve.kernel}}).and_then([&](const Pipeline& pipeline) {
         const auto group = MTLSizeMake(side, side, 1U);
         const auto third = [&] -> std::expected<void, Failure> {
             const auto pass = static_cast<id<MTLComputeCommandEncoder>>(encoder);
-            [pass setComputePipelineState:pipeline->state];
+            [pass setComputePipelineState:pipeline.state];
             [pass setTexture:target atIndex:0U];
             std::ranges::for_each(std::views::indices(prepared.bound.size()), [&](std::size_t slot) { [pass setBuffer:prepared.bound[slot] offset:0U atIndex:slot]; });
             std::ranges::for_each(picture.images, [&](id<MTLTexture> image) { [pass useResource:image usage:MTLResourceUsageRead]; });
-            [pass setBuffer:prepared.resolve.colors offset:0U atIndex:slot_colors];
+            [pass setBuffer:prepared.resolve.colors offset:0U atIndex:std::to_underlying(Slot::colors)];
+            [pass setBuffer:prepared.resolve.origin offset:0U atIndex:grid_origin_slot];
             std::ranges::for_each(std::views::indices(prepared.resolve.passes), [&](std::uint32_t index) {
                 const auto request = prepared.resolve.request(index);
                 index > 0U ? [pass memoryBarrierWithScope:MTLBarrierScopeBuffers] : void();
-                [pass setBuffer:request.buffer offset:request.offset atIndex:slot_request];
+                [pass setBuffer:request.buffer offset:request.offset atIndex:std::to_underlying(Slot::request)];
                 [pass dispatchThreads:grid threadsPerThreadgroup:group];
             });
             return {};
@@ -706,12 +726,12 @@ auto written(vector_picture& picture, const Prepared& prepared, id<MTLTexture> t
             const auto pass = static_cast<id<MTL4ComputeCommandEncoder>>(encoder);
             return tabled(prepared, target).transform([&](id<MTL4ArgumentTable> table) {
                 [pass.commandBuffer useResidencySet:prepared.resident];
-                [pass setComputePipelineState:pipeline->state];
+                [pass setComputePipelineState:pipeline.state];
                 [pass setArgumentTable:table];
                 std::ranges::for_each(std::views::indices(prepared.resolve.passes), [&](std::uint32_t index) {
                     const auto request = prepared.resolve.request(index);
                     index > 0U ? [pass barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch visibilityOptions:MTL4VisibilityOptionDevice] : void();
-                    [table setAddress:request.buffer.gpuAddress + request.offset atIndex:slot_request];
+                    [table setAddress:request.buffer.gpuAddress + request.offset atIndex:std::to_underlying(Slot::request)];
                     [pass dispatchThreads:grid threadsPerThreadgroup:group];
                 });
             });
@@ -727,8 +747,8 @@ auto finished(vector_picture& picture, const Prepared& prepared, id<MTLTexture> 
         Schedule schedule{*library.machine, library.queue, library.pace};
         return each(std::views::indices(prepared.resolve.passes), [&](std::uint32_t index) {
             auto arguments = bindings(prepared.bound);
-            arguments.push_back({.slot = slot_colors, .value = Range{.buffer = prepared.resolve.colors}});
-            arguments.push_back({.slot = slot_request, .value = prepared.resolve.request(index)});
+            arguments.push_back({.slot = std::to_underlying(Slot::colors), .value = Range{.buffer = prepared.resolve.colors}});
+            arguments.push_back({.slot = std::to_underlying(Slot::request), .value = prepared.resolve.request(index)});
             return schedule.run(Pass{
                 .kernel = {.name = std::string{prepared.resolve.kernel}},
                 .grid = MTLSizeMake(target.width, target.height, 1U),
@@ -781,16 +801,15 @@ auto joined(std::span<const vector_contour_piece> pieces, std::span<const vector
     std::vector<bool> taken(pieces.size());
     std::ranges::for_each(pieces | std::views::transform(&vector_contour_piece::next) | std::views::filter([](std::uint32_t next) static { return next != vector_none; }),
         [&](std::uint32_t next) { followed[next] = true; });
+    const auto take = [&](std::size_t at) -> std::size_t {
+        taken[at] = true;
+        made->curves.push_back(curves[at]);
+        return pieces[at].next;
+    };
     const auto follow = [&](std::size_t head) {
         const auto before = made->curves.size();
-        auto at = head;
-        std::ignore = std::ranges::all_of(pieces, [&](const vector_contour_piece&) {
-            taken[at] = true;
-            made->curves.push_back(curves[at]);
-            at = pieces[at].next;
-            return at != vector_none && !taken[at];
-        });
-        made->subpaths.push_back({.curve_count = static_cast<std::uint32_t>(made->curves.size() - before), .closed = at == head ? 1U : 0U});
+        const auto end = graphics::scheduling::settled(head, [&](std::size_t at) { return at == vector_none || taken[at] ? std::nullopt : std::optional{take(at)}; });
+        made->subpaths.push_back({.curve_count = static_cast<std::uint32_t>(made->curves.size() - before), .closed = end == head ? 1U : 0U});
         made->levels.push_back(pieces[head].level);
     };
     const auto indices = std::views::indices(pieces.size());
@@ -858,7 +877,7 @@ auto vector_library_open(uint64_t interface_digest,
     scheduling_pace pace,
     vector_library* _Nullable* _Nonnull library,
     const vector_error* _Nullable* _Nullable error) noexcept -> vector_status {
-    return answered(error, contain([&]() -> std::expected<void, Failure> {
+    return answered(target_of(error), contain([&] -> std::expected<void, Failure> {
         const auto gpu = (__bridge id<MTLDevice>)device;
         const auto opened = [&](std::unique_ptr<graphics::scheduling::Machine> machine) {
             const auto* const path = shaders->path;
@@ -883,15 +902,15 @@ auto vector_library_destroy(vector_library* _Nullable library) noexcept -> void 
 
 auto vector_picture_create(vector_library* library, const vector_drawing* drawing, vector_picture* _Nullable* _Nonnull picture, const vector_error* _Nullable* _Nullable error) noexcept
     -> vector_status {
-    return answered(error, contain([&] { return assembled(*library, *drawing).transform([&](std::unique_ptr<vector_picture> made) { *picture = made.release(); }); }));
+    return answered(target_of(error), contain([&] { return assembled(*library, *drawing).transform([&](std::unique_ptr<vector_picture> made) { *picture = made.release(); }); }));
 }
 
 auto vector_picture_paint(vector_picture* picture, const vector_palette* palette, const vector_error* _Nullable* _Nullable error) noexcept -> vector_status {
-    return answered(error, contain([&] { return painted(*picture, *palette); }));
+    return answered(target_of(error), contain([&] { return painted(*picture, *palette); }));
 }
 
 auto vector_picture_draw(vector_picture* picture, const vector_viewport* viewport, void* target, const vector_error* _Nullable* _Nullable error) noexcept -> vector_status {
-    return answered(error, contain([&] {
+    return answered(target_of(error), contain([&] {
         return prepared(*picture, *viewport, nil).and_then([&] { return current(*picture); }).and_then([&](const Prepared* held) {
             return finished(*picture, *held, (__bridge id<MTLTexture>)target);
         });
@@ -899,11 +918,11 @@ auto vector_picture_draw(vector_picture* picture, const vector_viewport* viewpor
 }
 
 auto vector_picture_prepare(vector_picture* picture, const vector_viewport* viewport, void* _Nullable command_buffer, const vector_error* _Nullable* _Nullable error) noexcept -> vector_status {
-    return answered(error, contain([&] { return prepared(*picture, *viewport, (__bridge id<MTLCommandBuffer>)command_buffer); }));
+    return answered(target_of(error), contain([&] { return prepared(*picture, *viewport, (__bridge id<MTLCommandBuffer>)command_buffer); }));
 }
 
 auto vector_picture_resolve(vector_picture* picture, const vector_attachments* attachments, void* encoder, const vector_error* _Nullable* _Nullable error) noexcept -> vector_status {
-    return answered(error, contain([&] {
+    return answered(target_of(error), contain([&] {
         const auto pass = (__bridge id<NSObject>)encoder;
         return current(*picture).and_then([&](const Prepared* held) {
             return drawing(picture->library, *attachments, [pass conformsToProtocol:@protocol(MTL4RenderCommandEncoder)]).and_then([&](id<MTLRenderPipelineState> state) {
@@ -914,7 +933,7 @@ auto vector_picture_resolve(vector_picture* picture, const vector_attachments* a
 }
 
 auto vector_picture_write(vector_picture* picture, void* target, void* encoder, const vector_error* _Nullable* _Nullable error) noexcept -> vector_status {
-    return answered(error, contain([&] {
+    return answered(target_of(error), contain([&] {
         const auto texture = (__bridge id<MTLTexture>)target;
         return writable(texture).and_then([&] { return current(*picture); }).and_then([&](const Prepared* held) { return written(*picture, *held, texture, (__bridge id<NSObject>)encoder); });
     }));
@@ -928,7 +947,7 @@ auto vector_picture_destroy(vector_picture* _Nullable picture) noexcept -> void 
 
 auto vector_distance_draw(vector_picture* picture, const vector_viewport* viewport, uint32_t layer, float reach, void* target, const vector_error* _Nullable* _Nullable error) noexcept
     -> vector_status {
-    return answered(error, contain([&] {
+    return answered(target_of(error), contain([&] {
         const auto texture = (__bridge id<MTLTexture>)target;
         const auto measured = [&](const Prepared* held) {
             const vector_distance_request request{.shape = layer, .reach = reach};
@@ -940,12 +959,13 @@ auto vector_distance_draw(vector_picture* picture, const vector_viewport* viewpo
             const auto occupied = storing.room<std::uint32_t>(static_cast<std::size_t>(extent.x) * extent.y);
             const auto run = [&] {
                 Schedule schedule{*library.machine, library.queue, library.pace};
-                const std::array stated{Argument{.slot = slot_bins, .value = bytes(request)}};
+                const std::array stated{Argument{.slot = std::to_underlying(Slot::bins), .value = bytes(request)}};
                 const auto requested = [&](std::span<const id<MTLBuffer>> buffers) {
                     return std::array{bindings(buffers), stated | std::ranges::to<std::vector>()} | std::views::join | std::ranges::to<std::vector>();
                 };
                 const id<MTLBuffer> none = nil;
-                const auto [view, shapes, placements, tiles, segments] = std::array{held->bound[slot_view], held->bound[slot_shapes], outlines.placements, outlines.tiles, outlines.segments};
+                const auto [view, shapes, placements, tiles, segments] =
+                    std::array{held->bound[std::to_underlying(Slot::view)], held->bound[std::to_underlying(Slot::shapes)], outlines.placements, outlines.tiles, outlines.segments};
                 const auto summing = [&](std::uint32_t down) {
                     auto arguments = requested(std::array{none, none, placements, tiles, none, none, occupied});
                     arguments.push_back({.slot = 7U, .value = bytes(down)});
@@ -964,7 +984,7 @@ auto vector_distance_draw(vector_picture* picture, const vector_viewport* viewpo
                         .kernel = {.name = "vector_distance"},
                         .grid = grid,
                         .textures = {texture},
-                        .arguments = requested(std::array{view, shapes, placements, tiles, segments, none, exposures, occupied, held->bound[slot_areas]})
+                        .arguments = requested(std::array{view, shapes, placements, tiles, segments, none, exposures, occupied, held->bound[std::to_underlying(Slot::areas)]})
                     },
                 };
                 return each(passes | std::views::filter([](const Pass& pass) static { return pass.grid.width > 0U && pass.grid.height > 0U; }), [&](const Pass& pass) {
@@ -987,7 +1007,7 @@ auto vector_distance_draw(vector_picture* picture, const vector_viewport* viewpo
 
 auto vector_contours_trace(vector_library* library, const vector_field* field, vector_contours* _Nullable* _Nonnull contours, const vector_error* _Nullable* _Nullable error) noexcept
     -> vector_status {
-    return answered(error, contain([&] { return contoured(*library, *field).transform([&](std::unique_ptr<vector_contours> made) { *contours = made.release(); }); }));
+    return answered(target_of(error), contain([&] { return contoured(*library, *field).transform([&](std::unique_ptr<vector_contours> made) { *contours = made.release(); }); }));
 }
 
 auto vector_contours_read(const vector_contours* contours) noexcept -> vector_lines {

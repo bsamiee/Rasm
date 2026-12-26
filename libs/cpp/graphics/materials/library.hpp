@@ -9,11 +9,11 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -51,7 +51,7 @@ struct Listed {
     std::vector<material_preset> presets{};
     std::vector<material_member> members{};
 
-    auto preset(std::string_view wanted) const -> const material_preset* _Nullable;
+    auto preset(std::string_view wanted) const [[clang::lifetimebound]] -> std::optional<const material_preset&>;
 };
 
 struct Node {
@@ -113,9 +113,9 @@ struct material_library {
 
     auto describe() -> void;
 
-    auto listing(std::string_view name) const -> const graphics::materials::Listed* _Nullable;
+    auto listing(std::string_view name) const [[clang::lifetimebound]] -> std::optional<const graphics::materials::Listed&>;
 
-    auto record(std::string_view name) const -> const graphics::materials::Listed* _Nullable;
+    auto record(std::string_view name) const [[clang::lifetimebound]] -> std::optional<const graphics::materials::Listed&>;
 
     auto lanes(std::uint32_t property) const -> std::uint32_t;
 
@@ -134,10 +134,20 @@ auto viewed(const Item* _Nullable first, std::size_t length) -> std::span<const 
 }
 
 constexpr auto scalar_size(material_scalar scalar) -> std::size_t {
-    return scalar == material_scalar_uint8 ? sizeof(std::uint8_t) : scalar == material_scalar_uint16 ? sizeof(std::uint16_t) : sizeof(float);
+    switch (scalar) {
+    case material_scalar_uint8:
+        return sizeof(std::uint8_t);
+    case material_scalar_uint16:
+        return sizeof(std::uint16_t);
+    case material_scalar_float32:
+    case material_scalar_uint32:
+    case material_scalar_int32:
+        return sizeof(float);
+    }
+    __builtin_verbose_trap("material_scalar", "the scalar is no enumerator");
 }
 
-auto named(const material_entry* _Nullable entries, std::size_t count) -> std::map<std::string, std::string>;
+auto named(std::span<const material_entry> entries) -> std::map<std::string, std::string>;
 
 auto kept(const material_node& node) -> Node;
 
@@ -145,18 +155,18 @@ auto loaded(std::span<const std::byte> record, const material_parameter& paramet
 
 auto store(std::span<std::byte> record, material_scalar scalar, double value) -> void;
 
-auto broken(const Listed& stage, std::span<const std::byte> record, std::span<const material_varying> varying) -> const material_parameter* _Nullable;
+auto broken(const Listed& stage [[clang::lifetimebound]], std::span<const std::byte> record, std::span<const material_varying> varying) -> std::optional<const material_parameter&>;
 
 inline auto file_at(const std::string& path) -> NSURL* {
     NSString* const located = @(path.c_str());
     return [NSURL fileURLWithPath:located];
 }
 
-inline auto borrowed(void* _Nullable texture) -> id<MTLTexture> _Nullable { return (__bridge id<MTLTexture>)texture; }
+inline constexpr auto borrowed = [](void* _Nullable texture) static->id<MTLTexture> _Nullable { return (__bridge id<MTLTexture>)texture; };
 
-auto library_of(material_program& program) -> material_library&;
+auto library_of(const material_program& program) -> material_library&;
 
-inline auto answered(const material_error* _Nullable* _Nullable error, std::expected<void, graphics::scheduling::Failure> outcome) noexcept -> material_status {
+inline auto answered(std::optional<const material_error* _Nullable&> error, std::expected<void, graphics::scheduling::Failure> outcome) noexcept -> material_status {
     constexpr std::array statuses{
         material_status_done, material_status_failed, material_status_invalid, material_status_missing, material_status_unsupported, material_status_out_of_memory, material_status_stalled
     };

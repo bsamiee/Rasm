@@ -204,6 +204,7 @@ public final class VectorScene: Sendable {
     public var shapes: [VectorShape] { records.shapes }
     public var curves: [VectorCurve] { records.curves }
     var images: [any MTLTexture] { Array(records.paints.compactMap(\.image).uniqued(on: { ObjectIdentifier($0) })) }
+    var imageReads: [PassResourceUsage] { images.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } }
 
     init(view: VectorView, records: VectorRecords, pathIndices: [Int], uniqueCount: Int) {
         self.view = view
@@ -276,7 +277,7 @@ public struct VectorSceneBuffers: Sendable {
     }
 
     public var reads: [PassResourceUsage] {
-        resolveBuffers.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } + scene.images.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
+        resolveBuffers.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } + scene.imageReads
     }
 
     public var colors: any MTLBuffer { paint.colors }
@@ -285,7 +286,11 @@ public struct VectorSceneBuffers: Sendable {
         try RenderingError.require(graph.history === owner, .sameQueue)
         try scene.match(output)
         scene.images.forEach { graph.residency.retain($0) }
-        return try paint.requests.map { request throws(RenderingError) in try graph.argumentTable(buffers: (resolveBuffers + [paint.colors, request]).map { .buffer($0) }, textures: [output]) }
+        let origin = try graph.scratch.allocate(SIMD3<UInt32>.zero).binding
+        return try paint.requests.map { request throws(RenderingError) in
+            let bound = (resolveBuffers + [paint.colors, request]).map { BufferBinding.buffer($0) }
+            return try graph.argumentTable(buffers: bound + repeatElement(.address(0), count: Int(grid_origin_slot) - bound.count) + [origin], textures: [output])
+        }
     }
 
     public func distances(toPathAt position: Int, within reach: Float, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -392,8 +397,7 @@ actor VectorPreparation {
             }
 
             func rows(_ name: String, _ bindings: [Pass.Binding: Pass.Argument], count: Int) async throws(RenderingError) -> Pass {
-                let state = try await pipeline(name)
-                return Pass(pipeline: state, bindings: bindings, grid: .threadgroups(MTLSize(width: count, height: 1, depth: 1), threadsPerThreadgroup: state.requiredThreadsPerThreadgroup))
+                Pass(pipeline: try await pipeline(name), bindings: bindings, grid: .cooperative(MTLSize(width: count, height: 1, depth: 1), simdgroups: 1))
             }
 
             func ran(_ passes: [Pass], _ label: String) async throws(RenderingError) {
@@ -461,21 +465,21 @@ actor VectorPreparation {
         let crossing = try await library.pipeline(for: ComputeRequest("vector_tile_rows"))
         let rows = try device.buffer(of: VectorTileRow.self, count: Int(grid.y), label: "VectorTileRows")
         let rowShapes = try device.buffer(of: UInt32.self, count: Int(max(scene.arrangement.storage.rowShapes, 1)), label: "VectorRowShapes")
+        let painted = Pass.Argument.buffer(buffers.paints, accesses: scene.imageReads)
         let shared: [Pass.Binding: Pass.Argument] = [
             .buffer(0): .buffer(buffers.view), .buffer(1): .buffer(buffers.shapes), .buffer(2): .buffer(outlines.placements), .buffer(8): .buffer(rows), .buffer(9): .buffer(rowShapes)
         ]
         let tiled: [Pass.Binding: Pass.Argument] = [
-            .buffer(3): .buffer(outlines.tiles), .buffer(5): .buffer(buffers.bins), .buffer(6): .buffer(buffers.references), .buffer(7): .buffer(buffers.paints)
+            .buffer(3): .buffer(outlines.tiles), .buffer(5): .buffer(buffers.bins), .buffer(6): .buffer(buffers.references), .buffer(7): painted
         ]
         let mixing: [Pass.Binding: Pass.Argument] = [
-            .buffer(0): .buffer(buffers.view), .buffer(7): .buffer(buffers.paints), .buffer(8): .buffer(try device.buffer(copying: tables.stops.span, label: "VectorStatedStops")),
+            .buffer(0): .buffer(buffers.view), .buffer(7): painted, .buffer(8): .buffer(try device.buffer(copying: tables.stops.span, label: "VectorStatedStops")),
             .buffer(9): .buffer(try device.buffer(copying: tables.meshPoints.span, label: "VectorStatedMeshPoints")), .buffer(10): .buffer(buffers.meshHulls), .buffer(11): .buffer(buffers.stops),
             .buffer(12): .buffer(buffers.meshPoints)
         ]
         let mixed =
             tables.stops.isEmpty && tables.meshPoints.isEmpty
             ? [] : [Pass(pipeline: try await library.pipeline(for: ComputeRequest("vector_paint_colors")), bindings: mixing, grid: .threads(MTLSize(width: paints.count, height: 1, depth: 1)))]
-        let row = pipeline.requiredThreadsPerThreadgroup
         let covering = outlines.totals.dense == 0 ? nil : try await library.pipeline(for: ComputeRequest("vector_dense_areas"))
         let rounds = (outlines.totals.most + UInt32(vector_dense_segments) - 1) / UInt32(vector_dense_segments)
         let covered =
@@ -491,10 +495,10 @@ actor VectorPreparation {
             } ?? []
         let passes =
             mixed + covered + [
-                Pass(pipeline: crossing, bindings: shared, grid: .threadgroups(MTLSize(width: Int(grid.y), height: 1, depth: 1), threadsPerThreadgroup: crossing.requiredThreadsPerThreadgroup)),
+                Pass(pipeline: crossing, bindings: shared, grid: .cooperative(MTLSize(width: Int(grid.y), height: 1, depth: 1), simdgroups: 1)),
                 Pass(
                     pipeline: pipeline, bindings: shared.merging(tiled) { first, _ in first },
-                    grid: .threadgroups(MTLSize(width: 1 + (Int(grid.x) - 1) / row.width, height: Int(grid.y), depth: 1), threadsPerThreadgroup: row))
+                    grid: .cooperative(MTLSize(width: 1 + (Int(grid.x) - 1) / pipeline.threadExecutionWidth, height: Int(grid.y), depth: 1), simdgroups: 1))
             ]
         let submission = try await ring.submit(label: "VectorTileBins") { graph throws(RenderingError) in try graph.encode(passes) }
         _ = try await ring.awaitCompletion(submission)

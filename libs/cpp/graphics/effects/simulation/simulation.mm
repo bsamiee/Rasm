@@ -9,6 +9,7 @@ using graphics::scheduling::each;
 using graphics::scheduling::Machine;
 using graphics::scheduling::Pipelines;
 using graphics::scheduling::required;
+using graphics::scheduling::target_of;
 using graphics::simulation::borrowed;
 using graphics::simulation::reported;
 using graphics::simulation::valid;
@@ -25,7 +26,7 @@ auto simulation_library_interface_digest() noexcept -> uint64_t { return simulat
 auto simulation_library_open(
     uint64_t interface_digest, void* device, const scheduling_pace* pace, const simulation_shaders* shaders, size_t count, simulation_library** library, const simulation_error** error) noexcept
     -> simulation_status {
-    return reported(error, [&] {
+    return reported(target_of(error), [&] {
         const auto open = [&](std::unique_ptr<Pipelines> pipelines) {
             return each(viewed(shaders, count), [&](const simulation_shaders& source) {
                 return source.path != nullptr ? pipelines->add([NSURL fileURLWithFileSystemRepresentation:std::filesystem::path{source.path}.c_str() isDirectory:NO relativeToURL:nil])

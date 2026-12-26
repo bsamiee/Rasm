@@ -61,15 +61,15 @@ auto block_of(id<MTLDevice> device, const Transient& request) -> Block {
 }
 
 auto pack(std::span<Block> blocks) -> void {
-    auto largest = blocks | std::views::transform([](Block& block) static { return &block; }) | std::ranges::to<std::vector>();
+    auto largest = blocks | std::views::transform([](Block& block) static { return std::ref(block); }) | std::ranges::to<std::vector>();
     std::ranges::stable_sort(largest, std::ranges::greater{}, &Block::length);
     std::ranges::for_each(std::views::indices(largest.size()), [&](std::size_t rank) {
-        auto& [length, alignment, alive, _, offset] = *largest[rank];
-        const auto rivals = largest | std::views::take(rank) | std::views::filter([&](const Block* other) {
-            return other->alive.first <= alive.last && alive.first <= other->alive.last;
+        auto& [length, alignment, alive, _, offset] = largest[rank].get();
+        const auto rivals = largest | std::views::take(rank) | std::views::filter([&](const Block& other) {
+            return other.alive.first <= alive.last && alive.first <= other.alive.last;
         }) | std::ranges::to<std::vector>();
-        const auto open = [&](std::size_t start) { return std::ranges::none_of(rivals, [&](const Block* other) { return other->offset < start + length && start < other->offset + other->length; }); };
-        const auto after = rivals | std::views::transform([&](const Block* other) { return aligned(other->offset + other->length, alignment); }) | std::ranges::to<std::vector>();
+        const auto open = [&](std::size_t start) { return std::ranges::none_of(rivals, [&](const Block& other) { return other.offset < start + length && start < other.offset + other.length; }); };
+        const auto after = rivals | std::views::transform([&](const Block& other) { return aligned(other.offset + other.length, alignment); }) | std::ranges::to<std::vector>();
         offset = open(0U) ? 0U : std::ranges::min(after | std::views::filter(open));
     });
 }

@@ -4,6 +4,7 @@ using graphics::scheduling::bytes;
 using graphics::scheduling::each;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
+using graphics::scheduling::target_of;
 using graphics::simulation::along;
 using graphics::simulation::borrowed;
 using graphics::simulation::bounded;
@@ -15,6 +16,7 @@ using graphics::simulation::resolved;
 using graphics::simulation::Shapes;
 using graphics::simulation::shapes;
 using graphics::simulation::valid;
+using graphics::simulation::viewed;
 using graphics::simulation::volume;
 using graphics::simulation::volumes;
 using graphics::simulation::walled;
@@ -24,17 +26,17 @@ using graphics::simulation::walled;
 struct simulation_waves {
     simulation_library library;
     simulation_domain domain;
+    bool blank{true};
     id<MTLTexture> state;
     std::array<id<MTLTexture>, 2> drafts;
     id<MTLTexture> surface;
     id<MTLTexture> faces;
-    bool blank{true};
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto simulation_waves_create(simulation_library* library, const simulation_domain* domain, float cell, simulation_waves** waves, const simulation_error** error) noexcept -> simulation_status {
-    return reported(error, [&] {
+    return reported(target_of(error), [&] {
         return valid({bounded(*domain), {.holds = cell > 0.0F, .reason = "a cell is above zero"}}).and_then([&] {
             const auto cells = resolved(*domain, cell);
             const auto state = volume(MTLPixelFormatRG32Float, cells);
@@ -55,10 +57,10 @@ auto simulation_waves_advance(simulation_waves* waves,
     const fluid_obstacle* _Nullable obstacles,
     size_t obstacle_count,
     const simulation_error** error) noexcept -> simulation_status {
-    return reported(error, [&] {
+    return reported(target_of(error), [&] {
         constexpr auto stable = 0.8;
         constexpr auto most_steps = 4096U;
-        auto& [library, domain, state, drafts, surface, faces, blank] = *waves;
+        auto& [library, domain, blank, state, drafts, surface, faces] = *waves;
         const auto cells = extent(surface);
         const auto steepness = std::ranges::fold_left(std::views::indices(3UZ), 0.0, [&](double held, std::size_t axis) {
             const auto count = static_cast<double>(along(cells, axis));
@@ -91,7 +93,7 @@ auto simulation_waves_advance(simulation_waves* waves,
         };
         const bool divisible = step->interval >= 0.0F && crossed >= 0.0 && crossed <= static_cast<double>(most_steps);
         return valid({{.holds = divisible, .reason = std::format("waves run forward in time, in at most {} steps of {} cells an interval", most_steps, stable)}})
-            .and_then([&] { return shapes(obstacles, obstacle_count); })
+            .and_then([&] { return shapes(viewed(obstacles, obstacle_count)); })
             .and_then(advanced);
     });
 }

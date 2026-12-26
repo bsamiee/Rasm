@@ -25,6 +25,7 @@ using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::Shape;
+using graphics::scheduling::target_of;
 using graphics::scheduling::texture;
 using graphics::simulation::borrowed;
 using graphics::simulation::extent;
@@ -60,9 +61,9 @@ auto disc(const atmosphere_scene& scene) -> shader_clear_sky {
     const auto sine = std::sin(air.solar_radius);
     const auto area = std::numbers::pi_v<float> * sine * sine * (1.0F - scene.solar_limb / 3.0F);
     return {
-        .camera = scene.view.camera,
         .sun = air.sun,
         .solar_radiance = area > 0.0F ? air.irradiance / area : simd_float3{},
+        .camera = scene.view.camera,
         .exposure = 1.0F,
         .encoding = metal_display_encoding_linear_srgb,
         .solar_radius = air.solar_radius,
@@ -232,7 +233,7 @@ auto drawn(const simulation_library& library, const atmosphere_fog& fog, std::sp
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto simulation_atmosphere_draw(simulation_library* library, const simulation_atmosphere* atmosphere, const simulation_error** error) noexcept -> simulation_status {
-    return reported(error, [&] {
+    return reported(target_of(error), [&] {
         const auto& scene = atmosphere->scene;
         const auto& lens = scene.view.camera.lens;
         const auto image = [](void* _Nullable held) static { return borrowed<id<MTLTexture>>(held); };
@@ -268,7 +269,7 @@ auto simulation_atmosphere_draw(simulation_library* library, const simulation_at
 }
 
 auto simulation_fog_draw(simulation_library* library, const simulation_fog* fog, const simulation_error** error) noexcept -> simulation_status {
-    return reported(error, [&] {
+    return reported(target_of(error), [&] {
         const auto& layer = fog->fog.layer;
         const auto& lens = layer.view.camera.lens;
         const auto image = [](void* _Nullable held) static { return borrowed<id<MTLTexture>>(held); };

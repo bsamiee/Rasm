@@ -317,7 +317,7 @@ static inline simd_float3x3 vector_shape_matrix(const vector_view view, const ve
         simd_matrix(simd_make_float3(shape.transform.rows[0], 0.0F), simd_make_float3(shape.transform.rows[1], 0.0F), simd_make_float3(shape.transform.rows[2], 1.0F)));
 }
 
-static inline vector_tile_range vector_outline_tiles(const vector_view view, const vector_shape shape, const vector_stroke* const strokes) {
+static inline vector_tile_range vector_outline_tiles(const vector_view view, const vector_shape shape, const vector_stroke* _Nullable const strokes) {
     const vector_stroke plain = {};
     const vector_stroke stroke = shape.stroke != vector_none ? strokes[shape.stroke] : plain;
     const float reach = vector_stroke_reach(stroke);
@@ -341,7 +341,7 @@ static inline vector_tile_range vector_outline_tiles(const vector_view view, con
     return vector_tiles_between(first, seen ? last : first);
 }
 
-static inline uint32_t vector_dash_slices(const vector_view view, const vector_shape shape, const vector_stroke* const strokes, const float* const dashes) {
+static inline uint32_t vector_dash_slices(const vector_view view, const vector_shape shape, const vector_stroke* _Nullable const strokes, const float* _Nullable const dashes) {
     const vector_stroke plain = {};
     const vector_stroke stroke = shape.stroke != vector_none ? strokes[shape.stroke] : plain;
     const uint32_t entries = stroke.dash_count < vector_dash_limit ? stroke.dash_count : vector_dash_limit;
@@ -366,10 +366,10 @@ static inline bool vector_drawable(const vector_view view, const vector_storage 
 MEANING("Places the shape after the ones before it, whose storage is given, and returns the storage up to and with it. Hosts fold it over all shapes from an empty storage")
 
 static inline vector_storage vector_arranged(const vector_view view,
-    const vector_shape* const shapes,
-    const vector_stroke* const strokes,
-    const float* const dashes,
-    vector_placement* const placements,
+    const vector_shape* _Nullable const shapes,
+    const vector_stroke* _Nullable const strokes,
+    const float* _Nullable const dashes,
+    vector_placement* _Nullable const placements,
     const vector_storage before,
     const uint32_t index) {
     const vector_shape shape = shapes[index];
@@ -396,7 +396,7 @@ static inline vector_storage vector_arranged(const vector_view view,
 
 MEANING("Most drawn shapes one tile can hold. changes has a place for each corner of the tile grid, one more a side than there are tiles, and starts at 0")
 
-static inline uint32_t vector_deepest_tile(const vector_view view, const vector_shape* const shapes, const vector_placement* const placements, uint32_t* const changes) {
+static inline uint32_t vector_deepest_tile(const vector_view view, const vector_shape* _Nullable const shapes, const vector_placement* _Nullable const placements, uint32_t* _Nullable const changes) {
     const simd_uint2 grid = vector_tile_grid(view);
     const uint32_t stride = grid.x + 1U;
     uint32_t most = 0U;

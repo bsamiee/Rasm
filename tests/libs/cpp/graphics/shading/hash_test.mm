@@ -5,6 +5,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 #include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_utility.hpp>
 
 #include <algorithm>
 #include <array>
@@ -34,7 +35,7 @@ TEST_CASE_METHOD(shading::Probes, "Every hash draws lanes that fill the square i
     constexpr auto bins = 8UZ;
     const auto seed = GENERATE(0U, take(4, random(0U, UINT32_MAX)));
     const auto samples = probe<std::array<float, lanes>, magic_enum::enum_values<shading_hash_case>()>("hash_probe", cells, std::array{side}, std::array{seed});
-    const auto examined = [&]<shading_hash_case Hash> {
+    const auto examined = [&]<shading_hash_case Hash>(magic_enum::enum_constant<Hash>) {
         const auto draws = samples.template values<Hash>();
         std::ranges::for_each(std::views::indices(lanes * lanes), [&](std::size_t pair) {
             const auto first = pair / lanes;
@@ -55,8 +56,7 @@ TEST_CASE_METHOD(shading::Probes, "Every hash draws lanes that fill the square i
             CHECK((first == second || spread < double(counts.size()) + 6 * std::sqrt(2 * double(counts.size()))));
         });
     };
-    [&]<std::size_t... At>(std::index_sequence<At...>) { (examined.template operator()<magic_enum::enum_value<shading_hash_case>(At)>(), ...); }(
-        std::make_index_sequence<magic_enum::enum_count<shading_hash_case>()>{});
+    magic_enum::enum_for_each<shading_hash_case>(examined);
 }
 
 TEST_CASE_METHOD(shading::Probes, "Stepping a seed moves no pattern by a cell, and no cell draws one word four times", "[gpu][shading][hash]") {
@@ -66,7 +66,7 @@ TEST_CASE_METHOD(shading::Probes, "Stepping a seed moves no pattern by a cell, a
     const auto drawn = [&](std::uint32_t field) { return probe<std::array<float, 4>, hashes>("hash_probe", std::size_t{side} * side, std::array{side}, std::array{field}); };
     const auto held = drawn(seed);
     const auto stepped = drawn(seed + 1U);
-    const auto examined = [&]<shading_hash_case Hash> {
+    const auto examined = [&]<shading_hash_case Hash>(magic_enum::enum_constant<Hash>) {
         const auto before = held.template values<Hash>();
         const auto after = stepped.template values<Hash>();
         CAPTURE(Hash, seed);
@@ -77,7 +77,7 @@ TEST_CASE_METHOD(shading::Probes, "Stepping a seed moves no pattern by a cell, a
         });
         CHECK(std::ranges::none_of(before, [](const std::array<float, 4>& draws) static { return std::ranges::max(draws) <= std::ranges::min(draws); }));
     };
-    [&]<std::size_t... At>(std::index_sequence<At...>) { (examined.template operator()<hashes[At]>(), ...); }(std::make_index_sequence<hashes.size()>{});
+    magic_enum::enum_for_each<shading_hash_case>(examined);
 }
 
 TEST_CASE_METHOD(shading::Probes, "Uniform draws keep the share of their word and never reach either end", "[gpu][shading][hash]") {

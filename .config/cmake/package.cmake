@@ -120,6 +120,7 @@ function(interface_digest target)
                 "-Dinterface_content=@digest@;[[visible]] void layout_@digest@() {};#pragma once\\n\\nconstexpr unsigned long long ${constant} = 0x@digest@\\;" -P "${script}"
             DEPENDS ${headers} "${script}"
             DEPFILE "${folder}/dependencies"
+            CODEGEN
             VERBATIM
         )
     endif()
@@ -168,6 +169,7 @@ function(package_member)
         "$<$<AND:$<CXX_COMPILER_ID:Clang>,$<VERSION_GREATER_EQUAL:$<CXX_COMPILER_VERSION>,23>>:-Wno-lifetime-safety-lifetimebound-violation>"
         -ferror-limit=0
         "$<$<AND:$<BOOL:${TOOLCHAIN_SANITIZERS}>,$<PLATFORM_ID:Darwin>>:-O0>"
+        "$<$<COMPILE_LANGUAGE:C>:-Wno-declaration-after-statement>"
         "$<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>"
     )
     set(lto_compile "")

@@ -23,20 +23,11 @@ struct EffectsOracleTests {
             try await GPU.withoutShaderValidation { gpu in
                 let device = gpu.device
                 let available = try Set(EffectLibrary.pipelineLibrary(on: device).library.functionNames)
-                let drawnApart: Set = [LightFunction.lensFlare.name, LightFunction.layerStyles.name]
-                let passes = EffectLibrary.stitchablePasses.compactMap { pass in
-                    pass.configuration.map { shader, _, usage -> (pass: InlinePass, name: String, kernel: String?, kind: [AnyHashable]) in
-                        let name = shader.function.name
-                        let effect = String(name.trimmingPrefix("limited_"))
-                        let kernel = drawnApart.contains(effect) ? nil : ["image_\(effect)"].first(where: available.contains)
-                        return (pass, name, kernel, kernel == nil ? [effect] : [usage, name == effect])
-                    }
-                }
-                expectNoDifference(passes.map(\.name).filter { name in !available.contains(name) }, [])
-                let kernels = passes.compactMap(\.kernel).map { kernel in EffectLibrary.Pipeline.compute(kernel) }
-                let kinds = Dictionary(passes.map { entry in (entry.kind, entry.pass) }, uniquingKeysWith: { first, _ in first })
+                let names = Set(EffectLibrary.stitchablePasses.compactMap { pass in pass.configuration?.shader.function.name })
+                expectNoDifference(names.subtracting(available), [])
+                let kernels = available.intersection(names.map { name in "image_\(name)" }).map { kernel in EffectLibrary.Pipeline.compute(kernel, constants: [:]) }
                 async let compiled = EffectLibrary.prepare(Set(kernels), device: device, format: .rgba8Unorm)
-                await EffectLibrary.prewarm(maxConcurrent: device.maximumConcurrentCompilationTaskCount, passes: Array(kinds.values)).forEach { failure in Issue.record(failure) }
+                await EffectLibrary.prewarm(maxConcurrent: device.maximumConcurrentCompilationTaskCount).forEach { failure in Issue.record(failure) }
                 _ = try await compiled
             }
         }
@@ -107,15 +98,15 @@ struct EffectsOracleTests {
         let color = Color(.sRGBLinear, red: red ? 1 : 0, green: 0, blue: red ? 0 : 1)
         let material = ImageTransition.Material(light: .init(direction: SIMD3(1, 0, 1), intensity: 3, color: color))
         let space = PixelColorSpace.extendedLinearSRGB
-        let progress: CGFloat = 0.5
         let ticket = try await ring.submit { graph throws(RenderingError) in
             try ImageTransition.PanelFold(folds: 1, depth: 0, shade: 1, material: material).encode(
-                from: source, progress: progress, into: output, graph: &graph, pixels: (.init(space: space), nil, .init(space: space)), budget: .full)
+                from: source, progress: 0.5, into: output, graph: &graph, pixels: (.init(space: space), nil, .init(space: space)), budget: .full)
         }
         _ = try await ticket.completion()
-        let pixel = try output.raster(.rgba32)[4, 4]
+        let raster = try output.raster(.rgba32)
+        let pixel = raster[4, 4]
         #expect(red ? pixel.x > pixel.z : pixel.z > pixel.x)
-        expectNoDifference(pixel.w, Float(1 - progress))
+        expectNoDifference([pixel.w, raster[0, 4].w], [1, 0])
     }
 
     @Test(
@@ -128,17 +119,18 @@ struct EffectsOracleTests {
         let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
         let black = try device.texture(.rgba8, 24, 16) { _, _ in SIMD4<UInt8>(0, 0, 0, 255) }
-        let white = try device.texture(.rgba8, black.width, black.height) { _, _ in SIMD4<UInt8>(255, 255, 255, 255) }
+        let gray = try device.texture(.rgba8, black.width, black.height) { _, _ in SIMD4<UInt8>(128, 128, 128, 255) }
         let (early, late) = (try device.output(.rgba8, black.width, black.height), try device.output(.rgba8, black.width, black.height))
         let ticket = try await ring.submit { graph throws(RenderingError) in
-            try wipe.encode(from: black, progress: 0.04, into: early, graph: &graph, to: white)
-            try wipe.encode(from: black, progress: 0.96, into: late, graph: &graph, to: white)
+            try wipe.encode(from: black, progress: 0.08, into: early, graph: &graph, to: gray)
+            try wipe.encode(from: black, progress: 0.92, into: late, graph: &graph, to: gray)
         }
         _ = try await ticket.completion()
-        let revealed = try [early, late].map { output in try output.raster(.rgba8).values.count { pixel in pixel.x > 127 } }
-        #expect(revealed[0] > 0)
-        #expect(revealed[1] > revealed[0])
-        #expect(revealed[1] < black.width * black.height)
+        let changing = try [early, late].map { output in try output.raster(.rgba8).values }
+        let unfinished = changing.map { pixels in pixels.count { pixel in pixel.x != 128 } }
+        #expect(changing[0].contains { pixel in pixel.x > 0 })
+        #expect(unfinished[1] > 0)
+        #expect(unfinished[1] < unfinished[0])
     }
 
     @Test(.gpu) func aRefractingWipeLeavesTheClearPartsOfBothPicturesClear() async throws {

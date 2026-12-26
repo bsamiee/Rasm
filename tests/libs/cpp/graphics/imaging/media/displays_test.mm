@@ -33,7 +33,10 @@ auto mean_light(const Image& image, const Display_tube& tube, const Display_view
         std::array{
             step("tube_beam", MTLSizeMake(image.extent.width, 2UZ * tube.lines, 1U), {{.index = 0U, .texture = beams}, {.index = 1U, .texture = picture}}, {record}),
             step("display_halo_across", MTLSizeMake(1U, 1U, 1U), {{.index = 0U, .texture = halo}, {.index = 1U, .texture = picture}}, {{.index = 0U, .buffer = image.uniform(tube.screen.face)}}),
-            step("tube_face", image.extent, {{.index = 0U, .texture = output}, {.index = 1U, .texture = beams}, {.index = 2U, .texture = halo}, {.index = 3U, .texture = nil}, {.index = 4U, .texture = nil}}, {record, {.index = 1U, .buffer = image.uniform(view)}})
+            step("tube_face",
+                image.extent,
+                {{.index = 0U, .texture = output}, {.index = 1U, .texture = beams}, {.index = 2U, .texture = halo}, {.index = 3U, .texture = nil}, {.index = 4U, .texture = nil}},
+                {record, {.index = 1U, .buffer = image.uniform(view)}})
         });
     const auto summed = std::ranges::fold_left(pixels, std::array<double, 3>{}, [](std::array<double, 3> held, const auto& pixel) static {
         return std::array{held[0] + double(pixel[0]), held[1] + double(pixel[1]), held[2] + double(pixel[2])};
@@ -85,8 +88,9 @@ TEST_CASE("Slices of a refresh add up to the light an eye sees", "[gpu][media]")
         const auto steady = mean_light(image, tube, view, picture);
         view.shutter = refresh / slices;
         const auto total = std::ranges::fold_left(std::views::indices(slices), std::array<float, 3>{}, [&](std::array<float, 3> held, int slice) {
-            view.opening = static_cast<float>(slice) * view.shutter;
-            std::ranges::transform(held, mean_light(image, tube, view, picture), held.begin(), [](float sum, float shown) static { return sum + shown / slices; });
+            auto opened = view;
+            opened.opening = static_cast<float>(slice) * view.shutter;
+            std::ranges::transform(held, mean_light(image, tube, opened, picture), held.begin(), [](float sum, float shown) static { return sum + shown / slices; });
             return held;
         });
         CHECK_THAT(total, Catch::Matchers::RangeEquals(steady, test::Tolerance{0, 0.005}));

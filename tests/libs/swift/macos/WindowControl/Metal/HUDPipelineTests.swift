@@ -82,8 +82,8 @@ extension HUDPipelineRegistry.Entry {
         }
         let ordered = try await pipeline(shader.functionConstants)
         let reversed = try await pipeline(FunctionConstants([1: .bool(false), 0: .uint32(ShaderWindowProxyMode.genie.rawValue)]))
-        let unspecified = try await pipeline([:])
+        let textured = try await pipeline(HUDShaderPass.windowProxy(mode: .genie, textured: true).functionConstants)
         #expect(ordered === reversed)
-        #expect(ordered !== unspecified)
+        #expect(ordered !== textured)
     }
 }

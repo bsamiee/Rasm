@@ -233,6 +233,7 @@ Member options from `package.cmake`:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
 - Lint trees compile each header once through CMake's `VERIFY_<SCOPE>_HEADER_SETS`, `.h` as C and the rest in the target's language
 - Header units skip file sets `msl_headers` and `clang_module`, which no C-family compiler reads
+- C++ and Objective-C++ units leave `.h` headers out of clang-tidy, as each `.h` is linted once in its own unit as C
 - Root `CMakeLists.txt` passes the hash of `.clang-tidy` to clang-tidy, so a config change lints every unit again
 - Apple shared libraries write a fresh dSYM after each link outside lint trees
 
@@ -247,6 +248,8 @@ Clang tooling:
 - `hk check` runs clang-tidy on standalone C++ fixtures and Objective-C templates on macOS
 - `nx check <project>` runs `custom-*` on the translation units of the lint preset, and `clangd` reads the standard checks
 - `nx check--cpp-clangd rasm -- <path>` prints what an editor shows in C, C++ and Objective-C files below a path, or in all of them
+- That target is part of `nx check rasm` and runs where the tree builds every member, as Linux lacks the SDK of Apple files
+- Setup step `clangd` configures `xcode-lint` on a Mac, so editors read a compile database in each checkout `dev-setup` prepared
 - `.clangd` reads `.cache/.build/cmake/lint` for libraries, suites, test support, and benchmarks on every host
 - Lint trees write a database entry for each `.hpp` of a file set through `database_headers`, so editors read it with its target's flags
 - `.clangd` uses `/usr/bin/clang` for standalone Apple sources and headers. `QueryDriver` and `-nobuiltininc` select its built-in headers once
@@ -300,7 +303,7 @@ Executables are classified by the words their targets and the targets they link 
 
 | [INDEX] | [TARGET]    | [PROJECT]                     | [RUNS]                                                                       |
 | :-----: | :---------- | :---------------------------- | :--------------------------------------------------------------------------- |
-|  [01]   | `configure` | `rasm`                        | First preset its system shows, `-c <preset>` another, a lint one for clangd  |
+|  [01]   | `configure` | `rasm`                        | First preset its system shows, `-c <preset>` another, a lint one + `codegen` |
 |  [02]   | `build`     | Member, port                  | `cmake --build --preset <preset> --target <own targets>`                     |
 |  [03]   | `check`     | Member                        | Own units alone in `lint` or `xcode-lint`, linking nothing                   |
 |  [04]   | `fix`       | Member                        | Own units in `fix` or `xcode-fix`, then `clang-apply-replacements --format`  |
@@ -338,6 +341,7 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tes
 - Rhino suites run their cases in one process. Cases on `test::Headless_document` take its `tags`, which give each a process of its own
 - Tag any other case `[isolated]` where it can crash the host
 - Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
+- Tag a GPU case `[native]` where validation compiles its shader for minutes, and register `[native]` apart from `~[native]`, which runs it without
 - Shader validation counts threadgroup memory twice, so a tested kernel declares at most 16 KB of it
 - Shader library compilation writes `<target>.metallib` beside `<target>` through `.config/metal.cfg`
 - Presets, checkouts and `nx check` share each compiled shader through one store keyed by the content of every file read and the flags
@@ -444,7 +448,9 @@ Cases that cost sessions time:
 - `clang-tidy` parsing the SDK's libc++ -> use the lint tree’s `compile_commands.json` and the compiler named in each command
 - Custom check missing from the editor -> run `nx check <project>`, since clangd loads no custom check
 - Editor errors on a file no database holds -> add its folder to a `.clangd` route and configure that preset, or list a `.hpp` in a file set
-- Editor misses `interface_digest.h`, a `.metallib` or generated cases -> run `nx check <project>` once, as a build in the lint tree writes them
+- Editor misses `interface_digest.h`, a `.metallib` or generated cases -> run `dev-setup clangd`, which builds the lint tree's `codegen` target
+- New `add_custom_command` whose output a source includes -> mark it `CODEGEN`, so configuring a lint preset writes it
+- Every C++ file of an editor misses its headers -> run `dev-setup clangd`, as the checkout has no `.cache/.build/cmake/lint/compile_commands.json`
 - Metal source errors -> use metal-analyzer for shader bodies and clangd for the C2y view of the shared `math.metal` fixture
 - `unreal` absent from `cmake --list-presets` -> set `UNREAL_ENGINE_ROOT`, which `@rasm/nx-unreal` sets for its runs
 - Moved native outputs or ports -> update `NativeOutputRoot` or `NativeTreeRoot` in `Directory.Build.props` and the affected `NativeAsset` rows

@@ -4,11 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <format>
-#include <iterator>
-#include <print>
+#include <optional>
 #include <ranges>
 
 namespace test::material {
@@ -36,9 +34,9 @@ auto accepted(const Answer& given) -> std::expected<void, Compute_error> {
                                                          std::format("material status {}: {}", std::to_underlying(given.status), given.message));
 }
 
-auto named(auto listed, std::string_view name) -> const decltype(listed)::element_type* {
+auto named(auto listed, std::string_view name) -> std::optional<typename decltype(listed)::element_type&> {
     const auto found = std::ranges::find(listed, name, [](const auto& held) static { return std::string_view{held.name}; });
-    return found != listed.end() ? std::to_address(found) : nullptr;
+    return found != listed.end() ? std::optional<typename decltype(listed)::element_type&>{*found} : std::nullopt;
 }
 
 }
@@ -59,21 +57,21 @@ auto Bakery::open(std::span<const std::filesystem::path> beside) -> std::expecte
     });
 }
 
-auto Bakery::library() const -> material_library* { return library_.get(); }
+auto Bakery::library() const -> material_library& { return *library_; }
 
 auto Bakery::stages() const -> std::span<const material_stage> {
     const material_stage* listed = nullptr;
-    const std::size_t count = material_library_stages_read(library(), &listed);
+    const std::size_t count = material_library_stages_read(&library(), &listed);
     return viewed(listed, count);
 }
 
 auto Bakery::channels() const -> std::span<const material_channel> {
     const material_channel* listed = nullptr;
-    const std::size_t count = material_library_channels_read(library(), &listed);
+    const std::size_t count = material_library_channels_read(&library(), &listed);
     return viewed(listed, count);
 }
 
-auto Bakery::usage() const -> material_usage { return material_library_usage_read(library()); }
+auto Bakery::usage() const -> material_usage { return material_library_usage_read(&library()); }
 
 // --- [PROGRAMS]
 
@@ -82,14 +80,14 @@ auto Bakery::chain(std::string_view name) const -> std::expected<std::vector<For
     return metal::collected(std::views::indices(links.size()), [&](std::size_t at) -> std::expected<Formed, Compute_error> {
         const auto link = links[at];
         const auto cut = std::min(link.find('/'), link.size());
-        const auto* const stage = named(stages(), link.substr(0U, cut));
-        const auto* const preset = stage != nullptr ? named(viewed(stage->presets, stage->preset_count), link.substr(std::min(cut + 1U, link.size()))) : nullptr;
-        const auto placed = [&] {
-            auto next = formed(*stage, *preset);
-            next.before = static_cast<std::uint32_t>(at);
-            return next;
-        };
-        return preset != nullptr ? std::expected<Formed, Compute_error>{placed()} : metal::failure(Compute_failure::function, std::format("{} names no preset", link));
+        auto placed = named(stages(), link.substr(0U, cut)).and_then([&](const material_stage& stage) {
+            return named(viewed(stage.presets, stage.preset_count), link.substr(std::min(cut + 1U, link.size()))).transform([&](const material_preset& preset) {
+                auto next = formed(stage, preset);
+                next.before = static_cast<std::uint32_t>(at);
+                return next;
+            });
+        });
+        return placed ? std::expected<Formed, Compute_error>{*std::move(placed)} : metal::failure(Compute_failure::function, std::format("{} names no preset", link));
     });
 }
 
@@ -97,7 +95,7 @@ auto Bakery::program(std::span<const Formed> chain) const -> std::expected<std::
     const auto nodes = nodes_of(chain);
     const material_graph graph{.nodes = nodes.data(), .count = nodes.size(), .formed = 0U};
     material_program* made = nullptr;
-    return accepted(answer([&](const material_error** error) { return material_program_create(library(), &graph, &made, error); })).transform([&] {
+    return accepted(answer([&](const material_error** error) { return material_program_create(&library(), &graph, &made, error); })).transform([&] {
         return std::shared_ptr<material_program>{made, material_program_destroy};
     });
 }
@@ -193,8 +191,9 @@ auto Bakery::appearance(std::span<const Formed> chain) const -> std::expected<ap
 // --- [READING]
 
 auto stall(std::string_view message) -> void {
-    std::println(stderr, "{}", message);
-    [metal::ns_string(std::format("{}\n", message)) writeToFile:metal::ns_string(stalled) atomically:NO encoding:NSUTF8StringEncoding error:nil];
+    const auto line = std::format("{}\n", message);
+    metal::report(line);
+    [metal::ns_string(line) writeToFile:metal::ns_string(stalled) atomically:NO encoding:NSUTF8StringEncoding error:nil];
 }
 
 auto formed(const material_stage& stage, const material_preset& preset) -> Formed {

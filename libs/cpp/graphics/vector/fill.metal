@@ -223,8 +223,8 @@ template <vector_resolve_kind Kind, uint Layers, uint Masks>
     const device packed_float4* const hulls [[buffer(10)]],
     const device float* const areas [[buffer(11)]],
     device float4* const colors [[buffer(12)]],
-    constant vector_resolve_request& request [[buffer(13)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
+    constant vector_resolve_request& request [[buffer(13)]]) {
+    const uint2 pixel = grid_position();
     const float4 background = premultiply(float4(view.background));
     const bool inside = metal::all(pixel < uint2(view.width, view.height));
     const auto resolved = [&] {
@@ -258,8 +258,7 @@ template <vector_resolve_kind Kind, uint Layers, uint Masks>
         const device packed_float4*, \
         const device float*, \
         device float4*, \
-        constant vector_resolve_request&, \
-        uint2)
+        constant vector_resolve_request&)
 
 INSTANTIATE_RESOLVE("vector_resolve_plain", vector_resolve_kind_plain, 32U, 0U);
 INSTANTIATE_RESOLVE("vector_resolve_masked", vector_resolve_kind_masked, 8U, 8U);

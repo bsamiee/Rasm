@@ -111,9 +111,12 @@ template <typename Read>
     });
 }
 
-static inline auto supplied(const fluid_source source, const float3 point, const float width, const float time, const float interval) -> float {
-    const float active = metal::saturate((metal::min(source.active.y, time + interval) - metal::max(source.active.x, time)) / interval);
-    const float share = occupied(source.shape, point, width) * active;
+static inline auto active_time(const fluid_source source, const float time, const float interval) -> float {
+    return metal::max(metal::min(source.active.y, time + interval) - metal::max(source.active.x, time), 0.0F);
+}
+
+static inline auto supplied(const fluid_source source, const float3 point, const float width, const float time) -> float {
+    const float share = occupied(source.shape, point, width);
     const auto patchy = [&] { return metal::saturate(1.0F - source.variation * (0.5F - gradient_noise(float4(point / source.patch, time / source.patch_life), source.seed))); };
     return share > 0.0F && source.variation > 0.0F ? share * patchy() : share;
 }

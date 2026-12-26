@@ -104,7 +104,7 @@ auto photographed(const std::filesystem::path& folder) -> std::expected<Photogra
             return std::array{-12, -9} | std::views::transform([&](int texel) {
                 const auto fitting = std::floor(std::log2(shorter / std::exp2(static_cast<float>(texel))));
                 const Extent extent{.texel = texel, .side = std::size_t{1U} << static_cast<unsigned>(std::clamp(fitting, 5.0F, 10.0F))};
-                Window window{.texel = texel, .side = extent.side, .color = sampled(color.get(), true, size, extent), .height = {}, .resolved = native};
+                Window window{.texel = texel, .resolved = native, .side = extent.side, .color = sampled(color.get(), true, size, extent), .height = {}};
                 const auto gloss = roughness ? sampled(roughness.get(), false, size, extent) : std::vector(extent.side * extent.side, std::array{0.5F, 0.5F, 0.5F, 0.5F});
                 std::ranges::for_each(std::views::indices(window.color.size()), [&](std::size_t at) { window.color[at][3] = gloss[at][0]; });
                 const auto rise = height ? sampled(height.get(), false, size, extent) : std::vector<std::array<float, 4>>{};
@@ -137,13 +137,14 @@ auto statistics_of(NSArray<id<NSObject>>* row) -> Appearance {
 }
 
 auto Reference_library::reference(const std::string& preset) const -> std::optional<Appearance> {
-    const auto surface = [this](const std::string& name) { return surfaces.contains(name) ? &surfaces.at(name) : nullptr; };
-    const auto combined = [&](const Pairing& pairing) {
-        const auto* const look = surface(pairing.look);
-        const auto* const shine = pairing.shine ? surface(*pairing.shine) : nullptr;
-        return look != nullptr ? std::optional{trusted(*look, shine)} : std::nullopt;
+    const auto found = []<typename Held>(const std::map<std::string, Held>& listed, const std::string& name) static -> std::optional<const Held&> {
+        const auto at = listed.find(name);
+        return at != listed.end() ? std::optional<const Held&>{at->second} : std::nullopt;
     };
-    return pairings.contains(preset) ? combined(pairings.at(preset)) : std::nullopt;
+    return found(pairings, preset).and_then([&](const Pairing& pairing) {
+        const auto shine = pairing.shine.and_then([&](const std::string& name) { return found(surfaces, name); });
+        return found(surfaces, pairing.look).transform([&](const Appearance& look) { return trusted(look, shine); });
+    });
 }
 
 auto read_references(const std::filesystem::path& file) -> std::expected<Reference_library, std::string> {

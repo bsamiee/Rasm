@@ -72,9 +72,9 @@ public:
     auto add(std::span<const std::byte> library) -> std::expected<void, Failure>;
     auto library(const std::string& name) const -> id<MTLLibrary> _Nullable;
     auto known(const Kernel& kernel) -> std::optional<Pipeline&>;
-    auto find(const Kernel& kernel) -> std::expected<Pipeline*, Failure>;
+    auto find(const Kernel& kernel) -> std::expected<std::reference_wrapper<Pipeline>, Failure>;
     auto prepare(std::span<const Kernel> kernels) -> std::expected<void, Failure>;
-    auto save() -> std::expected<void, Failure>;
+    auto save() -> void;
 
 private:
     Pipelines(id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<id<MTL4Archive>> archives, std::optional<std::uint64_t> layout)

@@ -15,8 +15,8 @@ typedef struct ROLE(substance, 1.0F) material_acoustic_tile {
     material_spots pinholes MEANING("Holes needled into it to let sound in");
     material_constituent rail MEANING("Enameled metal of the frame, its relief the height it stands above the gap");
     material_constituent fitting MEANING("Cover of a lamp or vent that takes the place of a tile");
-    simd_float2 fittings PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Tiles from one fitting to the next, along and up, 0 for none") USUAL(0.0F, 12.0F);
     float luminance PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, 100000.0F, "Light a fitting gives") USUAL(0.0F, 6000.0F);
+    simd_float2 fittings PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Tiles from one fitting to the next, along and up, 0 for none") USUAL(0.0F, 12.0F);
     STAGE
 } material_acoustic_tile;
 

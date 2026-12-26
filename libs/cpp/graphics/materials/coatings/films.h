@@ -75,9 +75,9 @@ typedef struct ROLE(finish, 0.2F) material_coating {
     material_strokes strokes;
     material_runs runs;
     material_fractures cracks;
+    uint32_t seed MEANING("Draw of the film");
     material_blisters blisters;
     material_loss loss;
-    uint32_t seed MEANING("Draw of the film");
     STAGE
 #ifdef __METAL_VERSION__
     auto over(const struct Surface_state bare, const Dual<2> leveled, const struct Surface_state attacked) const -> struct Surface_state;

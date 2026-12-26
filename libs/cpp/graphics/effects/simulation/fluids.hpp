@@ -57,6 +57,7 @@ struct Checkpoint {
 struct simulation_fluid {
     simulation_library library;
     simulation_domain domain;
+    float speed{};
     simulation_resolution resolution;
     std::vector<graphics::simulation::Level> levels;
     id<MTLTexture> velocity;
@@ -69,7 +70,6 @@ struct simulation_fluid {
     id<MTLTexture> _Nullable walls{};
     id<MTLTexture> _Nullable reaction{};
     std::uint64_t frame{};
-    float speed{};
     std::map<std::uint64_t, std::shared_ptr<const graphics::simulation::Scene>> scenes{};
     std::shared_ptr<const graphics::simulation::Scene> scene{};
     std::map<std::uint64_t, graphics::simulation::Checkpoint> history{};

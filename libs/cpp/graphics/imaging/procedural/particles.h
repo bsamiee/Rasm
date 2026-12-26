@@ -7,7 +7,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { particle_most_candidates = 1 << 14, particle_most_nodes = 64, particle_field_planes = 6 };
+enum { particle_most_candidates = 1U << 14U, particle_most_nodes = 64, particle_field_planes = 6 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

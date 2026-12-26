@@ -51,7 +51,7 @@ static inline auto frosted(const Layer_site at, const float radius) {
 
 // --- [PANELS]
 
-static inline auto glazing(const shader_glass_panel record, const Layer_site at) {
+[[gnu::always_inline]] static inline auto glazing(const shader_glass_panel record, const Layer_site at) {
     const Site site = at;
     const float2 half_size = site.half_size();
     const float2 local = site.position - site.bounds.xy - float2(record.center) * site.bounds.zw;
@@ -62,7 +62,7 @@ static inline auto glazing(const shader_glass_panel record, const Layer_site at)
     return Glazing{form.joined(domed(local, half_size, record.dome)), frosted(at, record.glass.frost), 1.0F, streak};
 }
 
-static inline auto glazing(const shader_glass_relief record, const Layer_site at) {
+[[gnu::always_inline]] static inline auto glazing(const shader_glass_relief record, const Layer_site at) {
     const Site site = at;
     const auto level = [&](const float2 point) {
         const auto color = [&] { return at.clamped(point); };
@@ -73,7 +73,7 @@ static inline auto glazing(const shader_glass_relief record, const Layer_site at
     return Glazing{Glass_form{-FLT_MAX, float2(0.0F), surface, 0.0F, 1.0F}, frosted(at, record.glass.frost)};
 }
 
-static inline auto glazing(const shader_fluted_glass record, const Layer_site at) {
+[[gnu::always_inline]] static inline auto glazing(const shader_fluted_glass record, const Layer_site at) {
     const Site site = at;
     const float2 across = float2(record.across);
     const float2 along = float2(-across.y, across.x);
@@ -107,7 +107,7 @@ static inline auto glazing(const shader_fluted_glass record, const Layer_site at
 
 // --- [LIQUIDS]
 
-static inline auto glazing(const shader_organic_glass record, const Layer_site at) {
+[[gnu::always_inline]] static inline auto glazing(const shader_organic_glass record, const Layer_site at) {
     const Site site = at;
     const float2 half_size = site.half_size();
     const float2 local = site.centered();
@@ -118,7 +118,7 @@ static inline auto glazing(const shader_organic_glass record, const Layer_site a
     return Glazing{beveled(merged, record.droplet, record.glass.thickness, site.pixel), frosted(at, record.glass.frost)};
 }
 
-static inline auto glazing(const shader_liquid_drops record, const Layer_site at) {
+[[gnu::always_inline]] static inline auto glazing(const shader_liquid_drops record, const Layer_site at) {
     const Site site = at;
     const float2 local = site.centered();
     const auto turn = rotation(record.phase.x + math_tau / float(record.count));
@@ -143,7 +143,7 @@ static inline auto glazing(const shader_liquid_drops record, const Layer_site at
     return Glazing{beveled({drops.z, safe_normalize(drops.xy)}, record.radius, record.glass.thickness, site.pixel), frosted(at, record.glass.frost)};
 }
 
-static inline auto glazing(const shader_glass_drops record, const Layer_site at) {
+[[gnu::always_inline]] static inline auto glazing(const shader_glass_drops record, const Layer_site at) {
     const Site site = at;
     const float side = metal::min(site.extent().x, site.extent().y);
     const float pixel = site.pixel / side;
@@ -162,7 +162,7 @@ static inline auto glazing(const shader_glass_drops record, const Layer_site at)
     return Glazing{Glass_form{(radius - 1.0F) * found.size * side, safe_normalize(radial), surface, 0.0F, found.cover}, frosted(at, record.glass.frost), found.gain};
 }
 
-static inline auto glazing(const shader_jelly record, const Layer_site at) {
+[[gnu::always_inline]] static inline auto glazing(const shader_jelly record, const Layer_site at) {
     const Site site = at;
     const float2 inverse_stretch = 1.0F / (1.0F + record.squash * float2(1.0F, -0.5F));
     const float2 local = site.centered();

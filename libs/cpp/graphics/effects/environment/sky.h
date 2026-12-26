@@ -42,9 +42,9 @@ typedef struct shader_sky_air {
 } shader_sky_air;
 
 typedef struct shader_clear_sky {
-    metal_camera_parameters camera MEANING("Pixels of the picture looking out with y up");
     simd_float3 sun;
     simd_float3 solar_radiance;
+    metal_camera_parameters camera MEANING("Pixels of the picture looking out with y up");
     float exposure;
     metal_display_encoding encoding;
     float solar_radius;
@@ -55,7 +55,7 @@ typedef struct shader_clear_sky {
 
 static_assert(sizeof(shader_sky_medium) == 96U && alignof(shader_sky_medium) == 16U);
 static_assert(sizeof(shader_sky_air) == 144U && alignof(shader_sky_air) == 16U);
-static_assert(sizeof(shader_clear_sky) == 224U && alignof(shader_clear_sky) == 16U);
+static_assert(sizeof(shader_clear_sky) == 208U && alignof(shader_clear_sky) == 16U);
 
 #ifdef __METAL_VERSION__
 struct Air_sample {

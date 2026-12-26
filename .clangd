@@ -33,7 +33,7 @@ CompileFlags:
 
 ---
 If:
-    PathMatch: ['(tests/)?libs/cpp/.*\.h', 'tests/(support|benchmarks)/cpp/.*\.h', 'libs/swift/[^/]+/[^/]+/(include/.*|[^/]+)\.h']
+    PathMatch: ['(tests/)?libs/cpp/.*\.h', 'tests/(support|benchmarks)/cpp/.*\.h', 'libs/swift/[^/]+/[^/]+/(include/.*|[^/]+)\.h', 'libs/typescript/.*/include/.*\.h']
 CompileFlags:
     Remove: [-include, -x, '-std=*']
     Add: [-xc-header, -std=c2y]

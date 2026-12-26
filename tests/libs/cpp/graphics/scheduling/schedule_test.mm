@@ -48,7 +48,10 @@ struct Build {
 
     auto library() const -> NSURL* {
         NSURL* const program = NSBundle.mainBundle.executableURL;
-        return [program.URLByDeletingLastPathComponent URLByAppendingPathComponent:[NSString stringWithFormat:@"%@-%@.metallib", program.lastPathComponent, layout]];
+        return test::metal::checked(
+            test::metal::present([program.URLByDeletingLastPathComponent URLByAppendingPathComponent:[NSString stringWithFormat:@"%@-%@.metallib", program.lastPathComponent, layout]],
+                test::metal::Compute_failure::library,
+                "a library beside the suite"));
     }
 };
 
@@ -67,8 +70,8 @@ TEST_CASE("a shader library built from headers with a moved field is refused and
         const auto host = GENERATE(0UZ, 1UZ);
         const auto shaders = GENERATE(0UZ, 1UZ);
         CAPTURE(host, shaders);
-        const auto pipelines = held(Pipelines::open(device, {}, builds.at(host).digest));
-        const auto added = pipelines->add(builds.at(shaders).library());
+        const auto pipelines = held(Pipelines::open(device, {}, builds[host].digest));
+        const auto added = pipelines->add(builds[shaders].library());
         CHECK(added.has_value() == (host == shaders));
         CHECK((added ? Cause::unsupported : added.error().cause) == Cause::unsupported);
         CHECK((pipelines->library("noise_octaves") != nil) == (host == shaders));

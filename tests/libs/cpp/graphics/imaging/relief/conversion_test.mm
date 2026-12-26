@@ -50,22 +50,21 @@ TEST_CASE("Heights return from the normals they shaded on a tile of any size, an
             steps.push_back(step("relief_rises_reduced", extent, {{.index = 0U, .texture = reduced}, {.index = 1U, .texture = rises.back()}}));
             rises.push_back(reduced);
         });
-        const auto solved = std::ranges::fold_left(rises | std::views::reverse, image.solid({}), [&](id<MTLTexture> coarse, id<MTLTexture> rise) {
+        auto solved = image.solid({});
+        std::ranges::for_each(rises | std::views::reverse, [&](id<MTLTexture> rise) {
             const auto extent = MTLSizeMake(rise.width, rise.height, 1U);
-            const auto made = passes.target(extent);
-            steps.push_back(step("relief_heights", extent, {{.index = 0U, .texture = made}, {.index = 1U, .texture = rise}, {.index = 2U, .texture = coarse}}));
-            return made;
+            const auto coarse = std::exchange(solved, passes.target(extent));
+            steps.push_back(step("relief_heights", extent, {{.index = 0U, .texture = solved}, {.index = 1U, .texture = rise}, {.index = 2U, .texture = coarse}}));
         });
         const auto relaxation = image.uniform(Relief_relaxation{.relaxation = 0.8F, .passes = 8U});
-        const auto relaxed = std::ranges::fold_left(std::views::indices(8), solved, [&](id<MTLTexture> held, int) {
-            const auto made = passes.target();
+        std::ranges::for_each(std::views::indices(8), [&](int) {
+            const auto held = std::exchange(solved, passes.target());
             steps.push_back(step("relief_relaxation",
                 image.extent,
-                {{.index = 0U, .texture = made}, {.index = 1U, .texture = rises.front()}, {.index = 2U, .texture = held}},
+                {{.index = 0U, .texture = solved}, {.index = 1U, .texture = rises.front()}, {.index = 2U, .texture = held}},
                 {{.index = 0U, .buffer = relaxation}, metric.front()}));
-            return made;
         });
-        const auto observed = image.read(relaxed, steps);
+        const auto observed = image.read(solved, steps);
         const auto mean = std::ranges::fold_left(observed, 0.0, [](double sum, const auto& texel) static { return sum + double{texel[0]}; }) / static_cast<double>(observed.size());
         const auto missed = std::views::transform([&](std::size_t at) { return std::abs(double{observed[at][0]} - mean - signal(at % width, at / width)); });
         const auto worst = std::ranges::max(std::views::indices(observed.size()) | missed);

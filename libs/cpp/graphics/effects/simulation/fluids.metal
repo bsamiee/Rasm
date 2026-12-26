@@ -106,8 +106,9 @@ struct Step {
                            own,
                            [&](const uint at, const float4 summed) {
                                const fluid_source source = sources[at];
-                               const float share = supplied(source, point, grid.narrowest(), step.time, step.interval);
-                               return summed + share * float4(toward(source.push, float3(source.velocity)), source.expansion);
+                               const float active = active_time(source, step.time, step.interval);
+                               const float share = active > 0.0F ? supplied(source, point, grid.narrowest(), step.time) / step.interval : 0.0F;
+                               return summed + share * float4(approached(source.push, active) * (float3(source.velocity) - current), active * source.expansion);
                            }),
         index);
 }
@@ -234,7 +235,9 @@ struct Step {
     const float4 faded = (carried + (fluid.diffusivity > 0.0F ? spread() : float4(0.0F))) * metal::exp(-step.interval * float4(fluid.decay));
     const float4 filled = fold(Steps<fluid_most_sources>(step.sources), faded, [&](const uint at, const float4 held) {
         const fluid_source source = sources[at];
-        return metal::mix(held, float4(source.quantity) * tinted(source.shape, point), supplied(source, point, fine.narrowest(), step.time, step.interval) * approached(source.rate, step.interval));
+        const float active = active_time(source, step.time, step.interval);
+        const float share = active > 0.0F ? supplied(source, point, fine.narrowest(), step.time) * approached(source.rate, active) : 0.0F;
+        return metal::mix(held, float4(source.quantity) * tinted(source.shape, point), share);
     });
     output.write(flow.open(place) > 0.0F ? dithered(filled, uint4(index, as_type<uint>(step.time))) : float4(0.0F), index);
 }

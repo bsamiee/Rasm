@@ -209,6 +209,7 @@ struct Render_pass {
 struct Kernel {
     id<MTLComputePipelineState> _Nonnull pipeline;
     MTLSize group{};
+    std::optional<MTLSize> threadgroups{};
     Dispatch dispatch;
 };
 
@@ -336,6 +337,8 @@ auto collected(Outcomes&& outcomes) {
 
 auto ns_string(std::string_view text) -> NSString* _Nonnull;
 
+auto report(std::string_view text) -> void;
+
 auto failure(Compute_failure kind, std::string_view detail, NSError* _Nullable error = nil) -> std::unexpected<Compute_error>;
 
 auto require(bool holds, Compute_failure kind, std::string_view detail, NSError* _Nullable error = nil) -> std::expected<void, Compute_error>;
@@ -348,6 +351,24 @@ auto present(Handle value, Compute_failure kind, std::string_view detail, NSErro
 auto default_device() -> std::expected<id<MTLDevice>, Compute_error>;
 
 auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool holds) -> std::expected<void, Compute_error>;
+
+auto contain(std::invocable auto work, std::string_view context) noexcept -> std::invoke_result_t<decltype(work)> try {
+    @autoreleasepool {
+        try {
+            return std::invoke(std::move(work));
+        } catch (NSException* __unsafe_unretained exception) {
+            NSString* const description = exception.reason.length == 0U ? exception.name : exception.reason;
+            const char* const detail = description.UTF8String;
+            return detail == nullptr ? failure(Compute_failure::command, context) : failure(Compute_failure::command, std::format("{}: {}", context, detail));
+        } catch (const std::exception& exception) {
+            return failure(Compute_failure::command, std::format("{}: {}", context, exception.what()));
+        } catch (...) {
+            return failure(Compute_failure::command, context);
+        }
+    }
+} catch (...) {
+    return std::unexpected{Compute_error{.kind = Compute_failure::command, .detail = {}}};
+}
 
 auto compile_pipeline(id<MTL4Compiler> _Nonnull compiler, MTL4ComputePipelineDescriptor* _Nonnull descriptor, MTL4CompilerTaskOptions* _Nullable options = nil)
     -> std::expected<id<MTLComputePipelineState>, Compute_error>;

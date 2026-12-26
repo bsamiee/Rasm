@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -20,10 +21,10 @@ inline constexpr float unmeasured = std::numeric_limits<float>::quiet_NaN();
 
 struct Window {
     int texel;
+    float resolved{};
     std::size_t side;
     std::vector<std::array<float, 4>> color;
     std::vector<float> height;
-    float resolved{};
 };
 
 struct Octave {
@@ -58,7 +59,7 @@ enum class Measure : std::uint8_t { color, gloss, contrast, sheen, edges, direct
 
 auto measured(std::span<const Window> windows) -> Appearance;
 
-auto trusted(const Appearance& look, const Appearance* shine) -> Appearance;
+auto trusted(const Appearance& look, std::optional<const Appearance&> shine) -> Appearance;
 
 auto differences(const Appearance& reference, const Appearance& made) -> std::array<float, 11>;
 

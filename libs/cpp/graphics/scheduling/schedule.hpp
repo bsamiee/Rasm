@@ -7,7 +7,6 @@
 #include <simd/vector_types.h>
 
 #include <array>
-#include <chrono>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -102,7 +101,7 @@ private:
     std::size_t begun_{};
     std::size_t landed_{};
     dispatch_semaphore_t turn_{dispatch_semaphore_create(1)};
-    std::chrono::steady_clock::time_point rested_{};
+    dispatch_group_t resting_{dispatch_group_create()};
     Cost moving_{};
     bool endless_{};
     bool refused_{};
@@ -139,9 +138,9 @@ private:
 
     Machine& machine_;
     id<MTL4CommandQueue> queue_;
-    scheduling_pace pace_{};
     std::shared_ptr<std::expected<void, Failure>> fate_{std::make_shared<std::expected<void, Failure>>()};
     std::shared_ptr<Machine::Frame> frame_{};
+    scheduling_pace pace_{};
     bool claimed_{};
 };
 

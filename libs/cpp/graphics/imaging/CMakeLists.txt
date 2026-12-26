@@ -8,6 +8,7 @@ endif()
 
 set(package_dependencies rasm-shading)
 file(GLOB layouts CONFIGURE_DEPENDS "*/*.h")
+list(FILTER layouts EXCLUDE REGEX "/structure_tensor\\.h$")
 file(GLOB_RECURSE kernels CONFIGURE_DEPENDS "*.metal")
 
 # --- [TARGETS] --------------------------------------------------------------------------
@@ -25,6 +26,7 @@ target_sources(
     INTERFACE
         FILE_SET HEADERS BASE_DIRS ../.. FILES ${layouts}
         FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES ${kernels}
+        FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES filters/structure_tensor.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap ImagingLayout.apinotes
 )
 target_link_libraries(rasm-imaging-shaders INTERFACE ${package_dependencies})

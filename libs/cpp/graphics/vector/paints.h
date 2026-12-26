@@ -315,7 +315,7 @@ template <typename Place>
 static inline auto mesh_color(const vector_paint paint, const vector_mesh_point* const points, const packed_float4* const hulls, const float2 pixel, const Place place) -> float4 {
     const float2 target = place(pixel);
     const float reach = metal::max(metal::length_squared(place(pixel + float2(1.0F, 0.0F)) - target), metal::length_squared(place(pixel + float2(0.0F, 1.0F)) - target));
-    const float closeness = 0x1p-12F * reach;
+    const float closeness = 0x1p-14F * reach;
     const uint2 patches = mesh_patches(paint);
     const Hull_levels levels = Hull_levels::of(metal::min(patches.x * patches.y, uint(vector_patch_limit)));
 

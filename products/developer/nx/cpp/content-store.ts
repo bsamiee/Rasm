@@ -20,10 +20,10 @@ const Held = Schema.fromJsonString(Schema.Struct({ files: Schema.Record(Schema.S
 const ContentStore = Object.assign(
     Effect.fnUntraced(function* (root: string) {
         const fs = yield* FileSystem.FileSystem;
-        const scratch = yield* fs.makeTempDirectoryScoped();
         const store = join(process.env['XDG_CACHE_HOME'] ?? join(homedir(), '.cache'), 'nx-cpp');
         const hashes = new Map<string, string | null>();
         yield* fs.makeDirectory(join(store, 'places'), { recursive: true });
+        const scratch = yield* fs.makeTempDirectoryScoped({ directory: store });
 
         const free = Effect.sync(() => Array.makeBy(PLACES, (index) => new FileLock(join(store, 'places', `${index}`))).find((lock) => lock.tryLock()));
         const taken = Effect.scoped(Effect.andThen(NxRuntime.lock(join(store, 'places', 'line')), Effect.repeat(free, { until: Predicate.isNotUndefined, schedule: Schedule.spaced('50 millis') })));

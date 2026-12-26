@@ -178,7 +178,7 @@ internal final class PreparedTextures: Sendable {
         let energy = projectedArea > 0 ? table.air.irradiance / projectedArea : .zero
         let limit = output.pixelFormat == .rgba16Float ? Float(Float16.greatestFiniteMagnitude) : Float.greatestFiniteMagnitude
         let record = ClearSkyUniforms(
-            camera: camera.parameters(width: output.width, height: output.height), sun: normalizedSun, solarRadiance: energy, exposure: max(exposure, 0),
+            sun: normalizedSun, solarRadiance: energy, camera: camera.parameters(width: output.width, height: output.height), exposure: max(exposure, 0),
             encoding: colorSpace?.displayEncoding ?? .linearSRGB, solarRadius: showSolarDisc ? radius : 0, limbDarkening: limb, observerRadius: table.air.medium.planetRadius + table.air.altitude,
             outputLimit: limit)
         let pass = EffectLibrary.pass("clear_sky", textures: [output] + textures, buffers: [.value(record), .value(table.air.medium)])

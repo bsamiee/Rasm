@@ -153,6 +153,8 @@ auto ns_string(std::string_view text) -> NSString* _Nonnull {
     return created == nil ? @"" : created;
 }
 
+auto report(std::string_view text) -> void { [NSFileHandle.fileHandleWithStandardError writeData:[NSData dataWithBytes:text.data() length:text.size()]]; }
+
 auto failure(Compute_failure kind, std::string_view detail, NSError* _Nullable error) -> std::unexpected<Compute_error> {
     const char* const message = error.localizedDescription.UTF8String;
     return std::unexpected{Compute_error{.kind = kind, .detail = message == nullptr ? std::string{detail} : std::format("{}: {} ({}): {}", detail, error.domain.UTF8String, error.code, message)}};
@@ -251,17 +253,15 @@ auto load_library(id<MTLDevice> _Nonnull device, const std::filesystem::path& pa
 namespace {
 
 auto answers(id<MTL4CommandQueue> _Nonnull queue, id<MTL4CommandAllocator> _Nonnull allocator, id<MTL4CommandBuffer> _Nonnull empty) -> std::expected<void, Compute_error> {
-    const auto landed = dispatch_semaphore_create(0);
-    MTL4CommitOptions* const options = [MTL4CommitOptions new];
-    [options addFeedbackHandler:^(id<MTL4CommitFeedback>) {
-        dispatch_semaphore_signal(landed);
-    }];
     [empty beginCommandBufferWithAllocator:allocator];
     [empty endCommandBuffer];
-    [queue commit:&empty count:1U options:options];
-    return require(dispatch_semaphore_wait(landed, dispatch_time(DISPATCH_TIME_NOW, std::chrono::nanoseconds{patience}.count())) == 0,
-        Compute_failure::command,
-        std::format("The GPU answered no empty command within {}, so no work was sent. A command of some program may hold it", patience));
+    [queue commit:&empty count:1U];
+    return present([queue.device newSharedEvent], Compute_failure::queue, "Cannot create the shared event that ends an empty command").and_then([&](id<MTLSharedEvent> _Nonnull landed) {
+        [queue signalEvent:landed value:1U];
+        return require([landed waitUntilSignaledValue:1U timeoutMS:static_cast<std::uint64_t>(std::chrono::milliseconds{patience}.count())],
+            Compute_failure::command,
+            std::format("The GPU answered no empty command within {}, so no work was sent. A command of some program may hold it", patience));
+    });
 }
 
 }
@@ -748,8 +748,8 @@ auto encode_compute(id<MTL4CommandBuffer> _Nonnull command_buffer, id<MTL4Argume
                 [encoder setComputePipelineState:kernel.pipeline];
                 std::ranges::for_each(kernel.dispatch.threadgroup_memory,
                     [encoder](const Threadgroup_memory& memory) { [encoder setThreadgroupMemoryLength:memory.blocks() * Threadgroup_memory::alignment atIndex:memory.index]; });
-                kernel.dispatch.threadgroups ? [encoder dispatchThreadgroups:*kernel.dispatch.threadgroups threadsPerThreadgroup:kernel.group]
-                                             : [encoder dispatchThreads:kernel.dispatch.grid threadsPerThreadgroup:kernel.group];
+                kernel.threadgroups ? [encoder dispatchThreadgroups:*kernel.threadgroups threadsPerThreadgroup:kernel.group]
+                                    : [encoder dispatchThreads:kernel.dispatch.grid threadsPerThreadgroup:kernel.group];
             },
             [encoder](const Fill& fill) { [encoder fillBuffer:fill.buffer range:NSMakeRange(0U, fill.buffer.length) value:fill.value]; },
             [](const Compiled_render&) { __builtin_verbose_trap("compute harness", "render pass in a compute encoder"); }
@@ -780,24 +780,6 @@ auto encode_compute(id<MTL4CommandBuffer> _Nonnull command_buffer, id<MTL4Argume
 // --- [SUBMISSION]
 
 namespace {
-
-auto contain(std::invocable auto work, std::string_view context) noexcept -> std::invoke_result_t<decltype(work)> try {
-    @autoreleasepool {
-        try {
-            return std::invoke(std::move(work));
-        } catch (NSException* __unsafe_unretained exception) {
-            NSString* const description = exception.reason.length == 0U ? exception.name : exception.reason;
-            const char* const detail = description.UTF8String;
-            return detail == nullptr ? failure(Compute_failure::command, context) : failure(Compute_failure::command, std::format("{}: {}", context, detail));
-        } catch (const std::exception& exception) {
-            return failure(Compute_failure::command, std::format("{}: {}", context, exception.what()));
-        } catch (...) {
-            return failure(Compute_failure::command, context);
-        }
-    }
-} catch (...) {
-    return std::unexpected{Compute_error{.kind = Compute_failure::command, .detail = {}}};
-}
 
 auto resolved_spans(const Timeline& timeline, id<MTLDevice> _Nonnull device) -> std::expected<std::vector<Pass_timing>, Compute_error> {
     const auto frequency_hz = static_cast<double>([device queryTimestampFrequency]);
@@ -905,8 +887,8 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                         return required_bindings(bindings, dispatch.buffers, dispatch.textures, dispatch.threadgroup_memory, dispatch.entry)
                             .and_then([&] { return resolve_group(dispatch, made); })
                             .transform([&](MTLSize group) -> Compiled_command {
-                                dispatch.threadgroups = dispatch.simd_rows ? std::optional{MTLSizeMake(1U + (extent.width - 1U) / group.width, extent.height, extent.depth)} : dispatch.threadgroups;
-                                return Kernel{.pipeline = made, .group = group, .dispatch = std::move(dispatch)};
+                                const auto rows = dispatch.simd_rows ? std::optional{MTLSizeMake(1U + (extent.width - 1U) / group.width, extent.height, extent.depth)} : dispatch.threadgroups;
+                                return Kernel{.pipeline = made, .group = group, .threadgroups = rows, .dispatch = std::move(dispatch)};
                             });
                     });
             },

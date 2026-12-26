@@ -18,7 +18,6 @@
 #include <ranges>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -74,7 +73,7 @@ inline auto faults_of(NSError* _Nullable error) -> std::vector<NSInteger> {
     std::vector<NSInteger> found{};
     [error.underlyingErrors enumerateObjectsUsingBlock:[&](NSError* inner, NSUInteger, BOOL*) { found.append_range(faults_of(inner)); }];
     const bool leaf = found.empty() && [error.domain isEqualToString:@"IOGPUCommandQueueErrorDomain"];
-    leaf ? found.push_back(error.code) : void();
+    found.append_range(std::views::repeat(error.code, leaf ? 1 : 0));
     return found;
 }
 
@@ -92,13 +91,23 @@ auto required(Object _Nullable made, NSError* _Nullable error, std::string_view 
 }
 
 template <std::ranges::input_range Items, typename Step>
-auto each(Items&& items, Step step) -> std::expected<void, Failure> {
-    std::expected<void, Failure> held{};
-    std::ignore = std::ranges::all_of(std::forward<Items>(items), [&](auto&& item) -> bool {
-        held = std::invoke(step, std::forward<decltype(item)>(item));
-        return held.has_value();
-    });
+auto each(Items&& items, Step step) -> std::invoke_result_t<Step&, std::ranges::range_reference_t<Items>> {
+    auto&& source = std::forward<Items>(items);
+    auto item = std::ranges::begin(source);
+    const auto last = std::ranges::end(source);
+    std::invoke_result_t<Step&, std::ranges::range_reference_t<Items>> held{};
+    while (held && item != last) {
+        held = std::invoke(step, *item).transform([&item] { std::ranges::advance(item, 1); });
+    }
     return held;
+}
+
+template <std::copyable State, std::invocable<const State&> Step>
+auto settled(State state, Step step) -> State {
+    while (const std::optional<State> next = std::invoke(step, state)) {
+        state = *next;
+    }
+    return state;
 }
 
 // --- [BOUNDARY]
@@ -121,10 +130,9 @@ auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> tr
 }
 
 template <typename Error, typename Status>
-auto answered(const Error* _Nullable* _Nullable error, std::expected<void, Failure> outcome, const std::array<Status, causes + 1U>& statuses) noexcept -> Status {
+auto answered(std::optional<const Error* _Nullable&> error, std::expected<void, Failure> outcome, const std::array<Status, causes + 1U>& statuses) noexcept -> Status {
     const auto status = outcome ? statuses.front() : statuses[std::to_underlying(outcome.error().cause) + 1U];
-    std::ranges::for_each(
-        target_of(error), [&](const Error* _Nullable& into) { into = outcome ? nullptr : new(std::nothrow) Error{.status = status, .message = std::exchange(outcome.error().message, {})}; });
+    std::ranges::for_each(error, [&](const Error* _Nullable& into) { into = outcome ? nullptr : new(std::nothrow) Error{.status = status, .message = std::exchange(outcome.error().message, {})}; });
     return status;
 }
 

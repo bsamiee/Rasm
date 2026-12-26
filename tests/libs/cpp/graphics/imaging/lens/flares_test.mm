@@ -15,7 +15,7 @@ namespace imaging {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Flare spectra honor unequal color ranges and midpoint samples", "[gpu][color]") {
+TEST_CASE("Flare spectra honor unequal color ranges and midpoint samples", "[native][gpu][color]") {
     const auto [offset, green, blue] = GENERATE(table<float, float, float>({{0.0F, 0.75F, 0.25F}, {0.5F, 1.0F, 0.0F}}));
     CAPTURE(offset);
     with_image(1, 1, [&](const Image& image) {

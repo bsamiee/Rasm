@@ -305,7 +305,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
             configure: when(visibleWorkflows(system), (workflows) =>
                 rowOf('configure', { weight: cores, inputs: ['default', ...treeInputs, ...toolchains(plans)], ...configurationsOf(workflows, ({ configure }) => ({ tree, steps: [{ configure }] })), metadata: describe(`Configures one CMake preset tree of ${title}, as each task does for its own`, 'cmake --help') }),
             ),
-            clangd: when(existsSync(join(workspaceRoot, clangd)) ? linting : [], ([{ configure }]) =>
+            clangd: when(existsSync(join(workspaceRoot, clangd)) && members.every(({ conditions }) => conditions.every((condition) => CMakeLists.supports(system, condition))) ? linting : [], ([{ configure }]) =>
                 rowOf(
                     'check',
                     {

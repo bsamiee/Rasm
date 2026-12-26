@@ -38,6 +38,7 @@ typedef struct material_cable {
 typedef struct ROLE(substance, 0.05F) material_knit {
     material_yarn yarn;
     packed_float3 contrast COLOR("Color of the second yarn, linear Rec.709");
+    uint32_t seed MEANING("Draw of the fabric");
     material_loop loop;
     material_chart chart;
     material_cable cable;
@@ -46,7 +47,6 @@ typedef struct ROLE(substance, 0.05F) material_knit {
     float opening PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Radius of an eyelet, in wales") USUAL(0.3F, 0.7F);
     float easing PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Distance around an eyelet over which its stitches crowd aside, in its radii") USUAL(0.3F, 1.0F);
     uint32_t reverse PARAMETER(parameter_unit_one, 0, 1, "1 shows the back");
-    uint32_t seed MEANING("Draw of the fabric");
     STAGE
 } material_knit;
 

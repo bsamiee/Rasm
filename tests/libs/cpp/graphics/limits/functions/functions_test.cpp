@@ -94,15 +94,15 @@ TEST_CASE("a share of none or all gives one side back, whatever the other holds"
 }
 
 TEST_CASE("a mixture is never smoother than the smoother of its sides", "[limits]") {
-    const auto dark = GENERATE(0, 1, 2, 3);
+    const auto dark = GENERATE(0U, 1U, 2U, 3U);
     const auto share = GENERATE(0.001F, 0.5F, 0.999F);
     const auto seed = GENERATE(range(1U, 9U));
     auto one = surface(seed);
     auto other = surface(seed + 100U);
     one.lanes[haze] = 0.0F;
     other.lanes[haze] = 0.0F;
-    one.lanes[specular_weight] = (dark & 1) != 0 ? 0.0F : 1.0F;
-    other.lanes[specular_weight] = (dark & 2) != 0 ? 0.0F : 1.0F;
+    one.lanes[specular_weight] = (dark & 1U) != 0U ? 0.0F : 1.0F;
+    other.lanes[specular_weight] = (dark & 2U) != 0U ? 0.0F : 1.0F;
     CAPTURE(dark, share, one.lanes[roughness], other.lanes[roughness]);
     CHECK(functions::mixed(one, other, share).lanes[roughness] >= std::min(one.lanes[roughness], other.lanes[roughness]) - 1e-3F);
 }

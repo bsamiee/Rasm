@@ -5,6 +5,11 @@
 
 namespace {
 
+struct Shore {
+    float3 below;
+    float3 above;
+};
+
 struct Wave_field {
     Grid grid;
     Grid_cells state;
@@ -52,12 +57,21 @@ struct Wave_field {
         return metal::dot(outward / grid.spacing, 1.0F);
     }
 
-    auto ashore(const float width) const -> float {
+    auto slope(const float2 held) const -> float3 {
+        const auto height = [&](const int3 beside) {
+            const float2 found = water(beside);
+            return found.y > 0.0F ? found.x : held.x;
+        };
+        return volume_slope(grid.spacing, height);
+    }
+
+    auto ashore(const float width) const -> Shore {
         const float3 point = grid.center(cell);
-        const float3 rest = float3(grid.cells) * grid.spacing - point;
-        const float3 near = metal::min(metal::select(float3(INFINITY), point, grid.open_below), metal::select(float3(INFINITY), rest, grid.open_above));
-        const float within = metal::saturate(1.0F - metal::min3(near.x, near.y, near.z) / width);
-        return within * within;
+        const auto swallowed = [&](const float3 distance, const bool3 open) {
+            const float3 within = metal::select(float3(0.0F), metal::saturate(1.0F - distance / width), open);
+            return 3.0F / width * within * within;
+        };
+        return width > 0.0F ? Shore{swallowed(point, grid.open_below), swallowed(float3(grid.cells) * grid.spacing - point, grid.open_above)} : Shore{float3(0.0F), float3(0.0F)};
     }
 };
 
@@ -76,8 +90,11 @@ struct Wave_field {
     const float2 held = field.water(int3(0));
     const auto integrated = [&] {
         const float speed = step.speed * metal::sqrt(held.y);
-        const float driven = metal::is_null_texture(forcing) ? 0.0F : forcing.read(index).r;
-        const float lost = step.damping + speed * field.escaping() + (step.shore > 0.0F ? 3.0F * speed / step.shore * field.ashore(step.shore) : 0.0F);
+        const Shore shore = field.ashore(step.shore);
+        const float swallowed = metal::dot(shore.below + shore.above, 1.0F);
+        const float leaving = swallowed > 0.0F ? speed * speed * metal::dot(shore.above - shore.below, field.slope(held)) : 0.0F;
+        const float driven = (metal::is_null_texture(forcing) ? 0.0F : forcing.read(index).r) - leaving;
+        const float lost = step.damping + speed * (field.escaping() + swallowed);
         const float rate = metal::fma(step.interval, metal::fma(step.speed * step.speed, field.curvature(held), driven), state.read(index).y) / metal::fma(step.interval, lost, 1.0F);
         return float2(metal::fma(step.interval, rate, held.x), rate);
     };
@@ -88,9 +105,5 @@ struct Wave_field {
     const uint3 index = grid_index();
     const Wave_field field{Grid::of(step.domain, state), state, faces, Grid_cells(), int3(index)};
     const float2 held = field.water(int3(0));
-    const auto height = [&](const int3 beside) {
-        const float2 water = field.water(beside);
-        return water.y > 0.0F ? water.x : held.x;
-    };
-    output.write(float4(held.x, volume_slope(field.grid.spacing, height)), index);
+    output.write(float4(held.x, field.slope(held)), index);
 }

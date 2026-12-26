@@ -267,7 +267,7 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
         const auto outline = [&] { return pick_sequence(built.strokes, local, stroke_hit); };
         const auto filled = [&] {
             const bool covered = interiors && ((path && magic_enum::enum_flags_test(*path, rhino_path_flags_screen_rectangle)) || fills(built, look));
-            const bool background = interiors && !covered && path && built.fill->GetGradientType() == ON_GradientType::None && !visible(look.fill) && !visible(look.stroke);
+            const bool background = interiors && !covered && path && !built.gradient && !visible(look.fill) && !visible(look.stroke);
             const auto interior = background || covered ? fill_hit(local, *built.fill) : std::nullopt;
             return background ? interior.transform([](Pick_sample hit) static {
                 hit.background = true;

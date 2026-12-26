@@ -11,6 +11,7 @@ using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::Schedule;
+using graphics::scheduling::target_of;
 using graphics::simulation::borrowed;
 using graphics::simulation::reported;
 using graphics::simulation::valid;
@@ -55,7 +56,7 @@ auto simulation_neighbors_size_read(const neighbor_grid* grid) noexcept -> size_
 
 auto simulation_neighbors_index(simulation_library* library, void* points, uint32_t count, const neighbor_grid* grid, void* offsets, void* ordered, const simulation_error** error) noexcept
     -> simulation_status {
-    return reported(error, [&] {
+    return reported(target_of(error), [&] {
         const auto placed = borrowed<id<MTLBuffer>>(points);
         const auto starts = borrowed<id<MTLBuffer>>(offsets);
         const auto sorted = borrowed<id<MTLBuffer>>(ordered);

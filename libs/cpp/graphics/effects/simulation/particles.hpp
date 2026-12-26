@@ -12,8 +12,8 @@
 struct simulation_particles {
     simulation_library library;
     std::uint32_t capacity{};
-    std::array<id<MTLBuffer>, 3> buffers;
     std::uint32_t first{};
+    std::array<id<MTLBuffer>, 3> buffers;
     double owed{};
 };
 

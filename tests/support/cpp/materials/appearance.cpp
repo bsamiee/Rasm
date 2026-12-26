@@ -189,8 +189,8 @@ auto transformed(std::vector<std::complex<float>> grid, std::size_t side) -> std
     };
     const auto rows = [side](std::vector<std::complex<float>> lines) {
         std::vector<std::complex<float>> next(lines.size());
-        std::ranges::for_each(std::views::indices(std::bit_width(side) - 1), [&](int pass) {
-            const std::size_t span = side >> (pass + 1);
+        std::ranges::for_each(std::views::indices(static_cast<unsigned>(std::bit_width(side)) - 1U), [&](unsigned pass) {
+            const std::size_t span = side >> (pass + 1U);
             const std::size_t stride = 1UZ << pass;
             std::ranges::for_each(std::views::indices(span), [&](std::size_t wave) {
                 const auto turn = std::polar(1.0F, -std::numbers::pi_v<float> * static_cast<float>(wave) / static_cast<float>(span));
@@ -285,20 +285,18 @@ auto measured(std::span<const Window> windows) -> Appearance {
             };
         });
         const float extent = std::exp2(static_cast<float>(window.texel)) * static_cast<float>(window.side);
-        const bool widest = &window == &windows.back();
-        found.roughness_from_color = widest ? explained(lab, roughness, 0.5F * seen_roughness) : found.roughness_from_color;
-        found.height_from_color = widest && !window.height.empty() ? explained(lab, Plane{.side = window.side, .values = window.height}, 1.0e-6F * extent) : found.height_from_color;
-        const auto levels_of = [&] { return std::array{quantiles(tone(0U).values), quantiles(tone(1U).values), quantiles(tone(2U).values), quantiles(roughness.values)}; };
-        found.levels_of = widest ? levels_of() : found.levels_of;
+        found.roughness_from_color = explained(lab, roughness, 0.5F * seen_roughness);
+        found.height_from_color = window.height.empty() ? unmeasured : explained(lab, Plane{.side = window.side, .values = window.height}, 1.0e-6F * extent);
+        found.levels_of = std::array{quantiles(tone(0U).values), quantiles(tone(1U).values), quantiles(tone(2U).values), quantiles(roughness.values)};
     });
     return found;
 }
 
-auto trusted(const Appearance& look, const Appearance* shine) -> Appearance {
+auto trusted(const Appearance& look, std::optional<const Appearance&> shine) -> Appearance {
     constexpr float own = 0.5F;
     Appearance unknown{};
     unknown.levels_of[3].fill(unmeasured);
-    const Appearance& gloss = shine != nullptr && !(shine->roughness_from_color > own) ? *shine : unknown;
+    const Appearance& gloss = shine && !(shine->roughness_from_color > own) ? *shine : unknown;
     const Appearance& relief = look.height_from_color > own ? unknown : look;
     Appearance found = look;
     found.levels_of[3] = gloss.levels_of[3];

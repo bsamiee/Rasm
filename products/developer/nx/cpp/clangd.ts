@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join, posix, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { hashObject } from '@nx/devkit/internal';
+import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { ProcessInheritance } from '@rasm/process/inheritance';
 import { runProcess } from '@rasm/process/run';
@@ -83,7 +84,7 @@ const Clangd = Effect.fnUntraced(function* (root: string, configured: string = r
             Stream.flatMap((told) => Stream.fromIterable(Array.getSomes(told.split(FRAME).map((body) => decodePublished(body))))),
             Stream.filter(({ params: { uri: at } }) => fileURLToPath(at) === join(root, file)),
             Stream.runHead,
-            Effect.flatMap(Effect.fromOption),
+            Effect.flatMap((published) => Effect.fromOption(published, () => NxError.of({ _tag: 'Missing', expected: 'diagnostics from clangd' }, file))),
         );
         return params.diagnostics.map(({ range: { start }, severity = 1, code, message }) => `${file}:${start.line + 1}:${start.character + 1}: ${LEVELS[severity - 1] ?? 'hint'}: ${message.split('\n', 1).join('')}${code === undefined ? '' : ` [${code}]`}\n`).join('');
     }, Effect.scoped);

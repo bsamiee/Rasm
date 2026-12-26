@@ -359,7 +359,7 @@ static inline auto table_size(const metal_table_texture table) -> uint { return 
 static inline auto table_entry(const metal_table_texture table, const uint index) -> float4 { return table.read(uint2(index % table.get_width(), index / table.get_width())); }
 
 template <typename Parameters>
-static inline auto parameters_of(const device uchar* const record) -> Parameters {
+[[gnu::always_inline]] static inline auto parameters_of(const device uchar* const record) -> Parameters {
     return *reinterpret_cast<const device Parameters*>(record + sizeof(metal_step_header));
 }
 

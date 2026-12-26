@@ -4,6 +4,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -74,9 +76,9 @@ auto print_sheet(const std::filesystem::path& file, std::string_view filter, std
                 const auto made = bakery.chain(name).and_then([&](const std::vector<test::material::Formed>& chain) { return bakery.appearance(chain); });
                 const auto cells = [&] {
                     const auto reference = references.reference(name);
-                    std::array<float, 11> found{};
-                    found.fill(test::appearance::unmeasured);
-                    found = reference ? test::appearance::differences(*reference, *made) : found;
+                    std::array<float, 11> absent{};
+                    absent.fill(test::appearance::unmeasured);
+                    const auto found = reference.transform([&](const test::appearance::Appearance& wanted) { return test::appearance::differences(wanted, *made); }).value_or(absent);
                     auto all = std::views::concat(std::array{test::appearance::distance(found)}, found, std::array{made->roughness_from_color, made->height_from_color});
                     return std::move(all) | std::views::transform(cell) | std::ranges::to<std::vector>();
                 };
@@ -99,16 +101,19 @@ auto print_sheet(const std::filesystem::path& file, std::string_view filter, std
 
 // --- [ENTRY_POINT] ---------------------------------------------------------------------
 
-auto main(int count, char** words) -> int {
+auto main(int count, char** const words) -> int {
+    const auto run = [&] {
 #pragma clang unsafe_buffer_usage begin
-    const std::vector<std::filesystem::path> arguments(words + 1, words + count);
+        const std::vector<std::filesystem::path> arguments(words + 1, words + count);
 #pragma clang unsafe_buffer_usage end
-    const auto given = std::span{arguments};
-    const auto outcome = given.size() == 2U && std::filesystem::is_directory(given[1]) ? remeasure(given[0], given[1])
-                         : given.size() >= 2U ? print_sheet(given[0], given[1].native(), given.subspan(2U))
-                                              : std::unexpected{std::string{"sheet <references.json> <folder of materials> | sheet <references.json> <preset filter> [<metallib>...]"}};
-    const auto ended = outcome.transform_error([](const std::string& cause) static {
-        std::println(stderr, "{}", cause);
+        const auto given = std::span{arguments};
+        const auto outcome = given.size() == 2U && std::filesystem::is_directory(given[1]) ? remeasure(given[0], given[1])
+                             : given.size() >= 2U ? print_sheet(given[0], given[1].native(), given.subspan(2U))
+                                                  : std::unexpected{std::string{"sheet <references.json> <folder of materials> | sheet <references.json> <preset filter> [<metallib>...]"}};
+        return outcome.transform_error([](const std::string& cause) static { return test::metal::Compute_error{.kind = test::metal::Compute_failure::command, .detail = std::format("{}\n", cause)}; });
+    };
+    const auto ended = test::metal::contain(run, "material sheet").transform_error([](const test::metal::Compute_error& error) static {
+        test::metal::report(error.detail);
         return EXIT_FAILURE;
     });
     return ended ? EXIT_SUCCESS : ended.error();

@@ -6,7 +6,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-#if defined(__cplusplus)
+#ifdef __cplusplus
 #define CHANNEL(source, lanes)
 #define EXCHANGE(color, first, last)
 #define STORED(member)

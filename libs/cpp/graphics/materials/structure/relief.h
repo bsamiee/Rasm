@@ -99,7 +99,7 @@ static inline auto ruggedness(const Surface_location at, const float3 pitch, con
     const float3 frequency = 1.0F / metal::max(pitch, finest_relief);
     const Surface_location scaled = at * frequency;
     const float drawable = metal::max(-metal::log2(metal::max3(frequency.x, frequency.y, frequency.z) * finest_relief), 0.0F);
-    const float octaves = metal::clamp(-metal::log2(scaled.footprint()), 0.0F, drawable);
+    const float octaves = metal::clamp(-metal::log2(2.0F * scaled.footprint()), 0.0F, drawable);
     const float lasting = persistence * persistence;
     const float growth = 4.0F * lasting;
     const float finer = safe_div(metal::powr(growth, drawable + 1.0F) - metal::powr(growth, octaves + 1.0F), growth - 1.0F, drawable - octaves);
@@ -111,7 +111,7 @@ static inline auto ruggedness(const Surface_location at, const float3 pitch, con
 
 static inline auto summed_octaves(const float ratio, const float octaves) -> float {
     const float whole = metal::floor(octaves);
-    const float last = metal::powr(ratio, whole);
+    const float last = metal::pow(ratio, whole);
     return safe_div(1.0F - last, 1.0F - ratio, whole) + (octaves - whole) * (octaves - whole) * last;
 }
 
@@ -125,7 +125,7 @@ static inline auto wander(const float3 at, const float reach, const float hurst,
     constexpr float smooth_steepness = 10.0F / 7.0F;
     const float stated = 1.0F + metal::max(metal::log2(reach / finest_relief), 0.0F);
     const float drawable = metal::min(stated, float(Most));
-    const float drawn_octaves = metal::clamp(metal::log2(reach / metal::max(blur, FLT_MIN)), 0.0F, drawable);
+    const float drawn_octaves = metal::clamp(metal::log2(reach / metal::max(2.0F * blur, FLT_MIN)), 0.0F, drawable);
     const float2 ratios = metal::exp2(float2(-2.0F * hurst, 2.0F - 2.0F * hurst));
     const float averaged = 2.0F * metal::mix(metal::mix(straight, crossed, ductility), metal::mix(crossed, smooth, ductility), ductility);
     const float steepness = 2.0F * metal::mix(1.0F, metal::mix(1.0F, smooth_steepness, ductility), ductility);

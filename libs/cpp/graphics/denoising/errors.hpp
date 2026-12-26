@@ -2,6 +2,7 @@
 
 #include <array>
 #include <concepts>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -27,15 +28,15 @@ inline constexpr std::array statuses{metal_status_done, metal_status_failed, met
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto answered(const metal_error* _Nullable* _Nullable error, std::invocable auto operation) noexcept -> metal_status {
+inline auto answered(std::optional<const metal_error* _Nullable&> error, std::invocable auto operation) noexcept -> metal_status {
     return scheduling::answered(error, scheduling::contain(std::move(operation)), statuses);
 }
 
 template <std::invocable Operation>
-auto made(const metal_error* _Nullable* _Nullable error, Operation operation) noexcept -> std::invoke_result_t<Operation>::value_type {
+auto made(std::optional<const metal_error* _Nullable&> error, Operation operation) noexcept -> std::invoke_result_t<Operation>::value_type {
     typename std::invoke_result_t<Operation>::value_type value{};
-    answered(error, [&] { return std::invoke(operation).transform([&](auto held) { value = held; }); });
-    return value;
+    const auto status = answered(error, [&] { return std::invoke(operation).transform([&](auto held) { value = held; }); });
+    return status == metal_status_done ? value : typename std::invoke_result_t<Operation>::value_type{};
 }
 
 }

@@ -27,17 +27,22 @@ constexpr std::array sites{
     limits::Site{.name = "a texel of a meter", .at = {-41.7F, 28.3F, 0.0F}, .texel = 1.0F},
 };
 
+struct Held {
+    std::string preset;
+    std::vector<std::byte> record;
+};
+
 auto formed(const limits::Subject& subject, const std::vector<std::byte>& record, const limits::Site& site) -> std::vector<float> {
     std::vector<float> texel(limits::texel_lanes());
     subject.form(record, site, texel);
     return texel;
 }
 
-auto records(const limits::Subject& subject) -> std::vector<std::pair<std::string, std::vector<std::byte>>> {
-    const auto read = [&](const limits::Preset& preset) { return std::pair{std::string{preset.name}, limits::recorded(subject, preset)}; };
+auto records(const limits::Subject& subject) -> std::vector<Held> {
+    const auto read = [&](const limits::Preset& preset) { return Held{.preset = std::string{preset.name}, .record = limits::recorded(subject, preset)}; };
     const auto least = std::ranges::fold_left(
         subject.controls, std::vector<std::byte>(subject.size), [](std::vector<std::byte> held, const limits::Control& control) { return limits::with(std::move(held), control, control.least); });
-    return subject.presets.empty() ? std::vector{std::pair{std::string{"every control at its least"}, least}} : subject.presets | std::views::transform(read) | std::ranges::to<std::vector>();
+    return subject.presets.empty() ? std::vector{Held{.preset = "every control at its least", .record = least}} : subject.presets | std::views::transform(read) | std::ranges::to<std::vector>();
 }
 
 // --- [LAWS]
@@ -103,7 +108,7 @@ auto expect_bounded_at_limits(const limits::Subject& subject) -> void {
 }
 
 auto expect_return_past_limits(const limits::Subject& subject) -> void {
-    const auto record = records(subject).front().second;
+    const auto record = records(subject).front().record;
     std::size_t returned = 0;
     const auto entered = [&](const std::string& change, const std::vector<std::byte>& wrong) {
         INFO(std::format("{} with {}", subject.name, change));
