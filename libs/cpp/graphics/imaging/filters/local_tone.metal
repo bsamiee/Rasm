@@ -57,7 +57,10 @@ auto air_toward(const metal::texture2d<float, metal::access::sample> measured, c
     const metal::float3x4 window[] = {row(-1, across.x), row(0, across.y), row(1, across.z), row(2, across.w)};
     const auto summed = [&](const auto value) { return value(window[0]) + value(window[1]) + value(window[2]) + value(window[3]); };
     const float4 whole(1.0F);
-    output.write(float4(summed([&](const metal::float3x4 taps) { return float2(metal::dot(taps[0], taps[1]), metal::dot(taps[1], whole)); }), 0.0F, 0.0F), position, 0U);
+    output.write(
+        float4(summed([&](const metal::float3x4 taps) { return float3(metal::dot(taps[0], taps[1]), metal::dot(taps[1], whole), metal::dot(toning::tone_change(taps[0], tone), taps[1])); }), 0.0F),
+        position,
+        0U);
     const auto filtered = [&](const uint index) {
         const float reference = toning::reference_level(index, tone);
         return summed([&](const metal::float3x4 taps) {
@@ -89,17 +92,13 @@ auto air_toward(const metal::texture2d<float, metal::access::sample> measured, c
     const uint2 position = grid_position();
     const Local_tone tone = parameters;
     const float2 at = shading::sample_position(position);
-    const float2 mean = fields.read(position, 0U).xy;
-    const auto changed = [&] {
+    const float3 mean = fields.read(position, 0U).xyz;
+    const auto detailed = [&] {
         const float level = mean.x / mean.y;
-        const float2 fine = local_change(fields, at, level, tone);
-        const auto detailed = [&] {
-            const float2 band = fine - local_change(coarser, 0.5F * at, level, tone);
-            return change.sample(half_step, 0.5F * at).r + band.x + tone.gain * band.y;
-        };
-        return tone.coarsest != 0U ? fine.x : detailed();
+        const float2 band = local_change(fields, at, level, tone) - local_change(coarser, 0.5F * at, level, tone);
+        return change.sample(half_step, 0.5F * at).r + band.x + tone.gain * band.y;
     };
-    output.write(float4(mean.y > 0.0F ? changed() : 0.0F), position);
+    output.write(float4(mean.y <= 0.0F ? 0.0F : tone.coarsest != 0U ? mean.z / mean.y : detailed()), position);
 }
 
 [[kernel]] void local_tone(metal::texture2d<float, metal::access::write> output [[texture(0)]],

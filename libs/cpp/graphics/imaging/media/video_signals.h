@@ -465,7 +465,7 @@ struct Lines {
 inline auto source_filter(const Clock clock) { return symmetric(clock.pass(clock.path.standard.source)); }
 
 template <typename Shape, typename Read>
-inline auto encoded(const Clock clock, const Shape filter, const float place, const uint row, const Read component) -> float4 {
+inline auto encoded(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read component) -> float4 {
     const Video_path path = clock.path;
     const float2 heading = bearing(path.standard.source.axis);
     const metal::float2x2 turned(float2(-heading.y, heading.x), heading);
@@ -485,7 +485,7 @@ inline auto encoded(const Clock clock, const Shape filter, const float place, co
 inline auto channel_filter(const Clock clock) { return symmetric(clock.pass(clock.path.channel.bandwidth)); }
 
 template <typename Shape, typename Read>
-inline auto transmitted(const Clock clock, const Shape filter, const float place, const uint row, const Read wires) -> float4 {
+inline auto transmitted(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read wires) -> float4 {
     const Video_channel channel = clock.path.channel;
     const auto detected = [&] {
         const float2 echo = channel.echo * bearing(channel.echo_phase);
@@ -516,7 +516,7 @@ inline auto luma_filter(const Clock clock) {
 }
 
 template <typename Shape, typename Read>
-inline auto demodulated(const Clock clock, const Shape filter, const float place, const uint row, const Read wires) -> float4 {
+inline auto demodulated(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read wires) -> float4 {
     const Video_path path = clock.path;
     const Video_receiver receiver = path.receiver;
     const bool shared = path.wiring == video_wiring_composite;
@@ -543,7 +543,7 @@ inline auto demodulated(const Clock clock, const Shape filter, const float place
 }
 
 template <typename Shape, typename Read>
-inline auto decoded(const Clock clock, const Shape filter, const float place, const uint row, const Read colors) -> float4 {
+inline auto decoded(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read colors) -> float4 {
     const Video_receiver receiver = clock.path.receiver;
     const bool sequential = clock.sequential();
     const bool combs = sequential || (clock.path.wiring != video_wiring_component && receiver.comb > 0.0F);
@@ -617,7 +617,7 @@ inline auto playback_filter(const Clock clock) {
 }
 
 template <typename Shape, typename Read>
-inline auto recorded(const Clock clock, const Shape filter, const float place, const uint row, const Read signal) -> float4 {
+inline auto recorded(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read signal) -> float4 {
     const Video_tape tape = clock.path.tape;
     return reproduced(clock, int(place), row, [&](const int column, const uint source) {
         const float luma = filter(float(column) + 0.5F, [&](const int past) { return float4(signal(past, source).x); }).x;
@@ -626,7 +626,7 @@ inline auto recorded(const Clock clock, const Shape filter, const float place, c
 }
 
 template <typename Shape, typename Read>
-inline auto played(const Clock clock, const Shape filter, const float place, const uint row, const Read track) -> float4 {
+inline auto played(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read track) -> float4 {
     const Video_tape tape = clock.path.tape;
     const int oldest = int(metal::floor(place)) + filter.first;
     const uint above = clock.neighbor(row, -1);
@@ -670,7 +670,7 @@ static inline auto shown(const Clock clock, const float place, const uint output
 inline auto unstored_filter(const Clock clock) { return Filter{0, -1, clock.pass(0.0F)}; }
 
 template <typename Shape, typename Read>
-inline auto synchronized(const Clock clock, const Shape, const float place, const uint row, const Read signal) -> float4 {
+inline auto synchronized(const Clock clock, const thread Shape&, const float place, const uint row, const Read signal) -> float4 {
     const auto between = symmetric(clock.pass(0.0F));
     return float4(shown(clock, place, row, [&](const float moved, const uint source) { return between(moved, [&](const int column) { return signal(column, source); }); }), 1.0F);
 }

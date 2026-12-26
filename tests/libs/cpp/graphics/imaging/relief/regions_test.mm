@@ -251,8 +251,9 @@ TEST_CASE("Regions match a flood fill on a sheet and a torus in membership, key,
             const auto framed = [&](auto term) { return std::ranges::fold_left(own | std::views::transform(term), 0.0, std::plus{}) / count; };
             const double x = mean([](const auto& at) static { return at[0]; });
             const double y = mean([](const auto& at) static { return at[1]; });
-            const double xx = (mean([&](const auto& at) { return std::pow(at[0] - x, 2.0); }) + (1.0 / 12.0)) * std::pow(texel[0], 2.0);
-            const double yy = (mean([&](const auto& at) { return std::pow(at[1] - y, 2.0); }) + (1.0 / 12.0)) * std::pow(texel[1], 2.0);
+            const std::array within{std::pow(texel[0], 2.0) / 12.0, std::pow(texel[1], 2.0) / 12.0};
+            const double xx = mean([&](const auto& at) { return std::pow((at[0] - x) * texel[0], 2.0); }) + within[0];
+            const double yy = mean([&](const auto& at) { return std::pow((at[1] - y) * texel[1], 2.0); }) + within[1];
             const double xy = mean([&](const auto& at) { return (at[0] - x) * (at[1] - y); }) * texel[0] * texel[1];
             const auto length = double{region.half_extent.x};
             const auto breadth = double{region.half_extent.y};
@@ -267,7 +268,7 @@ TEST_CASE("Regions match a flood fill on a sheet and a torus in membership, key,
             CHECK(std::abs((length * length * breadth * breadth) / (9.0 * ((xx * yy) - (xy * xy))) - 1.0) < 1e-3);
             CHECK(std::abs(framed([](const auto& at) static { return at[0]; })) < 1e-3 * length);
             CHECK(std::abs(framed([](const auto& at) static { return at[1]; })) < 1e-3 * length);
-            CHECK(std::abs(framed([](const auto& at) static { return at[0] * at[1]; })) < 3e-3 * (xx + yy));
+            CHECK(std::abs(framed([](const auto& at) static { return at[0] * at[1]; }) - (double{region.axis.x} * double{region.axis.y} * (within[0] - within[1]))) < 3e-3 * (xx + yy));
         });
     });
 }

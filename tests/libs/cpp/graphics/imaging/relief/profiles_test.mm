@@ -68,9 +68,9 @@ TEST_CASE("Distances reach a disc's edge through the nearest tile seam, inside a
             const bool seam = (0.5 * width * texel[0]) - std::abs(u) < 2.0 * coarse || (0.5 * height * texel[1]) - std::abs(v) < 2.0 * coarse;
             CAPTURE(x, y, across, level, expected);
             CHECK(errors.emplace_back(std::abs(double{found[0]} - expected)) < 0.5 * coarse);
-            CHECK((std::abs(expected) < 2.0 * coarse || expected < -0.5 * radius || seam || ((double{found[1]} * u) + (double{found[2]} * v)) / reach > 0.95));
+            CHECK((seam || std::abs(std::hypot(u - (double{found[0]} * double{found[1]}), v - (double{found[0]} * double{found[2]})) - radius) < 0.25 * coarse));
         });
-        CHECK(std::ranges::fold_left(errors, 0.0, std::plus{}) < 0.1 * coarse * static_cast<double>(errors.size()));
+        CHECK(std::ranges::fold_left(errors, 0.0, std::plus{}) < 0.05 * coarse * static_cast<double>(errors.size()));
     });
 }
 

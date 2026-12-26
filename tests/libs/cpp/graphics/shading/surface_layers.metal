@@ -69,11 +69,10 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
     const device packed_float4* views [[buffer(2)]],
     const device packed_float4* lights [[buffer(3)]],
     const uint index [[thread_position_in_grid]]) {
-    const float3 view = float4(views[index]).xyz;
-    const float3 light = float4(lights[index]).xyz;
-    const float3 forward = seen(surfaces[index], view).evaluate(light).value / light.z;
-    const float3 backward = seen(surfaces[index], light).evaluate(view).value / view.z;
-    output[index] = packed_float4(forward.r, backward.r, forward.b, backward.b);
+    const uint item = index / 2U;
+    const float3 ends[] = {float4(views[item]).xyz, float4(lights[item]).xyz};
+    const float3 light = ends[1U - index % 2U];
+    output[index] = packed_float4(packed_float3(seen(surfaces[item], ends[index % 2U]).evaluate(light).value / light.z), 1.0F);
 }
 
 [[kernel]] void conductor_probe(

@@ -61,7 +61,7 @@ TEST_CASE("Site means average the fine image over each Voronoi cell and read the
             constexpr int origin = -5;
             const int cell = static_cast<int>(position) + origin;
             const float uv = ((static_cast<float>(cell) + 0.5F) * pitch / reference) + 0.5F;
-            return std::max(uv * fine - 0.5F, 0.0F) / fine;
+            return std::clamp(uv * fine - 0.5F, 0.0F, fine - 1.0F) / fine;
         };
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& texel) {
             CAPTURE(x, y);

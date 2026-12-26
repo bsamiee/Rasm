@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
@@ -14,6 +15,7 @@
 #include <string_view>
 #include <vector>
 
+#include "catch2/tolerance.hpp"
 #include "dispatch.hpp"
 
 extern "C" {
@@ -259,10 +261,10 @@ TEST_CASE_METHOD(shading::Probes, "Random stacks reflect the same light with vie
     };
     const auto views = headings();
     const auto lights = headings();
-    std::ranges::for_each(probe<std::array<float, 4>>("reciprocity_probe", count, surfaces, views, lights), [](const auto& pair) static {
-        CHECK(pair[0] >= 0);
-        CHECK_THAT(double(pair[0]), WithinRel(double(pair[1]), 2e-3));
-        CHECK_THAT(double(pair[2]), WithinRel(double(pair[3]), 2e-3));
+    const auto exchanged = probe<std::array<float, 4>>("reciprocity_probe", 2U * count, surfaces, views, lights);
+    std::ranges::for_each(std::views::indices(count), [&](std::size_t item) {
+        CHECK(std::ranges::min(exchanged[2U * item]) >= 0);
+        CHECK_THAT(exchanged[2U * item], Catch::Matchers::RangeEquals(exchanged[(2U * item) + 1U], test::Tolerance{0, 2e-3}));
     });
     const auto albedo = averaged(probe<std::array<float, 4>>("sampled_albedo_probe", count * repeats, surfaces, views, std::array{repeats}), repeats);
     std::ranges::for_each(albedo, [](const auto& sum) static { CHECK(std::ranges::max(sum | std::views::take(3)) <= 1.05); });

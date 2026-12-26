@@ -119,7 +119,7 @@ auto curvature(const Light light) {
     each(Steps<1U>(uint(below.y == wanted)), [&](const uint) { output.write(float4(own.y), uint2(1U, 0U)); });
 }
 
-[[kernel]] void noise_filtered(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel, max_total_threads_per_threadgroup(512)]] void noise_filtered(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> deviations [[texture(2)]],
     constant Noise_reduction& parameters [[buffer(0)]],
@@ -131,7 +131,7 @@ auto curvature(const Light light) {
     constexpr uint border = reach + patch;
     constexpr uint shifts = 2U * reach + 1U;
     constexpr uint cells = 2U * patch + 1U;
-    constexpr uint capacity = 2048U;
+    constexpr uint capacity = 1024U;
     constexpr float likeness = 2.0F;
     threadgroup metal::packed_float3 tile[capacity];
     const uint2 position = grid_position();

@@ -112,17 +112,18 @@ static inline auto sectors(const float2 angles) -> uint {
     return metal::insert_bits(0U, ~0U, metal::min(bins.x, bins.y), metal::absdiff(bins.x, bins.y));
 }
 
+static inline auto inclination(const float2 normal) -> float { return metal::any(normal != 0.0F) ? metal::precise::atan2(normal.x, normal.y) : 0.0F; }
+
 static inline auto occlusion_flux(const uint mask, const float2 normal) -> float4 {
-    const float angle = metal::any(normal != 0.0F) ? metal::precise::atan2(normal.x, normal.y) : 0.0F;
-    const float2 hemisphere = metal::clamp(angle + float2(-M_PI_2_F, M_PI_2_F), -M_PI_2_F, M_PI_2_F);
+    const float horizon = inclination(normal) - M_PI_2_F;
     const auto primitive = [&](const float at) {
         const float2 turn = bearing(metal::abs(at));
         const float radial = metal::fma(-turn.x, turn.y, metal::abs(at));
         const float axial = metal::copysign(turn.y * turn.y, at);
         return metal::dot(normal, float2(radial, axial));
     };
-    const auto flux = [&](const float2 span) {
-        const float2 ends = metal::clamp(span, hemisphere.x, hemisphere.y);
+    const auto flux = [&](const uint2 span) {
+        const float2 ends = metal::fma(float2(span), float2(occlusion_sector_angle), float2(horizon));
         const float2 first = bearing(ends.x);
         const float2 last = bearing(ends.y);
         return float3(metal::max(primitive(ends.y) - primitive(ends.x), 0.0F), first.x - last.x, last.y - first.y);
@@ -136,10 +137,10 @@ static inline auto occlusion_flux(const uint mask, const float2 normal) -> float
     const auto integrate = [&](const uint, const Covered held) {
         const uint first = metal::ctz(held.mask);
         const uint end = first + metal::ctz(~(held.mask >> first));
-        return Covered{held.mask & (held.mask + (1U << first)), held.flux + flux(float2(first, end) * occlusion_sector_angle - M_PI_2_F)};
+        return Covered{held.mask & (held.mask + (1U << first)), held.flux + flux(uint2(first, end))};
     };
     const Covered covered = fold(Steps<occlusion_sector_count / 2U>(), Covered{mask, float3(0.0F)}, integrate, [](const Covered held) { return held.mask != 0U; });
-    const float3 whole = flux(hemisphere);
+    const float3 whole = flux(uint2(0U, occlusion_sector_count));
     return float4(covered.flux.x, whole.x, whole.yz - covered.flux.yz);
 }
 
@@ -183,6 +184,7 @@ static inline auto sky_view(const metal::texture2d<float, metal::access::read> p
             const float2 axis(metal::cospi(angle), metal::sinpi(angle));
             const float3 across = safe_normalize(metal::cross(metal::cross(facing, screen * axis), facing));
             const float2 leaning(metal::dot(normal, across), metal::dot(normal, facing));
+            const float upright = inclination(leaning);
             const auto [dither, offset] = sequence(index, 1U).square;
             const auto march = [&, dither = dither, offset = offset](const float side, const Searched initial) {
                 const float projected = metal::length(camera_pixel(view, float4(center.xyz + side * parameters.radius * across, 1.0F)).point - pixel);
@@ -196,10 +198,10 @@ static inline auto sky_view(const metal::texture2d<float, metal::access::read> p
                     const float z = metal::dot(delta, facing);
                     const bool solid = hit.w > metal::fract(dither + float(at) * (math_golden_angle / math_tau));
                     const bool front = metal::dot(delta, normal) > 0.0F && metal::length_squared(delta) < parameters.radius * parameters.radius;
-                    const uint hidden = solid && front ? sectors(metal::precise::atan2(float2(x), float2(z, z - parameters.thickness))) & ~found.mask : 0U;
+                    const uint hidden = solid && front ? sectors(metal::precise::atan2(float2(x), float2(z, z - parameters.thickness)) - upright) & ~found.mask : 0U;
                     return hidden != 0U ? Searched{found.mask | hidden, found.light + brought(radiance, hidden, leaning, texel, -delta)} : found;
                 };
-                return marched({{1.0F, 1.0F + reach}}, steps, 2.0F, offset, initial, blocked, [](const Searched found) { return found.mask != ~0U; });
+                return marched({{1.0F, 1.0F + reach}}, steps, float(steps.count) < reach ? 2.0F : 1.0F, offset, initial, blocked, [](const Searched found) { return found.mask != ~0U; });
             };
             const Searched found = march(1.0F, march(-1.0F, Searched{0U, float3(0.0F)}));
             const float4 flux = occlusion_flux(found.mask, leaning);

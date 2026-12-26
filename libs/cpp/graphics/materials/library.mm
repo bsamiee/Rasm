@@ -63,11 +63,12 @@ auto written(std::span<std::byte> record, const material_parameter& at, const st
     std::ranges::for_each(std::views::indices(std::size_t{at.lanes}), [&](std::size_t lane) { store(record.subspan(at.offset + lane * scalar_size(at.scalar)), at.scalar, values[lane]); });
 }
 
-auto listed(NSDictionary<NSString*, id>* stage) -> std::unique_ptr<Listed> {
+auto listed(NSDictionary<NSString*, id>* stage) -> std::expected<std::unique_ptr<Listed>, Failure> {
     const auto whole = [](NSDictionary<NSString*, id>* of, NSString* key) static { return static_cast<std::uint32_t>(number(of[key])); };
     auto made = std::make_unique<Listed>(
         Listed{.name = text(stage, @"name"), .size = whole(stage, @"size"), .surfaces = whole(stage, @"surfaces"), .role = coded(role_names, text(stage, @"role")), .width = number(stage[@"width"])});
     std::unordered_map<std::string, std::size_t> places{};
+    std::string stranger{};
     const auto kept = [&](NSDictionary<NSString*, id>* of, NSString* key) { return made->text.emplace_back(text(of, key)).c_str(); };
     each_item(stage, @"parameters", [&](NSDictionary<NSString*, id>* parameter) {
         const auto least = number(parameter[@"least"], -INFINITY);
@@ -100,13 +101,16 @@ auto listed(NSDictionary<NSString*, id>* stage) -> std::unique_ptr<Listed> {
         auto& entries = made->entries.emplace_back();
         NSDictionary<NSString*, id>* const values = preset[@"values"];
         NSDictionary<NSString*, id>* const names = preset[@"names"];
-        [values enumerateKeysAndObjectsUsingBlock:[&](NSString* path, id value, BOOL*) { written(record, made->parameters[places.at(std::string{scheduling::text(path)})], numbers<double>(value)); }];
+        [values enumerateKeysAndObjectsUsingBlock:[&](NSString* path, id value, BOOL*) {
+            const auto place = places.find(std::string{scheduling::text(path)});
+            place != places.end() ? written(record, made->parameters[place->second], numbers<double>(value)) : void(stranger = scheduling::text(path));
+        }];
         [names enumerateKeysAndObjectsUsingBlock:[&](NSString* place, id name, BOOL*) {
             entries.push_back({.place = made->text.emplace_back(scheduling::text(place)).c_str(), .name = made->text.emplace_back(scheduling::text(static_cast<NSString*>(name))).c_str()});
         }];
         made->presets.push_back({.name = kept(preset, @"name"), .record = record.data(), .entries = entries.data(), .entry_count = entries.size()});
     });
-    return made;
+    return stranger.empty() ? std::expected<std::unique_ptr<Listed>, Failure>{std::move(made)} : failure(Cause::invalid, made->name + ": a preset sets " + stranger + ", which is no control");
 }
 
 }
@@ -218,10 +222,7 @@ auto material_library::open(const material_shaders& source) -> std::expected<voi
     const auto staged = [&](NSDictionary<NSString*, id>* stage, NSString* layout) -> std::expected<void, Failure> {
         const auto name = text(stage, @"name");
         const id<MTLLibrary> holder = machine->pipelines().library(name);
-        const auto keep = [&]() -> std::expected<void, Failure> {
-            listings.push_back(listed(stage));
-            return {};
-        };
+        const auto keep = [&] { return listed(stage).transform([&](std::unique_ptr<Listed> made) { listings.push_back(std::move(made)); }); };
         return holder == nil                                   ? failure(Cause::missing, name + " is in no opened shader library")
                : ![holder.functionNames containsObject:layout] ? failure(Cause::unsupported, name + ": the listing was made from other headers than the shader library")
                                                                : keep();
@@ -245,16 +246,18 @@ auto material_library::open(const material_shaders& source) -> std::expected<voi
     };
     const auto described = [&](NSDictionary<NSString*, id>* document) {
         NSArray<NSDictionary<NSString*, id>*>* const rows = document[@"stages"];
+        NSArray<NSDictionary<NSString*, id>*>* const held = document[@"parts"];
         NSDictionary<NSString*, NSDictionary<NSString*, NSNumber*>*>* const enumerations = document[@"interface"][@"cases"];
         NSString* const layout = [NSString stringWithFormat:@"layout_%@", document[@"digest"]];
         each_item(channels.empty() ? document : @{}, @"channels", channelled);
-        each_item(document, @"parts", [&](NSDictionary<NSString*, id>* part) { components.push_back(listed(part)); });
         [enumerations enumerateKeysAndObjectsUsingBlock:[&](NSString* name, NSDictionary<NSString*, NSNumber*>* values, BOOL*) {
             [values enumerateKeysAndObjectsUsingBlock:[&](NSString* choice, NSNumber* value, BOOL*) {
                 cases[std::string{graphics::scheduling::text(name)}].emplace(graphics::scheduling::text(choice), value.unsignedIntValue);
             }];
         }];
-        return each(std::views::indices(rows.count), [&](NSUInteger row) { return staged(rows[row], layout); });
+        return each(std::views::indices(held.count), [&](NSUInteger part) {
+            return listed(held[part]).transform([&](std::unique_ptr<Listed> made) { components.push_back(std::move(made)); });
+        }).and_then([&] { return each(std::views::indices(rows.count), [&](NSUInteger row) { return staged(rows[row], layout); }); });
     };
     auto& pipelines = machine->pipelines();
     return (path.empty() ? pipelines.add(graphics::materials::viewed(static_cast<const std::byte*>(source.bytes), source.size)) : pipelines.add(graphics::materials::file_at(path))).and_then([&] {

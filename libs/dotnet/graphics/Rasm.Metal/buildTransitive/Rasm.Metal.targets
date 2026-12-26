@@ -116,7 +116,7 @@
         <Exec Command="rm -f &quot;$(_MetalObjects)$(AssemblyName).metallib&quot; &amp;&amp; $(_MetalLinker) @(MetalSource->'&quot;%(Air)&quot;', ' ') -o &quot;$(_MetalObjects)$(AssemblyName).metallib&quot; &amp;&amp; mv -f &quot;$(_MetalObjects)$(AssemblyName).metallib&quot; &quot;$(_MetalLibrary)&quot;" LogStandardErrorAsError="true" />
     </Target>
 
-    <Target Name="AnalyzeMetal" DependsOnTargets="_PrepareMetalCompiler" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'">
+    <Target Name="AnalyzeMetal" DependsOnTargets="_PrepareMetalCompiler;StampMetalLayout" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'">
         <Exec Command="printf '%s\0' @(MetalSource->'&quot;%(FullPath)&quot;', ' ') | xargs -0 -n 1 -P $([System.Environment]::ProcessorCount) sh -c 'log=%24($(_MetalCompiler) $(_MetalDefines) --analyze &quot;$0&quot; 2&gt;&amp;1); status=$?; printf &quot;${log:+%s\n}&quot; &quot;$log&quot; &gt;&amp;2; exit $status'" LogStandardErrorAsError="true" />
     </Target>
 

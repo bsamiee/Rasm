@@ -76,11 +76,12 @@ template <typename T>
 static inline auto remapped(const T levels, const float reference, const Local_tone tone) -> Remapped<T> {
     const T difference = levels - reference;
     const T squared = difference * difference;
-    const T falloff = 1.0F / (1.0F + squared / (tone.edge * tone.edge));
+    const T steepness = squared / (tone.edge * tone.edge);
+    const T falloff = 1.0F / (1.0F + steepness);
     const T nearness = falloff * falloff;
     const float grain = tone.noise * tone.noise * metal::exp2(-reference);
     const float kept = reference < 0.0F ? tone.detail.x : tone.detail.y;
-    return {tone_change(levels - difference * metal::sqrt(falloff), tone), kept * difference * nearness * squared / (squared + grain + FLT_MIN), nearness};
+    return {tone_change(levels - difference * metal::exp(-0.5F * steepness), tone), kept * difference * nearness * squared / (squared + grain + FLT_MIN), nearness};
 }
 
 template <typename Tap>

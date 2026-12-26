@@ -8,6 +8,7 @@
 
 constexpr constant uint boundary_followed = 1U << 15U;
 constexpr constant ushort boundary_bare = USHRT_MAX;
+constexpr constant float boundary_reach = 2.0F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,8 +34,14 @@ auto boundary_line(const Relief_domain domain, const device packed_ushort2* cons
         const float span = metal::max(excess < 0.0F ? boundary.level : 1.0F - boundary.level, FLT_MIN);
         return metal::clamp(0.5F * excess / span, -0.5F, 0.5F);
     };
-    const float2 fall(inset(int2(-1, 0)) - inset(int2(1, 0)), inset(int2(0, -1)) - inset(int2(0, 1)));
-    edges[at.y * mask.get_width() + at.x] = metal::pack_float_to_snorm10a2(float4(safe_normalize(fall), 2.0F * inset(int2(0)), 0.0F));
+    const auto across = [&](const int2 step) { return 2.0F * (inset(-step) - inset(step)) + inset(-step - step.yx) - inset(step - step.yx) + inset(step.yx - step) - inset(step + step.yx); };
+    const float2 outward = safe_normalize(float2(across(int2(1, 0)), across(int2(0, 1))));
+    const float own = inset(int2(0));
+    const float4 beside(inset(int2(-1, 0)), inset(int2(1, 0)), inset(int2(0, -1)), inset(int2(0, 1)));
+    const float4 partial = metal::select(float4(0.0F), float4(1.0F), metal::abs(beside) < 0.5F);
+    const float seen = safe_div(metal::dot(partial, beside + float4(-outward, outward).xzyw), metal::dot(partial, float4(1.0F)), own);
+    const float held = metal::abs(own) < 0.5F ? own : 2.0F * own * metal::clamp(2.0F * own * seen, 0.5F, 1.5F);
+    edges[at.y * mask.get_width() + at.x] = metal::pack_float_to_snorm10a2(float4(outward, held / boundary_reach, 0.0F));
 }
 
 [[kernel]] void boundary_rows(metal::texture2d<float, metal::access::read> mask [[texture(0)]],
@@ -73,7 +80,7 @@ auto boundary_line(const Relief_domain domain, const device packed_ushort2* cons
     const auto column = boundary_line(domain, offsets, sites, extent, pixel.x, outer);
     const uint row = pixel.y + extent.y * uint(pixel.y < (column.laps - 1U) * extent.y / 2U);
     const auto edge = [&](const uint2 at) { return metal::unpack_snorm10a2_to_float(edges[at.y * extent.x + at.x]); };
-    const auto distance = [&](const int2 reach, const float4 stored) { return edge_distance(float2(reach), 0.5F * stored.z, stored.xy, sense, domain.texel_size); };
+    const auto distance = [&](const int2 reach, const float4 stored) { return edge_distance(float2(reach), boundary_reach * stored.z, stored.xy, sense, domain.texel_size); };
     const auto closer = [](const float4 a, const float4 b) { return metal::abs(a.x) < metal::abs(b.x) ? a : b; };
     const auto sited = [&](const uint from) {
         const int2 reach = column.reach(row, from);
@@ -81,7 +88,7 @@ auto boundary_line(const Relief_domain domain, const device packed_ushort2* cons
     };
     const float4 own = edge(pixel);
     const float4 level = column.offset(row) < INT_MAX ? sited(row) : float4(sense * INFINITY, 0.0F, 0.0F, 0.0F);
-    const float4 crossed = metal::abs(own.z) < 1.0F && metal::any(own.xy != 0.0F) ? closer(distance(int2(0), own), level) : level;
+    const float4 crossed = boundary_reach * metal::abs(own.z) < 0.5F && metal::any(own.xy != 0.0F) ? closer(distance(int2(0), own), level) : level;
     const uint found = nearest[index];
     const uint slot = found % boundary_followed;
     const uint count = found == boundary_bare ? 0U : slot + 1U + found / boundary_followed;

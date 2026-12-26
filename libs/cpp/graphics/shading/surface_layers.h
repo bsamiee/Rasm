@@ -413,7 +413,7 @@ struct Base {
         };
     }
 
-    auto operator()(const Passage passage) const -> Base_lobes {
+    [[gnu::noinline]] auto operator()(const Passage passage) const -> Base_lobes {
         const Substance held = substance(passage);
         const float3 view = passage.view * frame;
         const Visible_facets at = held.facets.visible(view);

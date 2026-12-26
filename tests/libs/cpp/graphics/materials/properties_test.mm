@@ -181,8 +181,9 @@ auto beyond(const material_parameter& control) -> std::vector<double> {
         return std::isfinite(held) ? std::max(held, double(choice.value)) : double(choice.value);
     });
     const std::array wrong = real ? std::array{double(std::nextafter(control.least, -INFINITY)), double(std::nextafter(control.most, INFINITY)), double(NAN)}
-                                  : std::array{double(control.least) - 1.0, most + 1.0, std::isfinite(most) ? misread : double(INFINITY)};
-    const auto stored = [&](double value) { return real ? !std::isinf(value) : std::isfinite(value) && (!natural || (value > 0.0 && value < std::exp2(8.0 * double(width_of(control))))); };
+                                  : std::array{double(control.least) - 1.0, most + 1.0, most < misread ? misread : double(INFINITY)};
+    const double span = std::exp2(8.0 * double(width_of(control)));
+    const auto stored = [&](double value) { return real ? !std::isinf(value) : natural ? value > 0.0 && value < span : std::abs(value) < 0.5 * span; };
     return wrong | std::views::filter(stored) | std::ranges::to<std::vector>();
 }
 
@@ -316,10 +317,8 @@ TEST_CASE("a listing that differs from its shader library opens none", "[materia
     NSData* const beside = [NSData dataWithContentsOfFile:test::metal::ns_string(std::filesystem::path{path}.replace_extension("json").native())];
     REQUIRE(beside != nil);
     const auto opens = [&](std::string_view reason, material_status status, const auto& change) {
-        NSDictionary* const listing = [NSJSONSerialization JSONObjectWithData:beside options:NSJSONReadingMutableContainers error:nil];
-        NSArray<NSDictionary*>* const listed = listing[@"stages"];
-        NSMutableArray<NSDictionary*>* const controls = listed.firstObject[@"parameters"];
-        change(controls);
+        NSMutableDictionary* const listing = [NSJSONSerialization JSONObjectWithData:beside options:NSJSONReadingMutableContainers error:nil];
+        change(listing);
         NSData* const stated = [NSJSONSerialization dataWithJSONObject:listing options:0U error:nil];
         const material_shaders shaders{.path = path.c_str(), .listing = static_cast<const char*>(stated.bytes), .listing_size = stated.length};
         material_library* made = nullptr;
@@ -331,9 +330,13 @@ TEST_CASE("a listing that differs from its shader library opens none", "[materia
         CHECK(opened == (status == material_status_done));
         CHECK(given.message.contains("specimen_ground") == (status != material_status_done));
     };
-    opens("as written", material_status_done, [](NSMutableArray<NSDictionary*>*) static {});
-    opens("one control missing", material_status_invalid, [](NSMutableArray<NSDictionary*>* controls) static { [controls removeLastObject]; });
-    opens("one control the shader lacks", material_status_invalid, [](NSMutableArray<NSDictionary*>* controls) static { [controls addObject:@{@"path" : @"absent"}]; });
+    opens("as written", material_status_done, [](NSMutableDictionary*) static {});
+    opens("made from other headers", material_status_unsupported, [](NSMutableDictionary* listing) static { listing[@"digest"] = @"absent"; });
+    opens("a preset of a control it lacks", material_status_invalid, [](NSMutableDictionary* listing) static {
+        NSArray<NSDictionary*>* const stages = listing[@"stages"];
+        NSMutableArray<NSDictionary*>* const controls = stages.firstObject[@"parameters"];
+        [controls removeLastObject];
+    });
 }
 
 TEST_CASE("every stage is listed once", "[materials]") {
@@ -347,12 +350,18 @@ TEST_CASE("every stage is listed once", "[materials]") {
 TEST_CASE("a control outside its limits forms no program", "[materials]") {
     std::size_t octaves = 0U;
     std::ranges::for_each(bakery().stages(), [&](const material_stage& stage) {
-        const auto neutral = chained(stage, {.stage = stage.name, .record = std::vector<std::byte>(stage.size)});
-        std::ranges::for_each(viewed(stage.parameters, stage.parameter_count), [&](const material_parameter& control) {
+        const auto controls = viewed(stage.parameters, stage.parameter_count);
+        const auto legal = std::ranges::fold_left(
+            controls, chained(stage, {.stage = stage.name, .record = std::vector<std::byte>(stage.size)}), [](std::vector<Formed> chain, const material_parameter& control) static {
+                return rewritten(std::move(chain),
+                    control,
+                    control.case_count > 0U ? double(viewed(control.cases, control.case_count).front().value) : std::clamp(0.0, double(control.least), double(control.most)));
+            });
+        std::ranges::for_each(controls, [&](const material_parameter& control) {
             const auto outside = beyond(control);
             octaves += std::string_view{control.path}.ends_with("octaves") && !outside.empty() ? 1U : 0U;
             std::ranges::for_each(outside, [&](double value) {
-                const auto chain = rewritten(neutral, control, value);
+                const auto chain = rewritten(legal, control, value);
                 const auto nodes = test::material::nodes_of(chain);
                 const material_graph graph{.nodes = nodes.data(), .count = nodes.size(), .formed = 0U};
                 material_program* made = nullptr;
