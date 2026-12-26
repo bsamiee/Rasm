@@ -45,7 +45,7 @@ inline auto material_terrazzo::operator()(const Surface_state held) const -> Sur
         const Surface_location at = ground.stock;
         const float3 across = metal::cross(at.dx, at.dy);
         const float3 outward = (metal::cross(at.dy, across) * ground.edge.slope.x + metal::cross(across, at.dx) * ground.edge.slope.y) / metal::length_squared(across);
-        const auto wall = [&](const float3) { return Dual<3>(-ground.edge.value, -outward); };
+        const Level_obstacle wall{-ground.edge.value, -outward};
         const Dual<2> cloud = mottling * mottle > 0.0F ? ruggedness(at, mottle, persistence, chips.packing.seed) : Dual<2>();
         const float3 poured_color = metal::mix(float3(binder.color), float3(alternate), alternation * float(ground.part % 2U));
         const Packed pin = air.pores(at);

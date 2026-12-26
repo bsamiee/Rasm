@@ -310,8 +310,9 @@ TEST_CASE("no command holds the screen, whatever the material, its size or its w
     constexpr double longest = 0.02;
     constexpr Region slab{.texel = 0x1p-9F, .width = 1100U, .height = 520U};
     const auto cost = [&](const Case& tried, const auto& work) {
+        CAPTURE(tried.name);
         const auto used = spent(work);
-        CAPTURE(tried.name, used.seconds, used.longest);
+        CAPTURE(used.seconds, used.longest);
         CHECK(used.seconds > 0.0);
         REQUIRE(used.longest <= longest);
         return used.seconds;

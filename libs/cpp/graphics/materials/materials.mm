@@ -122,7 +122,7 @@ constexpr auto usual_directions = 8U;
 constexpr Relief_relaxation usual_relaxation{.relaxation = 0.8F, .passes = 8U};
 constexpr auto lane_count = std::uint32_t{sizeof(simd_float4) / sizeof(float)};
 
-auto kernel_of(const std::string& stage, bool varied) -> std::string { return varied ? stage + "_varied" : stage; }
+auto stage_kernel(const std::string& stage, bool varied) -> Kernel { return {.name = stage, .constants = {{.index = 0U, .value = varied ? 1U : 0U, .type = MTLDataTypeBool}}}; }
 
 constexpr auto rows_of(auto... properties) -> std::uint32_t { return (... | (1U << (properties / lane_count))); }
 
@@ -205,17 +205,22 @@ struct Baking {
     }
 
     static auto pass(
-        std::string kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const Material_region& constants) -> Pass {
+        Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const Material_region& constants) -> Pass {
         std::vector<Argument> arguments{{.slot = 2U, .value = bytes(constants)}};
         std::ranges::for_each(
             buffers, [&](const auto& bound) { arguments.insert(arguments.end(), bound.second != nil ? 1U : 0U, Argument{.slot = bound.first, .value = Range{.buffer = bound.second}}); });
         return {
-            .kernel = {.name = std::move(kernel)},
+            .kernel = std::move(kernel),
             .grid = MTLSizeMake(tile.width, tile.height, 1U),
             .origin = MTLSizeMake(tile.first.x, tile.first.y, 0U),
             .textures = std::move(textures),
             .arguments = std::move(arguments),
         };
+    }
+
+    static auto pass(
+        std::string kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const Material_region& constants) -> Pass {
+        return pass(Kernel{.name = std::move(kernel)}, tile, std::move(textures), buffers, constants);
     }
 
     auto ran(std::string kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, std::vector<Argument> arguments) -> void {
@@ -284,7 +289,10 @@ struct Baking {
             add(varying);
         });
         settings.led = std::ranges::contains(controls, 0U, &material_varying::offset) ? 1U : 0U;
-        auto forming = pass(kernel_of(node.stage, !controls.empty()), tile, {}, {{0U, records[index]}, {3U, before}, {4U, after}, {5U, second}, {6U, shares}, {7U, values}}, settings);
+        auto forming = pass(stage_kernel(node.stage, !controls.empty()), tile, {}, {{0U, records[index]}, {3U, before}, {4U, after}, {5U, second}, {6U, shares}, {7U, values}}, settings);
+        forming.group = bake.domain.positions == nullptr && tile.height >= 4U && tile.width >= 8U ? std::optional{MTLSizeMake(8U, 4U, 1U)}
+                        : tile.width >= 32U                                                     ? std::optional{MTLSizeMake(32U, 1U, 1U)}
+                                                                                                : std::nullopt;
         forming.arguments.insert(forming.arguments.end(), controls.empty() ? 0U : 1U, Argument{.slot = 1U, .value = std::as_bytes(std::span{controls}) | std::ranges::to<std::vector>()});
         add(forming);
     }
@@ -833,9 +841,8 @@ auto material_program_create(material_library* library, const material_graph* gr
                    ? failure(Cause::invalid, "relief reads a node the material does not hold")
                    : checked
                          .and_then([&] {
-                             return library->machine->pipelines().prepare(nodes | std::views::transform([](const material_node& node) static {
-                                 return Kernel{.name = kernel_of(node.stage, node.varying_count > 0U)};
-                             }) | std::ranges::to<std::vector>());
+                             return library->machine->pipelines().prepare(
+                                 nodes | std::views::transform([](const material_node& node) static { return stage_kernel(node.stage, node.varying_count > 0U); }) | std::ranges::to<std::vector>());
                          })
                          .transform([&] {
                              *program = std::make_unique<material_program>(

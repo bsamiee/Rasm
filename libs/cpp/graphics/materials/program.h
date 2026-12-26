@@ -119,7 +119,7 @@ inline auto material_curve::operator()(const float share) const -> float3 {
 
 // --- [TEXELS]
 
-static inline auto texel_of(const Surface_state held, const float coverage) -> material_texel {
+[[gnu::always_inline]] static inline auto texel_of(const Surface_state held, const float coverage) -> material_texel {
     const auto around = held.surroundings;
     const float3 slope = metric_slope(held.site, held.height);
     const float3 coat_slope = metric_slope(held.site, held.coat);
@@ -209,13 +209,15 @@ template <typename Step>
 
 // --- [STAGES]
 
-template <typename Stage, bool Varied>
+constant bool material_is_varied [[function_constant(0)]];
+
+template <typename Stage>
 struct Stage_records {
     const device Stage& record;
     const device material_varying* controls;
     const device uint* values;
 
-    auto at(const constant Material_region& region, const uint index) const -> Stage {
+    [[gnu::always_inline]] auto at(const constant Material_region& region, const uint index) const -> Stage {
         Stage own = record;
         thread uint* const words = reinterpret_cast<thread uint*>(&own);
         fold(Steps<material_most_controls>(region.controls), index * region.words, [&](const uint control, const uint from) {
@@ -229,42 +231,34 @@ struct Stage_records {
 };
 
 template <typename Stage>
-struct Stage_records<Stage, false> {
-    const device Stage& record;
-    const device material_varying* controls;
-    const device uint* values;
-
-    auto at(const constant Material_region&, const uint) const -> const device Stage& { return record; }
-};
-
-template <bool Varied, typename Stage>
 [[kernel]] void material_formed(const device Stage& record [[buffer(0)]],
-    const device material_varying* controls [[buffer(1)]],
+    const device material_varying* controls [[buffer(1), function_constant(material_is_varied)]],
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
     device Surface_state* after [[buffer(4)]],
-    const device uint* values [[buffer(7)]]) {
+    const device uint* values [[buffer(7), function_constant(material_is_varied)]]) {
     const uint index = Texel{region}.index;
-    after[index] = Stage_records<Stage, Varied>{record, controls, values}.at(region, index)(before[index]);
+    Stage own = material_is_varied ? Stage_records<Stage>{record, controls, values}.at(region, index) : Stage{};
+    const Stage* const active = material_is_varied ? static_cast<const Stage*>(&own) : static_cast<const Stage*>(&record);
+    after[index] = (*active)(before[index]);
 }
 
-template <bool Varied, typename Stage, auto Own, uint... Second>
+template <typename Stage, auto Own, uint... Second>
 [[kernel]] void material_led(const device Stage& record [[buffer(0)]],
-    const device material_varying* controls [[buffer(1)]],
+    const device material_varying* controls [[buffer(1), function_constant(material_is_varied)]],
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
     device Surface_state* after [[buffer(4)]],
     const device Surface_state* second [[buffer(5)]],
-    const device Dual<2>* shares [[buffer(6)]],
-    const device uint* values [[buffer(7)]]) {
+    const device Dual<2>* shares [[buffer(6), function_constant(material_is_varied)]],
+    const device uint* values [[buffer(7), function_constant(material_is_varied)]]) {
     const uint index = Texel{region}.index;
-    after[index] =
-        Stage_records<Stage, Varied>{record, controls, values}.at(region, index)(before[index], second[index + Second]..., Varied && region.led != 0U ? shares[index] : Dual<2>(record.*Own));
+    Stage own = material_is_varied ? Stage_records<Stage>{record, controls, values}.at(region, index) : Stage{};
+    const Stage* const active = material_is_varied ? static_cast<const Stage*>(&own) : static_cast<const Stage*>(&record);
+    after[index] = (*active)(before[index], second[index + Second]..., material_is_varied && region.led != 0U ? shares[index] : Dual<2>(record.*Own));
 }
 
-#define MATERIAL_FORM(name, form, ...) \
-    INSTANTIATE_KERNEL(name, form, false, __VA_ARGS__); \
-    INSTANTIATE_KERNEL(name "_varied", form, true, __VA_ARGS__)
+#define MATERIAL_FORM(name, form, ...) INSTANTIATE_KERNEL(name, form, __VA_ARGS__)
 
 #define MATERIAL_STAGE(stage) MATERIAL_FORM(#stage, material_formed, stage)
 

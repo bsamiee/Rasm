@@ -95,7 +95,7 @@ Declaration rules:
 - Targets extending settings pass `swift: <settings constant> + [<setting>]`
 - Suite field `nil` declares no suite, `[]` a suite with `suiteDependencies` alone, and a list the suite's extra dependencies
 - `Suite([<dependencies>], metal: [<dependencies>])` adds a Metal suite with its own extra dependencies
-- `suites(of:at:_:)` derives `<Target>Tests` at its path under `tests/`, or at a stated folder, and `<Target>MetalTests` in its `Metal/` folder, linking `Metal`
+- `suites(of:at:_:)` derives `<Target>Tests` at `tests/` or a stated folder and `<Target>MetalTests` in `Metal/`, linking `Metal`
 - Products derive from rows: `exported` and `layouts` targets become `.library` and plugins `.plugin`
 - App library targets pass `packageAccess: false`
 - Shader targets hold a `Metal/` folder, exclude `Metal`, and take `plugins: ["MetalShaderPlugin"]`
@@ -202,16 +202,17 @@ Layering rules:
 - `app.xcconfig` holds `SWIFT_VERSION` and the Debug `-Onone` and `-O0` rows, as SwiftPM sets them for package targets
 - `XCODE_XCCONFIG_FILE` lays `xcode.xcconfig` over every target, package targets included, above project settings
 - `app.xcconfig` includes `xcode.xcconfig`, so apps opened outside the shell build with the same rows
-- `PRODUCT_BUNDLE_IDENTIFIER` derives from `PRODUCT_NAME` in `app.xcconfig`, so projects state no bundle id. Extensions take the product name `<App>.<Extension>`, giving `app.rasm.<app>.<extension>`
+- `PRODUCT_BUNDLE_IDENTIFIER` derives from `PRODUCT_NAME` in `app.xcconfig`. Extensions use `<App>.<Extension>`, giving `app.rasm.<app>.<extension>`
 
 Metal compilation:
 - `MetalShaderPlugin` declares local, generated, and directly owned native shader inputs in a build command that produces `default.metallib`
 - `MetalShaderPlugin` excludes native kernels already compiled into a Swift dependency's metallib
-- It also digests the headers of every native module the target imports, stamps the metallib with a function `layout_<digest>` and writes `shaderInterfaceDigest` into the module
-- Pass `ShaderBundle(.module, digest: shaderInterfaceDigest)` as `bundle:`. `PipelineLibrary` refuses a metallib compiled from other headers when it loads it
+- `MetalShaderPlugin` digests imported native module headers, stamps `layout_<digest>` into the metallib, and writes `shaderInterfaceDigest`
+- Pass `ShaderBundle(.module, digest: shaderInterfaceDigest)` as `bundle:`. `PipelineLibrary` refuses a metallib built from other headers
 - State the digest of a library loaded elsewhere in `PipelineLibrary(device:library:digest:)`, or none for one without a `layout_` function
 - SwiftPM tracks declared inputs to the whole build command. Compiler dependency files narrow recompilation within it to affected AIR objects
-- `MetalCompiler` runs one `metal` at a time, so each Metal target is one job and `xcodebuild -jobs` bounds Swift and shader compilers together
+- `MetalCompiler` compiles shader units concurrently under a shared slot lock capped at half the active processor count
+- `MetalCompiler` shares a precompiled `textures.pcm` module and content-addressed AIR cache across checkouts under `METAL_AIR_CACHE_DIR`
 - `MetalCompiler` applies `MTL_*` overrides after `metal.cfg`. Debug source recording reaches both AIR compilation and metallib linking
 - Exclude `Metal/` from target sources so the build command owns the shader library
 - Metal selects its language revision from the deployment target
@@ -285,7 +286,7 @@ Commands:
 - `nx bench <benchmark target>` -> compares one suite with the merge base of HEAD. Use `docs/benchmarks/swift.md` for benchmark configurations
 - `nx upgrade Rasm-Package` -> moves catalog lower bounds to the newest tags, prereleases included, and runs `swift package update`
 - Its upgrade then relinks the workspace lock to the root lock and resolves through `xcodebuild`
-- `nx clean Rasm-Package` -> removes the SwiftPM build folder except its checkouts, and runs one `xcodebuild clean` for the workspace, which removes the build folders of every scheme
+- `nx clean Rasm-Package` -> clears SwiftPM build artifacts except checkouts and runs one `xcodebuild clean` across workspace schemes
 - `nx clean <project> -c cache` -> also resets each SwiftPM scratch, and on `Rasm-Package` deletes the Xcode cache folders
 
 ## [06]-[TESTING]
@@ -304,12 +305,12 @@ Suites, fixtures, and runs:
 - GPU cases run one at a time over all suites and processes of a Mac, and after one that ended its process the next first awaits an empty command
 - No case sends a GPU command that cannot end, and proofs of a limit hang the CPU
 - Cases that can hang or crash run in a child, `await #expect(processExitsWith: .success) { try await GPU.provide(.metal4) { gpu in … } }`
-- `Watchdog(limit:).run { … }` ends the process of work past its limit, as `.timeLimit` waits for blocked code and an exit test waits for its child
+- `Watchdog(limit:).run { … }` ends work past its limit, as `.timeLimit` waits for blocked code and an exit test waits for its child
 - Tables of refused arguments come from the accepted range (`(0.0...1).valuesOutside`), which holds its neighbors, extremes, infinities and NaN
 - Default cases pass Rendering a `CIContext` with `.useSoftwareRenderer`, as its own contexts take the system device
 - `GPU.current` gives the case its device and queue. Construct arguments and compute expected values without acquiring a device
 - Test plan `Rasm-Package` holds one configuration, as each configuration reruns every test
-- Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` through `xcodebuild` switches, with 600 seconds for a test
+- Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` via `xcodebuild` switches, allowing 600 seconds per test
 - Results go to `.artifacts/swift/<project>/results/<scheme>-<plan>[-<configuration>].xcresult`
 - Use `docs/benchmarks/swift.md` for Swift benchmarks
 
@@ -365,11 +366,11 @@ Add an app:
 8. Run `nx sync`, which adds the project to the workspace
 
 Add an app extension:
-1. Add a library target at `products/<category>/<app>/<Extension>` to `exported` with `packageAccess: false`, and exclude that folder from the app's target
-2. Hold the extension's views, providers, and the values it shares with the app in that library, and a `@main` file and `Info.plist` beside them, excluded from it
-3. Add an `app-extension` target named after the library, with `PRODUCT_NAME` set to `<App>.<Extension>`, `ENABLE_APP_SANDBOX` and `SKIP_INSTALL`
-4. Name that target in the app target's `dependencies`, and its product in a named `copy` phase at `plugins-directory`, as Xcode refuses a member of an unnamed one
-5. Share files through an app group named `$(TeamIdentifierPrefix)<bundle id>`, which needs no provisioning profile, in one entitlements file both targets sign with
+1. Add a library target at `products/<category>/<app>/<Extension>` to `exported` with `packageAccess: false`, excluding it from the app target
+2. Keep extension views, providers, and shared values in that library, with its `@main` file and `Info.plist` excluded beside them
+3. Add an `app-extension` target named after the library, setting `PRODUCT_NAME` to `<App>.<Extension>`, `ENABLE_APP_SANDBOX`, and `SKIP_INSTALL`
+4. Add that target to `dependencies` and its product to a named `copy` phase at `plugins-directory`, as Xcode refuses unnamed phases
+5. Share files through an app group named `$(TeamIdentifierPrefix)<bundle id>` in one shared entitlements file, needing no provisioning profile
 6. Set `LM_SKIP_METADATA_EXTRACTION[target=<Library>] = NO` when it holds App Intents
 
 Add a dependency:
@@ -435,6 +436,6 @@ Cases that cost sessions time:
 - Soft-deprecated API -> adopt its replacement at the owning call
 - Type-check scope error -> bind the ambiguous result at a concrete type or give the closure an explicit result type
 - `project.pbxproj` written -> write `project.xcproj` and format it with `xcrun xcprojformatter`
-- `LM_SKIP_METADATA_EXTRACTION = YES` without a target override -> keep `LM_SKIP_METADATA_EXTRACTION[target=<Target>] = NO` for each target with App Intents
+- `LM_SKIP_METADATA_EXTRACTION = YES` without an override -> keep `LM_SKIP_METADATA_EXTRACTION[target=<Library>] = NO` for App Intents targets
 - `AppIntentsPackage` listing a statically linked library -> delete it, as Xcode merges the metadata of those libraries and warns of each one listed
 - Bundle id or Debug optimization set in a project -> delete the row, as `app.xcconfig` derives the id and holds Debug rows

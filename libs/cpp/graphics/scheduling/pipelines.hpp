@@ -48,6 +48,7 @@ struct Kernel {
 
 struct Cost {
     double seconds{};
+    double floor{};
     double measured{};
 };
 

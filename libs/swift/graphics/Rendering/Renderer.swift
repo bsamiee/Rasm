@@ -263,6 +263,7 @@ public final class Renderer: Sendable {
     }
 
     public init(device: any MTLDevice, configuration: FrameRing.Configuration, pipelineArchive: URL? = nil) throws(RenderingError) {
+        device.shouldMaximizeConcurrentCompilation = true
         self.device = device
         self.pipelineArchive = pipelineArchive
         self.configuration = configuration
@@ -291,7 +292,14 @@ public final class Renderer: Sendable {
             switch renderers[key] {
             case let renderer?: return renderer
             case nil:
-                let renderer = try Renderer(device: device)
+                let environment = ProcessInfo.processInfo.environment
+                let archive: URL? =
+                    switch (environment["MTL_SHADER_VALIDATION"] == "1", environment["METAL_PIPELINE_ARCHIVE_DIR"]) {
+                    case (true, _): nil
+                    case (false, let explicit?) where !explicit.isEmpty: URL(filePath: explicit, directoryHint: .isDirectory)
+                    case (false, _): FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appending(path: "metal-pipeline-archives", directoryHint: .isDirectory)
+                    }
+                let renderer = try Renderer(device: device, pipelineArchive: archive)
                 renderers[key] = renderer
                 return renderer
             }
@@ -306,7 +314,7 @@ public final class Renderer: Sendable {
             switch libraries[key] {
             case let library?: return library
             case nil:
-                let archives = pipelineArchive.map { folder in PipelineArchives(of: key, in: folder) }
+                let archives = pipelineArchive.map { folder in PipelineArchives(of: key, in: folder, device: device) }
                 let library = try PipelineLibrary(
                     device: device, bundle: key, capture: archives == nil ? [] : .captureBinaries, lookupArchives: archives?.load { url in try? device.pipelineArchive(at: url) } ?? [])
                 libraries[key] = library
@@ -332,8 +340,8 @@ public final class Renderer: Sendable {
     }
 
     public func flushPipelineArchive() async throws(RenderingError) {
-        let compiled = libraries.withLock { libraries in libraries.filter { _, library in library.hasPipelines } }
-        let flushes = pipelineArchive.map { folder in compiled.map { bundle, library in (library, PipelineArchives(of: bundle, in: folder)) } } ?? []
+        let compiled = libraries.withLock { libraries in libraries.filter { _, library in library.hasUnsavedPipelines } }
+        let flushes = pipelineArchive.map { folder in compiled.map { bundle, library in (library, PipelineArchives(of: bundle, in: folder, device: device)) } } ?? []
         _ = try await flushes.concurrentMap(maxConcurrent: 1) { library, archives async throws(RenderingError) in try await library.serializeArchive(to: archives.next()) }
     }
 

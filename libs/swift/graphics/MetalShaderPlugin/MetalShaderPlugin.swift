@@ -69,7 +69,7 @@ extension Target {
                 default: ()
                 }
             }.values
-            return paths.map { token in URL(filePath: token, directoryHint: .isDirectory, relativeTo: base).absoluteURL.standardizedFileURL }.filter(\.isDirectory)
+            return paths.map { token in URL(filePath: token, directoryHint: .isDirectory, relativeTo: base).absoluteURL.canonical }.filter(\.isDirectory)
         } ?? []
     }
 }
@@ -96,6 +96,7 @@ extension Array {
 }
 
 extension URL {
+    fileprivate var canonical: URL { resolvingSymlinksInPath().standardizedFileURL }
     fileprivate var filePath: String { path(percentEncoded: false) }
     fileprivate var exists: Bool { FileManager.default.fileExists(atPath: filePath) }
     fileprivate var isMetalSource: Bool { pathExtension == "metal" }
@@ -147,7 +148,7 @@ extension URL {
         let provided = Set(inherited.map(\.id))
         let linked = target.directTargets.filter { $0.isNative && !provided.contains($0.id) }
         let nativeFiles = try linked.map { native throws(ShaderPluginError) in try native.directoryURL.regularFiles() }.flatMap(\.self)
-        let kernels = Set((local + nativeFiles + declaredShaders + generatedShaders).lazy.filter(\.isMetalSource).map(\.standardizedFileURL))
+        let kernels = Set((local + nativeFiles + declaredShaders + generatedShaders).lazy.filter(\.isMetalSource).map(\.canonical))
         return try kernels.first.map { _ throws(ShaderPluginError) -> [Command] in
             let generatedHeaders = (generatedSources + (module?.pluginGeneratedResources ?? [])).filter(\.isHeaderSource)
             let declaredHeaders = try declared.filter { $0.type == .header || $0.url.isHeaderSource }.map(\.url).filter { url throws(ShaderPluginError) in try url.isRegularFile }
@@ -155,42 +156,40 @@ extension URL {
             let modules = ([target] + native + native.flatMap(\.recursiveTargetDependencies)).uniqued(on: \.id)
             let clangSearch = modules.compactMap { $0 as? ClangSourceModuleTarget }.flatMap { clang in
                 let base = URL(filePath: clang.directoryURL.filePath, directoryHint: .isDirectory)
-                return clang.headerSearchPaths.map { path in URL(filePath: path, directoryHint: .isDirectory, relativeTo: base).absoluteURL.standardizedFileURL }
+                return clang.headerSearchPaths.map { path in URL(filePath: path, directoryHint: .isDirectory, relativeTo: base).absoluteURL.canonical }
             }
             let cmakeSearch = try modules.filter(\.isNative).map { native throws(ShaderPluginError) in try native.cmakeBaseDirectories() }.flatMap(\.self)
             let search = clangSearch + cmakeSearch
             let inputDirectories = localDirectories + (generatedShaders + generatedHeaders).map { $0.deletingLastPathComponent() }
             let headerDirectories = declaredShaders.map { $0.deletingLastPathComponent() } + modules.compactMap(\.publicHeaderDirectory) + importedMetal.map(\.metalDirectory)
-            let includes = (inputDirectories + headerDirectories + search).uniqued(on: \.filePath)
-            let localRoots = Set(inputDirectories.map(\.standardizedFileURL.filePath))
-            let linkedRoots = linked.map(\.directoryURL.standardizedFileURL.pathComponents)
-            let headerRoots = Set(headerDirectories.map(\.standardizedFileURL.filePath))
+            let includes = (inputDirectories + headerDirectories + search).map(\.canonical).uniqued(on: \.filePath)
+            let localRoots = Set(inputDirectories.map(\.canonical.filePath))
+            let linkedRoots = linked.map(\.directoryURL.canonical.pathComponents)
+            let headerRoots = Set(headerDirectories.map(\.canonical.filePath))
             let included = try includes.filter { directory in
-                let standardized = directory.standardizedFileURL
-                return directory.isDirectory && !localRoots.contains(standardized.filePath) && !linkedRoots.contains { standardized.pathComponents.starts(with: $0) }
+                directory.isDirectory && !localRoots.contains(directory.filePath) && !linkedRoots.contains { directory.pathComponents.starts(with: $0) }
             }.map { directory throws(ShaderPluginError) in
-                let standardized = directory.standardizedFileURL
-                let recurse = headerRoots.contains(standardized.filePath) || !headerDirectories.contains { $0.standardizedFileURL.pathComponents.starts(with: standardized.pathComponents) }
+                let recurse = headerRoots.contains(directory.filePath) || !headerDirectories.contains { $0.canonical.pathComponents.starts(with: directory.pathComponents) }
                 return try directory.regularFiles(recursive: recurse)
             }.flatMap(\.self).filter(\.isHeaderSource)
 
-            let directory = context.package.directoryURL
+            let directory = context.package.directoryURL.canonical
             let output = context.pluginWorkDirectoryURL.appending(component: "default.metallib")
             let metalConfiguration = [directory.appending(path: ".config/metal.cfg")].filter(\.exists)
             let buildConfiguration = [directory.appending(path: ".config/xcode/xcode.xcconfig")] + modules.filter(\.isNative).map(\.cmakeManifest)
-            let configuration = (metalConfiguration + buildConfiguration.filter(\.exists)).map(\.standardizedFileURL).uniqued(on: \.filePath)
+            let configuration = (metalConfiguration + buildConfiguration.filter(\.exists)).map(\.canonical).uniqued(on: \.filePath)
             let includeOptions = includes.map { "-I\($0.filePath)" }
             let definitions = modules.compactMap { $0 as? ClangSourceModuleTarget }.flatMap(\.preprocessorDefinitions).map { "-D\($0)" }
             let packageOptions = modules.compactMap { $0 as? SystemLibraryTarget }.flatMap(\.metalSearchOptions) + definitions
             let options = metalConfiguration.flatMap { ["--config", $0.filePath] } + (includeOptions + packageOptions).uniqued(on: \.self)
             let sources = kernels.sorted { lhs, rhs in lhs.filePath < rhs.filePath }
             let nativeHeaders = nativeFiles.filter(\.isHeaderSource)
-            let headers = Set((local + nativeHeaders + included + declaredHeaders + generatedHeaders).map(\.standardizedFileURL)).subtracting(kernels).subtracting(configuration).sorted { lhs, rhs in
+            let headers = Set((local + nativeHeaders + included + declaredHeaders + generatedHeaders).map(\.canonical)).subtracting(kernels).subtracting(configuration).sorted { lhs, rhs in
                 lhs.filePath < rhs.filePath
             }
             let shared = try modules.filter(\.isNative).map { native throws(ShaderPluginError) in try native.directoryURL.regularFiles() }.flatMap(\.self).filter { $0.pathExtension == "h" }
-            let interface = Set(shared.map(\.standardizedFileURL)).sorted { lhs, rhs in lhs.filePath < rhs.filePath }
-            let script = URL(filePath: #filePath, directoryHint: .notDirectory).appending(path: "../../../../../.config/cmake/digest.cmake").standardizedFileURL
+            let interface = Set(shared.map(\.canonical)).sorted { lhs, rhs in lhs.filePath < rhs.filePath }
+            let script = URL(filePath: #filePath, directoryHint: .notDirectory).appending(path: "../../../../../.config/cmake/digest.cmake").canonical
             let constant = context.pluginWorkDirectoryURL.appending(component: "ShaderInterface.swift")
             let stamp = context.pluginWorkDirectoryURL.appending(component: "layout.metal")
             let partitions = [configuration, sources + [stamp], headers].flatMap { ["--"] + $0.map(\.filePath) }

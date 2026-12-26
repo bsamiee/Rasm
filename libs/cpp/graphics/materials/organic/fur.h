@@ -80,9 +80,14 @@ inline auto material_pelage::over(const Surface_state held, const Strand_guide l
 }
 
 inline auto material_fur::operator()(const Surface_state held) const -> Surface_state {
+    struct Lock {
+        Strand_guide lie;
+        Dual<2> rise;
+    };
+
     const Strand_guide straight = straight_guide(held.stock, direction);
     const Strand_guide swayed = flow * sway > 0.0F ? straight.steered(undulation(held.stock, float3(flow), branch(seed, 1U)) * (sway * flow / math_tau)) : straight;
-    const auto locked = [&] {
+    const auto locked = [&]() -> Lock {
         const Dual<2> strayed = undulation(held.stock, float3(4.0F * lock), branch(seed, 2U));
         const Dual<2> phase = swayed.across * (1.0F / lock) + strayed;
         const float turn = math_tau * (phase.value - metal::floor(phase.value));
@@ -90,11 +95,10 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
         const Dual<2> beside = phase.mapped(metal::sin(turn), math_tau * metal::cos(turn));
         const Dual<2> crown = phase.mapped(0.5F - 0.5F * metal::cos(turn), 0.5F * math_tau * metal::sin(turn));
         const Dual<2> rise = crown * (loft * seen) + hidden(phase, 0.125F * math_tau * math_tau * loft * loft, seen);
-        return fold(Steps<material_fur_layers>(), held.raised(rise), [&](const uint index, const Surface_state before) {
-            return layers[index].over(before, swayed.steered(beside * (clinging * lock * seen / math_tau)));
-        });
+        return {swayed.steered(beside * (clinging * lock * seen / math_tau)), rise};
     };
-    return lock > 0.0F ? locked() : fold(Steps<material_fur_layers>(), held, [&](const uint index, const Surface_state before) { return layers[index].over(before, swayed); });
+    const Lock guide = lock > 0.0F ? locked() : Lock{swayed, Dual<2>()};
+    return fold(Steps<material_fur_layers>(), held.raised(guide.rise), [&](const uint index, const Surface_state before) { return layers[index].over(before, guide.lie); });
 }
 
 #endif

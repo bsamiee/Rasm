@@ -115,6 +115,7 @@ public actor PipelineLibrary {
     private nonisolated let compiler: any MTL4Compiler
     private let serializer: (any MTL4PipelineDataSetSerializer)?
     private nonisolated let lookupArchives: Mutex<[any MTL4Archive]>
+    private nonisolated let unsavedPipelines = Mutex(false)
     private nonisolated let computeCache = PipelineCache<ComputeRequest, any MTLComputePipelineState>()
     private nonisolated let renderCache = PipelineCache<RenderRequest, any MTLRenderPipelineState>()
     private nonisolated let specializedCache = PipelineCache<SpecializationKey, (base: any MTLRenderPipelineState, pipeline: any MTLRenderPipelineState)>()
@@ -180,7 +181,7 @@ public actor PipelineLibrary {
 
     // --- [ARCHIVES]
 
-    nonisolated var hasPipelines: Bool { computeCache.keys.contains { $0.function != TimestampPrimer.functionName } || !renderCache.keys.isEmpty }
+    nonisolated var hasUnsavedPipelines: Bool { unsavedPipelines.withLock(\.self) }
 
     public func loadArchive(at url: URL) throws(RenderingError) {
         let archive = try device.pipelineArchive(at: url)
@@ -190,7 +191,9 @@ public actor PipelineLibrary {
     public func serializeArchive(to url: URL) throws(RenderingError) {
         let mapError: (NSError) -> RenderingError = { error in .archiveSerializationFailed(url, error) }
         switch serializer {
-        case let serializer?: try RenderingError.bridging(as: mapError) { try serializer.serializeAsArchiveAndFlush(url: url) }
+        case let serializer?:
+            try RenderingError.bridging(as: mapError) { try serializer.serializeAsArchiveAndFlush(url: url) }
+            unsavedPipelines.withLock { $0 = false }
         case nil: throw .unavailable(.pipelineSerializer)
         }
     }
@@ -280,7 +283,21 @@ public actor PipelineLibrary {
             descriptor.supportBinaryLinking = true
             dynamicLinking = try await Self.makeDynamicLinkingDescriptor(functionNames: functions, library: library, compiler: compiler, lookupArchives: archives)
         }
-        return try await Self.compileCompute(compiler: compiler, descriptor: descriptor, taskOptions: Self.makeTaskOptions(archives: archives), label: request.function, dynamicLinking: dynamicLinking)
+        let cached = dynamicLinking == nil ? archives.lazy.compactMap { archive in try? archive.makeComputePipelineState(descriptor: descriptor) }.first : nil
+        return switch cached {
+        case let pipeline?: pipeline
+        case nil: try await finishCompute(request, descriptor: descriptor, dynamicLinking: dynamicLinking, archives: archives, compiler: compiler)
+        }
+    }
+
+    private nonisolated func finishCompute(
+        _ request: ComputeRequest, descriptor: sending MTL4ComputePipelineDescriptor, dynamicLinking: sending MTL4PipelineStageDynamicLinkingDescriptor?, archives: [any MTL4Archive],
+        compiler: any MTL4Compiler
+    ) async throws(RenderingError) -> any MTLComputePipelineState {
+        let pipeline = try await Self.compileCompute(
+            compiler: compiler, descriptor: descriptor, taskOptions: Self.makeTaskOptions(archives: archives), label: request.function, dynamicLinking: dynamicLinking)
+        unsavedPipelines.withLock { $0 = $0 || request.function != TimestampPrimer.functionName }
+        return pipeline
     }
 
     private nonisolated static func makeDescriptor(_ request: ComputeRequest, library: any MTLLibrary) -> sending MTL4ComputePipelineDescriptor {
@@ -355,7 +372,17 @@ public actor PipelineLibrary {
     }
 
     private nonisolated func compile(_ request: RenderRequest) async throws(RenderingError) -> any MTLRenderPipelineState {
-        try await Self.compileRender(Self.makeDescriptor(request, library: library), label: request.label, compiler: compiler, archives: lookupArchives.withLock { $0 })
+        let archives = lookupArchives.withLock { $0 }
+        let descriptor = Self.makeDescriptor(request, library: library)
+        return switch archives.lazy.compactMap({ archive in try? archive.makeRenderPipelineState(descriptor: descriptor) }).first {
+        case let pipeline?: pipeline
+        case nil:
+            try await { () async throws(RenderingError) -> any MTLRenderPipelineState in
+                let pipeline = try await Self.compileRender(descriptor, label: request.label, compiler: compiler, archives: archives)
+                unsavedPipelines.withLock { $0 = true }
+                return pipeline
+            }()
+        }
     }
 
     private nonisolated func specialize(_ base: any MTLRenderPipelineState, to request: RenderRequest) async throws(RenderingError) -> any MTLRenderPipelineState {

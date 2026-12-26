@@ -26,7 +26,7 @@ def material_listing(target: Path, /) -> Path:
             _ROOT / "libs/cpp",
             folder / "materials.h",
             folder / "composition.metal",
-            *sorted(folder.glob("*/stages.metal")),
+            *sorted(folder.glob("*/*.metal")),
         ),
         check=True,
     )

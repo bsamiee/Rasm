@@ -50,6 +50,7 @@ auto reflected(id<MTLComputePipelineState> state) -> Pipeline {
 
 auto Pipelines::open(id<MTLDevice> device, std::filesystem::path archives, std::optional<std::uint64_t> layout) -> std::expected<std::unique_ptr<Pipelines>, Failure> {
     const auto opened = [&] {
+        device.shouldMaximizeConcurrentCompilation = YES;
         MTL4PipelineDataSetSerializerDescriptor* const captured = [MTL4PipelineDataSetSerializerDescriptor new];
         captured.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
         MTL4CompilerDescriptor* const descriptor = [MTL4CompilerDescriptor new];
@@ -125,7 +126,10 @@ auto Pipelines::function(const std::string& name, std::span<const Constant> cons
         found.name = @(name.c_str());
         found.library = holder;
         MTLFunctionConstantValues* const values = [MTLFunctionConstantValues new];
-        std::ranges::for_each(constants, [values](const Constant& constant) { [values setConstantValue:&constant.value type:constant.type atIndex:constant.index]; });
+        std::ranges::for_each(constants, [values](const Constant& constant) {
+            const bool flag = constant.value != 0U;
+            [values setConstantValue:(constant.type == MTLDataTypeBool ? static_cast<const void*>(&flag) : &constant.value) type:constant.type atIndex:constant.index];
+        });
         MTL4SpecializedFunctionDescriptor* const specialized = [MTL4SpecializedFunctionDescriptor new];
         specialized.functionDescriptor = found;
         specialized.constantValues = values;

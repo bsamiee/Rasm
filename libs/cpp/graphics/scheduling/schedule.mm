@@ -47,6 +47,8 @@ auto after(double seconds) -> dispatch_time_t { return dispatch_time(DISPATCH_TI
 
 auto unsettled(const Cost& cost, double work) -> bool { return cost.measured < settled_probe && work > cost.measured; }
 
+auto expected_of(const Cost& cost, double work) -> double { return std::max(cost.floor, cost.seconds * work); }
+
 // --- [MEMORY]
 
 auto root_of(id<MTLAllocation> allocation) -> id<MTLAllocation> {
@@ -61,6 +63,22 @@ auto root_of(id<MTLAllocation> allocation) -> id<MTLAllocation> {
 auto sides_of(MTLSize size) -> simd_ulong3 { return {size.width, size.height, size.depth}; }
 
 auto count_of(simd_ulong3 sides) -> std::size_t { return sides.x * sides.y * sides.z; }
+
+auto lanes_of(simd_ulong3 extent, simd_ulong3 group, std::size_t width, bool fixed) -> std::size_t {
+    const auto rounded = [&] { return count_of((extent + group - 1U) / group * group); };
+    const auto packed = [&] {
+        const auto full = extent / group;
+        const auto rem = extent % group;
+        const auto aligned = [&](std::size_t threads) { return (threads + width - 1U) / width * width; };
+        return std::ranges::fold_left(std::views::indices(8UZ), 0UZ, [&](std::size_t sum, std::size_t corner) {
+            const simd_ulong3 pick{(corner & 1UZ) != 0U ? rem.x : group.x, (corner & 2UZ) != 0U ? rem.y : group.y, (corner & 4UZ) != 0U ? rem.z : group.z};
+            const simd_ulong3 groups{(corner & 1UZ) != 0U ? (rem.x > 0U ? 1UZ : 0UZ) : full.x, (corner & 2UZ) != 0U ? (rem.y > 0U ? 1UZ : 0UZ) : full.y,
+                (corner & 4UZ) != 0U ? (rem.z > 0U ? 1UZ : 0UZ) : full.z};
+            return sum + count_of(groups) * aligned(count_of(pick));
+        });
+    };
+    return fixed ? rounded() : packed();
+}
 
 auto size_of(simd_ulong3 sides) -> MTLSize { return MTLSizeMake(sides.x, sides.y, sides.z); }
 
@@ -144,13 +162,18 @@ struct Machine::Frame {
     std::size_t stored{};
     std::vector<Memory> touched{};
     std::vector<std::any> held{};
-    std::map<Cost*, double> shares{};
+    struct Share {
+        Cost* cost;
+        double work{};
+    };
+
+    std::vector<Share> shares{};
     std::shared_ptr<std::expected<void, Failure>> fate{};
     double seconds{};
     NSError* _Nullable error{};
 
     auto expected() const -> double {
-        return std::ranges::fold_left(shares, 0.0, [](double sum, const auto& share) static { return sum + share.first->seconds * share.second; });
+        return std::ranges::fold_left(shares, 0.0, [](double sum, const Share& share) static { return sum + expected_of(*share.cost, share.work); });
     }
 
     auto keep(id<MTLAllocation> allocation) -> void {
@@ -360,8 +383,9 @@ auto Schedule::finish() -> std::expected<void, Failure> {
 auto Schedule::divided(const Pass& pass, Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> std::expected<void, Failure> {
     return begin().and_then([&] {
         auto& cost = pipeline.cost;
-        const auto work = pass.weight * static_cast<double>(count_of(extent));
-        const bool chosen = pass.group || count_of(sides_of(pipeline.state.requiredThreadsPerThreadgroup)) > 0U;
+        const bool fixed = count_of(sides_of(pipeline.state.requiredThreadsPerThreadgroup)) > 0U;
+        const auto work = pass.weight * static_cast<double>(lanes_of(extent, group, pipeline.state.threadExecutionWidth, fixed));
+        const bool chosen = pass.group || fixed;
         const simd_ulong3 grain = chosen || simd_any(extent > group) ? group : simd_ulong3{pipeline.state.threadExecutionWidth, 1U, 1U};
         const simd_ulong3 cuts = (extent - 1U) / grain;
         const auto axis = std::ranges::max(std::views::indices(3UZ), {}, [&](std::size_t side) { return cuts[side]; });
@@ -373,7 +397,7 @@ auto Schedule::divided(const Pass& pass, Pipeline& pipeline, simd_ulong3 group, 
         const bool single = cuts[axis] == 0U;
         const bool parts = !pass.whole && !single && (pipeline.reads_origin || (strided && axis == 0U));
         const auto step = std::max(first_probe, probe_growth * cost.measured);
-        const auto expected = cost.seconds * work;
+        const auto expected = expected_of(cost, work);
         const bool slow = expected > static_cast<double>(pace_.command);
         const bool probing = unsettled(cost, work);
         const bool oversized = probing ? work > step : slow;
@@ -398,9 +422,9 @@ auto Schedule::divided(const Pass& pass, Pipeline& pipeline, simd_ulong3 group, 
 
 auto Schedule::placed(Cost& cost, double work, std::invocable auto encode) -> std::expected<void, Failure> {
     const bool probing = unsettled(cost, work);
-    const bool full = !frame_->shares.empty() && (probing || frame_->expected() + cost.seconds * work > static_cast<double>(pace_.command));
+    const bool full = !frame_->shares.empty() && (probing || frame_->expected() + expected_of(cost, work) > static_cast<double>(pace_.command));
     return (full ? submit().and_then([&] { return begin(); }) : std::expected<void, Failure>{}).and_then(encode).and_then([&] {
-        frame_->shares[&cost] += work;
+        frame_->shares.push_back({.cost = &cost, .work = work});
         return probing ? submit(true) : std::expected<void, Failure>{};
     });
 }
@@ -469,16 +493,44 @@ auto Schedule::release(std::size_t remaining) -> std::expected<void, Failure> {
 auto Schedule::settle(std::size_t remaining) -> std::expected<void, Failure> {
     const auto patience = static_cast<double>(pace_.patience);
     const auto land = [&](Machine::Frame& frame) {
+        const auto allowed = static_cast<double>(pace_.command);
         const auto took = std::max(frame.seconds, clock_step);
         const auto expected = std::max(frame.expected(), clock_step);
-        const bool telling = std::max(took, expected) > telling_share * static_cast<double>(pace_.command);
+        const bool telling = std::max(took, expected) > telling_share * allowed;
         const auto change = telling ? std::max(took / expected, std::midpoint(took / expected, 1.0)) : 1.0;
-        const auto learn = [&](const auto& share) {
-            const auto& [cost, work] = share;
-            cost->seconds = frame.shares.size() == 1U && unsettled(*cost, work) ? took / work : cost->seconds * change;
-            cost->measured = std::max(cost->measured, work);
+        const auto single_probe = frame.shares.size() == 1U && unsettled(*frame.shares.front().cost, frame.shares.front().work);
+        struct Summary {
+            double widest{};
+            double total{};
+            double expected{};
+            std::size_t count{};
         };
+<<<<<<< HEAD
         std::ranges::for_each(frame.shares | std::views::take(frame.error == nil ? std::ssize(frame.shares) : 0), learn);
+||||||| d91c5baffa
+        std::ranges::for_each(frame.shares | std::views::filter([&](const auto&) { return frame.error == nil; }), learn);
+=======
+        const auto grouped = std::ranges::fold_left(frame.shares, std::map<Cost*, Summary>{}, [](std::map<Cost*, Summary> map, const Machine::Frame::Share& share) static {
+            auto& entry = map[share.cost];
+            entry.widest = std::max(entry.widest, share.work);
+            entry.total += share.work;
+            entry.expected += expected_of(*share.cost, share.work);
+            ++entry.count;
+            return map;
+        });
+        const auto learn = [&](const auto& entry) {
+            const auto& [cost, summary] = entry;
+            const bool sub_wave = summary.widest < cost->measured && took <= allowed && change > 1.0;
+            const auto share_took = grouped.size() == 1U ? took : took * (summary.expected / expected);
+            const auto per_dispatch = share_took / static_cast<double>(summary.count);
+            const auto next_floor = per_dispatch > cost->floor ? per_dispatch : std::midpoint(cost->floor, per_dispatch);
+            const auto next_seconds = single_probe ? took / summary.total : took > allowed && summary.widest < cost->measured ? std::max(cost->seconds * change, per_dispatch / summary.widest) : cost->seconds * change;
+            cost->floor = single_probe || took > allowed ? 0.0 : sub_wave ? next_floor : std::min(cost->floor, per_dispatch);
+            cost->seconds = sub_wave ? cost->seconds : next_seconds;
+            cost->measured = std::max(cost->measured, summary.widest);
+        };
+        std::ranges::for_each(grouped | std::views::filter([&](const auto&) { return frame.error == nil; }), learn);
+>>>>>>> swarm-metal-swift-perf-60b666cb
         std::ranges::for_each(filled(frame.error), [&](NSError* error) { *frame.fate = failure(error, "the GPU stopped"); });
         machine_.refused_ = machine_.refused_ || std::ranges::contains(faults_of(frame.error), std::to_underlying(Fault::submissions_refused));
         const auto resting = machine_.resting_;
