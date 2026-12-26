@@ -338,6 +338,7 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tes
 - Rhino suites run their cases in one process. Cases on `test::Headless_document` take its `tags`, which give each a process of its own
 - Tag any other case `[isolated]` where it can crash the host
 - Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
+- Shader validation counts threadgroup memory twice, so a tested kernel declares at most 16 KB of it
 - Shader library compilation writes `<target>.metallib` beside `<target>` through `.config/metal.cfg`
 - Presets, checkouts and `nx check` share each compiled shader through one store keyed by the content of every file read and the flags
 - Compiles and clangd take one of `cores / 2` places every run on the machine shares, and two runs asking for one shader share its compile
