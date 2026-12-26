@@ -37,6 +37,9 @@ local venv = available(".venv/bin/python")
 
 // --- [DEPENDENCY_FOLDERS]
 
+local generators =
+  Map("codegen.ts", "typescript", "cloudflare.config.ts", "typescript", "Pulumi.json", "pulumi")
+
 local web: Mapping<String, Step> = new {
   ["oxfmt"] = (Builtins.oxfmt) {
     glob = List("**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx,json,jsonc,json5}")
@@ -44,14 +47,17 @@ local web: Mapping<String, Step> = new {
     check_diff = null
   }
 
-  ["infra-sdks"] = new Step {
-    glob = List("infra/**/*.ts")
-    env { ["NX_ENABLED_PLUGINS"] = "pulumi" }
-    check = writes("nx codegen @rasm/infra")
+  for (marker, plugin in generators) {
+    [marker] = new Step {
+      glob = Builtins.ox_lint.glob
+      workspace_indicator = marker
+      env { ["NX_ENABLED_PLUGINS"] = plugin }
+      check = writes(#"nx run-many -t codegen --projects="directory:{{workspace}}""#)
+    }
   }
 
   ["oxlint"] = (Builtins.ox_lint) {
-    depends = "infra-sdks"
+    depends = generators.keys.toList()
     local lint = "oxlint --config oxlint.config.ts --format stylish --no-error-on-unmatched-pattern"
     check = reads("\(lint) {{files}}")
     fix = writes("\(lint) --fix {{files}}")

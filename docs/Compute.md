@@ -52,7 +52,7 @@ Forge puts links before the real tools on `PATH`. A linked call reaches a sandbo
 - Forge generates `[run] local` prefixes for toolchain operations such as `cargo fmt`, `uv lock` and `nx show`. These run on the caller when there is a next executable on `PATH`, and go to the sandbox otherwise.
 - Calls already inside a sandbox, or with `BOATPARTY` set, use the real program. The editor wrappers remove linked directories so language servers stay local.
 - On a fresh Ogden checkout, [hk](../.config/hk.pkl) groups the steps that need installed packages into one sandbox command.
-- Macs and calls with `BOATPARTY=1` run those steps locally. Only TypeScript in `infra` needs the generated provider SDKs.
+- Macs and calls with `BOATPARTY=1` run those steps locally. Before type-aware lint, hk selects the Nx generators for the files in the command.
 - `bash`, `git`, `nix`, `sh` and `ssh` resolve locally. Nix-supplied formatters such as `rustfmt` and `clang-format` stay on the caller.
 - `[run] own` keeps commands such as Docker on the checkout's sandbox. A shared call can use the sandbox while a command holds it, without synchronizing over that command's files.
 - When a linked command starts listening on a TCP port, the engine attempts to forward it to the caller's loopback address and shares the sandbox with compatible calls.
