@@ -77,12 +77,12 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
     public static IO<PhysicalMaterial> Import(MaterialMaps maps)
         => InBackground(from key in IO.lift(() => Digest().Text(nameof(MaterialMaps)).ExtentValue(maps.Extent)
                 .Integer(maps.Window.X).Integer(maps.Window.Y).Integer(maps.Window.Width).Integer(maps.Window.Height)
-                .Bytes(MemoryMarshal.AsBytes<material_texel>([maps.Uniform]))
+                .Bytes(MemoryMarshal.AsBytes([maps.Uniform]))
                 .Sequence(toSeq(maps.Planes), static (held, plane) => held.Integer((int)plane.Channel.Property).Bytes(MemoryMarshal.AsBytes(plane.Pixels.Block)))
                 .GetCurrentHashAsUInt128())
-            from bake in Kept(key, MaterialDetail.Resting, IO.pure(maps))
-            from material in IO.lift(() => bake.Editable(TextureProjection.From(maps))).OnMainThread
-            select material);
+                        from bake in Kept(key, MaterialDetail.Resting, IO.pure(maps))
+                        from material in IO.lift(() => bake.Editable(TextureProjection.From(maps))).OnMainThread
+                        select material);
 
     private static IO<MaterialBake> Kept(UInt128 key, MaterialDetail detail, IO<MaterialMaps> maps) {
         IAsyncCache<UInt128, MaterialBake> cache = s_bakes[detail];
@@ -118,10 +118,10 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
         return from pixels in IO.lift(() => MaterialTexture.Evaluated(maps, role,
                UnitsNet.Length.FromMeters(Quantities.Exact(Relief)), whiteLuminance: UnitsNet.Luminance.FromCandelasPerSquareMeter(Quantities.Exact(Emission)),
                scatteringRadius: UnitsNet.Length.FromMeters(Quantities.Exact(ScatteringRadius)), compact: true))
-           let slot = new MaterialSlot(role, Mean(pixels), Textured(role, pixels))
-           from published in when(slot.Textured, IO.lift(FilePath.From(path)).Bind(file => FilePublication.Write(file, stream =>
-               Encoded(pixels).Write(FileMetadata.Empty, stream), durability: Durability.Atomic))).As()
-           select slot;
+               let slot = new MaterialSlot(role, Mean(pixels), Textured(role, pixels))
+               from published in when(slot.Textured, IO.lift(FilePath.From(path)).Bind(file => FilePublication.Write(file, stream =>
+                   Encoded(pixels).Write(FileMetadata.Empty, stream), durability: Durability.Atomic))).As()
+               select slot;
 
         Imaging.Files.ImageFile Encoded(PixelFrame frame)
             => MaterialTexture.Floating(role) switch {
@@ -157,8 +157,8 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
         Vector4 first = texels[0];
         return role switch {
             TextureType.Bump or TextureType.PBR_ClearcoatBump when first.AsVector3() != new Vector3(0.5f, 0.5f, 1f) => true,
-            TextureType.PBR_AmbientOcclusion when first.X != 1f => true,
-            TextureType.PBR_Displacement when first.X != 0.5f => true,
+            TextureType.PBR_AmbientOcclusion when first.X is not 1f => true,
+            TextureType.PBR_Displacement when first.X is not 0.5f => true,
             _ => texels.ContainsAnyExcept(first),
         };
     }

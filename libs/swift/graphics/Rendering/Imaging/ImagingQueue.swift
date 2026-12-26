@@ -338,19 +338,17 @@ extension CIContext {
         let slot = try await schedule.acquire()
         let result = Deferred<Void, RenderingError>()
         do throws(RenderingError) {
-            let commands = switch queue.makeCommandBuffer() {
-            case let buffer?: buffer
-            case nil: throw RenderingError.unavailable(.commandBuffer(slot))
-            }
+            let commands =
+                switch queue.makeCommandBuffer() {
+                case let buffer?: buffer
+                case nil: throw RenderingError.unavailable(.commandBuffer(slot))
+                }
             let destination = CIRenderDestination(mtlTexture: texture, commandBuffer: commands)
             try configure(destination)
             _ = try RenderingError.bridging(as: RenderingError.renderFailed) { try startTask(toRender: image, from: source, to: destination, at: .zero) }
             let ticket = try schedule.begin(
-                on: slot, answer: { _, outcome in result.resolve(with: outcome.map { _ in () }) },
-                retire: { [self] in withExtendedLifetime((self, queue, image, texture)) {} })
-            commands.addCompletedHandler { commands in
-                schedule.complete(ticket, with: .init(start: commands.gpuStartTime, end: commands.gpuEndTime, error: commands.error as NSError?))
-            }
+                on: slot, answer: { _, outcome in result.resolve(with: outcome.map { _ in () }) }, retire: { [self] in withExtendedLifetime((self, queue, image, texture)) {} })
+            commands.addCompletedHandler { commands in schedule.complete(ticket, with: .init(start: commands.gpuStartTime, end: commands.gpuEndTime, error: commands.error as NSError?)) }
             commands.commit()
         } catch {
             schedule.release(slot)

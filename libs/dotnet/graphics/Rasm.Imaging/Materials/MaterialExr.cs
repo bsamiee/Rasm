@@ -63,9 +63,11 @@ public static class MaterialExr {
             MaterialChannel channel = property.Channel;
             Seq<Channel> channels = Layout(channel).Names.Map(name => new Channel($"{channel.Exchange}.{name}", PixelType.Float)).Strict();
             FileMetadata metadata = index switch {
-                0 => FileMetadata.Empty with { Fields = Placed(Fields(span / extent.Width, constants.Texel,
+                0 => FileMetadata.Empty with {
+                    Fields = Placed(Fields(span / extent.Width, constants.Texel,
                     constants.Properties.Filter(held => !properties.Exists(layer => layer == held || layer.Channel.Covers(held.Channel))).Map(static held => held.Channel),
-                    constants.Omitted(properties)), edges.IfNone((WrapMode.Periodic, WrapMode.Periodic)), None).Add(PropertiesAttribute, s_properties.Value) },
+                    constants.Omitted(properties)), edges.IfNone((WrapMode.Periodic, WrapMode.Periodic)), None).Add(PropertiesAttribute, s_properties.Value)
+                },
                 _ => FileMetadata.Empty,
             };
             return (property, ExrHeader.Describe(channels, Compression.ZIP, window, window, channel.Exchange, None, colored: false, metadata), channels);

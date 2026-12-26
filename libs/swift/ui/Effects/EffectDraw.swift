@@ -74,8 +74,7 @@ extension DrawnEffect {
         let draw = draw(in: context.size(of: destination), context: context, budget: budget)
         let displacement = try draw.function.moves ? limit.prepare(coverage, over: destination, context: context, session: session, into: &graph) : nil
         switch displacement {
-        case let mask?:
-            try draw.encode(source: source, destination: destination, context: context, into: &graph, image: image, mask: mask)
+        case let mask?: try draw.encode(source: source, destination: destination, context: context, into: &graph, image: image, mask: mask)
         case nil:
             try limit.composite(source: source, coverage: coverage, into: destination, context: context, session: session, graph: &graph) { picture, working, graph throws(RenderingError) in
                 try encode(source: source, image: image, destination: picture, context: working, budget: budget, session: session, into: &graph)

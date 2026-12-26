@@ -48,14 +48,14 @@ struct Dual {
         const float lost_slope = 0.0F)
         : Dual(level, rate, bend, lost, metal::matrix<float, N, N>(lost_slope / float(N))) {}
 
-    Dual(const float level, const metal::vec<float, N> rate, const metal::matrix<float, N, N> bend, const float lost, const metal::matrix<float, N, N> lost_slope)
+    [[gnu::always_inline]] Dual(const float level, const metal::vec<float, N> rate, const metal::matrix<float, N, N> bend, const float lost, const metal::matrix<float, N, N> lost_slope)
         : slope(rate), curvature(bend), slope_covariance(lost_slope), value(level), variance(lost) {}
 
     auto slope_variance() const -> float {
         return unrolled<0, N>(0.0F, [&](const int axis, const float sum) { return sum + slope_covariance[axis][axis]; });
     }
 
-    auto slope_energy() const -> Dual {
+    [[gnu::always_inline]] auto slope_energy() const -> Dual {
         const float power = unrolled<0, N>(0.0F, [&](const int axis, const float sum) { return sum + metal::length_squared(slope_covariance[axis]); });
         return {
             metal::length_squared(slope) + slope_variance(),
@@ -66,15 +66,15 @@ struct Dual {
         };
     }
 
-    auto without_unresolved_variance() const -> Dual { return {value, slope, curvature}; }
+    [[gnu::always_inline]] auto without_unresolved_variance() const -> Dual { return {value, slope, curvature}; }
 
     template <int M>
-    auto pulled_back(const metal::matrix<float, M, N> jacobian) const -> Dual<M> {
+    [[gnu::always_inline]] auto pulled_back(const metal::matrix<float, M, N> jacobian) const -> Dual<M> {
         const auto pulled = metal::transpose(jacobian);
         return {value, slope * jacobian, pulled * curvature * jacobian, variance, pulled * slope_covariance * jacobian};
     }
 
-    static auto variable(const float level, const int axis) -> Dual {
+    [[gnu::always_inline]] static auto variable(const float level, const int axis) -> Dual {
         return {level, lanes_of<N, float>([&](const int lane) { return lane == axis; })};
     }
 
@@ -93,7 +93,7 @@ struct Dual {
         return metal::matrix<float, N, N>((a * b[Axis])...);
     }
 
-    static auto rooted(const metal::vec<float, N> at, const metal::matrix<float, N, N> form) -> Dual {
+    [[gnu::always_inline]] static auto rooted(const metal::vec<float, N> at, const metal::matrix<float, N, N> form) -> Dual {
         const metal::vec<float, N> pulled = form * at;
         const float root = metal::sqrt(metal::dot(at, pulled));
         const float inverse = safe_div(1.0F, root);
@@ -101,7 +101,7 @@ struct Dual {
         return {root, rate, inverse * (form - outer(rate, rate))};
     }
 
-    auto mapped(const float level, const float rate, const float bend = 0.0F) const -> Dual {
+    [[gnu::always_inline]] auto mapped(const float level, const float rate, const float bend = 0.0F) const -> Dual {
 #pragma METAL fp math_mode(fast)
         const auto turning = outer(slope, slope * bend);
         const float variation = variance * bend;
@@ -109,7 +109,7 @@ struct Dual {
         return {level, slope * rate, curvature * rate + turning, variance * rate * rate, hidden};
     }
 
-    friend auto operator-(const Dual a) -> Dual { return a.mapped(-a.value, -1.0F); }
+    [[gnu::always_inline]] friend auto operator-(const Dual& a) -> Dual { return a.mapped(-a.value, -1.0F); }
 
     [[gnu::always_inline]] friend auto operator+(const Dual& a, const Dual& b) -> Dual {
 #pragma METAL fp math_mode(fast)
@@ -145,7 +145,7 @@ struct Dual {
 #pragma METAL fp math_mode(fast)
         const Dual step = b.without_unresolved_variance() - a.without_unresolved_variance();
         const Dual held = a.without_unresolved_variance() + t.without_unresolved_variance() * step;
-        const auto linked = [&] {
+        const auto linked = [&]() __attribute__((always_inline)) {
             const bool second = &b == &t;
             const Dual other = select(b, a, second);
             const float amount = metal::select(t.value, 1.0F - t.value, second);
@@ -161,7 +161,7 @@ struct Dual {
                     + outer(t.slope, t.slope * other.variance)
             };
         };
-        const auto combined = [&] {
+        const auto combined = [&]() __attribute__((always_inline)) {
             const float shared = 2.0F * carried * (t.value * (1.0F - t.value) - t.variance);
             const float2 share = float2((1.0F - t.value) * (1.0F - t.value) + shared, t.value * t.value) + t.variance;
             const float change = metal::fdim(a.variance + b.variance, 2.0F * carried * a.variance);
@@ -175,35 +175,35 @@ struct Dual {
                 blurred + crossing + outer(step.slope, step.slope * t.variance) + outer(t.slope, t.slope * change)
             };
         };
-        const auto blended = [&] { return &a == &t || &b == &t ? linked() : combined(); };
+        const auto blended = [&]() __attribute__((always_inline)) { return &a == &t || &b == &t ? linked() : combined(); };
         return &a == &b ? a : blended();
     }
 
-    friend auto select(const Dual a, const Dual b, const bool second) -> Dual { return second ? b : a; }
+    [[gnu::always_inline]] friend auto select(const Dual& a, const Dual& b, const bool second) -> Dual { return second ? b : a; }
 
-    friend auto max(const Dual a, const Dual b) -> Dual { return select(a, b, b.value > a.value); }
+    [[gnu::always_inline]] friend auto max(const Dual& a, const Dual& b) -> Dual { return select(a, b, b.value > a.value); }
 
-    friend auto min(const Dual a, const Dual b) -> Dual { return select(a, b, b.value < a.value); }
+    [[gnu::always_inline]] friend auto min(const Dual& a, const Dual& b) -> Dual { return select(a, b, b.value < a.value); }
 
-    friend auto abs(const Dual a) -> Dual { return a.mapped(metal::abs(a.value), metal::sign(a.value)); }
+    [[gnu::always_inline]] friend auto abs(const Dual& a) -> Dual { return a.mapped(metal::abs(a.value), metal::sign(a.value)); }
 
-    friend auto squared(const Dual a) -> Dual {
+    [[gnu::always_inline]] friend auto squared(const Dual& a) -> Dual {
         const Dual level = a.mapped(a.value * a.value, 2.0F * a.value, 2.0F);
         return {level.value + a.variance, level.slope, level.curvature, level.variance + 2.0F * a.variance * a.variance, level.slope_covariance};
     }
 
-    friend auto sqrt(const Dual a) -> Dual {
+    [[gnu::always_inline]] friend auto sqrt(const Dual& a) -> Dual {
         const float root = metal::sqrt(a.value);
         const float rate = safe_div(0.5F, root);
         return a.mapped(root, rate, -safe_div(rate, 2.0F * a.value));
     }
 
-    friend auto exp(const Dual a) -> Dual {
+    [[gnu::always_inline]] friend auto exp(const Dual& a) -> Dual {
         const float level = metal::exp(a.value);
         return a.mapped(level, level, level);
     }
 
-    friend auto saturate(const Dual a) -> Dual { return min(1.0F, max(0.0F, a)); }
+    [[gnu::always_inline]] friend auto saturate(const Dual& a) -> Dual { return min(1.0F, max(0.0F, a)); }
 };
 
 template <int L, int N>
@@ -222,8 +222,8 @@ struct Dual_vector {
         return made(lane, metal::make_integer_sequence<int, L>{});
     }
 
-    static auto variables(const metal::vec<float, L> at) -> Dual_vector {
-        return made([&](const int axis) { return Dual<N>::variable(at[axis], axis); });
+    [[gnu::always_inline]] static auto variables(const metal::vec<float, L> at) -> Dual_vector {
+        return made([&](const int axis) __attribute__((always_inline)) { return Dual<N>::variable(at[axis], axis); });
     }
 
     auto value() const -> metal::vec<float, L> {
@@ -232,50 +232,50 @@ struct Dual_vector {
 
     template <int Rank>
     [[gnu::always_inline]] auto turned(const float2 heading) const -> Dual_vector {
-        return unrolled<0, Rank - 1>(*this, [&](const int plane, const Dual_vector held) {
-            return made([&](const int axis) {
+        return unrolled<0, Rank - 1>(*this, [&](const int plane, const Dual_vector& held) __attribute__((always_inline)) {
+            return made([&](const int axis) __attribute__((always_inline)) {
                 const float2 row = metal::select(float2(heading.x, -heading.y), heading.yx, bool2(axis == plane + 1));
                 return axis == plane || axis == plane + 1 ? held[plane] * row.x + held[plane + 1] * row.y : held[axis];
             });
         });
     }
 
-    friend auto operator+(const Dual_vector& a, const Dual_vector& b) -> Dual_vector {
-        return made([&](const int axis) { return a[axis] + b[axis]; });
+    [[gnu::always_inline]] friend auto operator+(const Dual_vector& a, const Dual_vector& b) -> Dual_vector {
+        return made([&](const int axis) __attribute__((always_inline)) { return a[axis] + b[axis]; });
     }
 
-    friend auto operator-(const Dual_vector& a, const Dual_vector& b) -> Dual_vector {
-        return made([&](const int axis) { return a[axis] - b[axis]; });
+    [[gnu::always_inline]] friend auto operator-(const Dual_vector& a, const Dual_vector& b) -> Dual_vector {
+        return made([&](const int axis) __attribute__((always_inline)) { return a[axis] - b[axis]; });
     }
 
-    friend auto operator+(const Dual_vector a, const metal::vec<float, L> b) -> Dual_vector {
-        return made([&](const int axis) { return a[axis] + b[axis]; });
+    [[gnu::always_inline]] friend auto operator+(const Dual_vector& a, const metal::vec<float, L> b) -> Dual_vector {
+        return made([&](const int axis) __attribute__((always_inline)) { return a[axis] + b[axis]; });
     }
 
-    friend auto operator-(const Dual_vector a, const metal::vec<float, L> b) -> Dual_vector { return a + -b; }
+    [[gnu::always_inline]] friend auto operator-(const Dual_vector& a, const metal::vec<float, L> b) -> Dual_vector { return a + -b; }
 
-    friend auto operator*(const Dual_vector& a, const Dual<N>& b) -> Dual_vector {
-        return made([&](const int axis) { return a[axis] * b; });
+    [[gnu::always_inline]] friend auto operator*(const Dual_vector& a, const Dual<N>& b) -> Dual_vector {
+        return made([&](const int axis) __attribute__((always_inline)) { return a[axis] * b; });
     }
 
-    friend auto operator*(const Dual_vector a, const float b) -> Dual_vector {
-        return made([&](const int axis) { return a[axis] * b; });
+    [[gnu::always_inline]] friend auto operator*(const Dual_vector& a, const float b) -> Dual_vector {
+        return made([&](const int axis) __attribute__((always_inline)) { return a[axis] * b; });
     }
 
-    friend auto operator*(const Dual_vector a, const metal::vec<float, L> b) -> Dual_vector {
-        return made([&](const int axis) { return a[axis] * b[axis]; });
+    [[gnu::always_inline]] friend auto operator*(const Dual_vector& a, const metal::vec<float, L> b) -> Dual_vector {
+        return made([&](const int axis) __attribute__((always_inline)) { return a[axis] * b[axis]; });
     }
 
-    [[gnu::always_inline]] friend auto operator*(const metal::matrix<float, L, L> turn, const Dual_vector a) -> Dual_vector {
-        return made([&](const int row) { return dot(a, lanes_of<L, float>([&](const int axis) { return turn[axis][row]; })); });
+    [[gnu::always_inline]] friend auto operator*(const metal::matrix<float, L, L> turn, const Dual_vector& a) -> Dual_vector {
+        return made([&](const int row) __attribute__((always_inline)) { return dot(a, lanes_of<L, float>([&](const int axis) { return turn[axis][row]; })); });
     }
 
     template <typename Other>
     [[gnu::always_inline]] friend auto dot(const Dual_vector& a, const Other& b) -> Dual<N> {
-        return unrolled<0, L>(Dual<N>(), [&](const int axis, const Dual<N> sum) { return sum + a[axis] * b[axis]; });
+        return unrolled<0, L>(Dual<N>(), [&](const int axis, const Dual<N>& sum) __attribute__((always_inline)) { return sum + a[axis] * b[axis]; });
     }
 
-    [[gnu::always_inline]] friend auto length_squared(const Dual_vector a) -> Dual<N> { return dot(a, a); }
+    [[gnu::always_inline]] friend auto length_squared(const Dual_vector& a) -> Dual<N> { return dot(a, a); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -283,33 +283,33 @@ struct Dual_vector {
 // --- [ELEMENTARY_FUNCTIONS]
 
 template <int N>
-static inline auto log(const Dual<N> a) -> Dual<N> {
+[[gnu::always_inline]] static inline auto log(const Dual<N>& a) -> Dual<N> {
     const float inverse = safe_div(1.0F, a.value);
     return a.mapped(metal::log(a.value), inverse, -inverse * inverse);
 }
 
 template <int N>
-static inline auto powr(const Dual<N> a, const float exponent) -> Dual<N> {
+[[gnu::always_inline]] static inline auto powr(const Dual<N>& a, const float exponent) -> Dual<N> {
     const float level = metal::powr(a.value, exponent);
     const float rate = safe_div(exponent * level, a.value, float(exponent == 1.0F));
     return a.mapped(level, rate, safe_div((exponent - 1.0F) * rate, a.value, 2.0F * float(exponent == 2.0F)));
 }
 
 template <int N>
-static inline auto cospi(const Dual<N> a) -> Dual<N> {
+[[gnu::always_inline]] static inline auto cospi(const Dual<N>& a) -> Dual<N> {
     const float level = metal::cospi(a.value);
     return a.mapped(level, -M_PI_F * metal::sinpi(a.value), -M_PI_F * M_PI_F * level);
 }
 
 template <int N>
-static inline auto smootherstep(const Dual<N> a) -> Dual<N> {
+[[gnu::always_inline]] static inline auto smootherstep(const Dual<N>& a) -> Dual<N> {
     const float t = a.value;
     const float bump = t * (1.0F - t);
     return a.mapped(smootherstep(t), 30.0F * bump * bump, 60.0F * bump * (1.0F - 2.0F * t));
 }
 
 template <int N>
-static inline auto turn(const Dual<N>& x, const Dual<N>& y) -> Dual<N> {
+[[gnu::always_inline]] static inline auto turn(const Dual<N>& x, const Dual<N>& y) -> Dual<N> {
     constexpr float unwound = 0.408F;
     constexpr float knee = 0.27F;
     constexpr float blind = 0x1p30F;
@@ -338,7 +338,7 @@ static inline auto turn(const Dual<N>& x, const Dual<N>& y) -> Dual<N> {
 }
 
 template <int N>
-static inline auto coverage(const Dual<N> distance, const float blend = 0.0F) -> Dual<N> {
+[[gnu::always_inline]] static inline auto coverage(const Dual<N>& distance, const float blend = 0.0F) -> Dual<N> {
     constexpr float narrowest = 0x1p-60F;
     const float width = metal::max(metal::length(float2(blend, metal::length(distance.slope))), narrowest);
     const float t = metal::saturate(0.5F - distance.value / width);
@@ -348,17 +348,18 @@ static inline auto coverage(const Dual<N> distance, const float blend = 0.0F) ->
 // --- [COORDINATE_TRANSFORMS]
 
 template <int N>
-static inline auto gradient(const Dual<N> level) -> Dual_vector<N, N> {
-    return Dual_vector<N, N>::made([&](const int axis) { return Dual<N>(level.slope[axis], level.curvature[axis], metal::matrix<float, N, N>(0.0F), level.slope_covariance[axis][axis]); });
+[[gnu::always_inline]] static inline auto gradient(const Dual<N>& level) -> Dual_vector<N, N> {
+    return Dual_vector<N, N>::made(
+        [&](const int axis) __attribute__((always_inline)) { return Dual<N>(level.slope[axis], level.curvature[axis], metal::matrix<float, N, N>(0.0F), level.slope_covariance[axis][axis]); });
 }
 
 template <int Rank, int L, int N, int... Axis>
-[[gnu::always_inline]] static inline auto composed(const Dual<L> outer, const Dual_vector<L, N> inner, metal::integer_sequence<int, Axis...>) -> Dual<N> {
+[[gnu::always_inline]] static inline auto composed(const Dual<L>& outer, const Dual_vector<L, N>& inner, metal::integer_sequence<int, Axis...>) -> Dual<N> {
 #pragma METAL fp math_mode(fast)
     const metal::matrix<float, N, L> jacobian = metal::transpose(metal::matrix<float, L, N>((Axis < Rank ? inner[Axis].slope : metal::vec<float, N>(0.0F))...));
     const metal::vec<float, L> variance((Axis < Rank ? inner[Axis].variance : 0.0F)...);
     const auto base = outer.pulled_back(jacobian);
-    return unrolled<0, Rank>(base, [&](const int axis, const Dual<N> held) {
+    return unrolled<0, Rank>(base, [&](const int axis, const Dual<N>& held) __attribute__((always_inline)) {
         const auto& coordinate = inner[axis];
         const float rate = outer.slope[axis];
         const float power = rate * rate + outer.slope_covariance[axis][axis] + metal::dot(variance, outer.curvature[axis] * outer.curvature[axis]);
@@ -374,19 +375,19 @@ template <int Rank, int L, int N, int... Axis>
 }
 
 template <int Rank, int L, int N>
-[[gnu::always_inline]] static inline auto composed(const Dual<L> outer, const Dual_vector<L, N> inner) -> Dual<N> {
+[[gnu::always_inline]] static inline auto composed(const Dual<L>& outer, const Dual_vector<L, N>& inner) -> Dual<N> {
     return composed<Rank>(outer, inner, metal::make_integer_sequence<int, L>{});
 }
 
-static inline auto along(const Dual<3> field, const float3 dx, const float3 dy) -> Dual<2> { return field.pulled_back(metal::float2x3(dx, dy)); }
+static inline auto along(const Dual<3>& field, const float3 dx, const float3 dy) -> Dual<2> { return field.pulled_back(metal::float2x3(dx, dy)); }
 
 template <int L, int N>
-[[gnu::always_inline]] static inline auto length(const Dual_vector<L, N> at) -> Dual<N> {
+[[gnu::always_inline]] static inline auto length(const Dual_vector<L, N>& at) -> Dual<N> {
     return composed<L>(Dual<L>::rooted(at.value(), metal::matrix<float, L, L>(1.0F)), at);
 }
 
 template <int N>
-static inline auto length(const Dual<N>& a, const Dual<N>& b) -> Dual<N> {
+[[gnu::always_inline]] static inline auto length(const Dual<N>& a, const Dual<N>& b) -> Dual<N> {
     return &a == &b ? M_SQRT2_F * abs(a) : length(Dual_vector<2, N>{{{a, b}}});
 }
 

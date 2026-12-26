@@ -338,12 +338,12 @@ public closed record ImageFile {
 
     internal static IO<T> Opened<T>(string path, Func<FileStream, ImageFamily, IO<T>> read)
         => Reading(path).Bind(stream => IO.lift(() => {
-                Span<byte> header = stackalloc byte[s_tiff.HeaderSize];
-                int count = stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
-                stream.Position = 0;
-                return TinyEXR.ExrFile.IsExr(header[..count]) ? ImageFamily.Exr
-                    : s_tiff.TryDetectFormat(header[..count], out _) ? ImageFamily.Tiff : ImageFamily.Raster;
-            }).Bind(family => read(stream, family)))
+            Span<byte> header = stackalloc byte[s_tiff.HeaderSize];
+            int count = stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+            stream.Position = 0;
+            return TinyEXR.ExrFile.IsExr(header[..count]) ? ImageFamily.Exr
+                : s_tiff.TryDetectFormat(header[..count], out _) ? ImageFamily.Tiff : ImageFamily.Raster;
+        }).Bind(family => read(stream, family)))
             .Bracket()
             | @catch(Thrown, error => IO.fail<T>(Fault.Of(
                 error.HasException<SixLabors.ImageSharp.UnknownImageFormatException>() || error.HasException<NotSupportedException>()

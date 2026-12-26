@@ -223,10 +223,10 @@ public sealed class TextureSet {
 
     private bool Uniform(material_property property)
         => SourcesUniform(property) && (!property.Channel.Derived || _maps.Plane(property).ForAll(pixels => {
-                (Vector4 low, Vector4 high) = _bounds[pixels].Value;
-                Vector4 projected = _maps.Uniform.Values(property);
-                return Enumerable.Range(0, property.Channel.Lanes).All(index => low[index] == high[index] && low[index] == projected[index]);
-            }));
+            (Vector4 low, Vector4 high) = _bounds[pixels].Value;
+            Vector4 projected = _maps.Uniform.Values(property);
+            return Enumerable.Range(0, property.Channel.Lanes).All(index => low[index] == high[index] && low[index] == projected[index]);
+        }));
 
     private Option<(PixelFrame Pixels, int Offset)> Samples(MaterialChannel channel)
         => _maps.Samples(channel) || (_derived.TryGetValue(channel.Property, out PixelFrame? pixels) ? Some((Pixels: pixels, Offset: 0)) : None);

@@ -92,7 +92,7 @@ static inline auto with_pattern(const shading_pattern_case pattern, const Then t
     case shading_pattern_case_gradient:
         return then(noise);
     case shading_pattern_case_gradient_volume:
-        return then(field_of([noise](const auto at) {
+        return then(field_of([noise](const auto at) __attribute__((always_inline)) {
             const auto depth = at.at[1] * 0.25F + 0.3F;
             return noise(Place<3, 2, decltype(at)::filtered, decltype(at)::repeats>{{{{at.at[0], at.at[1], depth}}}, at.pixel, int3(at.period, 0), at.stream, at.phase});
         }));

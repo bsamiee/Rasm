@@ -87,6 +87,4 @@ extension URL {
     fileprivate var modified: Date? { (try? resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }
 }
 
-extension Array where Element == URL {
-    fileprivate var newestFirst: [URL] { sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) } }
-}
+extension Array where Element == URL { fileprivate var newestFirst: [URL] { sorted { lhs, rhs in (lhs.modified ?? .distantPast) > (rhs.modified ?? .distantPast) } } }

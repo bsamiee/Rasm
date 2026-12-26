@@ -1,9 +1,9 @@
+using Rasm.Imaging.Materials;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Content;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -81,11 +81,45 @@ public sealed record PhysicalMaterial {
         HashMap<TextureType, MaterialTexture> existing = Slots;
         return this with {
             Textures = Textures + textures.Map(next => existing.Find(next.Role).Map(held => next with {
-                Projection = held.Projection || next.Projection, Amount = held.Amount || next.Amount, Enabled = held.Enabled,
+                Projection = held.Projection || next.Projection,
+                Amount = held.Amount || next.Amount,
+                Enabled = held.Enabled,
                 Linear = next.Source is ContentSource.Image ? held.Linear || next.Linear : next.Linear,
                 UseAlpha = next.Source is ContentSource.Image ? held.UseAlpha || next.UseAlpha : next.UseAlpha,
             }).IfNone(next)),
         };
+    }
+
+    public PhysicalMaterial WithTextures(MaterialMaps maps, PhysicalMaterial imported) {
+        Seq<TextureType> roles = MaterialTexture.Supplied(maps);
+        HashMap<TextureType, MaterialTexture> textures = imported.Slots;
+        HashSet<TextureType> uniform = toHashSet(roles.Filter(role => !textures.ContainsKey(role)));
+        PhysicalMaterial merged = WithTextures(roles.Choose(textures.Find));
+        return merged with {
+            Textures = merged.Textures.Filter(map => !uniform.Contains(map.Role)),
+            BaseColor = Level(TextureType.PBR_BaseColor).BaseColor,
+            Metallic = Level(TextureType.PBR_Metallic).Metallic,
+            Roughness = Level(TextureType.PBR_Roughness).Roughness,
+            Specular = Level(TextureType.PBR_Specular).Specular,
+            SpecularTint = Level(TextureType.PBR_SpecularTint).SpecularTint,
+            Anisotropic = Level(TextureType.PBR_Anisotropic).Anisotropic,
+            AnisotropicRotation = Level(TextureType.PBR_Anisotropic_Rotation).AnisotropicRotation,
+            Subsurface = Level(TextureType.PBR_Subsurface).Subsurface,
+            SubsurfaceScatteringColor = Level(TextureType.PBR_SubsurfaceScattering).SubsurfaceScatteringColor,
+            SubsurfaceScatteringRadius = Level(TextureType.PBR_SubsurfaceScatteringRadius).SubsurfaceScatteringRadius,
+            Sheen = Level(TextureType.PBR_Sheen).Sheen,
+            SheenTint = Level(TextureType.PBR_SheenTint).SheenTint,
+            Clearcoat = Level(TextureType.PBR_Clearcoat).Clearcoat,
+            ClearcoatRoughness = Level(TextureType.PBR_ClearcoatRoughness).ClearcoatRoughness,
+            Opacity = Level(TextureType.Opacity).Opacity,
+            OpacityIOR = Level(TextureType.PBR_OpacityIor).OpacityIOR,
+            OpacityRoughness = Level(TextureType.PBR_OpacityRoughness).OpacityRoughness,
+            Alpha = Level(TextureType.PBR_Alpha).Alpha,
+            Emission = Level(TextureType.PBR_Emission).Emission,
+            EmissionMultiplier = roles.Exists(static role => role is TextureType.PBR_Emission) ? imported.EmissionMultiplier : EmissionMultiplier,
+        };
+
+        PhysicalMaterial Level(TextureType role) => uniform.Contains(role) ? imported : this;
     }
 
     // --- [NATIVE MATERIALS]
@@ -97,17 +131,17 @@ public sealed record PhysicalMaterial {
 
     private static IO<PhysicalMaterial> ReadSurface(RenderMaterial material) {
         return (from native in IO.lift(() => Fault.Unless(material.TypeId == ContentUuids.PhysicallyBasedMaterialType, RhinoReason.Mismatched, material.TypeId))
-            from simulation in use(() => material.ToMaterial(RenderTexture.TextureGeneration.Skip))
-            from surface in Calls.Of(() => simulation.PhysicallyBased)
-            from original in IO.lift(() => MetalMaterial.Original(material))
-            from textures in MaterialTexture.Read(material)
-            let fields = material.Fields
-            select Surface(surface, material.ModelUnits, Number(Multiplier, 1d), textures, original) with {
-                Specular = Number(PhysicallyBased.Specular, surface.Specular),
-                OpacityIOR = Number(PhysicallyBased.OpacityIor, surface.OpacityIOR),
-                Emission = Conversions.Present(fields.TryGetValue(PhysicallyBased.Emission, out Color4f color), color).IfNone(surface.Emission),
-                UseBaseColorAlpha = Conversions.Present(fields.TryGetValue(BaseAlpha, out bool alpha), alpha).IfNone(surface.UseBaseColorTextureAlphaForObjectAlphaTransparencyTexture),
-            })
+                from simulation in use(() => material.ToMaterial(RenderTexture.TextureGeneration.Skip))
+                from surface in Calls.Of(() => simulation.PhysicallyBased)
+                from original in IO.lift(() => MetalMaterial.Original(material))
+                from textures in MaterialTexture.Read(material)
+                let fields = material.Fields
+                select Surface(surface, material.ModelUnits, Number(Multiplier, 1d), textures, original) with {
+                    Specular = Number(PhysicallyBased.Specular, surface.Specular),
+                    OpacityIOR = Number(PhysicallyBased.OpacityIor, surface.OpacityIOR),
+                    Emission = Conversions.Present(fields.TryGetValue(PhysicallyBased.Emission, out Color4f color), color).IfNone(surface.Emission),
+                    UseBaseColorAlpha = Conversions.Present(fields.TryGetValue(BaseAlpha, out bool alpha), alpha).IfNone(surface.UseBaseColorTextureAlphaForObjectAlphaTransparencyTexture),
+                })
             .Bracket();
 
         double Number(string key, double fallback) => Conversions.Present(material.Fields.TryGetValue(key, out double scalar), scalar).IfNone(fallback);
@@ -132,26 +166,29 @@ public sealed record PhysicalMaterial {
 
     private IO<RenderMaterial> Write(RenderMaterial material, Option<Snapshot> source)
         => from current in source.Match(Some: static saved => IO.pure(saved.Surface), None: () => ReadSurface(material))
-            let units = material.ModelUnits
-            let previous = source.Map(static saved => saved.Units).IfNone(units)
-            let parameters = Parameters(units).Zip(current.Parameters(previous)).Filter(static pair => !Equals(pair.First.Value, pair.Second.Value))
-                .Map(static pair => Step.Of<RenderContent>(target => target.SetParameter(pair.First.Name, pair.First.Value)))
-            let before = current.Slots
-            let after = Slots
-            let removed = current.Textures.Filter(held => !after.ContainsKey(held.Role))
-                .Map(static held => Step.Of<RenderContent>(target => target.DeleteChild(Rhino.Render.ChildSlotNames.PhysicallyBased.FromTextureType(held.Role), Contents.Context(target))))
-            let textures = Textures.Choose(next => {
-                Option<MaterialTexture> held = before.Find(next.Role).Map(map => !units.Equals(previous) && map.Amount.Exists(static amount => amount.IsRight)
-                    ? map with { Amount = None } : map);
-                return Conversions.Present(held != Some(next), next).Map(texture => texture.Edited(held));
-            })
-            let original = Conversions.Present(Original != current.Original, Original)
-                .Map(static finish => finish.Map(MetalMaterial.Remember).IfNone(() => MetalMaterial.Forget)).ToSeq()
-            from edited in Contents.Edit(material, (parameters + textures + removed + original).Strict())
-            select material;
+           let units = material.ModelUnits
+           let previous = source.Map(static saved => saved.Units).IfNone(units)
+           let parameters = Parameters(units).Zip(current.Parameters(previous)).Filter(static pair => !Equals(pair.First.Value, pair.Second.Value))
+               .Map(static pair => Step.Of<RenderContent>(target => target.SetParameter(pair.First.Name, pair.First.Value)))
+           let before = current.Slots
+           let after = Slots
+           let removed = current.Textures.Filter(held => !after.ContainsKey(held.Role))
+               .Map(static held => Step.Of<RenderContent>(target => target.DeleteChild(Rhino.Render.ChildSlotNames.PhysicallyBased.FromTextureType(held.Role), Contents.Context(target))))
+           let textures = Textures.Choose(next => {
+               Option<MaterialTexture> held = before.Find(next.Role).Map(map => !units.Equals(previous) && map.Amount.Exists(static amount => amount.IsRight)
+                   ? map with { Amount = None } : map);
+               return Conversions.Present(held != Some(next), next).Map(texture => texture.Edited(held));
+           })
+           let original = Conversions.Present(Original != current.Original, Original)
+               .Map(static finish => finish.Map(MetalMaterial.Remember).IfNone(() => MetalMaterial.Forget)).ToSeq()
+           from edited in Contents.Edit(material, (parameters + textures + removed + original).Strict())
+           select material;
 
     private Seq<(string Name, object Value)> Parameters(LengthUnit units) => [
-        (PhysicallyBased.BRDF, BRDF.ToString().ToLowerInvariant()),
+        (PhysicallyBased.BRDF, BRDF switch {
+            Rhino.DocObjects.PhysicallyBasedMaterial.BRDFs.GGX => "ggx",
+            Rhino.DocObjects.PhysicallyBasedMaterial.BRDFs.Ward => "ward",
+        }),
         (PhysicallyBased.BaseColor, BaseColor),
         (PhysicallyBased.Metallic, Metallic),
         (PhysicallyBased.Roughness, Roughness),

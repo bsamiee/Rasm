@@ -55,11 +55,11 @@ public sealed record TextureDisplacement(int Channel, UnitsNet.Length Black, Uni
                 return unit;
             }
 
-            Fin<Unit> Faces(HashSet<int> assigned) => faces.Distinct().Traverse(Fin<Unit> (int face) => assigned.Contains(face)
+            Fin<Unit> Faces(HashSet<int> assigned) => faces.Distinct().Traverse(face => assigned.Contains(face)
                 ? Updated(face)
                 : Fault.Unless(modifier.AddSubItem(face, Enabled, texture, Channel, black, white), RhinoReason.Declined, face)).As().Map(static _ => unit);
 
-            Unit Updated(int face) {
+            Fin<Unit> Updated(int face) {
                 modifier.SetSubItemTexture(face, texture);
                 modifier.SetSubItemMappingChannel(face, Channel);
                 modifier.SetSubItemBlackPoint(face, black);
@@ -79,7 +79,8 @@ public closed record TextureProjection(TextureWrapType Wrap) {
     }
 
     public sealed record Boxed(UnitsNet.Length Width, UnitsNet.Length Height) : TextureProjection(TextureWrapType.Repeating) {
-        public UnitsNet.Length Depth { get; init; } = Width;
+        private readonly Option<UnitsNet.Length> _depth;
+        public UnitsNet.Length Depth { get => _depth.IfNone(Width); init => _depth = Some(value); }
         public Vector3d OffsetMeters { get; init; }
         internal Vector3d Repeat => new(1d / Width.Meters.ToDouble(), 1d / Height.Meters.ToDouble(), 1d / Depth.Meters.ToDouble());
     }
@@ -135,7 +136,7 @@ public closed record TextureProjection(TextureWrapType Wrap) {
         TextureWrapType wrap = texture.GetWrapType();
         TextureProjection projection = texture.GetProjectionMode() switch {
             TextureProjectionMode.MappingChannel => new Mapped(texture.GetMappingChannel(), wrap) { Repeat = repeat, Offset = offset },
-            TextureProjectionMode.WcsBox when repeat.X != 0d && repeat.Y != 0d && repeat.Z != 0d =>
+            TextureProjectionMode.WcsBox when repeat is { X: not 0d, Y: not 0d, Z: not 0d } =>
                 new Boxed(Meters(1d / repeat.X), Meters(1d / repeat.Y)) {
                     Depth = Meters(1d / repeat.Z), OffsetMeters = offset, Wrap = wrap,
                 },

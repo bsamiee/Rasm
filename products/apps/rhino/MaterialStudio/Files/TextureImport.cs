@@ -39,7 +39,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
             [] => unitIO,
             var images => MaterialBake.InBackground(TextureSet.Read(images.Map(static file => file.To()))).Bind(packed => packed.Match(
                 Some: maps => MaterialBake.Import(maps).Bind(material => add
-                    ? catalog.UpdateMaps(material.Textures)
+                    ? catalog.UpdateMaps(current => current.WithTextures(maps, material))
                     : catalog.Draft(new MaterialSample.Physical(material), files.Head.Map(static file => Path.GetFileNameWithoutExtension(file.To())))),
                 None: () => MaterialsPanel.Ask(catalog.Document, Plan(images, add), chosen => chosen.Create(catalog, add)))),
         });
@@ -51,7 +51,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
             : IO.pure(Seq(file));
 
     private static Question<TextureImport> Plan(Seq<FilePath> files, bool add) {
-        HashMap<TextureType, FilePath> offered = files.Fold(HashMap<TextureType, FilePath>.Empty, static (slots, file) =>
+        HashMap<TextureType, FilePath> offered = files.Fold(HashMap<TextureType, FilePath>(), static (slots, file) =>
             MaterialTexture.Suggest(file).Fold(slots, (current, role) => current.TryAdd(role, file)));
         TextureImport initial = new((files, offered.IsEmpty) switch {
             ([var file], true) => offered.Add(TextureType.PBR_BaseColor, file),
@@ -61,10 +61,10 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
             Row.Show<TextureImport>("Channels", static plan => new View.Text(plan.Slots.Count switch {
                 0 => "Choose a channel for each image to use.",
                 1 => "One map selected. Choosing its channel again moves it to the new image.",
-                var count => $"{count} maps selected. Each channel uses one image.",
+                var count => string.Create(LocalText.Culture, $"{count} maps selected. Each channel uses one image."),
             }) { Role = TypeRole.Note }),
             .. files.Map(static file => Row.Of<TextureImport, TextureType>(Path.GetFileName(file.To()),
-                plan => Some(plan.Slots.ToSeq().Find(row => row.Value == file).Map(static row => row.Key).IfNone(TextureType.None)),
+                plan => Some(plan.Slots.AsIterable().ToSeq().Find(row => row.Value == file).Map(static row => row.Key).IfNone(TextureType.None)),
                 (plan, role) => plan.Assigned(file, role),
                 static _ => s_roles, Item.KeyOf(file.To())) with {
                 Help = file.To(),
@@ -82,9 +82,9 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
     private IO<Unit> Create(MaterialCatalog catalog, bool add)
         => Slots.IsEmpty switch {
             true => IO.fail<Unit>(Fault.Of(RhinoReason.Missing, nameof(MaterialTexture))),
-            false => MaterialTexture.Images(catalog.Document, Slots.ToSeq().Map(static row => (row.Key, row.Value)))
+            false => MaterialTexture.Images(catalog.Document, Slots.AsIterable().ToSeq())
                 .Bind(maps => add switch {
-                    true => catalog.UpdateMaps(maps),
+                    true => catalog.UpdateMaps(current => current.WithTextures(maps)),
                     false => IO.lift(static () => new PhysicalMaterial())
                         .Bind(material => catalog.Draft(new MaterialSample.Physical(material with { Textures = maps }))),
                 }).OnMainThread,

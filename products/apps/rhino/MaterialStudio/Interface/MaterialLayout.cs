@@ -1,3 +1,4 @@
+using System.Globalization;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
@@ -29,14 +30,12 @@ internal static class MaterialLayout {
         Fills = Seq<Material>(new Material.Solid(s_ink)),
         Text = new ColorValue.Contrasting(s_ink, [new ColorValue.Ground(), s_ink]),
     };
-    private static readonly ViewStyle s_hover = new() {
-        Fills = Seq<Material>(new Material.Solid(s_ink with { Alpha = Fraction.Create(0.12f) })),
-    };
     private static readonly ViewStyle s_action = ViewStyle.Unpainted with {
         Text = s_ink,
         Lengths = [(StyleLength.Radius, Gap.Inset), (StyleLength.Inset, Gap.Cell)],
         States = [
-            (StyleState.Hovered, s_hover), (StyleState.Chosen, s_primary), (StyleState.Primary, s_primary),
+            (StyleState.Hovered, new ViewStyle { Fills = Seq<Material>(new Material.Solid(s_ink with { Alpha = Fraction.Create(0.12f) })) }),
+            (StyleState.Chosen, s_primary), (StyleState.Primary, s_primary),
             (StyleState.Pressed, s_primary), (StyleState.Focused, new ViewStyle { Strokes = Seq(new Stroke(s_ink)) }),
         ],
     };
@@ -95,7 +94,7 @@ internal static class MaterialLayout {
         bool model = page.Key == MaterialEditor.Model.Key;
         bool finding = search.Exists(static entry => entry.Value.Value.Exists(static query => !string.IsNullOrWhiteSpace(query)));
         bool across = edit && !finding && size.Width >= 580f && (size.Width > size.Height || session.Stage.PanelAxis == Some(PhysicalAxis.Horizontal));
-        string prompt = edit ? "Find a setting" : model ? "Find a material or tag" : "Search " + page.Name.ToLowerInvariant();
+        string prompt = edit ? "Find a setting" : model ? "Find a material or tag" : $"Search {page.Name}";
         View navigation = new View.Flex(PhysicalAxis.Vertical, [
             .. tabs.Map(static view => view with { BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))) }).ToSeq(),
             .. search.Map<View>(entry => new View.Flex(PhysicalAxis.Horizontal, [
@@ -137,16 +136,17 @@ internal static class MaterialLayout {
     private static View Heading(MaterialCatalog catalog, Tool<MaterialCatalog> page) {
         bool model = page.Key == MaterialEditor.Model.Key;
         bool editing = page.Key == MaterialEditor.Edit.Key;
-        (string title, string description) = (model, editing, page.Help) switch {
-            (true, _, _) => (catalog.Assigned.Map(static entry => entry.Name).IfNone(() => catalog.Used.Count switch {
+        (string title, string description) = (model, editing) switch {
+            (true, _) => (catalog.Assigned.Map(static entry => entry.Name).IfNone(() => catalog.Used.Count switch {
                 0 when catalog.Targets.IsEmpty => "In this model",
                 0 => "No assigned material",
                 1 => "Mixed selection",
-                var count => $"{count} materials on selection",
+                var count => string.Create(CultureInfo.CurrentCulture, $"{count} materials on selection"),
             }), MaterialEditor.Selection(catalog)),
-            (_, true, _) => (catalog.Title, catalog.Subject.IsSome ? "Shared · Edits affect every use in the model" : "Draft · Apply or add to the model to keep"),
-            (_, _, var help) when help.IsSome => ("Surfaces", help.IfNone("")),
-            _ => (catalog.Sample.IsSome ? catalog.Title : "Object textures", "Choose a material or bake textures from a mapped object."),
+            (_, true) => (catalog.Title, catalog.Subject.IsSome ? "Shared · Edits affect every use in the model" : "Draft · Apply or add to the model to keep"),
+            _ => page.Help.Match(
+                Some: static help => ("Surfaces", help),
+                None: () => (catalog.Sample.IsSome ? catalog.Title : "Object textures", "Choose a material or bake textures from a mapped object.")),
         };
         return new View.Flex(PhysicalAxis.Horizontal, [
             .. editing ? Swatch(catalog).ToSeq() : [],
@@ -157,7 +157,7 @@ internal static class MaterialLayout {
     }
 
     private static Option<View> Swatch(MaterialCatalog catalog)
-        => catalog.Physical.Map<View>(material => new View.Layers {
+        => catalog.Physical.Map<View>(static material => new View.Layers {
             BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Controls(1.25f)), new Sizing.Fixed(new Metric.Controls(1.25f))),
             Style = Look.Styled(s_swatch, ViewStyle.Unpainted with {
                 Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(ValueKind.Unicolour.Made(material.BaseColor)))),
@@ -174,8 +174,8 @@ internal static class MaterialLayout {
         Tier = Tier.Strip,
         Style = new(StyleRole.Flex),
         Shown = static (catalog, session) => !session.Hidden && session.Panel != PanelState.Closed
-            && (session.Tool == MaterialEditor.Edit.Key && catalog.Sample.IsSome
-                || session.Tool == MaterialEditor.Model.Key && !catalog.Targets.IsEmpty),
+            && ((session.Tool == MaterialEditor.Edit.Key && catalog.Sample.IsSome)
+                || (session.Tool == MaterialEditor.Model.Key && !catalog.Targets.IsEmpty)),
     };
 
     private static Option<View> Actions(MaterialCatalog catalog, Snapshot<MaterialCatalog> state, SessionView session, SolvedTheme _) {

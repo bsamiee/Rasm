@@ -16,12 +16,9 @@ public enum MaterialSurface: Sendable {
     @unsafe fileprivate var record: MaterialMaps {
         switch self {
         case .uniform(let texel, let extent): unsafe MaterialMaps(uniformTexel: texel, rows: nil, rowMask: 0, extent: extent, program: nil, corner: .zero, texels: 0)
-        case .baked(let maps):
-            unsafe MaterialMaps(
-                uniformTexel: material_texel_unformed(), rows: opaque(maps.rows), rowMask: maps.rowMask, extent: maps.extent, program: nil, corner: .zero, texels: 0)
+        case .baked(let maps): unsafe MaterialMaps(uniformTexel: material_texel_unformed(), rows: opaque(maps.rows), rowMask: maps.rowMask, extent: maps.extent, program: nil, corner: .zero, texels: 0)
         case .program(let program, let extent, let corner, let texels):
-            unsafe MaterialMaps(
-                uniformTexel: material_texel_unformed(), rows: nil, rowMask: 0, extent: extent, program: program.handle.raw, corner: corner, texels: UInt32(clamping: texels))
+            unsafe MaterialMaps(uniformTexel: material_texel_unformed(), rows: nil, rowMask: 0, extent: extent, program: program.handle.raw, corner: corner, texels: UInt32(clamping: texels))
         }
     }
 }
@@ -62,16 +59,13 @@ public enum MaterialSurface: Sendable {
             panorama: surroundings.panorama.map { unsafe opaque($0) }, backdrop: surroundings.backdrop, turn: surroundings.turn, gain: gain, size: surroundings.size, side: surroundings.side,
             filteredSide: surroundings.filteredSide)
         self.library = library
-        handle = try unsafe MaterialHandle(library.runtime.made { studio, error throws(RenderingError) in
-            try unsafe library.runtime.studioCreate(library.handle.pointer, arena.stored(lighting), studio, error)
-        })
+        handle = try unsafe MaterialHandle(
+            library.runtime.made { studio, error throws(RenderingError) in try unsafe library.runtime.studioCreate(library.handle.pointer, arena.stored(lighting), studio, error) })
     }
 
     public init(photographicIn library: MaterialLibrary) throws(RenderingError) {
         self.library = library
-        handle = try unsafe MaterialHandle(library.runtime.made { studio, error throws(RenderingError) in
-            try unsafe library.runtime.studioCreate(library.handle.pointer, nil, studio, error)
-        })
+        handle = try unsafe MaterialHandle(library.runtime.made { studio, error throws(RenderingError) in try unsafe library.runtime.studioCreate(library.handle.pointer, nil, studio, error) })
     }
 
     deinit { unsafe library.runtime.studioDestroy(handle.raw) }
@@ -116,9 +110,8 @@ public enum MaterialSurface: Sendable {
         }
         let body = unsafe MaterialBody(shapes: surfaces.isEmpty ? nil : arena.copy(surfaces), shapeCount: surfaces.count, strands: fibers.isEmpty ? nil : arena.copy(fibers), strandCount: fibers.count)
         self.library = library
-        handle = try unsafe MaterialHandle(library.runtime.made { scene, error throws(RenderingError) in
-            try unsafe library.runtime.sceneCreate(library.handle.pointer, arena.copy(CollectionOfOne(body)), scene, error)
-        })
+        handle = try unsafe MaterialHandle(
+            library.runtime.made { scene, error throws(RenderingError) in try unsafe library.runtime.sceneCreate(library.handle.pointer, arena.copy(CollectionOfOne(body)), scene, error) })
     }
 
     deinit { unsafe library.runtime.sceneDestroy(handle.raw) }
@@ -146,9 +139,7 @@ public enum MaterialSurface: Sendable {
         try RenderingError.checkCancellation()
         defer { withExtendedLifetime((self, studio, output)) {} }
         try withUnsafePointer(to: shot) { shot throws(RenderingError) in
-            try unsafe library.runtime.settled { error throws(RenderingError) in
-                try unsafe library.runtime.sceneShow(handle.pointer, studio.handle.pointer, shot, opaque(output), scale, pace, error)
-            }
+            try unsafe library.runtime.settled { error throws(RenderingError) in try unsafe library.runtime.sceneShow(handle.pointer, studio.handle.pointer, shot, opaque(output), scale, pace, error) }
         }
     }
 }
@@ -195,9 +186,7 @@ extension MaterialLibrary {
             try unsafe MaterialSheetLayer(program: layer.program.handle.pointer, center: PackedFloat3(x: layer.center.x, y: layer.center.y, z: layer.center.z), turn: layer.turn)
         }
         try withUnsafePointer(to: sheet) { sheet throws(RenderingError) in
-            try unsafe runtime.settled { error in
-                unsafe runtime.sheetPreview(records, records.count, sheet, studio?.handle.raw, opaque(picture), error)
-            }
+            try unsafe runtime.settled { error in unsafe runtime.sheetPreview(records, records.count, sheet, studio?.handle.raw, opaque(picture), error) }
         }
         return picture
     }

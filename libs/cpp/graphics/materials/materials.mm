@@ -82,10 +82,8 @@ struct material_program {
     std::shared_ptr<Library> library;
     graphics::materials::Graph surfaces;
     std::vector<id<MTLTexture>> images{surfaces.nodes | std::views::transform(&Node::varying) | std::views::join | std::views::transform([](const material_varying& control) static {
-        return borrowed(control.field.image);
-    }) | std::views::filter([](id<MTLTexture> _Nullable image) static {
-        return image != nil;
-    }) | std::ranges::to<std::vector>()};
+        return filled(borrowed(control.field.image));
+    }) | std::views::join | std::ranges::to<std::vector>()};
     std::vector<std::size_t> slots{[this] {
         const auto count = surfaces.nodes.size();
         auto last = std::views::indices(count + 1U) | std::ranges::to<std::vector>();
@@ -302,7 +300,7 @@ struct Bake_encoder {
 
     auto upstream_stages(std::size_t count) -> const std::vector<std::size_t>& {
         const auto found = branches.find(count);
-        const auto traced = [&]() -> const std::vector<std::size_t>& {
+        const auto traced = [&] -> const std::vector<std::size_t>& {
             std::vector<bool> used(count + 1U);
             used[count] = true;
             const auto stages = std::views::indices(count);
@@ -934,7 +932,8 @@ auto encoded(const material_program& program, const material_bake& bake, id<MTLC
 
 auto graphics::materials::library_of(const material_program& program) -> Library& { return *program.library; }
 
-auto graphics::materials::compiled(Library& library, std::vector<Node> nodes, std::size_t formed) -> std::expected<material_program*, Failure> {
+auto graphics::materials::compile_program(Library& library, std::vector<Node> nodes, std::size_t formed)
+    -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, Failure> {
     const auto supported = [&](const Node& node) -> std::expected<void, Failure> {
         const auto bound = [&](const material_varying& control) {
             const auto& field = control.field;
@@ -951,7 +950,9 @@ auto graphics::materials::compiled(Library& library, std::vector<Node> nodes, st
         return library.machine->pipelines().prepare(
             nodes | std::views::transform([](const Node& node) static { return stage_kernel(node.stage, !node.varying.empty()); }) | std::ranges::to<std::vector>());
     };
-    return each(nodes, supported).and_then(prepare).transform([&] { return std::make_unique<material_program>(library, std::move(nodes), formed).release(); });
+    return each(nodes, supported).and_then(prepare).transform([&] {
+        return std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>{new material_program(library, std::move(nodes), formed)};
+    });
 }
 
 // --- [RASTERIZATION]
@@ -973,7 +974,7 @@ auto graphics::materials::rasterized(const material_program& program, const mate
             work.enqueue(Bake_encoder::pass({.name = "material_rows_compared"}, tile, {}, {{0U, found}, {3U, state}}, settings));
             return work.storing.outcome;
         };
-        const auto kept = [&]() -> std::expected<Baked_maps, Failure> {
+        const auto kept = [&] -> std::expected<Baked_maps, Failure> {
             const auto& survey = *static_cast<const material_survey*>(found.contents);
             const auto rows = survey.varying;
             const auto texel = domain.placement.texel;
@@ -1071,14 +1072,13 @@ auto material_program_create(material_library* library, const material_graph* gr
     return answered(target_of(error), contain([&] -> std::expected<void, Failure> {
         const auto nodes = viewed(graph->nodes, graph->count);
         const auto prepare = [&] {
-            return graphics::materials::compiled(
-                *library->state, nodes | std::views::transform(graphics::materials::kept) | std::ranges::to<std::vector>(), graph->formed > 0U ? graph->formed : nodes.size());
+            return graphics::materials::compile_program(
+                *library->state, nodes | std::views::transform(graphics::materials::kept) | std::ranges::to<std::vector>(), graph->formed > 0U ? graph->formed : nodes.size())
+                .transform([&](auto compiled) { *program = compiled.release(); });
         };
         return graph->formed > nodes.size() || !std::in_range<std::uint32_t>(nodes.size())
                    ? failure(Cause::invalid, "the node count or relief source is outside the graph")
-                   : each(std::views::indices(nodes.size()), [&](std::size_t index) { return validate_node(*library->state, nodes[index], index); })
-                         .and_then(prepare)
-                         .transform([&](material_program* made) { *program = made; });
+                   : each(std::views::indices(nodes.size()), [&](std::size_t index) { return validate_node(*library->state, nodes[index], index); }).and_then(prepare);
     }));
 }
 

@@ -99,6 +99,7 @@ typedef struct material_precipitation {
 } material_precipitation;
 
 typedef struct ROLE(substance, 1.0F) material_banded {
+    material_mottling mottling;
     material_layering layering;
     material_precipitation precipitation;
     material_banded_mineral minerals[material_banded_minerals];
@@ -106,7 +107,6 @@ typedef struct ROLE(substance, 1.0F) material_banded {
     float purity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the crystals holding one mineral, the rest being too fine to tell apart");
     material_grain grain;
     material_parting partings[material_banded_partings];
-    material_mottling mottling;
     material_rings rings MEANING("Rings a mineral settled in as water soaked the rock from its joints, across the layers");
     material_inclusion inclusions[material_banded_inclusions];
     material_fracture_walls cleft MEANING("Shape of the break where the block is split along its layers, of no amplitude where it is sawn");

@@ -119,8 +119,9 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
     private static Fin<MaterialProgram> Created(
         MaterialLibrary library, Seq<MaterialSurface> surfaces, MaterialSurface formed, HashMap<(PixelFrame Pixels, bool Color), TextureLease> images) {
         HashMap<MaterialSurface, uint> numbers = toHashMap(surfaces.Map(static (surface, index) => (surface, (uint)index + 1u)));
+        float width = (float)MaterialLibrary.Width(surfaces.Choose(surface => library.Stage(surface.Stage.Name))).Meters;
         using PinnedMemory pins = new();
-        material_node[] nodes = [.. surfaces.Map(surface => Node(library, pins, surface, numbers, images))];
+        material_node[] nodes = [.. surfaces.Map(surface => Node(library, pins, surface, numbers, images, width))];
         material_node* first = pins.Of<material_node>(nodes);
         return numbers.Find(formed).ToFin(Fault.Of(ImagingReason.Missing, formed.Stage)).Bind(relief => {
             material_graph graph = new() { nodes = first, count = (nuint)nodes.Length, formed = relief };
@@ -144,9 +145,15 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
         }, subject, made => new MaterialProgram((material_program*)made, library, images));
 
     private static material_node Node(MaterialLibrary library, PinnedMemory pins, MaterialSurface surface, HashMap<MaterialSurface, uint> numbers,
-        HashMap<(PixelFrame Pixels, bool Color), TextureLease> images) {
+        HashMap<(PixelFrame Pixels, bool Color), TextureLease> images, float width) {
         material_varying[] varying = [.. surface.Varying.Map(row => row.Control with {
-            field = row.Control.field with { image = (void*)Binding(library, surface, row).Bind(images.Find).Map(static lease => (nint)lease.Texture.Handle).IfNone((nint)row.Control.field.image) },
+            field = Binding(library, surface, row).Bind(images.Find).Map(lease => row.Control.field with {
+                image = (void*)(nint)lease.Texture.Handle,
+                scale = row.Control.field switch {
+                    { space: material_field_space.automatic, scale: 0f } => width,
+                    var field => field.scale,
+                },
+            }).IfNone(row.Control.field),
         })];
         return new() {
             stage = pins.Text(surface.Stage.Name),
@@ -297,7 +304,8 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
         => IO.lift(() => Called((program, error) => {
             material_sheet_layer layer = new() { program = program };
             material_sheet stated = sheet.IfNone(() => MaterialLibrary.QuickSheet with {
-                views = material_view_flags.whole, size = (float)Width.Meters,
+                views = material_view_flags.whole,
+                size = (float)Width.Meters,
             });
             return NativeMethods.material_sheet_preview(&layer, 1, &stated, studio: null, (void*)(nint)picture.Texture.Handle, error);
         }, nameof(material_sheet), [picture]));
@@ -365,7 +373,6 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
             }, (target.Width, target.Height, baking.Planes.Map(static plane => plane.Property)), supplied));
 
     private static void* Pointer(Option<IMTLTexture> texture) => (void*)texture.Map(static held => (nint)held.Handle).IfNone(0);
-
 
     // --- [SAMPLING]
 

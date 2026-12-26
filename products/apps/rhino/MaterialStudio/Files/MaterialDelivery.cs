@@ -1,7 +1,6 @@
 using System.Drawing;
 using System.Text.Json;
 using MaterialStudio.Viewport;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Materials;
 using Rasm.Metal.Materials;
 using Rasm.RhinoCommon.Documents;
@@ -45,7 +44,7 @@ internal static class MaterialDelivery {
 
     internal static IO<Unit> Browse(MaterialCatalog catalog)
         => new ValueDialog<Seq<FilePath>>(LocalText.Of("Open Materials"), ValueKind.Files(new FileRules(FileChoice.Open) {
-            Kinds = [("Materials", [DesignExtension.To(), LibraryExtension.To(), SurfaceExtension.To(), ImageFile.Exr.Suffix, ".zip"])],
+            Kinds = [("Materials", [DesignExtension.To(), LibraryExtension.To(), SurfaceExtension.To(), Rasm.Imaging.Files.ImageFile.Exr.Suffix, ".zip"])],
         })).Ask(Some(catalog.Document)).Bind(paths => Import(catalog, paths));
 
     internal static Fin<IO<Unit>> Dropped(MaterialCatalog catalog, Seq<FileSystemInfo> files)
@@ -72,11 +71,11 @@ internal static class MaterialDelivery {
             select unit).Bracket().OnMainThread;
 
     internal static IO<Unit> Environment(RhinoDoc doc)
-        => (from file in Ask(doc, FileChoice.Open, "Use Lighting Environment", ".hdr", ImageFile.Exr.Suffix)
+        => (from file in Ask(doc, FileChoice.Open, "Use Lighting Environment", ".hdr", Rasm.Imaging.Files.ImageFile.Exr.Suffix)
             from environment in Contents.Pending((from image in use(() => new SimulatedTexture(doc) { Filename = file.To() })
-                from simulation in use(() => new SimulatedEnvironment { BackgroundImage = image, BackgroundProjection = SimulatedEnvironment.BackgroundProjections.Spherical })
-                from content in Contents.Create(doc, new ContentSource.Environment(simulation), Some(Path.GetFileNameWithoutExtension(file.To())))
-                select content).Bracket())
+                                                  from simulation in use(() => new SimulatedEnvironment { BackgroundImage = image, BackgroundProjection = SimulatedEnvironment.BackgroundProjections.Spherical })
+                                                  from content in Contents.Create(doc, new ContentSource.Environment(simulation), Some(Path.GetFileNameWithoutExtension(file.To())))
+                                                  select content).Bracket())
             from applied in Commits.Commit(doc, environment.Name,
                 Contents.Attach(doc, environment) >> RenderSettingsSource.Edit(doc, RenderEnvironments.Throughout(environment.Id)), new Redraw.AllViews())
             select unit).Bracket().OnMainThread;
@@ -90,7 +89,7 @@ internal static class MaterialDelivery {
            select maps with { Span = finish.Width };
 
     internal static IO<Unit> Archive(RhinoDoc doc, MaterialFinish finish, int texels)
-        => from file in Ask(doc, FileChoice.Save, "Save All Channels", ImageFile.Exr.Suffix)
+        => from file in Ask(doc, FileChoice.Save, "Save All Channels", Rasm.Imaging.Files.ImageFile.Exr.Suffix)
            from design in MetalMaterial.Resolve(finish.Design, doc)
            from library in MaterialLibrary.Default
            from saved in MaterialBake.InBackground(FilePublication.Write(file,
@@ -116,9 +115,9 @@ internal static class MaterialDelivery {
 
     internal static IO<Unit> ObjectTextures(RhinoDoc doc, int texels, BakeSide side)
         => Prompt.Of("Select an object or a face to bake its assigned textures", new ObjectRequest(Placement.Surfaces) {
-                Scope = Some(SelectionScope.SubObjects),
-                Filter = Some<GetObjectGeometryFilter>((_, _, component) => !component.IsSet || side is BakeSide.Front && Placement.Face(component)),
-            },
+            Scope = Some(SelectionScope.SubObjects),
+            Filter = Some<GetObjectGeometryFilter>((_, _, component) => !component.IsSet || (side is BakeSide.Front && Placement.Face(component))),
+        },
             rows => from found in Calls.Of(rows[0].Object)
                     let part = rows[0].GeometryComponentIndex
                     from material in BakeSurface.Assigned(found, part, side)
@@ -141,10 +140,10 @@ internal static class MaterialDelivery {
 
     private static IO<Unit> Placed(TextureBake bake, ComponentIndex part, RenderMaterial material, Seq<MaterialSlot> slots, FilePath destination)
         => from images in slots.Filter(static slot => slot.Textured).MapM(slot => bake.Run(slot.Role).Bind(result => result switch {
-               BakedTexture.Written { Path: var source } => IO.pure((slot.Role, Source: source)),
-               BakedTexture.Canceled => IO.fail<(TextureType Role, FilePath Source)>(Errors.Cancelled),
-               BakedTexture.Submitted => IO.fail<(TextureType Role, FilePath Source)>(Fault.Of(RhinoReason.Declined, slot.Role)),
-           }))
+            BakedTexture.Written { Path: var source } => IO.pure((slot.Role, Source: source)),
+            BakedTexture.Canceled => IO.fail<(TextureType Role, FilePath Source)>(Errors.Cancelled),
+            BakedTexture.Submitted => IO.fail<(TextureType Role, FilePath Source)>(Fault.Of(RhinoReason.Declined, slot.Role)),
+        }))
            let stem = Path.GetFileNameWithoutExtension(destination.To())
            let files = images.Map(map => (map.Role, map.Source, Name: $"{stem}_{map.Role}{Path.GetExtension(map.Source.To())}")).Strict()
            from textures in IO.lift(files.Traverse(row => FilePath.From(Path.Join(destination.Folder.To(), row.Name)).Map(path =>
@@ -159,7 +158,7 @@ internal static class MaterialDelivery {
                Slots = slots.Select(slot => new {
                    Name = slot.Role.ToString(),
                    slot.Level,
-                   Texture = files.Find(row => row.Role == slot.Role).Map(static row => row.Name).IfNone(""),
+                   Texture = Conversions.Unset(files.Find(row => row.Role == slot.Role).Map(static row => row.Name)),
                }),
            }
            let manifest = new BlobSource.Bytes(JsonSerializer.SerializeToUtf8Bytes(description))

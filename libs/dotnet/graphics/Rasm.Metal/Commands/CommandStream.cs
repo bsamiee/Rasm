@@ -407,11 +407,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
         using NSAutoreleasePool pool = new();
         try {
-            IO<Unit> closing = Closing();
-            if (disposing)
-                _ = closing.RunSafe();
-            else
-                _ = CloseAsync(closing);
+            _ = CloseAsync(Closing());
         } finally {
             base.Dispose(disposing);
         }

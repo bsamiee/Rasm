@@ -63,7 +63,7 @@ struct Transport {
             const float3 place = position(float3(upper) + 0.5F - shift);
             const float share = !above || metal::is_null_texture(flow.faces) ? 1.0F : metal::saturate(flow.faces.sample(grid_linear, flow.grid.coordinate(place + shift))[axis]);
             const auto outlet = [&] {
-                const uint3 at = uint3(metal::clamp(int3(metal::floor(place - shift)), 0, flow.grid.cells - 1));
+                const uint3 at = uint3(metal::min(metal::max(int3(metal::floor(place - shift)), int3(0)), flow.grid.cells - 1));
                 return provisional.read(at)[axis] + 2.0F * pressure.read(at).r / flow.grid.spacing[axis];
             };
             const float carried = share * interval * (above ? flow.component(place, axis) : outlet()) / fine.spacing[axis];

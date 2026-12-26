@@ -127,7 +127,6 @@ auto first_run_failure() -> std::string {
     const auto heard = [&] {
         constexpr int forming_milliseconds = 120'000;
         constexpr int running_milliseconds = 10'000;
-        constexpr std::size_t shown = 2000U;
         const auto listened = [output](this const auto& self, std::string told) -> std::pair<std::string, int> {
             pollfd waiting{.fd = output.fileHandleForReading.fileDescriptor, .events = POLLIN, .revents = 0};
             const int answered = poll(&waiting, 1U, told.ends_with(running) ? running_milliseconds : forming_milliseconds);
@@ -136,9 +135,8 @@ auto first_run_failure() -> std::string {
             return answered < 0 || data.length > 0U ? self(std::move(told)) : std::pair{std::move(told), answered};
         };
         const auto [said, ready] = listened({});
-        const auto last = std::string_view{said}.substr(said.size() - std::min(said.size(), shown));
         const auto silenced = [&] {
-            test::material::stall(std::format("silent since {}", last));
+            test::material::stall(std::format("silent since {}", said));
             kill(task.processIdentifier, SIGKILL);
             return EXIT_FAILURE;
         };
@@ -151,7 +149,7 @@ auto first_run_failure() -> std::string {
                            | std::views::filter([&](const std::string& name) { return !said.contains(name + std::string{running}); })
                            | std::views::join_with(std::string_view{", "})
                            | std::ranges::to<std::string>();
-        return status == 0 && unrun.empty() ? std::string{} : std::format("status {} after\n{}\nnot run: {}", status, last, unrun);
+        return status == 0 && unrun.empty() ? std::string{} : std::format("status {} after\n{}\nnot run: {}", status, said, unrun);
     };
     return [task launchAndReturnError:nil] ? heard() : std::string{"the process did not start"};
 }
@@ -300,7 +298,11 @@ TEST_CASE("the first small squares of a material end, bare, weathered and sample
         const auto program = checked(bakery().program(tried.chain));
         runs([&] { return bakery().bake(tried.chain, first_square); });
         runs([&] { return bakery().bake(tried.chain, first_tile, weather); });
-        runs([&] { return bakery().sample(tried.chain, std::size_t{first_square.width} * first_square.height); });
+        test::metal::report(std::format("{}{}", tried.name, running));
+        const double before = bakery().usage().seconds;
+        const auto samples = bakery().sample(tried.chain, std::size_t{first_square.width} * first_square.height);
+        CHECK((tried.chain.back().stage == "material_weathering" ? !samples && samples.error().kind == test::metal::Compute_failure::feature
+                                                               : samples && bakery().usage().seconds > before));
     });
 }
 

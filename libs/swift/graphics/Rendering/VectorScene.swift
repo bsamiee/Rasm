@@ -249,9 +249,7 @@ public final class VectorScene: Sendable {
             let draw = transform(path.0, VectorInk(fillColor: records.paints[fill].tint, strokeColor: stroke.map { records.paints[$0].tint } ?? .zero))
             records.paints[fill] = draw.fill
             records.shapes[body].blendMode = UInt16(draw.blend.rawValue)
-            let clips = sequence(first: records.shapes[body].mask) { index in
-                index == VectorShape.absent ? nil : self.records.shapes[Int(index)].mask
-            }.dropLast().reversed()
+            let clips = sequence(first: records.shapes[body].mask) { index in index == VectorShape.absent ? nil : self.records.shapes[Int(index)].mask }.dropLast().reversed()
             clips.enumerated().forEach { clip in
                 let index = Int(records.shapes[Int(clip.element)].paint)
                 records.paints[index] = masks(path.0, clip.offset, records.paints[index].tint.w) ?? records.paints[index]
@@ -305,9 +303,7 @@ public struct VectorSceneBuffers: Sendable {
         let tables = try stride(from: 0, to: paint.requests.length, by: step).map { offset throws(RenderingError) in
             try graph.argumentTable(buffers: bound + [.buffer(paint.requests, offset: offset)] + tail, textures: [output])
         }
-        return (
-            tables: tables,
-            usages: reads + [PassResourceUsage(resource: output, access: .write(stages: .dispatch)), PassResourceUsage(resource: colors, access: .readWrite(stages: .dispatch))])
+        return (tables: tables, usages: reads + [PassResourceUsage(resource: output, access: .write(stages: .dispatch)), PassResourceUsage(resource: colors, access: .readWrite(stages: .dispatch))])
     }
 
     public func distances(toPathAt position: Int, within reach: Float, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -326,8 +322,9 @@ public struct VectorSceneBuffers: Sendable {
         let occupied = Pass.Transient(bytes: max(probing, tiles * MemoryLayout<UInt32>.stride + progress), label: "VectorOccupancy")
         let request = Pass.Argument.value(VectorDistanceRequest(shape: UInt32(shape), reach: reach))
         let placed: [Pass.Binding: Pass.Argument] = [.buffer(2): .buffer(outlines.placements), .buffer(3): .buffer(outlines.tiles), .buffer(5): request]
-        let traced = placed.merging([.buffer(0): .buffer(paint.view), .buffer(1): .buffer(paint.shapes), .buffer(4): .buffer(outlines.segments), .buffer(6): .transient(exposures), .buffer(7): .transient(occupied)]) { first, _ in first
-        }
+        let traced = placed.merging([
+            .buffer(0): .buffer(paint.view), .buffer(1): .buffer(paint.shapes), .buffer(4): .buffer(outlines.segments), .buffer(6): .transient(exposures), .buffer(7): .transient(occupied)
+        ]) { first, _ in first }
         func summed(down: UInt32, lines: UInt32) -> Pass {
             Pass(
                 "vector_occupancy", bindings: placed.merging([.buffer(6): .transient(occupied), .buffer(7): .value(down)]) { first, _ in first }, library: .rendering,
@@ -340,7 +337,8 @@ public struct VectorSceneBuffers: Sendable {
             let bindings = traced.merging([.buffer(Int(grid_origin_slot)): .value(origin)]) { _, value in value }
             return Pass("vector_exposures", bindings: bindings, library: .rendering, grid: .threads(MTLSize(width: segments, height: 1, depth: 1)))
         }
-        return edges + sums + stride(from: 0, to: target.height, by: height).flatMap { row in
+        return edges + sums
+            + stride(from: 0, to: target.height, by: height).flatMap { row in
                 let grid = MTLSize(width: target.width, height: min(height, target.height - row), depth: 1)
                 return (0..<rounds).map { round in
                     let origin = SIMD3<UInt32>(0, UInt32(row), rounds > 1 ? round + 1 : 0)
@@ -487,7 +485,8 @@ actor VectorPreparation {
             let (arcs, found) = try await traced(capacity: max(4 * storage.curves, 1), measured: false)
             let segments = try device.buffer(of: VectorTileSegment.self, count: Int(max(found.segments, 1)), label: "VectorSegments")
             try await ran(found.segments == 0 ? [] : [try await placed(arcs, count: Int(found.arcs), into: segments, capacity: found.segments)], "VectorSegments")
-            let result = VectorOutlineBuffers(arrangement: scene.arrangement, library: library, tolerance: scene.view.tolerance, totals: found, placements: placements, tiles: tiles, dense: dense, segments: segments)
+            let result = VectorOutlineBuffers(
+                arrangement: scene.arrangement, library: library, tolerance: scene.view.tolerance, totals: found, placements: placements, tiles: tiles, dense: dense, segments: segments)
             outlines = result
             return result
         }
@@ -510,11 +509,13 @@ actor VectorPreparation {
         let footprint = Int(vector_sample_rows) * Int(vector_sample_columns) * MemoryLayout<Int32>.stride
         let layered = scene.arrangement.storage.maskDepth > vector_mask_window || paints.contains { $0.kind == .mesh && vector_mesh_rounds($0.count, $0.columns) > 0 }
         var placements = layered ? scene.arrangement.placements : []
-        let coverage = layered ? placements.withUnsafeMutableBufferPointer { placed in
-            scene.records.shapes.withUnsafeBufferPointer { shapes in
-                paints.withUnsafeBufferPointer { colors in unsafe vector_layer_planes(view, shapes.baseAddress, colors.baseAddress, placed.baseAddress, outlines.totals.coverage) }
-            }
-        } : outlines.totals.coverage
+        let coverage =
+            layered
+            ? placements.withUnsafeMutableBufferPointer { placed in
+                scene.records.shapes.withUnsafeBufferPointer { shapes in
+                    paints.withUnsafeBufferPointer { colors in unsafe vector_layer_planes(view, shapes.baseAddress, colors.baseAddress, placed.baseAddress, outlines.totals.coverage) }
+                }
+            } : outlines.totals.coverage
         let planes = max(Int(coverage) * MemoryLayout<UInt32>.stride, Int(outlines.totals.checkpoints) * footprint)
         try RenderingError.require(planes <= device.maxBufferLength / texels, .capacity(planes, limit: device.maxBufferLength / texels))
         let buffers = VectorPaintBuffers(
@@ -525,8 +526,7 @@ actor VectorPreparation {
             meshHulls: try device.buffer(of: SIMD4<Float>.self, count: Int(vector_hulls_a_point) * points, label: "VectorMeshHulls"),
             bins: try device.buffer(of: VectorTileBin.self, count: Int(grid.x) * Int(grid.y), label: "VectorTileBins"),
             references: try device.buffer(of: VectorTileReference.self, count: Int(max(scene.arrangement.storage.references, 1)), label: "VectorTileReferences"),
-            areas: try device.buffer(of: UInt32.self, count: max(texels * Int(coverage), 1), label: "VectorAreas"),
-            requests: try device.buffer(copying: requests.span, label: "VectorResolveRequests"))
+            areas: try device.buffer(of: UInt32.self, count: max(texels * Int(coverage), 1), label: "VectorAreas"), requests: try device.buffer(copying: requests.span, label: "VectorResolveRequests"))
         let crossing = try await library.pipeline(for: ComputeRequest("vector_tile_rows"))
         let rows = try device.buffer(of: VectorTileRow.self, count: Int(grid.y), label: "VectorTileRows")
         let rowShapes = try device.buffer(of: UInt32.self, count: Int(max(scene.arrangement.storage.rowShapes, 1)), label: "VectorRowShapes")
@@ -541,16 +541,18 @@ actor VectorPreparation {
             .buffer(12): .buffer(buffers.meshPoints)
         ]
         let colors = tables.stops.isEmpty && tables.meshPoints.isEmpty ? nil : try await library.pipeline(for: ComputeRequest("vector_paint_colors"))
-        let mixed: [Pass] = colors.map { pipeline in
-            let start = Pass(pipeline: pipeline, bindings: mixing, grid: .threads(MTLSize(width: paints.count, height: 1, depth: 1)))
-            return [start] + paints.indices.flatMap { index in
-                (0..<vector_ramp_continuations(paints[index])).map { part in
-                    let origin = SIMD3<UInt32>(UInt32(index), part + 1, 0)
-                    let bindings = mixing.merging([.buffer(Int(grid_origin_slot)): .value(origin)]) { _, position in position }
-                    return Pass(pipeline: pipeline, bindings: bindings, grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
-                }
-            }
-        } ?? []
+        let mixed: [Pass] =
+            colors.map { pipeline in
+                let start = Pass(pipeline: pipeline, bindings: mixing, grid: .threads(MTLSize(width: paints.count, height: 1, depth: 1)))
+                return [start]
+                    + paints.indices.flatMap { index in
+                        (0..<vector_ramp_continuations(paints[index])).map { part in
+                            let origin = SIMD3<UInt32>(UInt32(index), part + 1, 0)
+                            let bindings = mixing.merging([.buffer(Int(grid_origin_slot)): .value(origin)]) { _, position in position }
+                            return Pass(pipeline: pipeline, bindings: bindings, grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
+                        }
+                    }
+            } ?? []
         let rounds = vector_dense_rounds(outlines.totals)
         let covering = rounds == 0 ? nil : try await library.pipeline(for: ComputeRequest("vector_dense_areas"))
         let cursors = placements.lazy.map { vector_mask_scratch(view, $0) }.max() ?? 0
@@ -564,18 +566,17 @@ actor VectorPreparation {
                         pipeline: pipeline,
                         bindings: [
                             .buffer(0): .buffer(buffers.view), .buffer(1): .buffer(buffers.shapes), .buffer(2): .buffer(outlines.placements), .buffer(3): .buffer(outlines.tiles),
-                            .buffer(4): .buffer(outlines.segments), .buffer(5): .buffer(outlines.dense), .buffer(6): .buffer(buffers.areas), .buffer(7): .transient(checkpoints), .buffer(8): .value(request)
+                            .buffer(4): .buffer(outlines.segments), .buffer(5): .buffer(outlines.dense), .buffer(6): .buffer(buffers.areas), .buffer(7): .transient(checkpoints),
+                            .buffer(8): .value(request)
                         ], grid: .threads(MTLSize(width: Int(work.x), height: Int(work.y), depth: Int(work.z))))
                 }
             } ?? []
         func layers(_ stage: any MTLComputePipelineState, shading: Bool) -> [Pass] {
             let common: [Pass.Binding: Pass.Argument] = [
-                .buffer(0): .buffer(buffers.view), .buffer(1): .buffer(buffers.shapes), .buffer(2): .buffer(buffers.placements), .buffer(3): .buffer(outlines.tiles), .buffer(7): shading ? .buffer(buffers.paints) : painted,
-                .buffer(9): .buffer(buffers.meshPoints), .buffer(10): .buffer(buffers.meshHulls), .buffer(11): .buffer(buffers.areas)
+                .buffer(0): .buffer(buffers.view), .buffer(1): .buffer(buffers.shapes), .buffer(2): .buffer(buffers.placements), .buffer(3): .buffer(outlines.tiles),
+                .buffer(7): shading ? .buffer(buffers.paints) : painted, .buffer(9): .buffer(buffers.meshPoints), .buffer(10): .buffer(buffers.meshHulls), .buffer(11): .buffer(buffers.areas)
             ]
-            let clipped: [Pass.Binding: Pass.Argument] = [
-                .buffer(4): .buffer(outlines.segments), .buffer(5): .transient(checkpoints), .buffer(8): .buffer(buffers.stops)
-            ]
+            let clipped: [Pass.Binding: Pass.Argument] = [.buffer(4): .buffer(outlines.segments), .buffer(5): .transient(checkpoints), .buffer(8): .buffer(buffers.stops)]
             let inputs = shading ? common : common.merging(clipped) { first, _ in first }
             return placements.indices.flatMap { index in
                 let placement = placements[index]

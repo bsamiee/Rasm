@@ -35,10 +35,11 @@ public import ShadingLayout
     public var exposure: Exposure = .photograph()
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let pixel = switch scale {
-        case .frameWidth(let width): width / Float(target.width)
-        case .pixelPitch(let pitch): pitch
-        }
+        let pixel =
+            switch scale {
+            case .frameWidth(let width): width / Float(target.width)
+            case .pixelPitch(let pitch): pitch
+            }
         try ImageGPU.match([source], target, sampling: [table])
         try FilmStock.requireTable(table)
         try RenderingError.require(pixel.isFinite && pixel > 0 && flicker.isFinite, .parameters)
@@ -71,9 +72,7 @@ public import ShadingLayout
         return run("film_exposure_with_leak", into: light, reading: [source, leak], buffers: [record])
     }
 
-    private func stage(
-        _ settings: Stage, _ format: FilmFormat, after light: (passes: [Pass], texture: any MTLTexture)
-    ) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
+    private func stage(_ settings: Stage, _ format: FilmFormat, after light: (passes: [Pass], texture: any MTLTexture)) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
         let developed = try developed(light, format)
         let grained = try settings.grain == .zero ? developed : grained(developed, settings, format)
         switch settings.damage {

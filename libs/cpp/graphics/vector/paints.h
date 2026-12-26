@@ -104,7 +104,7 @@ struct Paint_blend {
 
     auto entered(const float4 straight) const -> float4 { return premultiply(perceptual() ? float4(rgb_to_oklab(display_decoded(straight.rgb, encoding)), straight.a) : straight); }
 
-    auto average(const float4 from, const float4 to, const float2 range) const -> float4 {
+    [[gnu::noinline]] auto average(const float4 from, const float4 to, const float2 range) const -> float4 {
         constexpr float achromatic = 0x1p-16F;
         const float middle = 0.5F * (range.x + range.y);
         const auto turned = [&] {
@@ -220,7 +220,7 @@ struct Image_level {
 
 // --- [RAMPS]
 
-static inline auto ramp_mean(const Paint_blend blend, const vector_paint paint, const device vector_ramp_stop* const stops, const float2 range) -> float4 {
+[[gnu::noinline]] static inline auto ramp_mean(const Paint_blend blend, const thread vector_paint& paint, const device vector_ramp_stop* const stops, const float2 range) -> float4 {
     const uint count = paint.count;
     const float span = range.y - range.x;
     const auto position = [&](const uint index) { return stops[paint.first + index].position; };
@@ -236,39 +236,41 @@ static inline auto ramp_mean(const Paint_blend blend, const vector_paint paint, 
         const auto mixed = [&] { return blend.average(color(piece - 1U), color(piece), metal::saturate((held - start) / (end - start))); };
         return share > 0.0F ? share * (piece == 0U ? outside(0U) : piece == count ? outside(piece - 1U) : mixed()) : float4(0.0F);
     };
-    const auto spread = [&] { return part(lowest) + (float4(stops[paint.first + highest - 1U].before) - float4(stops[paint.first + lowest].before)) / span + part(highest); };
-    return lowest == highest ? part(lowest) : spread();
+    const float4 first = part(lowest);
+    const auto spread = [&] { return first + (float4(stops[paint.first + highest - 1U].before) - float4(stops[paint.first + lowest].before)) / span + part(highest); };
+    return lowest == highest ? first : spread();
 }
 
 template <typename Piece>
-[[gnu::always_inline]] static inline auto cycled(const float2 range, const float period, const Piece piece) -> float4 {
+[[gnu::noinline]] static inline auto cycled(const float2 range, const float period, const thread Piece& piece) -> float4 {
     const float span = range.y - range.x;
-    const auto repeated = [&] {
-        const float2 turns = metal::floor(range / period);
-        const float2 phase = metal::clamp(metal::fma(-turns, float2(period), range), 0.0F, period);
-        const auto across = [&] {
-            const float2 ends(period - phase.x, phase.y);
-            const float whole = metal::max(span - ends.x - ends.y, 0.0F);
-            return ((ends.x > 0.0F ? ends.x * piece(float2(phase.x, period)) : float4(0.0F)) + (ends.y > 0.0F ? ends.y * piece(float2(0.0F, phase.y)) : float4(0.0F))
-                       + (whole > 0.0F ? whole * piece(float2(0.0F, period)) : float4(0.0F)))
-                   / span;
-        };
-        return turns.x < turns.y && span > 0.0F ? across() : piece(phase);
+    const float2 turns = period > 0.0F ? metal::floor(range / period) : float2(0.0F);
+    const float2 phase = period > 0.0F ? metal::clamp(metal::fma(-turns, float2(period), range), 0.0F, period) : range;
+    const bool split = turns.x < turns.y && span > 0.0F;
+    const float2 ends(period - phase.x, phase.y);
+    const float whole = metal::max(span - ends.x - ends.y, 0.0F);
+    const auto weighted = [&](const uint index, const float4 sum) {
+        const float2 part = !split ? phase : float2(index == 0U ? phase.x : 0.0F, index == 1U ? phase.y : period);
+        const float weight = !split ? 1.0F : index == 0U ? ends.x : index == 1U ? ends.y : whole;
+        return weight > 0.0F ? sum + weight * piece(part) : sum;
     };
-    return period > 0.0F ? repeated() : piece(range);
+    return fold(Steps<3U>(split ? 3U : 1U), float4(0.0F), weighted) / (split ? span : 1.0F);
 }
 
-static inline auto ramp_average(const Paint_blend blend, const vector_paint paint, const device vector_ramp_stop* const stops, const float2 range, const float seam) -> float4 {
+static inline auto ramp_average(const Paint_blend blend, const thread vector_paint& paint, const device vector_ramp_stop* const stops, const float2 range, const float seam) -> float4 {
     const bool mirror = paint.across == metal_wrap_mode_code_mirror;
     const float period = wrap_period(paint.across, 1.0F);
     return cycled(range, seam, [&](const float2 part) {
         return cycled(part, period, [&](const float2 held) {
-            const auto mixed = [&] {
-                const float below = 1.0F - held.x;
-                const float above = held.y - 1.0F;
-                return (below * ramp_mean(blend, paint, stops, float2(held.x, 1.0F)) + above * ramp_mean(blend, paint, stops, float2(2.0F - held.y, 1.0F))) / (held.y - held.x);
+            const bool reflected = mirror && held.y > 1.0F;
+            const bool split = reflected && held.x < 1.0F;
+            const auto weighted = [&](const uint side, const float4 sum) {
+                const float2 interval = reflected && (!split || side != 0U) ? 2.0F - held.yx : held;
+                const float2 portion = split ? float2(interval.x, 1.0F) : interval;
+                const float weight = !split ? 1.0F : side == 0U ? 1.0F - held.x : held.y - 1.0F;
+                return sum + weight * ramp_mean(blend, paint, stops, portion);
             };
-            return !mirror || held.y <= 1.0F ? ramp_mean(blend, paint, stops, held) : held.x >= 1.0F ? ramp_mean(blend, paint, stops, 2.0F - held.yx) : mixed();
+            return fold(Steps<2U>(split ? 2U : 1U), float4(0.0F), weighted) / (split ? held.y - held.x : 1.0F);
         });
     });
 }
@@ -304,7 +306,8 @@ static inline auto gradient_position(const vector_paint paint, const float2 poin
 }
 
 template <typename Place>
-static inline auto gradient_color(const Paint_blend blend, const vector_paint paint, const device vector_ramp_stop* const stops, const float2 pixel, const Place place) -> float4 {
+[[gnu::noinline]] static inline auto gradient_color(
+    const Paint_blend blend, const thread vector_paint& paint, const device vector_ramp_stop* const stops, const float2 pixel, const thread Place& place) -> float4 {
     const float seam = paint.kind == vector_paint_kind_conic ? 1.0F / paint.sweep : 0.0F;
     const float at = gradient_position(paint, place(pixel));
     const float2 change = float2(gradient_position(paint, place(pixel + float2(1.0F, 0.0F))), gradient_position(paint, place(pixel + float2(0.0F, 1.0F)))) - at;
@@ -332,7 +335,7 @@ static inline auto mesh_patch(const vector_paint paint, const vector_mesh_point*
     return {{{corners[0], across[0], across[1], corners[1], down[0], inner(0U), inner(1U), down[1], down[2], inner(2U), inner(3U), down[3], corners[2], across[2], across[3], corners[3]}}};
 }
 
-static inline auto patch_hit(const Bicubic_patch patch, const uint2 cell, const float2 target, const float closeness) -> Patch_hit {
+[[gnu::noinline]] static inline auto patch_hit(const thread Bicubic_patch& patch, const uint2 cell, const float2 target, const float closeness) -> Patch_hit {
     constexpr uint sides = 4U;
     const auto tried = [&](const float2 uv) { return Patch_hit{uv, cell, metal::length_squared(target - patch.at(uv))}; };
     const Patch_hit nearest = fold(Steps<(sides + 1U) * (sides + 1U)>(), Patch_hit{float2(0.0F), cell, INFINITY}, [&](const uint index, const Patch_hit held) {
@@ -358,11 +361,11 @@ static inline auto patch_hit(const Bicubic_patch patch, const uint2 cell, const 
 }
 
 template <uint Rows>
-static inline auto mesh_color(const vector_paint paint,
+[[gnu::noinline]] static inline auto mesh_color(const thread vector_paint& paint,
     const vector_mesh_point* const points,
     const packed_float4* const hulls,
     const float2 pixel,
-    const Paint_coordinates place,
+    const thread Paint_coordinates& place,
     const uint round = 0U,
     const float4 previous = float4(0.0F, 0.0F, 0.0F, INFINITY)) -> float4 {
     const float2 target = place(pixel);
@@ -418,7 +421,7 @@ static inline auto mesh_color(const vector_paint paint,
 // --- [IMAGES]
 
 template <typename Place>
-static inline auto image_color(const vector_paint paint, const float2 pixel, const Place place) -> float4 {
+[[gnu::noinline]] static inline auto image_color(const thread vector_paint& paint, const float2 pixel, const thread Place& place) -> float4 {
     constexpr uint most_taps = 8U;
     constexpr float rounding = 1.0F - 8.0F * FLT_EPSILON;
     const float2 at = place(pixel);
@@ -455,15 +458,16 @@ static inline auto write_layer(device uint* const words, const float4 value) -> 
 }
 
 template <bool Meshes>
-static inline auto paint_color(const vector_paint paint,
+static inline auto paint_color(const device vector_paint& description,
     const device vector_ramp_stop* const stops,
     const vector_mesh_point* const points,
     const packed_float4* const hulls,
     const metal_display_encoding encoding,
     const float dither,
     const float2 pixel,
-    const metal::float3x3 scene,
+    const thread metal::float3x3& scene,
     const device uint* const cached) -> float4 {
+    const vector_paint paint = description;
     const float4 tint = premultiply(float4(paint.tint));
     const Paint_coordinates place{scene, transform(paint.frame)};
     const Paint_blend blend{encoding, paint.interpolation};
@@ -488,11 +492,10 @@ static inline auto paint_color(const vector_paint paint,
     case vector_paint_kind_image:
         return image_color(paint, pixel, place) * tint;
     case vector_paint_kind_mesh:
-        return graded(cached != nullptr ? layer_value(cached) : meshed());
     case vector_paint_kind_linear:
     case vector_paint_kind_radial:
     case vector_paint_kind_conic:
-        return graded(gradient_color(blend, paint, stops, pixel, place));
+        return graded(paint.kind == vector_paint_kind_mesh ? (cached != nullptr ? layer_value(cached) : meshed()) : gradient_color(blend, paint, stops, pixel, place));
     }
 }
 

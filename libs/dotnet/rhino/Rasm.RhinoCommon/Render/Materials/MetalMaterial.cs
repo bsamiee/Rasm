@@ -86,7 +86,7 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialFinis
         Fields = [
             ContentField.Of<MaterialFinish, string>(Design, static finish => finish.Design.To(),
                 static (finish, text) => s_designs.GetOrAdd(text, MaterialDesign.From).Map(design => finish with { Design = design })),
-            ContentField.Of<MaterialFinish, string>("origin", static finish => finish.Design.Origin.IfNone(""),
+            ContentField.Of<MaterialFinish, string>("origin", static finish => Conversions.Unset(finish.Design.Origin),
                 static (finish, directory) => Conversions.Present(directory).Map(path => finish with { Design = finish.Design.At(path) }).IfNone(finish)),
             ContentField.Of<MaterialFinish, double>("scale", static finish => finish.Scale, static (finish, value) => finish with { Scale = value }),
             ContentField.Of<MaterialFinish, double>("across", static finish => finish.Across, static (finish, value) => finish with { Across = value }),
@@ -104,24 +104,21 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialFinis
                 None: () => IO.pure(finish.Design)).Map(static design => design.ImageBindings.Map(static image => image.Path).Distinct().Strict())),
     };
 
-    public static Registration Registered(TimeProvider clock)
-        => Registrations.Content<MetalMaterial>(s_clock.SwapIO(_ => Some(clock)).Map(unit)
+    public static Registration Registered(TimeProvider clock) {
+        HostEvent<(uint Document, Guid Content)> changes = ContentEvent.Family.Of<ContentEvent.Added>().Choose(static change => Owner(change.Content))
+            + ContentEvent.Family.Of<ContentEvent.Replaced>().Choose(static change => Owner(change.Content))
+            + ContentEvent.Family.Of<ContentEvent.Changed>().Choose(static change => Owner(change.Content));
+        return Registrations.Content<MetalMaterial>(s_clock.SwapIO(_ => Some(clock)).Map(unit)
             >> Contents.BeforeRender<MetalMaterial>(static material => material.Prepare().Map(unit))
-            >> Changes.PerTurn().Within(static rows => rows.Distinct().IterM(static row =>
+            >> changes.PerTurn().Within(static rows => rows.Distinct().IterM(static row =>
                 Optional(RhinoDoc.FromRuntimeSerialNumber(row.Document)).Filter(static doc => !doc.IsClosing)
                     .Bind(doc => Optional(FromId(doc, row.Content) as MetalMaterial))
                     .Filter(static material => material.UseCount() > 0)
                     .Match(Some: static material => IO.lift(material.Binding.Read).Bind(finish => material.Follow(finish.Design)), None: static () => unitIO))).Scoped());
 
-    private static HostEvent<(uint Document, Guid Content)> Changes
-        => ContentEvent.Family.Of<ContentEvent.Associated>().Choose(static change => change switch {
-            ContentEvent.Added { Content: MetalMaterial added } => added.Owner,
-            ContentEvent.Replaced { Content: MetalMaterial replaced } => replaced.Owner,
-            ContentEvent.Changed { Content: MetalMaterial changed } => changed.Owner,
-            _ => None,
-        });
-
-    private Option<(uint Document, Guid Content)> Owner => Optional(DocumentOwner).Map(owner => (owner.RuntimeSerialNumber, Id));
+        static Option<(uint Document, Guid Content)> Owner(RenderContent content)
+            => content is MetalMaterial { DocumentOwner: { } owner } material ? Some((owner.RuntimeSerialNumber, material.Id)) : None;
+    }
 
     // --- [DESIGNS]
 
@@ -169,7 +166,7 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialFinis
                     object value = row.Value(finish);
                     return content.Fields.ContainsField(name)
                         ? content.SetParameter(name, value)
-                        : content.CreateDynamicField(name, string.Empty, string.Empty, value, null, null, 0);
+                        : content.CreateDynamicField(name, localName: "", englishName: "", value, minValue: null, maxValue: null, sectionId: 0);
                 }))).Bracket());
 
     internal static Step<RenderContent> Forget => Step.Write<RenderContent>(content =>

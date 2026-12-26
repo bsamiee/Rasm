@@ -71,6 +71,19 @@ typedef struct ROLE(substance, 0.25F) material_leaf {
 
 #ifdef __METAL_VERSION__
 
+template <typename T>
+struct Blade_edges {
+    T level;
+    T rate;
+    T bend;
+
+    [[gnu::always_inline]] static auto at(const T distance, const T width) -> Blade_edges {
+        const T inverse = 1.0F / metal::max(width, 0x1p-60F);
+        const T t = metal::saturate(0.5F - distance * inverse);
+        return {t * t * (3.0F - 2.0F * t), -6.0F * t * (1.0F - t) * inverse, metal::select(T(0.0F), 6.0F - 12.0F * t, t > 0.0F && t < 1.0F) * inverse * inverse};
+    }
+};
+
 struct Blade_shape {
     Dual<2> along;
     Dual<2> beside;
@@ -84,18 +97,38 @@ struct Blade_shape {
     }
 
     [[gnu::always_inline]] static auto strip(const Dual<2> distance, const float2 edges) -> Dual<2> {
-        const float span = metal::max(metal::length(distance.slope), 0x1p-60F);
-        const float2 t = metal::saturate(0.5F + (edges.yx - distance.value) / span);
-        const auto difference = [](const float2 values) { return values.x - values.y; };
-        const float level = difference(t * t * (3.0F - 2.0F * t));
-        const float rate = difference(t * (1.0F - t)) * (-6.0F / span);
-        const float bend = difference(metal::select(float2(0.0F), 6.0F - 12.0F * t, t > 0.0F && t < 1.0F)) / span / span;
-        return distance.mapped(level, rate, bend);
+        const auto edge = Blade_edges<float2>::at(distance.value - edges.yx, float2(metal::length(distance.slope)));
+        return distance.mapped(edge.level.x - edge.level.y, edge.rate.x - edge.rate.y, edge.bend.x - edge.bend.y);
     }
 
     [[gnu::always_inline]] auto area(const Dual<2> half_width) const -> Dual<2> {
         const Dual<2> radius = half_width * fullness;
-        return saturate(coverage(beside - radius) - coverage(beside + radius)) * strip(along, float2(0.0F, length));
+        const Dual<2> left = beside - radius;
+        const Dual<2> right = beside + radius;
+        const auto edge = Blade_edges<float4>::at(
+            float4(left.value, right.value, along.value - length, along.value), float4(metal::length(left.slope), metal::length(right.slope), float2(metal::length(along.slope))));
+        const Dual<2> across = left.mapped(edge.level.x, edge.rate.x, edge.bend.x) - right.mapped(edge.level.y, edge.rate.y, edge.bend.y);
+        return saturate(across) * along.mapped(edge.level.z - edge.level.w, edge.rate.z - edge.rate.w, edge.bend.z - edge.bend.w);
+    }
+
+    [[gnu::always_inline]] auto ribbing(const float radius, const float count, const float lean, const float pixel) const -> Dual<2> {
+        const float spacing = safe_div(length, count);
+        const float inclination = -metal::sign(beside.value) * lean;
+        const float side = run.value * length + inclination * beside.value;
+        const float nearest = side - metal::rint(side * count / length) * spacing;
+        const float2 gradient = run.slope * length + inclination * beside.slope;
+        const float4 distance = float4(beside.value, nearest, beside.value, nearest) + radius * float4(-1.0F, -0.5F, 1.0F, 0.5F);
+        const auto edge = Blade_edges<float4>::at(distance, float2(metal::length(beside.slope), metal::length(gradient)).xyxy);
+        const float fine = count > 0.0F ? noise_visibility(pixel * count / length) : 0.0F;
+        const float2 levels = edge.level.xy - edge.level.zw;
+        const float veins = metal::mix(metal::saturate(radius * count / length), levels.y, fine);
+        const bool branch = veins > levels.x;
+        const float2 rates = edge.rate.xy - edge.rate.zw;
+        const float2 bends = edge.bend.xy - edge.bend.zw;
+        const float2 slope = branch ? gradient : beside.slope;
+        const float rate = branch ? fine * rates.y : rates.x;
+        const float bend = branch ? fine * bends.y : bends.x;
+        return {metal::max(levels.x, veins), slope * rate, beside.curvature * (branch ? inclination * rate : rate) + Dual<2>::outer(slope, slope * bend)};
     }
 };
 
@@ -115,16 +148,17 @@ struct Blade_profile {
         constexpr float end = 0x1p-10F;
         const float position = along.value / extent;
         const float t = metal::clamp(position, end, 1.0F - end);
-        const Dual<2> run = along.mapped(t, float(t == position) / extent);
-        const Dual<2> eased = run.mapped(4.0F * bow * t * (1.0F - t), 4.0F * bow * (1.0F - 2.0F * t), -8.0F * bow);
+        const Dual<2> run(t, along.slope * (float(t == position) / extent));
+        const auto turning = Dual<2>::outer(run.slope, run.slope);
+        const Dual<2> beside(across.value - 4.0F * bow * t * (1.0F - t), across.slope - 4.0F * bow * (1.0F - 2.0F * t) * run.slope, 8.0F * bow * turning);
         const float2 taper = ends();
         const float2 spans(t, 1.0F - t);
         const float2 sides = metal::powr(spans / float2(widest, 1.0F - widest), taper);
         const float level = sides.x * sides.y;
         const float2 rates = taper / spans;
         const float bend = metal::dot(rates, (taper - 1.0F) / spans) - 2.0F * rates.x * rates.y;
-        const Dual<2> fullness = run.mapped(level, level * (rates.x - rates.y), level * bend);
-        return {along, across - eased, run, fullness, extent};
+        const Dual<2> fullness(level, run.slope * (level * (rates.x - rates.y)), turning * (level * bend));
+        return {along, beside, run, fullness, extent};
     }
 };
 

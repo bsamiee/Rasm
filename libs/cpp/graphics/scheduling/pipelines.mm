@@ -4,6 +4,7 @@
 #include <uuid/uuid.h>
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
 #include <set>
 #include <system_error>
@@ -108,7 +109,7 @@ auto Pipelines::save() -> void {
             staged_archive_.clear();
             const auto previous = [&](const Archive_file& file) {
                 uuid_t identifier{};
-                return file.path != kept && uuid_parse(file.path.stem().c_str(), identifier) == 0;
+                return file.path != kept && uuid_parse(file.path.stem().c_str(), std::data(identifier)) == 0;
             };
             std::ranges::for_each(archive_files(folder_) | std::views::filter(previous) | std::views::drop(archive_limit - 1U), [](const Archive_file& file) static {
                 std::error_code ignored{};

@@ -326,9 +326,9 @@ public static class Contents {
 
     private static IO<RenderContent> Recorded(RhinoDoc doc, RenderContent content, Func<ContentUndoHelper, bool> record, IO<RenderContent> edit)
         => Commits.Commit(doc, content.Name, (from undo in use(() => new ContentUndoHelper(doc))
-            from recorded in Calls.Accepted(() => !doc.UndoRecordingIsActive || record(undo))
-            from edited in Changing(doc, edit)
-            select edited).Bracket()).Map(static committed => committed.Value);
+                                              from recorded in Calls.Accepted(() => !doc.UndoRecordingIsActive || record(undo))
+                                              from edited in Changing(doc, edit)
+                                              select edited).Bracket()).Map(static committed => committed.Value);
 
     internal static RenderContent.ChangeContexts Context(RenderContent content)
         => content.DocumentOwner is null ? RenderContent.ChangeContexts.Ignore : RenderContent.ChangeContexts.Program;

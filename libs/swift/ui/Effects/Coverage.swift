@@ -407,8 +407,7 @@ public struct EffectLimit: Equatable, Sendable {
         let frame = EffectFrame(context, in: source.pixelFormat, size: 0)
         let presented = context.destination.stored(in: destination.pixelFormat).displayEncoding
         let pass = EffectLibrary.pass(
-            "limited_image", textures: [destination, source, mask.texture, picture],
-            buffers: [.value(frame), .value(mask.record), .value(working.destination.displayEncoding), .value(presented)])
+            "limited_image", textures: [destination, source, mask.texture, picture], buffers: [.value(frame), .value(mask.record), .value(working.destination.displayEncoding), .value(presented)])
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.Limited")
     }
 }
@@ -481,8 +480,7 @@ extension Limited: ComputeEffect where Base: ComputeEffect {
             let overlaps = reads.contains { StorageIdentity.overlaps($0, destination) }
             let target = try overlaps ? graph.effectTexture(like: destination, label: "Effects.Limited.Destination") : destination
             switch base as? any DrawnEffect {
-            case let drawn?:
-                try drawn.encode(source: source, image: image, destination: target, limitedBy: limit, coverage: coverage, context: context, budget: budget, session: session, into: &graph)
+            case let drawn?: try drawn.encode(source: source, image: image, destination: target, limitedBy: limit, coverage: coverage, context: context, budget: budget, session: session, into: &graph)
             case nil:
                 try RenderingError.require(image == nil, .parameters)
                 try limit.composite(source: source, coverage: coverage, into: target, context: context, session: session, graph: &graph) { picture, working, graph throws(RenderingError) in

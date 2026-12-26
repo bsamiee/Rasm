@@ -1,4 +1,5 @@
 {
+    "material_constituent": { "red_cement": { "color": [0.49, 0.094, 0.041], "roughness": 0.86, "ior": 1.52 } },
     "material_joint": { "fin": { "recess": -0.0006, "fullness": 2.0, "feather": 1.0 } },
     "material_packing": { "air": { "grading": "trapped_air", "shape": "bubble", "patch": 0.25, "segregation": 0.8 } },
     "material_ties": { "plugged": { "plug": { "color": [0.42, 0.41, 0.39], "roughness": 0.8, "ior": 1.52, "relief": -0.004 }, "spacing": [0.6, 0.6], "origin": [0.3, 0.3], "radius": 0.014, "taper": 0.85, "depth": 0.02, "halo": 0.01, "tone": -0.12, "tolerance": 0.001, "plugged": 0.95, "seed": 7 } },
@@ -19,7 +20,7 @@
             "dressing": { "air": { "base": "air", "volume": 0.004, "seed": 8 }, "pitch": 0.025, "persistence": 0.6, "patch": 0.12 }
         },
         "plywood_formed": {
-            "paste": { "cement": { "color": [0.49, 0.094, 0.041], "roughness": 0.86, "ior": 1.52 }, "shade": [0.35, 0.058, 0.025], "shaded": 0.3, "cloud": 0.9, "stretch": 1.6, "contrast": 0.3, "flour": 0.04, "grain": 0.0006, "relief": 2e-5, "laitance": 0.08, "seed": 5 },
+            "paste": { "cement": "red_cement", "shade": [0.35, 0.058, 0.025], "shaded": 0.3, "cloud": 0.9, "stretch": 1.6, "contrast": 0.3, "flour": 0.04, "grain": 0.0006, "relief": 2e-5, "laitance": 0.08, "seed": 5 },
             "lifts": { "height": 0.9, "variation": 0.3, "slump": 0.06, "reach": 0.8, "tone": 0.02, "bleed": -0.06, "depth": 0.05, "seed": 6 },
             "form": {
                 "panels": { "cell": "stack", "tolerance": { "thickness": 0.0005, "wander": 0.0002, "reach": 0.05, "span": 1.0 }, "edge": "square", "size": [0.89849997, 1.7985], "joint": [0.0015, 0.0015], "depth": 0.0006, "cut": [20.0, 20.0, 1.0], "turns": 1, "seed": 4 },
@@ -36,7 +37,21 @@
                 "leak": -0.15,
                 "release": 0.18
             },
-            "ties": { "breaks": { "share": 0.2, "size": 0.006, "slope": 0.3, "jag": 0.2, "raggedness": 0.6, "halvings": 1 }, "spacing": [0.45, 0.6], "origin": [0.225, 0.3], "radius": 0.0125, "taper": 0.8, "depth": 0.012, "halo": 0.012, "tone": -0.2, "tolerance": 0.001, "sleeve": 0.65, "sleeve_depth": 0.02, "seed": 7 },
+            "ties": {
+                "breaks": { "share": 0.2, "size": 0.006, "slope": 0.3, "jag": 0.2, "raggedness": 0.6, "halvings": 1 },
+                "spacing": [0.45, 0.6],
+                "origin": [0.225, 0.3],
+                "radius": 0.0125,
+                "taper": 0.8,
+                "depth": 0.012,
+                "halo": 0.012,
+                "tone": -0.2,
+                "tolerance": 0.001,
+                "sleeve": 0.65,
+                "sleeve_depth": 0.02,
+                "plug": "red_cement",
+                "seed": 7
+            },
             "dressing": { "air": { "base": "air", "volume": 0.002, "seed": 8 }, "pitch": 0.025, "persistence": 0.6, "patch": 0.12 }
         },
         "board_marked": {

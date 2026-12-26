@@ -329,6 +329,7 @@ static inline auto map_point(const Grid_map_parameters record, const float2 at, 
 template <uint Most, typename... Records>
 struct Coordinate_map_visitor {
     static constexpr constant uint most = Most;
+    static constexpr constant bool refracts = sizeof...(Records) == 0U || (metal::is_same_v<Records, Gradient_map_parameters> || ...);
 
     template <typename Visit>
     [[gnu::always_inline]] static auto with(const device uchar* const record, const Visit visit) {
@@ -463,32 +464,33 @@ template <bool Lit, typename Picture>
         record.gradient, picture, map, at, still, share, [&](const auto seen) { return dispersed_along<metal_spectral_visible_wavelengths>(seen, at.xy, fringe, 1.0F); });
 }
 
-template <uint, typename Record, typename Draw>
-[[gnu::always_inline]] static inline auto with_sample_cost(const Record record, const Draw draw) -> float4 {
-    return draw(record, metal::integral_constant<uint, 1U>{});
-}
-
-template <uint Most, typename Draw>
-[[gnu::always_inline]] static inline auto with_sample_cost(const Polar_map_parameters record, const Draw draw) -> float4 {
-    if constexpr (Most > uint(warp_group_axis * warp_group_axis)) {
-        return record.inverse != 0U && record.feather > 0.0F ? draw(record, metal::integral_constant<uint, 2U>{}) : draw(record.map, metal::integral_constant<uint, 1U>{});
+template <typename Maps, uint Most, typename Draw>
+static inline auto with_sample_cost(const device uchar* const last, const Map_parameters map, const bool single, const Draw draw) -> float4 {
+    const auto basic = [&] { return draw(map, metal::integral_constant<uint, 1U>{}); };
+    const auto ordinary = [&] { return single && map.kind == coordinate_map_code_planar ? draw(parameters_of<Planar_map_parameters>(last), metal::integral_constant<uint, 1U>{}) : basic(); };
+    if constexpr (Most <= uint(warp_group_axis * warp_group_axis)) {
+        return ordinary();
     } else {
-        return draw(record.map, metal::integral_constant<uint, 1U>{});
-    }
-}
-
-template <uint Most, typename Draw>
-[[gnu::always_inline]] static inline auto with_sample_cost(const Gradient_map_parameters record, const Draw draw) -> float4 {
-    if constexpr (Most > uint(warp_group_axis * warp_group_axis)) {
-        constexpr uint dispersed = metal_spectral_visible_wavelengths;
-        const bool lit = !metal::is_null_texture(record.light);
-        const auto chromatic = [&] {
-            return lit ? draw(Chromatic_gradient_map<true>{record}, metal::integral_constant<uint, 2U * dispersed + 1U>{})
-                       : draw(Chromatic_gradient_map<false>{record}, metal::integral_constant<uint, dispersed>{});
+        const auto polar = [&] {
+            const auto record = parameters_of<Polar_map_parameters>(last);
+            return record.inverse != 0U && record.feather > 0.0F ? draw(record, metal::integral_constant<uint, 2U>{}) : basic();
         };
-        return record.dispersion != 0.0F ? chromatic() : lit ? draw(record, metal::integral_constant<uint, 3U>{}) : draw(record.map, metal::integral_constant<uint, 1U>{});
-    } else {
-        return draw(record.map, metal::integral_constant<uint, 1U>{});
+        const auto projected = [&] { return map.kind == coordinate_map_code_polar ? polar() : ordinary(); };
+        if constexpr (Maps::refracts) {
+            const auto refracted = [&] {
+                constexpr uint dispersed = metal_spectral_visible_wavelengths;
+                const auto record = parameters_of<Gradient_map_parameters>(last);
+                const bool lit = !metal::is_null_texture(record.light);
+                const auto chromatic = [&] {
+                    return lit ? draw(Chromatic_gradient_map<true>{record}, metal::integral_constant<uint, 2U * dispersed + 1U>{})
+                               : draw(Chromatic_gradient_map<false>{record}, metal::integral_constant<uint, dispersed>{});
+                };
+                return record.dispersion != 0.0F ? chromatic() : lit ? draw(record, metal::integral_constant<uint, 3U>{}) : basic();
+            };
+            return map.kind == coordinate_map_code_gradient ? refracted() : projected();
+        } else {
+            return projected();
+        }
     }
 }
 
@@ -512,7 +514,7 @@ struct Warp_footprint {
     auto difference(const float3 delta) const -> float3 { return float3(periodic_delta(delta.xy, frame.source, cyclic(map)), delta.z); }
 
     template <uint Most, typename Trace, typename Share, typename Refine, typename Shade>
-    [[gnu::always_inline]] auto filtered(const Trace trace, const Share share_at, const Refine refine, const Shade shade) const -> float4 {
+    [[gnu::noinline]] auto filtered(const thread Trace& trace, const thread Share& share_at, const thread Refine& refine, const thread Shade& shade) const -> float4 {
         const float2 scale = frame.source / frame.output;
         const float3 middle = weighted_coordinate(map, center, point * scale, frame.source, strength);
         const auto single = [&] { return shade(middle, point * scale, strength); };
@@ -566,13 +568,11 @@ struct Warp_footprint {
 };
 
 template <typename Record>
-static inline auto refine_coordinate(const Record, const bool, const float3 estimate, const float2) -> float3 {
+static inline auto refine_coordinate(const Record, const float3 estimate, const float2) -> float3 {
     return estimate;
 }
 
-static inline auto refine_coordinate(const Planar_map_parameters record, const bool single, const float3 estimate, const float2 at) -> float3 {
-    return single ? planar_point(transform(record.homography), at) : estimate;
-}
+static inline auto refine_coordinate(const Planar_map_parameters record, const float3, const float2 at) -> float3 { return planar_point(transform(record.homography), at); }
 
 template <typename Maps, uint Reads, typename Trace, typename Share, typename Picture>
 static inline auto resample_warp(const device uchar* const first,
@@ -587,13 +587,13 @@ static inline auto resample_warp(const device uchar* const first,
     const auto filtered = [&] {
         const auto map = parameters_of<Map_parameters>(center.last);
         const Warp_footprint footprint{map, frame, point, center.point, strength, varying};
-        const auto drawn = [&](const auto record, const auto reads) __attribute__((always_inline)) {
-            const auto refine = [&](const float3 estimate, const float2 at) { return refine_coordinate(record, first == center.last, estimate, at); };
+        const auto drawn = [&](const auto record, const auto reads) {
+            const auto refine = [&](const float3 estimate, const float2 at) { return refine_coordinate(record, estimate, at); };
             const auto shade = [&](const float3 seen, const float2 still, const float share) { return sample_mapped_color(record, picture, map, seen, still, share); };
             return footprint.filtered<max_grid_axis<Reads / decltype(reads)::value>()>(trace, share_at, refine, shade);
         };
         const bool still = !varying && strength == 0.0F && metal::all(frame.output == frame.source);
-        return still ? picture(map, point) : Maps::with(center.last, [&](const auto record) __attribute__((always_inline)) { return with_sample_cost<Reads>(record, drawn); });
+        return still ? picture(map, point) : with_sample_cost<Maps, Reads>(center.last, map, first == center.last, drawn);
     };
     return center.last != nullptr ? filtered() : float4(0.0F);
 }

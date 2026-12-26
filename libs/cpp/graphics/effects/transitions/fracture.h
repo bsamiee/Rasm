@@ -272,7 +272,7 @@ struct Shatter_transition {
         const float wall = pane_wall(settings);
         const Eye_ray sight = Eye_ray::through(at, settings.perspective, at.jitter);
         const shading::Ray_segment falling{float3(sight.point, 0.0F), -sight.rising()};
-        const auto shown = [&](const Shard_instance piece, const Solid_hit hit) {
+        const auto shown = [&](const thread Shard_instance& piece, const thread Solid_hit& hit) {
             const Traced<Shard_instance> found{piece, hit, sight.at(-hit.near)};
             const device shader_shard& shard = *piece.shard;
             const float2 half_size = at.half_size();

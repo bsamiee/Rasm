@@ -236,11 +236,11 @@ auto make_shading_point(const device material_part& part, const Patch patch, con
 
 // --- [SCATTERING]
 
-[[gnu::noinline]] auto scattering_response(const thread Lit_texel& at, const Passage passage) {
+[[gnu::always_inline]] auto scattering_response(const thread Lit_texel& at, const Passage passage) {
     return Scattering_response{viewed(layered(at.surface, at.frame, at.coat_frame, at.base_slope_covariance, at.coat_slope_covariance), passage)};
 }
 
-[[gnu::noinline]] auto scattering_response(const metal_fiber optics, const thread Shading_point& at, const Passage passage) {
+[[gnu::always_inline]] auto scattering_response(const metal_fiber optics, const thread Shading_point& at, const Passage passage) {
     const float4 color = at.texel.surface.base;
     const auto spread = shading::Microfacets{at.texel.base_slope_covariance}.tensor(at.texel.frame);
     const Fiber fiber{optics, Fiber::absorbing(color.rgb * color.a, optics.spread), at.patch.plane.across, at.texel.outward};

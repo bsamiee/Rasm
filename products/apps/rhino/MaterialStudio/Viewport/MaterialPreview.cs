@@ -35,9 +35,11 @@ internal sealed class MaterialPreview(RhinoDoc document) {
         + DocumentEvents.LayersChanged.In(document).Signal() + DocumentEvents.ObjectMappingChanged.In(document).Signal()
         + DocumentEvents.ContentsChanged.In(document).Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Material, unit))
         + ContentEvent.Family.Of<ContentEvent.Associated>().In(document).Choose(static change => change switch {
-            ContentEvent.Added { Content: RenderMaterial } or ContentEvent.Removed or ContentEvent.Replaced => Some(unit),
-            ContentEvent.Changed { Content: var content } => Conversions.Present((content.TopLevelParent ?? content) is RenderMaterial { InDocument: true }, unit),
-            _ => None,
+            ContentEvent.Added added => Conversions.Present(added.Content is RenderMaterial, unit),
+            ContentEvent.Removed or ContentEvent.Replaced => Some(unit),
+            ContentEvent.Changed { Content: var content } => Conversions.Present((content.TopLevelParent ?? content) is RenderMaterial { DocumentOwner: not null }, unit),
+            ContentEvent.TextChanged or ContentEvent.BlossomBegan or ContentEvent.BlossomEnded or ContentEvent.GroupChanged
+                or ContentEvent.Removing or ContentEvent.Renamed or ContentEvent.Replacing => None,
         })
         + DocumentEvents.ObjectReplaced.In(document).Signal() + DocumentEvents.ObjectDeleted.In(document).Signal()
         + DocumentEvents.UndoRedone.In(document).Choose(static args => Conversions.Present(args.IsEndUndo || args.IsEndRedo, unit));
@@ -102,9 +104,9 @@ internal sealed class MaterialPreview(RhinoDoc document) {
         => from shading in use(() => new DisplayMaterial(surface))
            let objects = targets.Filter(target => mapping.IsNone && !target.Part.IsSet).Map(static target => target.Object).Distinct().Strict()
            let parts = targets.Filter(target => mapping.IsSome || target.Part.IsSet)
-           from faces in toSeq(parts.GroupBy(static target => target.Object)).MapM(group =>
-               Calls.Of(() => document.Objects.FindId(group.Key)).Bind(owner =>
-                   Shaded(owner, toSeq(group).Map(static target => target.Part).Filter(static part => part.IsSet).Strict(), shading, mapping)))
+           from faces in toSeq(parts.GroupBy(static target => target.Object)).MapM(surfaces =>
+               Calls.Of(() => document.Objects.FindId(surfaces.Key)).Bind(owner =>
+                   Shaded(owner, toSeq(surfaces).Map(static target => target.Part).Filter(static part => part.IsSet).Strict(), shading, mapping)))
            let look = new ObjectLook(new ObjectScope { Objects = objects }, [new LookEffect.Shaded(surface)])
            let raised = new Figure.Held([new DrawState.Bias(ZBiasMode.TowardsCamera)], faces.Strict())
            let overlays = new ConduitChannel.Figures(Atom(Seq<Figure>(raised)), FrameStage.AfterObjects) { IncludeInCapture = false }

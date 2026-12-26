@@ -100,7 +100,9 @@ public enum MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
     public var invalidation: MetalSurfaceInvalidation = .change()
     public var device: (any MTLDevice)? = nil
 
-    func redraws(after previous: Self) -> Bool { device !== previous.device || invalidation == .update || invalidation != previous.invalidation || program.bundle != previous.program.bundle || state != previous.state }
+    func redraws(after previous: Self) -> Bool {
+        device !== previous.device || invalidation == .update || invalidation != previous.invalidation || program.bundle != previous.program.bundle || state != previous.state
+    }
 }
 
 extension MetalSurfaceContent where State == EmptySurfaceState {

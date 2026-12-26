@@ -484,8 +484,7 @@ extension ParticleSystem {
         return ParticleSystemRecord(
             emitter: SIMD4(lowHalf: middle, highHalf: half), reflection: boundary.reflection, bounds: bounds, center: SIMD2(Float(center.x), Float(center.y)) * bounds,
             pull: (attractor?.pull ?? 0) * strength, swirl: (attractor?.swirl ?? 0) * strength, core: max(attractor?.core ?? 1, 1e-4), curlStrength: curl?.strength ?? 0,
-            curlScale: max(curl?.scale ?? 1, .leastNormalMagnitude), deltaTime: interval, primaries: UInt32(primaries),
-            seed: seed, shape: emitter.record,
+            curlScale: max(curl?.scale ?? 1, .leastNormalMagnitude), deltaTime: interval, primaries: UInt32(primaries), seed: seed, shape: emitter.record,
             births: ParticleBirthsRecord(
                 count: UInt64(births.count), head: UInt32(births.count % primaries), perBurst: UInt32(births.perBurst), newestAge: Float(births.newestAge), interval: Float(births.interval),
                 on: Float(births.pulse.on), off: Float(births.pulse.off), rest: Float(births.rest)))

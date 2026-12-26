@@ -1,5 +1,5 @@
-public import CoreGraphics
 internal import Algorithms
+public import CoreGraphics
 internal import MemberwiseInit
 public import ShadingLayout
 public import VectorLayout
@@ -114,9 +114,7 @@ public struct VectorClip: Equatable, Sendable {
 
     public var segments: [VectorSegment] { subpaths.flatMap(\.closedSegments) }
 
-    public init(segments: [VectorSegment], fillRule: VectorFillRule = .nonZero, opacity: Float = 1) {
-        self.init(subpaths: VectorSubpath.inferred(segments), fillRule: fillRule, opacity: opacity)
-    }
+    public init(segments: [VectorSegment], fillRule: VectorFillRule = .nonZero, opacity: Float = 1) { self.init(subpaths: VectorSubpath.inferred(segments), fillRule: fillRule, opacity: opacity) }
 
     public init(subpaths: [VectorSubpath], fillRule: VectorFillRule = .nonZero, opacity: Float = 1) {
         self.subpaths = subpaths
@@ -173,8 +171,8 @@ public struct VectorPath: Equatable, Sendable {
         strokeStyle: VectorStrokeStyle = .standard, fillRule: VectorFillRule = .nonZero, blendMode: ShaderBlendMode = .normal, clips: [VectorClip] = []
     ) {
         self.init(
-            subpaths: VectorSubpath.inferred(segments), fillColor: fillColor, strokeColor: strokeColor, strokeWidth: strokeWidth, strokeWidthUnit: strokeWidthUnit,
-            strokeStyle: strokeStyle, fillRule: fillRule, blendMode: blendMode, clips: clips)
+            subpaths: VectorSubpath.inferred(segments), fillColor: fillColor, strokeColor: strokeColor, strokeWidth: strokeWidth, strokeWidthUnit: strokeWidthUnit, strokeStyle: strokeStyle,
+            fillRule: fillRule, blendMode: blendMode, clips: clips)
     }
 
     public init(

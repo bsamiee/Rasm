@@ -46,9 +46,17 @@ public struct MaterialEditor: View {
                         Text("Sphere", bundle: .module).tag(MaterialViewFlags.sphere.rawValue)
                         Text("Cube", bundle: .module).tag(MaterialViewFlags.cube.rawValue)
                         Text("Contact sheet", bundle: .module).tag(MaterialViewFlags.usual.rawValue)
-                    } label: { Text("View", bundle: .module) }
-                    Button { revision &+= 1 } label: {
-                        Label { Text("Reload images", bundle: .module) } icon: { Image(systemName: "arrow.clockwise") }
+                    } label: {
+                        Text("View", bundle: .module)
+                    }
+                    Button {
+                        revision &+= 1
+                    } label: {
+                        Label {
+                            Text("Reload images", bundle: .module)
+                        } icon: {
+                            Image(systemName: "arrow.clockwise")
+                        }
                     }.labelStyle(.iconOnly)
                 }
                 switch prepared {
@@ -65,7 +73,9 @@ public struct MaterialEditor: View {
                                 }
                             }.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                         }
-                    } label: { Text("Stages", bundle: .module) }
+                    } label: {
+                        Text("Stages", bundle: .module)
+                    }
                 case .failure(let error): MaterialFailure(error: error)
                 case nil: ProgressView { Text("Preparing material", bundle: .module) }
                 }

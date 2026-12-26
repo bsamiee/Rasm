@@ -103,12 +103,12 @@ typedef struct ROLE(finish, 0.5F) material_glass_coating {
 } material_glass_coating;
 
 typedef struct ROLE(substance, 0.5F) material_glass {
+    material_glass_coating coating;
     material_solid sheet;
     material_glass_roller roller;
     material_spin spin;
     material_ribs ribs MEANING("Threads and drops laid on the near face");
     material_wires wires;
-    material_glass_coating coating;
     uint32_t pane PARAMETER(parameter_unit_one, 0, 1, "A body whose far face the model holds at 0, a pane modelled as one face seen from both sides at 1");
     STAGE
 } material_glass;

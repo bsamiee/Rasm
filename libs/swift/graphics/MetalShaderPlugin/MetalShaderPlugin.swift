@@ -168,10 +168,8 @@ extension URL {
             let includes = (inputDirectories + headerDirectories + search).map(\.canonical).uniqued(on: \.filePath)
             let covered = (inputDirectories + roots.map(\.directoryURL)).map(\.canonical.pathComponents)
             let remaining = includes.filter { directory in directory.isDirectory && !covered.contains { directory.pathComponents.starts(with: $0) } }
-            let included = try remaining.filter { directory in
-                !remaining.contains { parent in parent != directory && directory.pathComponents.starts(with: parent.pathComponents) }
-            }.map { directory throws(ShaderPluginError) in
-                try directory.regularFiles()
+            let included = try remaining.filter { directory in !remaining.contains { parent in parent != directory && directory.pathComponents.starts(with: parent.pathComponents) } }.map {
+                directory throws(ShaderPluginError) in try directory.regularFiles()
             }.flatMap(\.self)
 
             let directory = context.package.directoryURL.canonical
@@ -179,7 +177,8 @@ extension URL {
             let textures = [tools.appending(path: "products/developer/nx/metal/textures/module.modulemap"), tools.appending(path: "products/developer/nx/metal/textures/textures.h")]
             let output = context.pluginWorkDirectoryURL.appending(component: "default.metallib")
             let metalConfiguration = [directory.appending(path: ".config/metal.cfg")].filter(\.exists)
-            let buildConfiguration = [directory.appending(path: ".config/xcode/xcode.xcconfig"), tools.appending(path: "libs/swift/graphics/MetalCompiler/MetalCompiler.swift")] + roots.map(\.cmakeManifest)
+            let buildConfiguration =
+                [directory.appending(path: ".config/xcode/xcode.xcconfig"), tools.appending(path: "libs/swift/graphics/MetalCompiler/MetalCompiler.swift")] + roots.map(\.cmakeManifest)
             let configuration = (metalConfiguration + buildConfiguration.filter(\.exists)).map(\.canonical).uniqued(on: \.filePath)
             let includeOptions = includes.map { "-I\($0.filePath)" }
             let definitions = modules.compactMap { $0 as? ClangSourceModuleTarget }.flatMap(\.preprocessorDefinitions).map { "-D\($0)" }
@@ -188,9 +187,7 @@ extension URL {
             let sources = kernels.sorted { lhs, rhs in lhs.filePath < rhs.filePath }
             let nativeInputs = files.flatMap(\.1)
             let shared = (nativeInputs + included).filter { $0.isHeaderSource || $0.isMetalSource }
-            let headers = Set((local + shared + declaredHeaders + generatedHeaders).map(\.canonical)).subtracting(kernels).subtracting(configuration).sorted { lhs, rhs in
-                lhs.filePath < rhs.filePath
-            }
+            let headers = Set((local + shared + declaredHeaders + generatedHeaders).map(\.canonical)).subtracting(kernels).subtracting(configuration).sorted { lhs, rhs in lhs.filePath < rhs.filePath }
             let interface = Set(nativeInputs.filter { $0.pathExtension == "h" }.map(\.canonical)).sorted { lhs, rhs in lhs.filePath < rhs.filePath }
             let script = tools.appending(path: ".config/cmake/digest.cmake")
             let constant = context.pluginWorkDirectoryURL.appending(component: "ShaderInterface.swift")
@@ -200,8 +197,8 @@ extension URL {
             let digest = { (output: URL, content: String) in
                 [
                     "-Dinterface_root:PATH=\(directory.filePath)", "-Dinterface_include:PATH=\(directory.appending(path: "libs/cpp").filePath)",
-                    "-Dinterface_headers:STRING=\(interface.map(\.filePath).joined(separator: ";"))", "-Dinterface_output:STRING=\(output.filePath)",
-                    "-Dinterface_content:STRING=\(content)", "-P", script.filePath
+                    "-Dinterface_headers:STRING=\(interface.map(\.filePath).joined(separator: ";"))", "-Dinterface_output:STRING=\(output.filePath)", "-Dinterface_content:STRING=\(content)", "-P",
+                    script.filePath
                 ]
             }
             let compile = ["-c", #"cmake "$1" "$2" "$3" "$4" "$5" "$6" "$7" && shift 7 && exec "$@""#, "sh"] + digest(stamp, "[[visible]] void layout_@digest@() {}") + [compiler.url.filePath]

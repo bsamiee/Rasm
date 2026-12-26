@@ -2,6 +2,7 @@
 
 #include "primitives.h" // IWYU pragma: export
 #ifndef __METAL_VERSION__
+#include <stdint.h>
 #ifdef __cplusplus
 #include <cmath> // IWYU pragma: export
 #elif __STDC_HOSTED__ && __has_include(<math.h>)

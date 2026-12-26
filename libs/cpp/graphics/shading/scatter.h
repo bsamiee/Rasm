@@ -373,7 +373,7 @@ static inline auto scatter_tails(const metal_scatter_parameters scatter, const f
 
 static inline auto scatter_levels(const metal_scatter_parameters scatter) -> uint { return metal::min(scatter.levels, uint(metal_scatter_levels)); }
 
-static inline auto scatter_layers(const metal_scatter_parameters scatter) -> uint { return metal::clamp(scatter.layers, 1U, uint(metal_scatter_layers)); }
+static inline auto scatter_layers(const metal_scatter_parameters scatter) -> uint { return metal::min(metal::max(scatter.layers, 1U), uint(metal_scatter_layers)); }
 
 static inline auto scatter_phase(const metal_scatter_parameters scatter) -> float { return scatter.flying != 0U ? metal::fract(scatter.zoom) : 0.0F; }
 

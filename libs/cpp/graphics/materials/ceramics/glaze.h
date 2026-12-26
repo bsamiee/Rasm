@@ -75,12 +75,12 @@ typedef struct material_motif {
 } material_motif;
 
 typedef struct ROLE(substance, 0.6F) material_glazed_tile {
+    material_units units;
+    material_glaze glaze;
     material_matrix clay;
     material_forming forming;
     material_firing firing;
-    material_glaze glaze;
     material_motif motif MEANING("Ornament painted on each tile");
-    material_units units;
     material_joint joint;
     material_matrix grout;
     packed_float4 unglazed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of each kind of piece left without glaze");
@@ -182,7 +182,7 @@ inline auto material_motif::painted(const Surface_state held, const Surface_loca
 // --- [GLAZED_TILE]
 
 inline auto material_glazed_tile::operator()(const Surface_state held) const -> Surface_state {
-    const Laid_unit laid = units.laid(held, [&](const uint key, const float2 center, const float2 period) { return firing.distorted(key, center, period); });
+    const Laid_unit laid = units.laid(held, [&](const auto key, const auto center, const float2 period) { return firing.distorted(key, center, period); });
     const Surface_state unit = laid.state;
     const Surface_state piece = unit.with<&Surface_state::site, &Surface_state::constituent>(unit.stock, uint(material_glazed_tile_clay));
     const Kiln_exposure kiln = firing.exposure(unit.element, laid.center, laid.period);

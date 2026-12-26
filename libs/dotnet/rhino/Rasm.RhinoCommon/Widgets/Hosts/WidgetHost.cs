@@ -157,11 +157,12 @@ public closed record WidgetHost {
 
     internal IO<Option<bool>> Presentation(Guid viewport, Func<bool> open, Func<ViewportIdentity, bool> adopted)
         => IO.lift(() => viewport != Guid.Empty && this is not Drawn && open()).Bind(active => this switch {
+            Drawn => IO.pure(Option<bool>.None),
             _ when !active => IO.pure(Option<bool>.None),
             Overlay { Restricted: true } overlay => overlay.Sites.Map(sites =>
                 sites.Filter(site => site.Id == viewport) is { IsEmpty: false } matching && open()
                     ? Some(matching.ForAll(adopted)) : Option<bool>.None),
-            _ => IO.lift(() => Viewports.With(Held, viewport, row => row.Identity.Filter(_ => open()).Map(adopted))),
+            Overlay or DocumentObject or Unselectable or Grips => IO.lift(() => Viewports.With(Held, viewport, row => row.Identity.Filter(_ => open()).Map(adopted))),
         }).OnMainThread;
 
     // --- [MOUNTING]

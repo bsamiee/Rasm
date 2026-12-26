@@ -58,7 +58,8 @@ internal import Synchronization
 
     private var isValid: Bool {
         let reals = [sea.wind.x, sea.wind.y, sea.fetch, sea.depth, sea.peakEnhancement, sea.directionalSpread, sea.sizes.z, sea.minimumWindSpeed, choppiness, foamHalfLife, foamDrift.x, foamDrift.y]
-        let isSized = (OceanMotion.radix...OceanMotion.longestSide).contains(sea.resolution) && sea.resolution.nonzeroBitCount == 1 && sea.sizes.x > 0 && sea.sizes.x < sea.sizes.y && sea.sizes.y < sea.sizes.z
+        let isSized =
+            (OceanMotion.radix...OceanMotion.longestSide).contains(sea.resolution) && sea.resolution.nonzeroBitCount == 1 && sea.sizes.x > 0 && sea.sizes.x < sea.sizes.y && sea.sizes.y < sea.sizes.z
         let isWindy = sea.minimumWindSpeed > 0 && sea.peakEnhancement >= 1 && sea.directionalSpread >= 0 && (0...1).contains(sea.isotropicShare)
         return reals.allSatisfy(\.isFinite) && isSized && isWindy && sea.fetch > 0 && sea.depth > 0 && choppiness >= 0 && foamHalfLife >= 0
     }
@@ -136,8 +137,9 @@ internal import Synchronization
         let ground = context.resolveLinearSRGB(bedColor)
         let encoding = context.destination.stored(in: output.pixelFormat).displayEncoding
         let parameters = OceanSurfaceUniforms(
-            camera: camera.parameters(width: output.width, height: output.height), sizes: sea.sizes, observer: SIMD3(observer.x, observer.y, Float(signOf: observer.z, magnitudeOf: max(abs(observer.z), 0.01))), sun: sun,
-            water: SIMD3(water.x, water.y, water.z), bed: SIMD3(ground.x, ground.y, ground.z), foam: SIMD3(spray.x, spray.y, spray.z), absorption: waterAbsorption,
+            camera: camera.parameters(width: output.width, height: output.height), sizes: sea.sizes,
+            observer: SIMD3(observer.x, observer.y, Float(signOf: observer.z, magnitudeOf: max(abs(observer.z), 0.01))), sun: sun, water: SIMD3(water.x, water.y, water.z),
+            bed: SIMD3(ground.x, ground.y, ground.z), foam: SIMD3(spray.x, spray.y, spray.z), absorption: waterAbsorption,
             breaking: SIMD2(breakingCompression.lowerBound, breakingCompression.upperBound), sunlight: max(sunlight, 0), foamCoverage: min(max(foam, 0), 1),
             roughness: min(max(waterRoughness, 0.015), 1), refractiveIndex: refractiveIndex, depth: sea.depth, horizon: Float(sin(horizonSoftness.radians)),
             asymmetry: min(max(scatteringAsymmetry, -0.99), 0.99), foam_scale: max(foamScale, 0.001), foam_relief: max(foamRelief, 0), encoding: encoding)

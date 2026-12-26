@@ -27,14 +27,14 @@ public import ShadingLayout
         public static func tile(spanning width: Float, texels: SIMD2<Int>) -> Self {
             let pitch = width / Float(texels.x)
             return Self(
-                placement: MaterialPlacement(origin: PackedFloat3(), texel: pitch, turn: PackedQuaternion(0, 0, 0, 1)), width: texels.x, height: texels.y, across: .periodic,
-                down: .periodic, overlap: pitch * Float(min(texels.x, texels.y)) / 8)
+                placement: MaterialPlacement(origin: PackedFloat3(), texel: pitch, turn: PackedQuaternion(0, 0, 0, 1)), width: texels.x, height: texels.y, across: .periodic, down: .periodic,
+                overlap: pitch * Float(min(texels.x, texels.y)) / 8)
         }
 
         @unsafe fileprivate var record: MaterialDomain {
             unsafe MaterialDomain(
-                placement: placement, positions: positions.map { unsafe opaque($0) }, charts: charts.map { unsafe opaque($0) }, width: UInt32(clamping: width), height: UInt32(clamping: height), across: across,
-                down: down, overlap: overlap, feather: feather, padding: UInt32(clamping: padding), reserved: 0)
+                placement: placement, positions: positions.map { unsafe opaque($0) }, charts: charts.map { unsafe opaque($0) }, width: UInt32(clamping: width), height: UInt32(clamping: height),
+                across: across, down: down, overlap: overlap, feather: feather, padding: UInt32(clamping: padding), reserved: 0)
         }
     }
 
@@ -113,9 +113,7 @@ public import ShadingLayout
         let arena = Arena()
         defer { withExtendedLifetime((arena, material)) {} }
         let graph = try unsafe material.graph(in: library, arena: arena)
-        let handle = try unsafe library.runtime.made { program, error throws(RenderingError) in
-            try unsafe library.runtime.programCreate(library.handle.pointer, graph, program, error)
-        }
+        let handle = try unsafe library.runtime.made { program, error throws(RenderingError) in try unsafe library.runtime.programCreate(library.handle.pointer, graph, program, error) }
         unsafe self.init(handle, in: library, holding: [])
     }
 
@@ -125,10 +123,11 @@ public import ShadingLayout
         switch sources.first {
         case nil: try self.init(design) { _ in nil }
         case .some:
-            let queue = switch design.library.device.makeCommandQueue() {
-            case let queue?: queue
-            case nil: throw RenderingError.unavailable(.commandQueue)
-            }
+            let queue =
+                switch design.library.device.makeCommandQueue() {
+                case let queue?: queue
+                case nil: throw RenderingError.unavailable(.commandQueue)
+                }
             let context = CIContext(mtlCommandQueue: queue, options: [.cacheIntermediates: false, .workingFormat: CIFormat.RGBAf.rawValue])
             let resolved = try await sources.concurrentMap { source async throws(RenderingError) in (source, try await source.binding(using: context, on: queue)) }
             try RenderingError.checkCancellation()
@@ -185,7 +184,9 @@ public import ShadingLayout
         defer { withExtendedLifetime((arena, encoder)) {} }
         let bake = unsafe record(of: planes, over: domain, rows: rows, rowMask: rowMask, environment: environment, pace: pace, in: arena)
         commands.addCompletedHandler { [self] _ in withExtendedLifetime((self, planes, domain, rows, environment)) {} }
-        try unsafe library.runtime.settled { error throws(RenderingError) in try unsafe library.runtime.programEncode(handle.pointer, Unmanaged.passUnretained(encoder as AnyObject).toOpaque(), bake, error) }
+        try unsafe library.runtime.settled { error throws(RenderingError) in
+            try unsafe library.runtime.programEncode(handle.pointer, Unmanaged.passUnretained(encoder as AnyObject).toOpaque(), bake, error)
+        }
     }
 
     @concurrent public func baked(
@@ -243,10 +244,11 @@ extension MaterialProgram {
         func binding(using context: CIContext, on queue: any MTLCommandQueue) async throws(RenderingError) -> ImageBinding {
             try RenderingError.checkCancellation()
             let options: [CIImageOption: Any] = isColor ? [.applyOrientationProperty: true] : [.applyOrientationProperty: true, .colorSpace: NSNull()]
-            let image = switch CIImage(contentsOf: url, options: options) {
-            case let image?: image
-            case nil: throw RenderingError.unreadableImage(url)
-            }
+            let image =
+                switch CIImage(contentsOf: url, options: options) {
+                case let image?: image
+                case nil: throw RenderingError.unreadableImage(url)
+                }
             let bounds = try image.extent.finitePixelExtent()
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: bounds.width, height: bounds.height, mipmapped: false)
             descriptor.usage = [.shaderRead, .shaderWrite, .renderTarget]

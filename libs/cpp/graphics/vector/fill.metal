@@ -15,6 +15,8 @@ struct Vector_quad_vertex_out {
 
 namespace {
 
+[[gnu::noinline]] auto paint_over(const Blending_mode_code mode, const float4 backdrop, const float4 source) -> float4 { return blend_premultiplied(signal_blending(mode), backdrop, source); }
+
 struct Mask_product {
     float opacity;
     float area;
@@ -44,7 +46,7 @@ struct Vector_layers {
     const device packed_float4* hulls;
     metal::float3x3 unprojected;
 
-    auto ink(const uint shape, const uint2 pixel) const -> float4 {
+    [[gnu::noinline]] auto ink(const uint shape, const uint2 pixel) const -> float4 {
         constant vector_view& view = outlines.view;
         const uint paint = outlines.shapes[shape].paint;
         const vector_placement placement = outlines.placements[shape];
@@ -52,11 +54,11 @@ struct Vector_layers {
         return paint == vector_none ? float4(1.0F) : paint_color<Meshes>(paints[paint], stops, mesh, hulls, view.encoding, view.dither, shading::sample_position(pixel), unprojected, cached);
     }
 
-    auto masked(const Mask_product start, const uint stop, const uint2 pixel) const -> Mask_product {
+    [[gnu::noinline]] auto masked(const thread Mask_product& start, const uint stop, const uint2 pixel) const -> Mask_product {
         return fold(
             Steps<Masks>(),
             start,
-            [&](const uint, const Mask_product held) {
+            [&](const uint, const thread Mask_product& held) {
                 const vector_tile_reference at = outlines.reference(held.next, pixel);
                 const vector_tile_range shown = outlines.placements[held.next].shown;
                 const float area = metal::all(pixel / outlines.view.tile_size - shown.first < shown.extent) ? outlines.area(at, pixel) : 0.0F;
@@ -66,7 +68,7 @@ struct Vector_layers {
                 const uint cuts = held.partial + uint(partial);
                 return Mask_product{cuts > 1U && !covered.any() ? 0.0F : opacity, held.area * area, cuts, outlines.shapes[held.next].mask, covered};
             },
-            [&](const Mask_product held) { return held.next != stop && held.next < outlines.view.shape_count && held.opacity > 0.0F; });
+            [&](const thread Mask_product& held) { return held.next != stop && held.next < outlines.view.shape_count && held.opacity > 0.0F; });
     }
 
     auto footprint(const vector_tile_reference own, const uint2 pixel) const -> float2 {
@@ -74,7 +76,7 @@ struct Vector_layers {
         return float2(outlines.area(own, pixel), cover != vector_none ? outlines.area(outlines.reference(cover, pixel), pixel) : 0.0F);
     }
 
-    auto coverage(const vector_tile_reference own, const uint2 pixel, const float2 area, const Mask_product mask, const Mask_product upper) const -> float4 {
+    auto coverage(const vector_tile_reference own, const uint2 pixel, const float2 area, const thread Mask_product& mask, const thread Mask_product& upper) const -> float4 {
         const float body = area.x;
         const float top = upper.opacity > 0.0F ? area.y : 0.0F;
         const uint lower_cuts = uint(body > 0.0F && body < 1.0F);
@@ -98,7 +100,7 @@ struct Vector_layers {
 
     auto first(const uint shape) const -> Mask_product { return Mask_product::start(shape == vector_none ? uint(vector_none) : outlines.shapes[shape].mask); }
 
-    auto operator()(const float4 backdrop, const vector_tile_reference own, const uint2 pixel) const -> float4 {
+    [[gnu::noinline]] auto operator()(const float4 backdrop, const vector_tile_reference own, const uint2 pixel) const -> float4 {
         const uint cover = outlines.shapes[own.shape].over;
         const vector_placement placement = outlines.placements[own.shape];
         const auto prepared = [&] {
@@ -121,14 +123,26 @@ struct Vector_layers {
         };
         const float4 areas = placement.masks.rounds > 0U ? prepared() : measured();
         const auto painted = [&] {
-            const auto blending = [&](const uint shape) { return signal_blending(static_cast<Blending_mode_code>(outlines.shapes[shape].blend_mode)); };
-            const bool dissolve = blending(own.shape).mode == blending_mode_code_dissolve;
+            struct Mixture {
+                float4 lower;
+                float4 source;
+                float4 color;
+            };
+            const auto mode = [&](const uint shape) { return static_cast<Blending_mode_code>(outlines.shapes[shape].blend_mode); };
+            const bool dissolve = mode(own.shape) == blending_mode_code_dissolve;
             const float4 under = dissolve ? float4(0.0F) : backdrop;
-            const float4 lower = areas.x > 0.0F ? blend_premultiplied(blending(own.shape), under, ink(own.shape, pixel)) : under;
-            const float4 source = areas.y > 0.0F ? areas.w * ink(cover, pixel) : float4(0.0F);
-            const float4 line = areas.y > areas.z ? blend_premultiplied(blending(cover), under, source) : under;
-            const float4 both = areas.z > 0.0F ? blend_premultiplied(blending(cover), lower, source) : lower;
-            const float4 mixed = under + (lower - under) * areas.x + (line - under) * (areas.y - areas.z) + (both - lower) * areas.z;
+            const uint parts = areas.z > 0.0F ? 3U : areas.y > 0.0F ? 2U : 1U;
+            const auto composite_part = [&](const uint part, const thread Mixture& held) {
+                const bool body = part == 0U;
+                const bool overlap = part == 2U;
+                const uint shape = body ? own.shape : cover;
+                const float share = body ? areas.x : overlap ? areas.z : areas.y - areas.z;
+                const float4 base = overlap ? held.lower : under;
+                const float4 source = overlap ? held.source : body && areas.x <= 0.0F ? float4(0.0F) : (body ? 1.0F : areas.w) * ink(shape, pixel);
+                const float4 over = share > 0.0F ? paint_over(mode(shape), base, source) : base;
+                return Mixture{body ? over : held.lower, source, held.color + (over - base) * share};
+            };
+            const float4 mixed = fold(Steps<3U>(parts), Mixture{under, float4(0.0F), under}, composite_part).color;
             return dissolve ? blend_normal_premul(backdrop, packed_layer(mixed).dissolved(dissolve_threshold(pixel, own.shape)).packed()) : mixed;
         };
         return areas.x > 0.0F || areas.y > 0.0F ? painted() : backdrop;

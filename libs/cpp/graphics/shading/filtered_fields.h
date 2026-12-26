@@ -113,7 +113,7 @@ struct Place {
 
     template <typename Lane>
     [[gnu::always_inline]] auto vector(const Lane lane) const -> Dual_vector<lanes, N> {
-        return Dual_vector<lanes, N>::made([&](const int axis) { return axis < Rank ? lane(branched(uint(axis))) : Dual<N>(); });
+        return Dual_vector<lanes, N>::made([&](const int axis) __attribute__((always_inline)) { return axis < Rank ? lane(branched(uint(axis))) : Dual<N>(); });
     }
 
     // --- [FOOTPRINT_FILTERING]
@@ -144,7 +144,7 @@ struct Place {
     }
 
     template <typename Evaluate>
-    auto resolved(const Spectrum spectrum, const Evaluate evaluate) const -> Dual<N> {
+    [[gnu::always_inline]] auto resolved(const Spectrum spectrum, const Evaluate evaluate) const -> Dual<N> {
         if constexpr (Filtered) {
             const float2 attenuation = spread(spectrum.width);
             const float kept = attenuation.x * metal::powr(attenuation.y, spectrum.falloff);
@@ -161,12 +161,12 @@ struct Place {
         }
     }
 
-    auto across(const Dual<N> level) const -> float2 { return Filtered ? level.slope * pixel : float2(0.0F); }
+    auto across(const Dual<N>& level) const -> float2 { return Filtered ? level.slope * pixel : float2(0.0F); }
 
-    auto uncertainty(const Dual<N> level) const -> float { return Filtered ? metal::max(level.variance, metal::length_squared(across(level)) / 12.0F) : 0.0F; }
+    auto uncertainty(const Dual<N>& level) const -> float { return Filtered ? metal::max(level.variance, metal::length_squared(across(level)) / 12.0F) : 0.0F; }
 
     template <typename Profile>
-    auto averaged(const Profile profile, const Dual<N> level) const -> Dual<N> {
+    [[gnu::always_inline]] auto averaged(const Profile profile, const Dual<N>& level) const -> Dual<N> {
         const auto seen = profile.averaged(level.value, Blur::of(across(level), level.variance));
         const Dual<N> kept = level.mapped(seen.level, seen.rate, seen.bend);
         return {
@@ -178,9 +178,9 @@ struct Place {
         };
     }
 
-    auto magnitude(const Dual<N> level) const -> Dual<N> {
+    [[gnu::always_inline]] auto magnitude(const Dual<N>& level) const -> Dual<N> {
         const float variance = uncertainty(level);
-        const auto folded = [&] {
+        const auto folded = [&]() __attribute__((always_inline)) {
             const float deviation = metal::sqrt(variance);
             const float standard = level.value / deviation;
             const float side = 1.0F - 2.0F * normal_survival(standard);
@@ -201,7 +201,7 @@ struct Place {
 // --- [DOMAIN_CONSTRUCTION]
 
 template <int Rank, bool Filtered, int L>
-static inline auto placed_at(const metal::vec<float, L> point, const metal::matrix<float, 2, L> pixel) -> Place<Rank, L, Filtered> {
+[[gnu::always_inline]] static inline auto placed_at(const metal::vec<float, L> point, const metal::matrix<float, 2, L> pixel) -> Place<Rank, L, Filtered> {
     return {Dual_vector<L, L>::variables(point), pixel, metal::vec<int, L>(0), 0U, 0U};
 }
 
@@ -230,7 +230,7 @@ static inline auto placed(const Location at) -> decltype(placed(at.point, {at.dx
 }
 
 template <int Rank>
-static inline auto placed_within(const float4 point, const metal::float2x2 pixel) {
+[[gnu::always_inline]] static inline auto placed_within(const float4 point, const metal::float2x2 pixel) {
     const auto lanes = [](const float4 wide) { return lanes_of<Place<Rank, 2>::lanes, float>([&](const int axis) { return axis < Rank ? wide[axis] : 0.0F; }); };
     return placed_at<Rank, true>(lanes(point), {lanes(float4(pixel[0], 0.0F, 0.0F)), lanes(float4(pixel[1], 0.0F, 0.0F))});
 }
@@ -444,35 +444,35 @@ struct Field {
 
     template <typename Frequency>
     auto scaled(const Frequency frequency) const {
-        return over([=](const auto at) { return at.scaled(frequency); });
+        return over([=](const auto& at) __attribute__((always_inline)) { return at.scaled(frequency); });
     }
 
     template <typename Offset>
     auto shifted(const Offset offset) const {
-        return over([=](const auto at) { return at.moved(at.at + offset); });
+        return over([=](const auto& at) __attribute__((always_inline)) { return at.moved(at.at + offset); });
     }
 
     template <typename Axes>
     auto turned(const Axes axes) const {
-        return over([=](const auto at) { return at.moved(axes * at.at); });
+        return over([=](const auto& at) __attribute__((always_inline)) { return at.moved(axes * at.at); });
     }
 
     template <typename Period>
     auto tiled(const Period period) const {
-        return over([=](const auto at) { return at.tiled(period); });
+        return over([=](const auto& at) __attribute__((always_inline)) { return at.tiled(period); });
     }
 
     auto animated(const float turns) const {
-        return over([=](const auto at) { return at.animated(uint(metal::fract(turns) * 0x1p32F)); });
+        return over([=](const auto& at) __attribute__((always_inline)) { return at.animated(uint(metal::fract(turns) * 0x1p32F)); });
     }
 
     auto branched(const uint stream) const {
-        return over([=](const auto at) { return at.branched(stream); });
+        return over([=](const auto& at) __attribute__((always_inline)) { return at.branched(stream); });
     }
 
     template <typename Offset>
     auto warped(const Offset offset) const {
-        return over([=](const auto at) { return at.moved(at.at + offset(at)); });
+        return over([=](const auto& at) __attribute__((always_inline)) { return at.moved(at.at + offset(at)); });
     }
 
     // --- [PROFILE_MAPPING]

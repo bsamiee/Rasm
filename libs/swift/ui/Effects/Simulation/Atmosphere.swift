@@ -336,12 +336,11 @@ private struct SkySurface: SurfaceEffect {
         let chord: (Float) -> Float = { height in (height * (2 * ground + height)).squareRoot() }
         let reach = maxDistance ?? (chord(max(0, cloud.condensation + cloud.condensationSpread + cloud.growth)) + chord(light.air.altitude))
         try RenderingError.require(
-            [travel.x, travel.y, reach, shadowGrowth, cloud.condensation, cloud.growth, cloud.spacing, cloud.radius].allSatisfy(\.isFinite) && dropDiameter > 0 && cloud.spacing > 0,
-            .parameters)
+            [travel.x, travel.y, reach, shadowGrowth, cloud.condensation, cloud.growth, cloud.spacing, cloud.radius].allSatisfy(\.isFinite) && dropDiameter > 0 && cloud.spacing > 0, .parameters)
         return CloudLayerUniforms(
             cloud: cloud, march: MarchParameters(samples: UInt32(min(max(steps, 4), 128)), octaves: UInt32(min(max(octaves, 1), 8)), growth: 1, cutoff: 0.01), travel: travel, diameter: dropDiameter,
-            reach: max(reach, 10), shadowSteps: UInt32(min(max(shadowSteps, 2), 64)), nearSteps: UInt32(min(max(nearSteps, 1), 6)), shadowGrowth: max(shadowGrowth, 1),
-            frame: sample, seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: CloudLayerUniforms.self))
+            reach: max(reach, 10), shadowSteps: UInt32(min(max(shadowSteps, 2), 64)), nearSteps: UInt32(min(max(nearSteps, 1), 6)), shadowGrowth: max(shadowGrowth, 1), frame: sample,
+            seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: CloudLayerUniforms.self))
     }
 
     private func shade(

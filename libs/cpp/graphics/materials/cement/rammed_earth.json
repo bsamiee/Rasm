@@ -1,7 +1,8 @@
 {
+    "material_constituent": { "ochre_soil": { "color": [0.42, 0.265, 0.145], "roughness": 0.94, "ior": 1.5 } },
     "material_rammed_earth": {
         "ochre": {
-            "soil": { "body": { "color": [0.42, 0.265, 0.145], "roughness": 0.94, "ior": 1.5 }, "swell": { "amplitude": 0.0015, "reach": 0.5, "hurst": 0.7, "ductility": 1.0 }, "grain": 0.004, "relief": 0.0004, "persistence": 0.6, "speckle": 0.14, "mottle": 0.08, "patch": 0.25, "porosity": 0.9, "seed": 1 },
+            "soil": { "body": "ochre_soil", "swell": { "amplitude": 0.0015, "reach": 0.5, "hurst": 0.7, "ductility": 1.0 }, "grain": 0.004, "relief": 0.0004, "persistence": 0.6, "speckle": 0.14, "mottle": 0.08, "patch": 0.25, "porosity": 0.9, "seed": 1 },
             "stones": {
                 "aggregate": {
                     "packing": {
@@ -34,7 +35,7 @@
                 "dusting": 0.4
             },
             "lifts": { "height": 0.125, "variation": 0.35, "slump": 0.008, "reach": 0.35, "tone": 0.12, "bleed": 0.14, "depth": 0.03, "seam": 0.0012, "seed": 3 },
-            "ties": { "breaks": { "share": 0.35, "size": 0.014, "slope": 0.4, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "spacing": [1.2, 0.75], "origin": [0.6, 0.4], "radius": 0.013, "taper": 0.9, "depth": 0.05, "tolerance": 0.006, "seed": 4 },
+            "ties": { "breaks": { "share": 0.35, "size": 0.014, "slope": 0.4, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "spacing": [1.2, 0.75], "origin": [0.6, 0.4], "radius": 0.013, "taper": 0.9, "depth": 0.05, "tolerance": 0.006, "plug": "ochre_soil", "seed": 4 },
             "compaction": 0.16,
             "sorting": 0.82,
             "erosion": 0.0023

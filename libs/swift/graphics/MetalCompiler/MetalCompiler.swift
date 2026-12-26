@@ -33,8 +33,7 @@ private struct Tool: Sendable {
 
     func run(_ arguments: [String]) async throws(CompilerError) -> String {
         let result = try await Result { () async throws(any Error) in
-            try await Subprocess.run(
-                executable, arguments: Arguments(arguments), environment: environment, workingDirectory: directory, output: .string(limit: .max), error: .data(limit: .max))
+            try await Subprocess.run(executable, arguments: Arguments(arguments), environment: environment, workingDirectory: directory, output: .string(limit: .max), error: .data(limit: .max))
         }.mapError(CompilerError.underlying).get()
         try CompilerError.catching { try FileHandle.standardError.write(contentsOf: result.standardError) }
         return switch result.terminationStatus.isSuccess {
@@ -82,7 +81,7 @@ private struct SharedObject: Codable, Sendable {
 
     func save(in folder: URL) throws(CompilerError) {
         let manager = FileManager.default
-        let key = fingerprint(files.sorted { $0.key < $1.key }.flatMap { path, digest in [Data(path.utf8), digest] })
+        let key = fingerprint(files.sorted { lhs, rhs in lhs.key < rhs.key }.flatMap { path, digest in [Data(path.utf8), digest] })
         let url = folder.appending(component: key.hexEncodedString()).appendingPathExtension("plist")
         try CompilerError.catching {
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -94,9 +93,7 @@ private struct SharedObject: Codable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private func fingerprint(_ parts: [Data]) -> Data {
-    Data(SHA256.hash(data: Data(parts.flatMap { part in SHA256.hash(data: part) })))
-}
+private func fingerprint(_ parts: [Data]) -> Data { Data(SHA256.hash(data: Data(parts.flatMap { part in SHA256.hash(data: part) }))) }
 
 extension URL {
     fileprivate var resolvedURL: URL { resolvingSymlinksInPath().standardizedFileURL }
@@ -106,7 +103,7 @@ extension URL {
 
     fileprivate var versions: [URL] {
         let files = try? FileManager.default.contentsOfDirectory(at: self, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles)
-        return (files ?? []).filter { $0.pathExtension == "plist" }.sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
+        return (files ?? []).filter { $0.pathExtension == "plist" }.sorted { lhs, rhs in (lhs.modified ?? .distantPast) > (rhs.modified ?? .distantPast) }
     }
 }
 
@@ -156,9 +153,7 @@ extension URL {
         let toolEnvironment = Environment.inherit.updating(["SDKROOT": nil, "TOOLCHAINS": nil, "DEVELOPER_DIR": developerDirectory])
         let xcrun = Tool(executable: .name("xcrun"), environment: toolEnvironment, directory: directory.filePath)
         let queries = [["--find", "metal"], ["--show-sdk-path"], ["--show-sdk-build-version"], ["metal", "--version"], ["metal", "-print-resource-dir"]]
-        let toolchain = try await queries.concurrentMap { query async throws(CompilerError) in
-            try await xcrun.run(["--sdk", "macosx"] + query).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
+        let toolchain = try await queries.concurrentMap { query async throws(CompilerError) in try await xcrun.run(["--sdk", "macosx"] + query).trimmingCharacters(in: .whitespacesAndNewlines) }
         let metal = Tool(executable: .path(FilePath(toolchain[0])), environment: toolEnvironment.updating(["SDKROOT": toolchain[1]]), directory: xcrun.directory)
         let search = ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "MACOSX_DEPLOYMENT_TARGET"].compactMap { key in environment[key].map { "\(key)=\($0)" } }
         let debugInformation = environment["MTL_ENABLE_DEBUG_INFO"]
@@ -221,10 +216,11 @@ extension URL {
         let snapshot = try pendingSources.isEmpty ? inputs : inputs.merging(fingerprints(headerKeys.subtracting(inputs.keys))) { first, _ in first }
         let signature = fingerprint([invocation, Data(inventory.sorted().joined(separator: "\0").utf8)])
         let shared = store.appending(component: "air", directoryHint: .isDirectory)
-        let locations = Dictionary(uniqueKeysWithValues: pendingSources.filter { $0 != stamp && !$0.hasPrefix("/") }.map { source in
-            let key = fingerprint([signature, Data(source.utf8)]).hexEncodedString()
-            return (source, shared.appending(path: "\(key.prefix(2))/\(key)", directoryHint: .isDirectory))
-        })
+        let locations = Dictionary(
+            uniqueKeysWithValues: pendingSources.filter { $0 != stamp && !$0.hasPrefix("/") }.map { source in
+                let key = fingerprint([signature, Data(source.utf8)]).hexEncodedString()
+                return (source, shared.appending(path: "\(key.prefix(2))/\(key)", directoryHint: .isDirectory))
+            })
         let width = max(1, ProcessInfo.processInfo.activeProcessorCount / 2)
         let restored = await pendingSources.concurrentMap(maxConcurrent: width) { source -> Library.Object? in
             let id = UUID()
@@ -234,9 +230,9 @@ extension URL {
         let hits = Dictionary(uniqueKeysWithValues: zip(pendingSources, restored).compactMap { source, object in object.map { (source, $0) } })
         let missing = pendingSources.filter { hits[$0] == nil }
         let rebuilt: [Library.Object]
-        switch missing.isEmpty {
-        case true: rebuilt = []
-        case false:
+        switch missing {
+        case []: rebuilt = []
+        default:
             let moduleFlags = try await missing == [stamp] ? [] : textureModule(in: store, metal: metal, identity: identity, options: base, inputs: snapshot)
             let arguments = compile + prefixMap
             let slots = store.appending(component: "places", directoryHint: .isDirectory)
@@ -288,8 +284,7 @@ extension URL {
             let air = try CompilerError.catching { try Data(contentsOf: file, options: .mappedIfSafe) }
             try SharedObject(files: files, air: air).save(in: folder)
         }
-        let state = Library(
-            driver: driver, invocation: invocation, inputs: captured, headers: inventory, objects: members, linkInputs: linkInputs, linkOptions: link, output: outputDigest)
+        let state = Library(driver: driver, invocation: invocation, inputs: captured, headers: inventory, objects: members, linkInputs: linkInputs, linkOptions: link, output: outputDigest)
         try CompilerError.catching {
             try PropertyListEncoder().encode(state).write(to: manifest, options: .atomic)
             let used = Set(compiled.map { $0.file(in: cache).lastPathComponent })
@@ -321,17 +316,13 @@ extension URL {
         case false:
             let staged = folder.appending(component: UUID().uuidString).appendingPathExtension("pcm")
             defer { _ = try? manager.removeItem(at: staged) }
-            try CompilerError.catching {
-                try zip(sources, copies).forEach { source, copy in try Data(contentsOf: source).write(to: copy, options: .atomic) }
-            }
+            try CompilerError.catching { try zip(sources, copies).forEach { source, copy in try Data(contentsOf: source).write(to: copy, options: .atomic) } }
             let command = [validated, "-Xclang", "-emit-module", "-Xclang", "-fmodule-name=textures", "-x", "metal", "-c", map.filePath.string, "-o", staged.filePath.string]
             _ = try await metal.run(flags + command)
             let captured = try fingerprints(Set(dependencies))
-            let changed = dependencies.filter { captured[$0] != inputs[$0] }
-            switch changed.isEmpty {
-            case false: throw .modifiedInputs(changed)
-            case true:
-                try CompilerError.catching { try staged.filePath.rename(to: pcm.filePath) }
+            switch dependencies.filter({ captured[$0] != inputs[$0] }) {
+            case []: try CompilerError.catching { try staged.filePath.rename(to: pcm.filePath) }
+            case let changed: throw .modifiedInputs(changed)
             }
         }
         return [validated, "-Xclang", "-fmodule-file=\(pcm.filePath.string)"]

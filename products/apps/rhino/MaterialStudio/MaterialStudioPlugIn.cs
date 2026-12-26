@@ -32,7 +32,7 @@ public sealed class MaterialsPanel(RhinoDoc document) : DefinedPanel<MaterialsPa
         Clock = TimeProvider.System,
         Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Materials),
         Model = Placement.Model,
-        Drafted = Some<Func<RhinoDoc, Option<(Option<HashSet<Key>> Selection, MaterialCatalog Value)>, IO<Unit>>>(MaterialCatalog.Drafted),
+        Drafted = Some(MaterialCatalog.Drafted),
         Observe = MaterialCatalog.Observe,
     };
 

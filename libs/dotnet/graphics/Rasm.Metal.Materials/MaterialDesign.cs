@@ -56,7 +56,7 @@ public sealed class MaterialStep {
 }
 
 public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
-    private unsafe delegate material_status Making(material_library* library, material_design** made, material_error** error);
+    private delegate material_status Making(material_library* library, material_design** made, material_error** error);
 
     internal sealed unsafe class Held : MaterialHandle {
         internal material_design* Native => (material_design*)handle;
@@ -135,9 +135,12 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     public IO<UInt128> AssetDigest
         => from digest in IO.lift(static () => new XxHash128())
            from appended in ImageBindings.Map(static image => image.Path).Distinct().IterM(path => IO.liftAsync(async environment => {
-               await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16, FileOptions.Asynchronous);
-               _ = digest.Text(path).Integer(stream.Length);
-               await digest.AppendAsync(stream, environment.Token).ConfigureAwait(false);
+               FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16, FileOptions.Asynchronous);
+               await using (stream.ConfigureAwait(false)) {
+                   _ = digest.Text(path).Integer(stream.Length);
+                   await digest.AppendAsync(stream, environment.Token).ConfigureAwait(false);
+               }
+
                return unit;
            }))
            select digest.GetCurrentHashAsUInt128();

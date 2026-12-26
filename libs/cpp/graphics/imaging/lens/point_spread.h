@@ -143,7 +143,7 @@ inline auto Defocus_spread::operator()(const float2 offset) const -> float4 {
 
 // --- [DIFFRACTION]
 
-inline auto diffraction_intensity(const Diffraction_spread spread, const float2 offset, const Diffraction_aperture pupil, const threadgroup Aperture_edge* edges) -> float4 {
+inline auto diffraction_intensity(const constant Diffraction_spread& spread, const float2 offset, const Diffraction_aperture pupil, const threadgroup Aperture_edge* edges) -> float4 {
     const metal_spectral_quadrature range = visible_light;
     const float scale = airy_zero / spread.radius;
     const auto amplitude = [&](const float4 across, const float4 down) {

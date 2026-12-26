@@ -42,6 +42,11 @@ struct material_error {
 
 namespace graphics::materials {
 
+struct Scalar_limits {
+    double least;
+    double most;
+};
+
 struct Record_definition {
     NSDictionary<NSString*, id>* _Nullable definition;
     std::string name;
@@ -179,9 +184,10 @@ constexpr auto with_scalar(material_scalar scalar, Visit visit) -> std::invoke_r
 
 inline auto end_of(const auto& control) -> std::size_t { return control.offset + std::size_t{control.lanes} * material_scalar_size(control.scalar); }
 
-constexpr auto limits_of(material_scalar scalar) -> std::pair<double, double> {
-    return with_scalar(
-        scalar, [](auto number) static { return std::pair{static_cast<double>(std::numeric_limits<decltype(number)>::lowest()), static_cast<double>(std::numeric_limits<decltype(number)>::max())}; });
+constexpr auto limits_of(material_scalar scalar) -> Scalar_limits {
+    return with_scalar(scalar, [](auto number) static {
+        return Scalar_limits{.least = static_cast<double>(std::numeric_limits<decltype(number)>::lowest()), .most = static_cast<double>(std::numeric_limits<decltype(number)>::max())};
+    });
 }
 
 auto named(std::span<const material_entry> entries) -> std::map<std::string, std::string>;
@@ -223,7 +229,8 @@ inline auto levels_of(id<MTLTexture> _Nullable texture, std::size_t first, std::
 
 auto library_of(const material_program& program) -> Library&;
 
-auto compiled(Library& library, std::vector<Node> nodes, std::size_t formed) -> std::expected<material_program*, graphics::scheduling::Failure>;
+auto compile_program(Library& library, std::vector<Node> nodes, std::size_t formed)
+    -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, graphics::scheduling::Failure>;
 
 auto rasterized(const material_program& program, const material_domain& domain, scheduling_pace pace, std::uint32_t wanted) -> std::expected<Baked_maps, graphics::scheduling::Failure>;
 

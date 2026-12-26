@@ -136,8 +136,7 @@ extension PairedTransition {
             var record = share == .arriving ? stated.reversed : stated
             record.frame.progress = held
             let arguments: [Shader.Argument] = [
-                .data(record.bytes), .floatArray((draw.grid?.vectors ?? []).flatMap { vector in [vector.x, vector.y] }),
-                .float2(Float(draw.grid?.columns ?? 0), Float(draw.grid?.rows ?? 0))
+                .data(record.bytes), .floatArray((draw.grid?.vectors ?? []).flatMap { vector in [vector.x, vector.y] }), .float2(Float(draw.grid?.columns ?? 0), Float(draw.grid?.rows ?? 0))
             ]
             let name = "transition_\(type(of: record).name)"
             let coverage = draw.coverage?.picture(in: size)?.image ?? EffectDraw.blank
@@ -145,8 +144,7 @@ extension PairedTransition {
                 switch record.delayGrid {
                 case let grid? where held > 0 && held < 1:
                     delayImage(
-                        size: grid, extent: stage.extent, destination: destination, function: "\(name)_delays_view",
-                        arguments: arguments + [.float(Float(context.pixelLength)), .image(coverage)])
+                        size: grid, extent: stage.extent, destination: destination, function: "\(name)_delays_view", arguments: arguments + [.float(Float(context.pixelLength)), .image(coverage)])
                 default: destination ?? coverage
                 }
             return Shader(
@@ -203,7 +201,7 @@ extension TransitionRecord {
     var reversed: Self { self }
     var delayGrid: CGSize? { nil }
 
-    func passes(from inputs: [(any MTLTexture)?], into output: any MTLTexture, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
+    func passes(from inputs: [(any MTLTexture)?], into output: any MTLTexture, graph _: inout PassGraph) throws(RenderingError) -> [Pass] {
         [transitionPass(Self.name, from: inputs, into: output, buffers: [.bytes(Array(bytes), accesses: [])])]
     }
 }
@@ -233,9 +231,7 @@ extension PrismTransition: TransitionRecord {
         let width = Int(shader_transition_lanes) >> (Int.bitWidth - (samples - 1).leadingZeroBitCount)
         let grid = Pass.Grid.cooperative(MTLSize(width: (output.width + width - 1) / width, height: output.height, depth: 1), simdgroups: 1)
         let record = Pass.Argument.value(prism)
-        func draw(_ delays: (any MTLTexture)?) -> Pass {
-            transitionPass(Self.name, from: [inputs[0], inputs[1], delays, nil, nil], into: output, buffers: [record], grid: grid)
-        }
+        func draw(_ delays: (any MTLTexture)?) -> Pass { transitionPass(Self.name, from: [inputs[0], inputs[1], delays, nil, nil], into: output, buffers: [record], grid: grid) }
         switch (stagger, frame.progress) {
         case (0, _), (_, 0), (_, 1): return [draw(nil)]
         default:

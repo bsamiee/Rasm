@@ -79,7 +79,7 @@ auto decode_definition(NSDictionary<NSString*, id>* stage, material_role role) -
         const auto lanes = whole(parameter, @"lanes");
         const auto least = number(parameter[@"least"], -INFINITY);
         const auto most = number(parameter[@"most"], INFINITY);
-        const auto add = [&]() -> std::expected<void, Failure> {
+        const auto add = [&] -> std::expected<void, Failure> {
             auto& cases = made->cases.emplace_back();
             each_item(parameter, @"cases", [&](NSDictionary<NSString*, id>* choice) { cases.push_back({.name = kept(choice, @"name").c_str(), .value = whole(choice, @"value")}); });
             made->enumerations.push_back(text(parameter, @"enumeration"));
@@ -127,7 +127,7 @@ auto decode_definition(NSDictionary<NSString*, id>* stage, material_role role) -
                     const auto value = lanes[lane].doubleValue;
                     const auto [least, most] = limits_of(at->scalar);
                     const bool fits = value >= least && value <= most && (at->scalar == material_scalar_float32 || std::is_eq(std::trunc(value) <=> value));
-                    const auto assign = [&]() -> std::expected<void, Failure> {
+                    const auto assign = [&] -> std::expected<void, Failure> {
                         store(std::span{record}.subspan(at->offset + lane * material_scalar_size(at->scalar)), at->scalar, value);
                         return {};
                     };
@@ -316,8 +316,8 @@ auto Library::open(const material_shaders& source) -> std::expected<void, Failur
         NSDictionary<NSString*, NSNumber*>* const named = document[@"interface"][@"cases"][@"material_field_kind"];
         NSArray<NSDictionary<NSString*, id>*>* const stated_channels = document[@"channels"];
         NSString* const layout = [NSString stringWithFormat:@"layout_%@", document[@"digest"]];
-        const auto register_channels = [&]() -> std::expected<void, Failure> {
-            const auto keep = [&]() -> std::expected<void, Failure> {
+        const auto register_channels = [&] -> std::expected<void, Failure> {
+            const auto keep = [&] -> std::expected<void, Failure> {
                 channel_definition = stated_channels;
                 each_item(document, @"channels", channelled);
                 return {};

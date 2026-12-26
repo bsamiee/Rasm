@@ -128,7 +128,7 @@ struct Traversal {
     float3 depth = float3(0.0F);
 
     template <typename Source>
-    auto through(const Medium medium, const float first, const float place, const float width, const float draw, const Source source) const -> Traversal {
+    auto through(const Medium medium, const float first, const float place, const float width, const float draw, const Source& source) const -> Traversal {
         const float3 taken = medium.extinction() * width;
         const auto crossed = [&] {
             const Segment segment{first, width, place, depth, taken, draw};

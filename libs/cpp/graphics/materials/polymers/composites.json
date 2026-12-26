@@ -20,6 +20,6 @@
     },
     "material_composite": {
         "twill_carbon": { "cloth": "carbon", "finish": "lacquer", "matrix": [0.008, 0.008, 0.009], "matrix_roughness": 0.3, "ply": 0.00035, "plies": 12, "interleaf": 3e-5, "crossing": 0.7854, "voids": 0.004, "void_size": 0.00024 },
-        "forged_carbon": { "chopped": "forged", "finish": "lacquer", "matrix": [0.008, 0.008, 0.009], "matrix_roughness": 0.3, "voids": 0.006, "void_size": 0.00028 }
+        "forged_carbon": { "chopped": "forged", "finish": "lacquer", "matrix": [0.008, 0.008, 0.009], "matrix_roughness": 0.3, "plies": 1, "voids": 0.006, "void_size": 0.00028 }
     }
 }

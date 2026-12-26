@@ -665,7 +665,7 @@ static inline auto hairs(const Strewing law, const float2 point, const float tex
     });
 }
 
-static inline auto tooth_of(const Paper_stock stock, const float2 point, const float texel, const uint seed) -> Dual<2> {
+static inline auto tooth_of(const thread Paper_stock& stock, const float2 point, const float texel, const uint seed) -> Dual<2> {
     constexpr uint directions = 3U;
     const uint field = pcg(uint3(seed, 0U, 1U)).x;
     const float seen = noise_visibility(texel / stock.tooth_size);

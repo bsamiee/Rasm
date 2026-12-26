@@ -22,8 +22,8 @@ typedef struct ROLE(wear, 0.3F) material_glow {
 } material_glow;
 
 typedef struct ROLE(substance, 0.2F) material_treated_metal {
-    material_metal metal;
     material_coating coating MEANING("What was grown, fired or sprayed on it: oxide with its dye, enamel, lacquer or mill scale");
+    material_metal metal;
     material_strands scores MEANING("Scratches deep enough to cut through that to the metal");
     material_glow glow MEANING("Heat it still holds");
     STAGE

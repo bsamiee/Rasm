@@ -475,7 +475,7 @@ private:
         ankerl::unordered_dense::set<const scene::List*> visited;
         for_hosts(state, [&](const std::shared_ptr<scene::Host>& host) {
             const auto list = visible(*host) ? state.lists.copy(host->list()).value_or(nullptr) : nullptr;
-            const auto unseen = list && visited.emplace(list.get()).second ? std::optional<scene::List&>{*list} : std::nullopt;
+            const auto unseen = values::borrowed(list && visited.emplace(list.get()).second ? list.get() : nullptr);
             std::ranges::for_each(unseen, work);
         });
     }

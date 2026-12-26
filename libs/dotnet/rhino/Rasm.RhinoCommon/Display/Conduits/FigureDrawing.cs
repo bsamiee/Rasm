@@ -89,6 +89,10 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
 
     // --- [FACES]
 
+    private static IO<Seq<Mesh>> Meshes(GeometryBase piece, Option<MeshingParameters> meshing)
+        => piece is Mesh mesh ? IO.pure(Seq(mesh))
+            : Scopes.Acquired(IO.lift(() => MeshRequest.Tessellate(piece, MeshType.Analysis, meshing).Map(static parts => toSeq(parts))));
+
     private static IO<Func<DisplayPipeline, Fin<Unit>>> Shade(Figure.Shaded shaded)
         => shaded.Finish switch {
             Finish.Material material => Batch(shaded.Geometry, piece => Material(piece, material)),
@@ -197,20 +201,18 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
     // --- [ANALYSIS]
 
     private static IO<Func<DisplayPipeline, Fin<Unit>>> Analyze(Figure.Analyzed analyzed) {
-        IO<Func<DisplayPipeline, Fin<Unit>>> Meshes(GeometryBase piece, Action<DisplayPipeline, Mesh> draw)
-            => piece is Mesh mesh ? Paint(pipeline => draw(pipeline, mesh))
-                : Scopes.Acquired(IO.lift(() => MeshRequest.Tessellate(piece, MeshType.Analysis, analyzed.Meshing).Map(static parts => toSeq(parts))))
-                    .Bind(meshes => Paint(pipeline => {
-                        foreach (Mesh part in meshes.AsSpan())
-                            draw(pipeline, part);
-                    }));
+        IO<Func<DisplayPipeline, Fin<Unit>>> PaintMeshes(GeometryBase piece, Action<DisplayPipeline, Mesh> draw)
+            => Meshes(piece, analyzed.Meshing).Bind(meshes => Paint(pipeline => {
+                foreach (Mesh part in meshes.AsSpan())
+                    draw(pipeline, part);
+            }));
 
         return analyzed.Analysis.Preview(
             environment: settings => Batch(analyzed.Geometry, piece => piece is Brep brep && analyzed.Meshing.IsNone
                 ? Paint(pipeline => pipeline.DrawEmapPreview(brep, analyzed.Color, settings))
-                : Meshes(piece, (pipeline, mesh) => pipeline.DrawEmapPreview(mesh, analyzed.Color, settings))),
+                : PaintMeshes(piece, (pipeline, mesh) => pipeline.DrawEmapPreview(mesh, analyzed.Color, settings))),
             contours: effect => Batch(analyzed.Geometry, piece =>
-                Meshes(piece, (pipeline, mesh) => pipeline.DrawMeshShaded(mesh, analyzed.Color, effect))),
+                PaintMeshes(piece, (pipeline, mesh) => pipeline.DrawMeshShaded(mesh, analyzed.Color, effect))),
             native: row => {
                 Option<rhino_mesh_parameters> parameters = analyzed.Meshing.Map(Native.Meshing);
                 return Batch(analyzed.Geometry, piece => Preview(Some(piece), parameters, default, analyzed.Color, row));

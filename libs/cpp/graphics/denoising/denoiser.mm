@@ -526,8 +526,7 @@ extern "C" metal_status metal_denoiser_create(
 extern "C" void metal_denoiser_destroy(metal_denoiser* _Nullable denoiser) noexcept {
     std::ranges::for_each(target_of(denoiser), [](metal_denoiser& owner) static {
         const bool outstanding = dispatch_get_specific(&owner) != nullptr || (owner.active && dispatch_group_wait(owner.active->completion_group, owner.active->deadline) != 0);
-        const auto release = outstanding ? dispatch_async_f : dispatch_sync_f;
-        release(owner.completion, &owner, release_denoiser);
+        outstanding ? dispatch_async_f(owner.completion, &owner, release_denoiser) : release_denoiser(&owner);
     });
 }
 

@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.InteropServices;
+using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
@@ -75,12 +77,25 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
             .Map(static slot => (Name: string.Concat(slot.Input.Channel.Exchange.Where(char.IsAsciiLetterOrDigit)), slot.Role))
             .Where(static item => item.Name.Length > 0)
             .GroupBy(static item => item.Name, StringComparer.OrdinalIgnoreCase)
-            .Where(static group => group.Count() == 1).Select(static group => group.First()))
+            .Where(static group => group.Take(2).Count() is 1).Select(static group => group.First()))
         .DistinctBy(static item => item.Name, StringComparer.OrdinalIgnoreCase)
         .ToFrozenDictionary(static item => item.Name, static item => item.Role, StringComparer.OrdinalIgnoreCase);
 
     public static Seq<TextureType> Roles { get; } = s_channels.Map(static channel => channel.Role).Strict();
     internal static Seq<material_property> Properties { get; } = s_channels.Bind(static channel => channel.Sources).Distinct().Strict();
+
+    internal static Seq<TextureType> Supplied(MaterialMaps maps) {
+        FrozenSet<material_property> inputs = maps.Constants.Map(static channel => channel.Property)
+            .Concat(maps.Planes.Select(static plane => plane.Channel.Property)).ToFrozenSet();
+        return s_channels.Filter(channel => channel.Role is not TextureType.PBR_OpacityRoughness || inputs.Contains(material_property.transmission))
+            .Filter(channel => inputs.Contains(channel.Input) || channel.Input switch {
+                material_property.color => inputs.Contains(material_property.@base),
+                material_property.metalness => inputs.Contains(material_property.conductor),
+                material_property.resolved_roughness => inputs.Contains(material_property.roughness),
+                material_property.coat_resolved_roughness => inputs.Contains(material_property.coat_roughness),
+                _ => channel.Input.Channel.Derived && channel.Input.Sources.Exists(inputs.Contains),
+            }).Map(static channel => channel.Role).Strict();
+    }
 
     public Option<Either<double, UnitsNet.Length>> Amount { get; init; }
     public bool Enabled { get; init; } = true;
@@ -90,11 +105,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
     public Option<bool> UseAlpha { get; init; }
     public bool IsNormalMap { get; private init; }
     public Option<FilePath> File {
-        get => Source switch {
-            ContentSource.Image image => Some(image.File),
-            ContentSource.Xml => field,
-            _ => None,
-        };
+        get => Optional(Source as ContentSource.Image).Map(static image => image.File) || field.Filter(_ => Source is ContentSource.Xml);
         private init;
     }
 
@@ -112,21 +123,21 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
         UseAlpha = Some(role is TextureType.PBR_BaseColor),
     };
 
-    public MaterialTexture WithImage(FilePath file) => Source switch {
-        _ when File == Some(file) => this,
-        ContentSource.Xml when File.IsSome => this with { File = Some(file), IsNormalMap = false },
-        ContentSource.Image => this with { Source = new ContentSource.Image(file), IsNormalMap = false },
-        _ => Image(Role, file) with { Projection = Projection, Amount = Amount, Enabled = Enabled, Edits = Edits },
+    public MaterialTexture WithImage(FilePath file) => File switch {
+        var held when held == Some(file) => this,
+        { IsSome: true } when Source is ContentSource.Xml => this with { File = Some(file), IsNormalMap = false },
+        { IsSome: true } => this with { Source = new ContentSource.Image(file), IsNormalMap = false },
+        { IsSome: false } => Image(Role, file) with { Projection = Projection, Amount = Amount, Enabled = Enabled, Edits = Edits },
     };
 
     internal static MaterialTexture Sampled(TextureType role, FilePath file, TextureProjection projection, UnitsNet.Length heightSpan, UnitsNet.Length scatteringRadius)
         => Image(role, file) with {
             IsNormalMap = role is TextureType.Bump or TextureType.PBR_ClearcoatBump,
             Projection = Some(projection),
-            Amount = Some(role switch {
-                TextureType.PBR_Displacement => Right<double, UnitsNet.Length>(heightSpan),
-                TextureType.PBR_SubsurfaceScatteringRadius => Right<double, UnitsNet.Length>(scatteringRadius),
-                _ => Left<double, UnitsNet.Length>(1d),
+            Amount = Some<Either<double, UnitsNet.Length>>(role switch {
+                TextureType.PBR_Displacement => heightSpan,
+                TextureType.PBR_SubsurfaceScatteringRadius => scatteringRadius,
+                _ => 1d,
             }),
         };
 
@@ -145,9 +156,9 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
                 double amount = material.ChildSlotAmount(slot) / 100d;
                 ContentSource source = images.Find(role).Map<ContentSource>(static file => new ContentSource.Image(file)).IfNone(() => new ContentSource.Xml(texture.Xml));
                 return new MaterialTexture(role, source) {
-                    Amount = Some(role switch {
-                        TextureType.PBR_Displacement or TextureType.PBR_SubsurfaceScatteringRadius => Right<double, UnitsNet.Length>(Quantities.From(amount, material.ModelUnits)),
-                        _ => Left<double, UnitsNet.Length>(amount),
+                    Amount = Some<Either<double, UnitsNet.Length>>(role switch {
+                        TextureType.PBR_Displacement or TextureType.PBR_SubsurfaceScatteringRadius => Quantities.From(amount, material.ModelUnits),
+                        _ => amount,
                     }),
                     Enabled = material.ChildSlotOn(slot),
                     File = Conversions.Present(texture.Filename).Bind(static path => FilePath.From(path).ToOption()),
@@ -169,11 +180,9 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
                 _ => material.TextureChildSlotName(RenderMaterial.SlotFromTextureType(Role)),
             }).ToFin(Fault.Of(RhinoReason.Unsupported, (material.TypeId, Role))))
             let context = Contents.Context(material)
-            let current = Optional(material.FindChild(slot) as RenderTexture).Filter(texture => Source switch {
-                ContentSource.Image => texture.TypeId == ContentUuids.BitmapTextureType || texture.TypeId == ContentUuids.SimpleBitmapTextureType,
-                ContentSource.Xml xml => previous.Exists(held => held.Source == Source) || texture.Xml == xml.Text,
-                _ => false,
-            })
+            let current = Optional(material.FindChild(slot) as RenderTexture).Filter(texture =>
+                (Source is ContentSource.Image && (texture.TypeId == ContentUuids.BitmapTextureType || texture.TypeId == ContentUuids.SimpleBitmapTextureType))
+                || (Source is ContentSource.Xml xml && (previous.Exists(held => held.Source == Source) || string.Equals(texture.Xml, xml.Text, StringComparison.Ordinal))))
             let held = previous.Filter(_ => current.IsSome)
             let edits = Settings(held)
             from applied in current.Match(
@@ -214,8 +223,10 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
         => new(role, input, names) { Read = static (_, sample) => new Vector3(sample.W) };
 
     private static Channel Normal(TextureType role, material_property input, params Seq<string> names)
-        => new(role, input, names) { Read = static (_, sample) =>
-            ((sample.AsVector3() switch { { X: 0f, Y: 0f, Z: 0f } => Vector3.UnitZ, var normal => Vector3.Normalize(normal) }) + Vector3.One) * 0.5f };
+        => new(role, input, names) {
+            Read = static (_, sample) =>
+            (sample.AsVector3() switch { { X: 0f, Y: 0f, Z: 0f } => Vector3.UnitZ, var normal => Vector3.Normalize(normal) } + Vector3.One) * 0.5f
+        };
 
     private static Channel Tint(TextureType role, material_property input, string name)
         => new(role, input, name) {
@@ -266,8 +277,16 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
     }
 
     public static PixelFrame Displayed(PixelFrame frame)
-        => frame.Content.Encoding.Map(encoding => frame.Straight.Map(new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb), encoding.Transform(ColorEncoding.Srgb)))
-            .IfNone(frame);
+        => frame.Content.Encoding.Map(encoding => {
+            PixelContent.Colors display = new(AlphaConvention.Straight, ColorEncoding.Srgb);
+            return frame.Content is PixelContent.Colors colors && colors.Alpha == AlphaConvention.Straight
+                ? frame.Map(display, encoding.Transform(ColorEncoding.Srgb))
+                : new PixelFrame(frame.Origin, frame.Size, frame.Extent, display, block => {
+                    using MemoryOwner<Vector4> pixels = MemoryOwner<Vector4>.Allocate(frame.Size.Width * frame.Size.Height);
+                    _ = frame.Rebased().CopyStraightTo(pixels.Memory, ColorEncoding.Srgb).ThrowIfFail();
+                    MemoryMarshal.Cast<Vector4, float>(pixels.Span).CopyTo(block);
+                });
+        }).IfNone(frame);
 
     public static bool Colored(TextureType role) => s_byRole.GetValueOrDefault(role) is { Color: true };
     internal static bool Floating(TextureType role) => s_byRole.GetValueOrDefault(role) is { Floating: true };

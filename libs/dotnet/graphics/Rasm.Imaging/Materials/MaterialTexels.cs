@@ -34,7 +34,8 @@ public static class MaterialTexels {
             [material_property.direction] = ([material_property.anisotropy], static texel => {
                 RoughnessLobe lobe = RoughnessLobe.Of(texel.surface.roughness, texel.surface.anisotropy);
                 return new Vector4(lobe.Anisotropy, lobe.Tangent.Map(static tangent => -(float)tangent.Radians).IfNone(0f), 0f, 0f);
-            }),
+            }
+            ),
         }.ToFrozenDictionary();
 
     private static Vector4 Normal(Vector2 slope) => new(Vector3.Normalize(new Vector3(-slope.X, slope.Y, 1f)), 0f);

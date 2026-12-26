@@ -11,7 +11,7 @@ import pytest
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 from rasm.testing.shaders import material_library
-from rasm.textures.materials.library import MaterialLibrary
+from rasm.textures.materials.library import MaterialFailure, MaterialLibrary
 from rasm.textures.materials.listing import Image, Listing, Varying
 
 pytestmark = [pytest.mark.skipif(sys.platform != "darwin" or material_library() is None, reason="Metal device and a built material library"), pytest.mark.timeout(30, method="thread")]
@@ -61,4 +61,5 @@ def test_a_control_follows_its_picture_and_leaves_the_others_alone(library: Mate
 def test_a_refused_control_is_named_with_its_limits(library: MaterialLibrary) -> None:
     """Report the control outside its limits before any work reaches the device."""
     pictured = library.material("texture", "photograph", roughness=3.0)
-    assert any("roughness leaves its limits 0.0" in fault.message for fault in refused(library.bake(pictured, texels=32), Reason.FAILED, subject=pictured.stage.name))
+    (fault,) = refused(library.bake(pictured, texels=32), Reason.FAILED, subject=pictured.stage.name, cause=MaterialFailure)
+    assert "roughness leaves its limits 0 to 1 or varies as another type" in fault.message

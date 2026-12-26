@@ -119,7 +119,7 @@ struct Outline_arc_writer {
     uint capacity;
     uint shape;
 
-    auto operator()(const Quadratic_arc traced) const -> void {
+    [[gnu::noinline]] auto operator()(const Quadratic_arc traced) const -> void {
         const float2 start = snap_to_subpixel_grid(traced.start);
         const float2 end = snap_to_subpixel_grid(traced.end);
         const float2 low = metal::min3(start, traced.control, end);

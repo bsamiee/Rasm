@@ -100,12 +100,13 @@ struct Film {
     float weight;
     metal_film_layer layer;
 
+    [[gnu::noinline]] auto coated(const float cosine, const float ambient, const Phasor beneath, const thread Seen_bundle& light, const float3 bare) const -> float3 {
+        const auto seen = [&](const metal_film_layer film) { return light(film_light(cosine, light.at, film, beneath, ambient).reflected); };
+        return metal::clamp(bare + weight * (seen(layer) - seen({.index = ambient})), 0.0F, metal::max(bare, 1.0F));
+    }
+
     auto operator()(const float cosine, const float ambient, const Phasor beneath, const Seen_bundle light, const float3 bare) const -> float3 {
-        const auto coated = [&] {
-            const auto seen = [&](const metal_film_layer film) { return light(film_light(cosine, light.at, film, beneath, ambient).reflected); };
-            return metal::clamp(bare + weight * (seen(layer) - seen({.index = ambient})), 0.0F, metal::max(bare, 1.0F));
-        };
-        return weight > 0.0F && layer.thickness > 0.0F ? coated() : bare;
+        return weight > 0.0F && layer.thickness > 0.0F ? coated(cosine, ambient, beneath, light, bare) : bare;
     }
 };
 

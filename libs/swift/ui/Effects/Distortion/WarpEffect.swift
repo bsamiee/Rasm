@@ -633,7 +633,8 @@ extension CoordinateWarp {
         warp(in: size, pointLength: 1, context: context).flatMap { warp in
             let footprint = warp.maps.last?.sampling == .nearest ? 0 : Float(context.pixelLength * 0.5)
             return switch Result(catching: { () throws(RenderingError) in try ImageWarp.chain(warp.maps) }) {
-            case .success(let maps): EffectDraw(warp: .warp, warp.share.record(at: context.time), payload: Data(maps), images: [warp.share.follows?.picture(in: size)?.image], reach: warp.reach + footprint)
+            case .success(let maps):
+                EffectDraw(warp: .warp, warp.share.record(at: context.time), payload: Data(maps), images: [warp.share.follows?.picture(in: size)?.image], reach: warp.reach + footprint)
             case .failure: EffectDraw(warp: .warp, UInt32.zero, reach: .zero, inlineFailure: .textureInputs)
             }
         } ?? .unchanged

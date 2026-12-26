@@ -33,13 +33,30 @@ struct Layer_sampler {
     return {at.site.bounds, at.site.bounds.xy + point, at.site.pixel, at.site.encoding, at.site.image};
 }
 
-[[gnu::always_inline]] static inline auto layer_frame(const Layer_site at) -> Warp_domain { return {at.site.extent(), at.site.extent(), at.site.pixel, nullptr}; }
+[[gnu::always_inline]] static inline auto layer_frame(const Layer_site at, const thread float4* poses = nullptr) -> Warp_domain {
+    return {at.site.extent(), at.site.extent(), at.site.pixel, nullptr, {}, poses};
+}
 
 [[gnu::always_inline]] static inline auto strength_at(const Applied_coverage limit, const Layer_site at, const Site place) -> float {
     return limit.varies() ? limit_amount(limit.record, with<&Site::image>(place, limit.mask), [&] { return at.clamped(place.position); }) : limit.amount;
 }
 
 // --- [DISPLACEMENT]
+
+[[gnu::always_inline]] static inline auto layer_pose(const Pose_shake_parameters shake, const float time) -> float4 {
+    const uint field = seeded(shake.seed);
+    const uint lane = metal::simd_prefix_exclusive_sum(1U) % 4U;
+    const auto band = [&](const uint first, const float rate) {
+        const uint key = branch(field, first + lane);
+        return fbm(time * rate + unit_draws(int4(0), key).x, shake.octaves, key);
+    };
+    const float sway = shake.tremor < 1.0F || shake.coupling != 0.0F ? band(0U, shake.sway) : 0.0F;
+    const float movement = shake.tremor > 0.0F ? metal::mix(sway, band(4U, shake.rate), shake.tremor) : sway;
+    const float2 translation(metal::quad_broadcast(movement, 0U), metal::quad_broadcast(movement, 1U));
+    const float angle = shake.rotation * metal::mix(metal::quad_broadcast(movement, 2U), metal::quad_broadcast(sway, 0U), shake.coupling);
+    const float zoom = shake.zoom > 0.0F && shake.zoom != 1.0F ? metal::fast::powr(shake.zoom, metal::quad_broadcast(movement, 3U)) : 1.0F;
+    return float4(float2(shake.amplitude) * translation, bearing(angle) / zoom);
+}
 
 struct Warp {
     shader_varying share;
@@ -58,18 +75,37 @@ struct Warp {
         const device uchar* const maps = at.site.payload;
         const device uchar* const first = maps + sizeof(metal_step_header);
         const device uchar* const end = next_record(maps);
-        float4 poses[warp_map_limit];
-        const auto posed = [&](const uint index, const device uchar* record) {
-            const auto shaken = [&] {
-                const auto motion = parameters_of<Shaken_map_parameters>(record);
-                return metal::simd_broadcast_first(metal::simd_is_first() ? shake_pose(motion.shake, motion.time) : float4(0.0F));
-            };
-            poses[index] = parameters_of<Map_parameters>(record).kind == coordinate_map_code_shaken ? shaken() : float4(0.0F);
-            return next_record(record);
+
+        struct Prepared {
+            Mapped_coordinate center;
+            const device uchar* next;
         };
-        fold(Steps<Maps::most>(), first, posed, [&](const device uchar* record) { return record < end; });
-        const Warp_domain frame{at.site.extent(), at.site.extent(), at.site.pixel, nullptr, {}, poses};
-        const Mapped_coordinate base = map_coordinate<Maps>(first, end, float3(middle, 1.0F), frame);
+
+        float4 poses[Maps::most];
+        const Warp_domain frame = layer_frame(at, poses);
+        const auto advance = [&](const uint index, const Prepared held) {
+            const auto record = held.next;
+            const auto next = next_record(record);
+            const Map_parameters map = parameters_of<Map_parameters>(record);
+            const bool field = map.kind == coordinate_map_code_displacement && parameters_of<Displacement_map_parameters>(record).field == displacement_code_turbulence;
+            const bool prefix = held.center.next == record && !field;
+            const float3 from = held.center.point;
+            const auto trace = [&](const auto parameters) __attribute__((always_inline)) {
+                const Warp_domain within = with<&Warp_domain::payload, &Warp_domain::poses>(frame, payload_after<decltype(parameters)>(record), poses + index);
+                return prefix && from.z > 0.0F ? float3(1.0F, 1.0F, from.z) * map_point(parameters, from.xy, within) : from;
+            };
+            const auto shaken = [&]() __attribute__((always_inline)) {
+                const auto motion = parameters_of<Shaken_map_parameters>(record);
+                poses[index] = layer_pose(motion.shake, motion.time);
+                return trace(motion);
+            };
+            const float3 reached = map.kind == coordinate_map_code_shaken ? shaken() : Maps::with(record, trace);
+            const float3 valid = present(reached) ? reached : float3(middle, 0.0F);
+            const float3 point = next < end ? bounded_point(valid, frame.output, map) : valid;
+            return Prepared{prefix ? Mapped_coordinate{point, record, next, index + 1U} : held.center, next};
+        };
+        const Prepared start{{float3(middle, 1.0F), nullptr, first, 0U}, first};
+        const Mapped_coordinate base = fold(Steps<Maps::most>(), start, advance, [&](const Prepared held) { return held.next < end; }).center;
         const bool turbulent = base.next < end;
         const float2 shift = turbulent ? turbulent_shift(base, end, frame) : float2(0.0F);
         const metal::float2x2 slopes(metal::dfdx(shift), metal::dfdy(shift));
@@ -133,7 +169,7 @@ struct Ripple {
 struct Emboss {
     shader_emboss record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    auto operator()(const thread Layer_site& at) const -> half4 {
         const auto relief = [&] {
             const float2 shift = record.facing * record.radius;
             const auto height = [&](const float2 point) { return at.site.linear(at.clamped(point)); };

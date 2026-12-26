@@ -36,7 +36,7 @@ enum : uint32_t {
     vector_sample_columns = 32U,
     vector_layer_words = sizeof(packed_float4) / sizeof(uint32_t),
     vector_layer_paints = 2U,
-    vector_resolve_contributors = 32U,
+    vector_resolve_contributors = 24U,
     vector_mask_window = 8U,
     vector_shallow_masks = 2U,
     vector_dense_segments = vector_sample_columns * vector_tile_segments
@@ -372,7 +372,7 @@ extern "C" {
 
 // --- [COVERAGE]
 
-uint32_t vector_distance_rounds(const vector_view view, const vector_totals totals, const simd_uint2 extent, const float reach);
+[[gnu::nothrow]] uint32_t vector_distance_rounds(vector_view view, vector_totals totals, simd_uint2 extent, float reach);
 
 static inline uint32_t vector_segment_windows(const vector_totals totals) { return totals.most / vector_dense_window + (totals.most % vector_dense_window != 0U); }
 
@@ -447,7 +447,7 @@ static inline simd_float3x3 vector_shape_matrix(const vector_view view, const ve
 
 static inline vector_stroke vector_stroke_of(const vector_shape shape, const vector_stroke* _Nullable const strokes) {
     const vector_stroke plain = {};
-    return shape.stroke != vector_none ? strokes[shape.stroke] : plain;
+    return strokes != nullptr && shape.stroke != vector_none ? strokes[shape.stroke] : plain;
 }
 
 static inline vector_tile_range vector_outline_tiles(const vector_view view, const vector_shape shape, const vector_stroke* _Nullable const strokes) {
@@ -473,7 +473,7 @@ static inline vector_tile_range vector_outline_tiles(const vector_view view, con
     return vector_tiles_between(first, seen ? last : first);
 }
 
-uint32_t vector_dash_slices(const vector_view view, const vector_shape shape, const vector_stroke* _Nullable const strokes, const float* _Nullable const dashes);
+[[gnu::nothrow]] uint32_t vector_dash_slices(vector_view view, vector_shape shape, const vector_stroke* _Nullable strokes, const float* _Nullable dashes);
 
 static inline bool vector_drawable(const vector_view view, const vector_storage storage) {
     return view.tile_size != 0U && view.tile_size <= UINT16_MAX && simd_reduce_max(vector_tile_grid(view)) <= vector_grid_limit && view.shape_count <= vector_shape_limit
@@ -483,7 +483,7 @@ static inline bool vector_drawable(const vector_view view, const vector_storage 
 
 static inline uint32_t vector_accumulated(const uint32_t before, const uint32_t count) { return count > vector_none - before ? vector_none : before + count; }
 
-uint32_t vector_shared_mask(const vector_shape* _Nullable const shapes, const vector_shape shape, const uint32_t count);
+[[gnu::nothrow]] uint32_t vector_shared_mask(const vector_shape* _Nullable shapes, vector_shape shape, uint32_t count);
 
 MEANING("Places the shape after the ones before it, whose storage is given, and returns the storage up to and with it. Hosts fold it over all shapes from an empty storage")
 
@@ -518,14 +518,12 @@ static inline vector_storage vector_arranged(const vector_view view,
     return after;
 }
 
-MEANING("Most drawn shapes one tile can hold. changes has a place for each corner of the tile grid, one more a side than there are tiles, and starts at 0")
-
-uint32_t vector_deepest_tile(const vector_view view, const vector_shape* _Nullable const shapes, const vector_placement* _Nullable const placements, uint32_t* _Nullable const changes);
+[[gnu::nothrow]] MEANING("Most drawn shapes one tile can hold. changes has a place for each corner of the tile grid, one more a side than there are tiles, and starts at 0") uint32_t
+    vector_deepest_tile(vector_view view, const vector_shape* _Nullable shapes, const vector_placement* _Nullable placements, uint32_t* _Nullable changes);
 
 // --- [LAYERS]
 
-uint32_t vector_layer_planes(
-    const vector_view view, const vector_shape* _Nullable const shapes, const vector_paint* _Nullable const paints, vector_placement* _Nullable const placements, const uint32_t coverage);
+[[gnu::nothrow]] uint32_t vector_layer_planes(vector_view view, const vector_shape* _Nullable shapes, const vector_paint* _Nullable paints, vector_placement* _Nullable placements, uint32_t coverage);
 
 static inline uint32_t vector_layer_passes(const vector_view view, const vector_placement placement, const bool mesh) {
     const uint32_t full = placement.shown.extent.y * view.tile_size;

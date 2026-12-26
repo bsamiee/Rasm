@@ -24,10 +24,10 @@ internal static class PhysicalEditor {
         => Row.Of(Property.Of(read) with { Domain = _ => new Domain<double>.Measured(scale ?? Scale.Percent) });
 
     private static Field<PhysicalMaterial, Unicolour> Color(Expression<Func<PhysicalMaterial, Color4f>> read)
-        => Row.Of(Property.Of(read).Mapped<Unicolour>(ValueKind.Unicolour.Made, static color => ValueKind.Unicolour.Read(color)));
+        => Row.Of(Property.Of(read).Mapped(ValueKind.Unicolour.Made, static color => ValueKind.Unicolour.Read(color)));
 
     private static Field<T, double> Distance<T>(Expression<Func<T, UnitsNet.Length>> read, Scale? scale = null) where T : notnull
-        => Row.Of(Property.Of(read).Mapped<double>(static length => length.Meters.ToDouble(),
+        => Row.Of(Property.Of(read).Mapped(static length => length.Meters.ToDouble(),
             static meters => UnitsNet.Length.FromMeters(Quantities.Exact(meters))) with {
             Domain = _ => new Domain<double>.Measured(scale ?? Scale.Length.Above(0d)),
         });
@@ -49,7 +49,7 @@ internal static class PhysicalEditor {
             Level(static material => material.Specular, s_amount.Above(0d)),
             Level(static material => material.SpecularTint),
             Level(static material => material.Anisotropic) with { Name = "Anisotropy" },
-            Row.Of(Property.Of(static (PhysicalMaterial material) => material.AnisotropicRotation).Mapped<double>(
+            Row.Of(Property.Of(static (PhysicalMaterial material) => material.AnisotropicRotation).Mapped(
                 static angle => angle.Radians.ToDouble(), static radians => UnitsNet.Angle.FromRadians(Quantities.Exact(radians))) with {
                 Domain = static _ => new Domain<double>.Measured(Scale.Angle),
             }) with { Name = "Direction" }) { Name = "Reflection" },
@@ -78,7 +78,7 @@ internal static class PhysicalEditor {
         Row.Of<MaterialTexture, FilePath>("Image", static map => map.File, static (map, file) => map.WithImage(file),
             static _ => new Domain<FilePath>.File(new FileRules(FileChoice.Open))) with { Shown = static map => map.File.IsSome },
         Row.Of<MaterialTexture, double>("Amount", static map => map.Amount.Bind(static value =>
-                value.Match<Option<double>>(Right: static _ => None, Left: static amount => Some(amount))),
+                value.Match(Left: static amount => Some(amount), Right: static _ => None)),
             static (map, amount) => map with { Amount = Some<Either<double, UnitsNet.Length>>(amount) },
             static _ => new Domain<double>.Measured(s_amount)) with { Shown = static map => map.Amount.Exists(static value => value.IsLeft) },
         Row.Of<MaterialTexture, double>("Distance", static map => map.Amount.Bind(static value => value.ToOption()).Map(static length => length.Meters.ToDouble()),
@@ -105,19 +105,19 @@ internal static class PhysicalEditor {
 
     private static readonly Seq<Group<MaterialTexture>> s_fields = [
         s_image,
-        Mapping<TextureProjection.Mapped>([
+        Mapping([
             Row.Of(Property.Of(static (TextureProjection.Mapped map) => map.Channel) with { Domain = static _ => new Domain<int>.Measured(Scale.Count.Above(1d)) }),
             .. Axes<TextureProjection.Mapped>(nameof(TextureProjection.Mapped.Repeat), static map => map.Repeat, static (map, repeat) => map with { Repeat = repeat }),
             .. Axes<TextureProjection.Mapped>(nameof(TextureProjection.Mapped.Offset), static map => map.Offset, static (map, offset) => map with { Offset = offset }),
         ]),
-        Mapping<TextureProjection.Boxed>([
+        Mapping([
             Distance<TextureProjection.Boxed>(static map => map.Width, Scale.Length.Above(double.Epsilon)),
             Distance<TextureProjection.Boxed>(static map => map.Height, Scale.Length.Above(double.Epsilon)),
             Distance<TextureProjection.Boxed>(static map => map.Depth, Scale.Length.Above(double.Epsilon)),
             .. Axes<TextureProjection.Boxed>("Offset", static box => box.OffsetMeters,
                 static (box, offset) => box with { OffsetMeters = offset }, static _ => Scale.Length),
         ]),
-        Mapping<TextureProjection.Projected>([
+        Mapping([
             Row.Of<TextureProjection.Projected, TextureProjectionMode>("Projection", static view => Some(view.Mode)),
             Row.Of<TextureProjection.Projected, TextureEnvironmentMappingMode>("Environment", static view => view.Environment,
                 static (view, environment) => view with { Environment = Some(environment) }) with { Shown = static view => view.Environment.IsSome },
@@ -127,7 +127,7 @@ internal static class PhysicalEditor {
                 static (view, offset) => view with { Offset = offset },
                 static view => view.Mode is TextureProjectionMode.Wcs or TextureProjectionMode.WcsBox ? Scale.Length : Scale.Free),
         ]),
-        Mapping<TextureProjection>([
+        Mapping([
             Row.Of<TextureProjection, TextureWrapType>(nameof(TextureProjection.Wrap), static pose => Some(pose.Wrap), static (pose, wrap) => pose with { Wrap = wrap }),
             .. Axes<TextureProjection>(nameof(TextureProjection.Rotation), static pose => pose.Rotation,
                 static (pose, rotation) => pose with { Rotation = rotation }, static _ => Scale.Angle),

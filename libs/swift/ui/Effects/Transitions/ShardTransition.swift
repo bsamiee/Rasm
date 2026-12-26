@@ -64,9 +64,8 @@ public struct ShardTransition: Equatable, Sendable {
             let bindings = Pass.bindings([output, pair.source, pair.destination, nil, nil, nil], buffers: [record, .buffer(shards), .buffer(moved), .buffer(listed), .buffer(geometry)])
             let scratch = formed.count * MemoryLayout<ShardLayer>.stride
             let draw = Pass(
-                "transition_shatter", bindings: bindings.merging([.threadgroupMemory(0): .threadgroupMemory(scratch)]) { _, length in length },
-                library: .bundle(EffectLibrary.bundle), constants: [0: .bool(!device.supports32BitFloatFiltering)],
-                grid: .cooperative(MTLSize(width: output.width, height: output.height, depth: 1), simdgroups: 1))
+                "transition_shatter", bindings: bindings.merging([.threadgroupMemory(0): .threadgroupMemory(scratch)]) { _, length in length }, library: .bundle(EffectLibrary.bundle),
+                constants: [0: .bool(!device.supports32BitFloatFiltering)], grid: .cooperative(MTLSize(width: output.width, height: output.height, depth: 1), simdgroups: 1))
             try EffectLibrary.encode([step, bounds, bin, draw], into: &graph)
         }
     }

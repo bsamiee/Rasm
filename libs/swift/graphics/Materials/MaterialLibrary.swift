@@ -117,10 +117,11 @@ public import Rendering
     public var usage: MaterialUsage { get throws(RenderingError) { try unsafe runtime.libraryUsageRead(handle.pointer) } }
 
     public func material(_ stage: String, _ preset: String? = nil, varying: [Material.Control] = []) throws(RenderingError) -> Material {
-        let listed = switch stages[stage] {
-        case let listed?: listed
-        case nil: throw RenderingError.functionNotFound([stage])
-        }
+        let listed =
+            switch stages[stage] {
+            case let listed?: listed
+            case nil: throw RenderingError.functionNotFound([stage])
+            }
         let base = try preset.map { name throws(RenderingError) in
             switch listed.presets[name] {
             case let preset?: preset

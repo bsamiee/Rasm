@@ -47,7 +47,7 @@ typedef struct ROLE(finish, 3.0F) material_lifts {
 typedef struct ROLE(finish, 1.5F) material_concrete_form {
     material_units panels MEANING("Boards or sheets of the form, with the fin or groove cast between them");
     material_joint joint;
-    material_constituent fin MEANING("Paste that ran into the joints");
+    material_constituent fin MEANING("Paste that ran into the joints, the cast face where none is stated");
     float fin_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far its color departs from that of the face toward its own");
     material_sawing sawing MEANING("The cut of the timber lining the form");
     material_log lumber MEANING("The timber whose pores and grain touch the paste");
@@ -253,7 +253,7 @@ inline auto material_concrete_form::operator()(const Surface_state held) const -
         const Dual<2> imprint = pleats.height + hidden(pleats.spread) + contact.print * (1.0F - parting);
         const Surface_state pressed = cast.with<&Surface_state::surface>(retoned(held.surface, tone, polished)).raised(imprint);
         const auto joined = [&] {
-            const auto run = recolored(surfaced(fin, held.surface), metal::mix(pressed.surface.base.rgb, float3(fin.color), fin_share));
+            const auto run = stated(fin) ? recolored(surfaced(fin, held.surface), metal::mix(pressed.surface.base.rgb, float3(fin.color), fin_share)) : pressed.surface;
             return pointed(pressed, joint.bedded(cast).with<&Surface_state::surface>(run)).with<&Surface_state::stock, &Surface_state::period>(held.stock, held.period);
         };
         return divided ? panel.clipped(joined()) : pressed;
@@ -325,8 +325,7 @@ inline auto material_dressing::over(const Surface_state held, const metal_surfac
     const float2 heading = bearing(direction);
     const float stride = metal::exp2(4.0F * draw);
     const metal::float3x3 pull(float3(heading.x / stride, -heading.y, 0.0F), float3(heading.y / stride, heading.x, 0.0F), float3(0.0F, 0.0F, 1.0F));
-    const auto struck = [&](const Surface_location place) { return relief * pitch > 0.0F ? ruggedness(pull * place, pitch, persistence, seed) * relief : Dual<2>(); };
-    const Dual<2> blow = struck(at);
+    const Dual<2> blow = relief * pitch > 0.0F ? ruggedness(pull * at, pitch, persistence, seed) * relief : Dual<2>();
     const Dual<2> level = blow - depth;
     const auto detached = [&] {
         const Dual<2> weakness = ruggedness(pull * at, patch, fray, branch(seed, 1U));
@@ -350,16 +349,11 @@ inline auto material_dressing::over(const Surface_state held, const metal_surfac
         const auto shown = [&](const metal_surface_properties stone, const material_particle_kind, const Aggregate_sample) -> Particle_finish {
             return {.surface = finished(with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(stone, metal::max(stone.roughness, roughness), roughness))};
         };
-        const float3 normal = at.normal();
-        const auto washed = [&](const float3 place) {
-            const float3 projected = place - normal * metal::dot(place - at.point, normal);
-            return Dual<3>(exposure.recess + blow.value - struck({projected, at.dx, at.dy}).value);
-        };
         const float coarse = metal::mix(substrate.diffuse_roughness, roughness, crushed);
         const auto broken = with<&metal_surface_properties::diffuse_roughness>(substrate, coarse);
         const Surface_state body = cast.with<&Surface_state::surface, &Surface_state::wear>(finished(cutting ? broken : held.surface), 1.0F);
         const Surface_state face = cutting ? body.with<&Surface_state::height, &Surface_state::coat>(min(held.height, level), min(held.coat, level)) : body;
-        const Surface_state opened = aggregate({face, bubble.relief}, exposure, washed, Unobstructed{}, shown, level);
+        const Surface_state opened = aggregate({face, bubble.relief}, exposure, level_recess(exposure.recess), Unobstructed{}, shown, level);
         return reached.value < 1.0F ? blended(left, opened, reached) : opened;
     };
     return reached.value > 0.0F ? dressed() : left;

@@ -7,10 +7,11 @@ internal import Synchronization
     private let handle: Mutex<UnsafeMutableRawPointer>
 
     package init?(_ path: String?, keepLoaded: Bool = false) {
-        let opened = switch path {
-        case nil: unsafe dlopen(nil, RTLD_LAZY)
-        case let path?: unsafe dlopen(path, RTLD_NOW | RTLD_LOCAL | RTLD_FIRST | (keepLoaded ? RTLD_NODELETE : 0))
-        }
+        let opened =
+            switch path {
+            case nil: unsafe dlopen(nil, RTLD_LAZY)
+            case let path?: unsafe dlopen(path, RTLD_NOW | RTLD_LOCAL | RTLD_FIRST | (keepLoaded ? RTLD_NODELETE : 0))
+            }
         switch unsafe opened {
         case let pointer?: unsafe self.handle = Mutex(pointer)
         case nil: return nil

@@ -119,7 +119,7 @@ struct Interface {
         return Interface{.beneath = metal::select(inner, passage.ior, within), .ambient = metal::select(passage.ior, inner, within), .film = film}.lit(passage, dispersed);
     }
 
-    auto lit(const Passage passage, const bool dispersed = false) const -> Interface {
+    auto lit(const thread Passage& passage, const bool dispersed = false) const -> Interface {
         const bool spectral = dispersed || film.weight * film.layer.thickness > 0.0F;
         return with<&Interface::light>(*this, spectral ? passage.observer() : Seen_bundle{});
     }
@@ -245,7 +245,7 @@ struct Substance {
 
     auto through(const float cosine) const -> float3 { return metal::exp(-depth * metal::mix(1.0F, slant(index, cosine), walled)); }
 
-    auto wall(const float cosine) const -> Sheet { return Sheet::clear(interface(cosine), through(cosine)); }
+    [[gnu::noinline]] auto wall(const float cosine) const -> Sheet { return Sheet::clear(interface(cosine), through(cosine)); }
 
     auto wall_facets() const -> Hazy_facets { return facets.scaled(crossing_spread(index - 1.0F)); }
 
@@ -253,7 +253,7 @@ struct Substance {
 
     auto parallel() const -> float { return 1.0F - (1.0F - walled) * bends(); }
 
-    auto reflectance(const float cosine) const -> float3 {
+    [[gnu::noinline]] auto reflectance(const float cosine) const -> float3 {
         const auto dielectric = [&] { return tint * mixed(transmitting * walled, [&] { return interface(cosine); }, [&] { return wall(cosine).reflected; }); };
         const auto metallic = [&] { return conductance * interface.film(cosine, interface.ambient, conductor_index, interface.light, conductor(cosine)); };
         return mixed(conducting, dielectric, metallic);
@@ -281,17 +281,20 @@ struct Substance {
         };
         const auto sheet = [&] {
             const Sheet pane = wall(at.cosine);
-            const float lost = metal::saturate(wall_facets().visible(cosine...).lost);
+            const Visible_facets visible = wall_facets().visible(cosine...);
+            const float3 passed = metal::min(pane.transmitted, (1.0F - visible.lost) * wall(visible.cosine).transmitted);
             const float3 extinguished = metal::fdim(float3(1.0F), pane.reflected + pane.transmitted);
             return Energy{
-                .passed = (1.0F - lost) * pane.transmitted, .upward = at.lost * pane.reflected + extinguished * cloud.reflected, .downward = lost * pane.transmitted + extinguished * cloud.transmitted
+                .passed = passed,
+                .upward = at.lost * pane.reflected + extinguished * cloud.reflected,
+                .downward = pane.transmitted - passed + extinguished * cloud.transmitted,
             };
         };
         const float3 share(clear());
         return clear() > 0.0F ? mixed(walled, solid, sheet) * Sheet{share, share} : Energy{};
     }
 
-    auto energy(const Visible_facets at, const float3 buried_seen, const Energy glass) const -> Energy {
+    auto energy(const Visible_facets at, const float3 buried_seen, const thread Energy& glass) const -> Energy {
         const float met = 1.0F - at.lost;
         const float3 mirrored = met * reflectance(at.cosine);
         const float3 entered = (1.0F - conducting) * interface.entered(at);

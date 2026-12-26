@@ -111,7 +111,7 @@ template <typename At>
 template <typename Effect, typename At>
 [[gnu::always_inline]] static inline auto limited(const Effect effect, const At at, const Applied_coverage share) -> half4 {
     const bool applies = share.amount > 0.0F;
-    const auto in_quad = [&] {
+    const auto in_quad = [&]() __attribute__((always_inline)) {
         const half4 altered = sample_effect(effect, at, share);
         return applies ? altered : at.center();
     };
@@ -122,7 +122,7 @@ template <typename Effect, typename At>
 [[gnu::always_inline]] static inline auto applied(const At at, const device void* const record, const int size, const metal::texture2d<half> mask, const device void* const limit, const int limit_size)
     -> half4 {
     const auto missing = [&] { return at.center(); };
-    const auto held = [&](const Effect effect) {
+    const auto held = [&](const thread Effect& effect) {
         return load_record<shader_limit>(limit, limit_size, missing, [&](const shader_limit found) { return limited(effect, at, measure_effect_coverage(at, found, mask)); });
     };
     return load_record<Effect>(record, size, missing, held);

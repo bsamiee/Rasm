@@ -65,6 +65,7 @@ typedef struct ROLE(finish, 0.5F) material_firing {
 #ifdef __METAL_VERSION__
     auto exposure(const uint element, const float2 center, const float2 period) const -> struct Kiln_exposure;
     auto distorted(const uint element, const float2 center, const float2 period) const -> Unit_distortion;
+    auto distorted(const uint4 elements, const Unit_points centers, const float2 period) const -> Unit_points;
     auto fired(const Surface_state held, const struct Kiln_exposure kiln) const -> Surface_state;
 #endif
     STAGE
@@ -84,11 +85,11 @@ typedef struct material_perforations {
 } material_perforations;
 
 typedef struct ROLE(substance, 1.0F) material_brick {
+    material_units units;
     material_matrix clay;
     material_forming forming;
     material_firing firing;
     material_pointing pointing;
-    material_units units;
     material_perforations perforations;
     STAGE
 } material_brick;
@@ -164,6 +165,62 @@ inline auto material_firing::distorted(const uint element, const float2 center, 
     return metal::any(float2(shrinkage) > 0.0F || float2(bow) != 0.0F) ? heated() : Unit_distortion{};
 }
 
+inline auto material_firing::distorted(const uint4 elements, const Unit_points centers, const float2 period) const -> Unit_points {
+    const auto heated = [&] {
+        const uint4 roots = mixed_word(cell_root(seed) + elements);
+        const auto draws = [&](const uint stream) { return mixed_word(mixed_word(mixed_word(roots + stream))); };
+        const uint4 draw = draws(0U);
+        const auto ranked = [&](const float4 own, const uint stream) {
+            const auto grouped = [&] {
+                const float2 repeats = metal::select(float2(0.0F), metal::max(metal::rint(period / population.reach), 1.0F), period > 0.0F);
+                const float2 pitch = metal::select(float2(population.reach), period / metal::max(repeats, 1.0F), period > 0.0F);
+                const float4 x = centers.x / pitch.x;
+                const float4 y = centers.y / pitch.y;
+                const auto index = [](const float4 coordinate, const float repeat, const uint end) {
+                    const uint4 cells = wrap_hash_cell<uint4>(metal::floor(coordinate)) + end;
+                    return as_type<uint4>(wrapped_cell<true>(as_type<int4>(cells), int4(int(repeat))));
+                };
+                const uint field = cell_root(branch(seed, stream));
+                const uint4 left = mixed_word(field + index(x, repeats.x, 0U));
+                const uint4 right = mixed_word(field + index(x, repeats.x, 1U));
+                const uint4 low = index(y, repeats.y, 0U);
+                const uint4 high = index(y, repeats.y, 1U);
+                const auto sample = [](const uint4 column, const uint4 row) { return normal_quantile(unit_draws(cell_word(mixed_word(column + row), 0))); };
+                const float4 u = repeats.x == 1.0F ? float4(0.0F) : smootherstep(x - metal::floor(x));
+                const float4 v = repeats.y == 1.0F ? float4(0.0F) : smootherstep(y - metal::floor(y));
+                const float4 a = (1.0F - v) * (1.0F - u);
+                const float4 b = (1.0F - v) * u;
+                const float4 c = v * (1.0F - u);
+                const float4 d = v * u;
+                const float4 sum = a * sample(left, low) + b * sample(right, low) + c * sample(left, high) + d * sample(right, high);
+                const float4 local = sum / metal::sqrt(a * a + b * b + c * c + d * d);
+                const float4 independent = metal::sqrt(metal::max(1.0F - population.coherence * population.coherence, 0.0F)) * normal_quantile(own);
+                return normal_survival(-(population.coherence * local + independent));
+            };
+            return population.reach > 0.0F && population.coherence > 0.0F ? grouped() : own;
+        };
+        const Steps<material_firing_lots> batches;
+        const float total = fold(batches, 0.0F, [&](const uint index, const float sum) { return sum + lots[index].weight; });
+        const auto allotted = [&] {
+            struct Batch {
+                float weight;
+                float4 heat;
+            };
+
+            const float4 target = metal::min(ranked(unit_draws(cell_word(draws(2U), 1)), 6U), 1.0F - FLT_EPSILON) * total;
+            return fold(batches, Batch{}, [&](const uint index, const Batch held) {
+                const material_firing_lot lot = lots[index];
+                return Batch{held.weight + lot.weight, metal::select(held.heat, float4(lot.heat), lot.weight > 0.0F && held.weight <= target)};
+            }).heat;
+        };
+        const float4 lot = total > 0.0F ? allotted() : float4(0.0F);
+        const float4 stray = strays > 0.0F ? metal::max(1.0F - ranked(unit_draws(cell_word(draw, 2)), 7U) / strays, 0.0F) : float4(0.0F);
+        const float4 temperature = heat + lot + spread * normal_quantile(unit_draws(cell_word(draw, 0))) + stray;
+        return Unit_points::along(float2(shrinkage), metal::saturate(temperature));
+    };
+    return metal::any(float2(shrinkage) > 0.0F) ? heated() : Unit_points{};
+}
+
 inline auto material_firing::fired(const Surface_state held, const Kiln_exposure kiln) const -> Surface_state {
     const float season = metal::max(reach, finest_relief);
     const float across = drift > 0.0F ? drift * ruggedness(held.stock, season, raggedness, branch(seed, 1U)).value : 0.0F;
@@ -234,7 +291,7 @@ inline auto material_perforations::opening(const Laid_unit laid) const -> Dual<2
 // --- [MASONRY]
 
 inline auto material_brick::operator()(const Surface_state held) const -> Surface_state {
-    const Laid_unit laid = units.laid(held, [&](const uint key, const float2 center, const float2 period) { return firing.distorted(key, center, period); });
+    const Laid_unit laid = units.laid(held, [&](const auto key, const auto center, const float2 period) { return firing.distorted(key, center, period); });
     const Kiln_exposure kiln = firing.exposure(laid.state.element, laid.center, laid.period);
     const Dual<2> hole = perforations.opening(laid);
     const Surface_state piece = laid.state.with<&Surface_state::wear>(metal::mix(laid.state.wear, 1.0F, hole.value));

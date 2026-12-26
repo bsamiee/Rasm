@@ -1,3 +1,4 @@
+using System.Globalization;
 using MaterialStudio.Viewport;
 using Rasm.Imaging.Materials;
 using Rasm.Metal.Materials;
@@ -108,7 +109,9 @@ internal static class MaterialGallery {
                         .Bind(content => Picture(content, size)).Bracket().OnMainThread))),
                 Terms = physical.Material.Textures.Choose(static map => map.File.Map(static file => file.To())),
                 Note = physical.Material.Textures.Count switch {
-                    0 => "Rhino PBR", 1 => "Rhino PBR · 1 map", var count => $"Rhino PBR · {count} maps",
+                    0 => "Rhino PBR",
+                    1 => "Rhino PBR · 1 map",
+                    var count => string.Create(CultureInfo.CurrentCulture, $"Rhino PBR · {count} maps"),
                 },
             },
         },
@@ -133,7 +136,10 @@ internal static class MaterialGallery {
         => MaterialBake.InBackground(MaterialLibrary.Default.Bind(library => {
             int side = int.Max(size.Width, size.Height);
             return library.Pictured(design, side, static lease => MetalImages.Backed(lease, s_linear), MaterialLibrary.QuickSheet with {
-                views = view, size = (float)design.Width.Meters, texels = (uint)side, cells = (uint)side,
+                views = view,
+                size = (float)design.Width.Meters,
+                texels = (uint)side,
+                cells = (uint)side,
             });
         }));
 }

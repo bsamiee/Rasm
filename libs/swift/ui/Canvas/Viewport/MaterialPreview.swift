@@ -101,7 +101,11 @@ struct MaterialFailure: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label { Text("Material preview unavailable", bundle: .module) } icon: { Image(systemName: "exclamationmark.triangle") }
+            Label {
+                Text("Material preview unavailable", bundle: .module)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+            }
         } description: {
             switch error {
             case .renderFailed(let failure?): Text([failure.localizedFailureReason, failure.localizedDescription].compactMap(\.self).joined(separator: "\n"))

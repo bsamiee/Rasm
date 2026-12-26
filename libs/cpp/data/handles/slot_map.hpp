@@ -140,10 +140,8 @@ public:
     // --- [ENUMERATION]
 
     auto entries(this auto& self [[clang::lifetimebound]]) noexcept {
-        return self.occupied_keys() | std::views::transform([&self](Key key) noexcept {
-            auto& value = self.slots_[static_cast<std::size_t>(key.index)].stored->value;
-            return std::pair<Key, decltype(value)>{key, value};
-        });
+        return self.occupied_keys()
+               | std::views::transform([&self](Key key) noexcept { return std::pair<Key, decltype(self.find(key)->get())>{key, self.slots_[static_cast<std::size_t>(key.index)].stored->value}; });
     }
 
     auto keys() const -> std::vector<Key> {

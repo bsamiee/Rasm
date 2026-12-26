@@ -262,8 +262,10 @@ static inline auto gradient_noise(const uint seed) {
     return field_of([](const auto at) __attribute__((always_inline)) {
         constexpr int rank = decltype(at)::rank;
         const Spectrum spectrum{0.0F, noise_deviation * noise_deviation, lattice_quadratures[rank - 1].width, lattice_quadratures[rank - 1].falloff};
-        return at.resolved(spectrum,
-            [&] { return at.local([](const auto place) { return lattice_gradient<rank, decltype(place)::repeats>(Lattice<rank>::at(place.at.value(), place.period), place.stream, place.phase); }); });
+        const auto gradient = [](const auto& place) __attribute__((always_inline)) {
+            return lattice_gradient<rank, decltype(at)::repeats>(Lattice<rank>::at(place.at.value(), place.period), place.stream, place.phase);
+        };
+        return at.resolved(spectrum, [&]() __attribute__((always_inline)) { return at.local(gradient); });
     }).branched(seed);
 }
 
@@ -307,7 +309,7 @@ template <int Rank, uint Most, typename T, typename At, typename Emit>
     constexpr uint4 stride(1U, 3U, 9U, 27U);
     constexpr uint rows = stride[Rank - 1];
     const auto lattice = Lattice<Rank>::at(at.at.value(), at.period);
-    return fold(impulses, initial, [&](const uint impulse, const T held) {
+    return fold(impulses, initial, [&](const uint impulse, const T& held) {
         const uint stream = branch(at.stream, impulse);
         const auto offset = [&](const uint index) { return lanes_of<L, int>([&](const int axis) { return axis < Rank ? int(index / stride[axis] % 3U) - 1 : 0; }); };
         const uint3 reached = impulse_rows<At::repeats>(lattice, stream, uint3(0U), [&](const uint3 found, const uint4, const auto, const float3 squared) {

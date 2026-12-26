@@ -7,6 +7,7 @@ set(package_dependencies rasm-shading)
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(rasm-vector-shaders STATIC paths.cpp)
+set_property(TARGET rasm-vector-shaders PROPERTY CXX_VISIBILITY_PRESET default)
 target_sources(
     rasm-vector-shaders
     INTERFACE

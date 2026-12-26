@@ -163,9 +163,12 @@ public struct ImageWarp: Sendable {
         }
 
         private var axis: Int {
-            guard let map = maps.last, map.sampling != .nearest else { return 1 }
-            let taps = WarpParameters.axisLimit * WarpParameters.axisLimit / map.support.images
-            return min(2 * Int(map.reach) + 1, Int(Double(taps).squareRoot()))
+            switch maps.last {
+            case let map? where map.sampling != .nearest:
+                let taps = WarpParameters.axisLimit * WarpParameters.axisLimit / map.support.images
+                return min(2 * Int(map.reach) + 1, Int(Double(taps).squareRoot()))
+            default: return 1
+            }
         }
 
         fileprivate func reads(resamplingCoverage: Bool) -> Double {
@@ -204,30 +207,31 @@ public struct ImageWarp: Sendable {
         let groups = Array(samples.indices).chunked { one, next in samples[one].isGrouped && samples[next].isGrouped }.flatMap { run in Array(run).chunks(ofCount: WarpParameters.groupSamples) }
         let sums = try groups.dropLast().prefix(2).map { _ throws(RenderingError) in try ImageGPU.surface(target) }
         let probes: [(WritableKeyPath<PlacedMapParameters, TextureTableHandle>, SIMD2<Float>)] = [
-            (\.center, .zero), (\.left, SIMD2(-0.5, 0)), (\.right, SIMD2(0.5, 0)), (\.top, SIMD2(0, -0.5)), (\.bottom, SIMD2(0, 0.5)),
+            (\.center, .zero), (\.left, SIMD2(-0.5, 0)), (\.right, SIMD2(0.5, 0)), (\.top, SIMD2(0, -0.5)), (\.bottom, SIMD2(0, 0.5))
         ]
         let depths = samples.map(\.fields)
         let count = samples.indices.map { depths[$0].isEmpty ? 0 : samples[$0].maps.last?.sampling == .nearest ? 1 : probes.count }.max() ?? 0
         let planes = try probes.prefix(count).map { _ throws(RenderingError) in try ImageGPU.surface(target) }
         let scratch = try Self.surfaces(for: depths.map(\.count).max() ?? 0, on: target)
         let placed = try samples.indices.map { index throws(RenderingError) -> (records: [ImageRecord], passes: [Pass]) in
-            let sample = samples[index]
-            let records = prepared[index].records
             let fields = depths[index]
-            guard let last = fields.last else { return prepared[index] }
-            let end = last + 1
-            let final = end == sample.maps.count
-            let map = sample.maps[last]
-            let header = CoordinateMapParameters(kind: .placed, sampling: map.sampling, across: map.across, down: map.down, reach: map.reach)
-            let sites = zip(probes, planes).prefix(sample.maps.last?.sampling == .nearest ? 1 : probes.count)
-            let stages = try sites.map { site, plane throws(RenderingError) in
-                let parameters = STMapParameters(width: final ? UInt32(source.width) : 0, height: final ? UInt32(source.height) : 0, open: 1, raw: 1, offset: site.1, previous: .init())
-                return try Self.coordinates(Array(records[..<end]), fields: fields, record: parameters, into: plane, scratch: scratch)
-            }
-            var placement = PlacedMapParameters()
-            placement.map = header
-            let prefix = ImageRecord(placement, attaching: sites.map { ($0.0.0, $0.1) })
-            return ([prefix] + records[end...], prepared[index].passes + stages.joined())
+            return try fields.last.map { last throws(RenderingError) in
+                let sample = samples[index]
+                let records = prepared[index].records
+                let end = last + 1
+                let final = end == sample.maps.count
+                let map = sample.maps[last]
+                let header = CoordinateMapParameters(kind: .placed, sampling: map.sampling, across: map.across, down: map.down, reach: map.reach)
+                let sites = zip(probes, planes).prefix(sample.maps.last?.sampling == .nearest ? 1 : probes.count)
+                let stages = try sites.map { site, plane throws(RenderingError) in
+                    let parameters = STMapParameters(width: final ? UInt32(source.width) : 0, height: final ? UInt32(source.height) : 0, open: 1, raw: 1, offset: site.1, previous: .init())
+                    return try Self.coordinates(Array(records[..<end]), fields: fields, record: parameters, into: plane, scratch: scratch)
+                }
+                var placement = PlacedMapParameters()
+                placement.map = header
+                let prefix = ImageRecord(placement, attaching: sites.map { ($0.0.0, $0.1) })
+                return ([prefix] + records[end...], prepared[index].passes + stages.joined())
+            } ?? prepared[index]
         }
         let drawn = try groups.enumerated().map { index, group throws(RenderingError) -> [Pass] in
             let encoded = group.map { ImageRecord(WarpSampleParameters(gains: samples[$0].gains), followedBy: placed[$0].records) }
@@ -245,11 +249,12 @@ public struct ImageWarp: Sendable {
             let rows = Int(min(Double(target.height), max(1, planned)))
             let uses = record.reads.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
             let bindings = Pass.bindings([output, source, previous], buffers: [.buffer(buffer, accesses: uses)])
-            return group.flatMap { placed[$0].passes } + stride(from: 0, to: target.height, by: rows).map { top in
-                let extent = MTLSize(width: target.width, height: min(rows, target.height - top), depth: 1)
-                let origin = Pass.Argument.value(SIMD3<UInt32>(0, UInt32(top), 0))
-                return Pass(name, bindings: bindings.merging([.buffer(Int(grid_origin_slot)): origin]) { bound, _ in bound }, library: .rendering, grid: .threads(extent))
-            }
+            return group.flatMap { placed[$0].passes }
+                + stride(from: 0, to: target.height, by: rows).map { top in
+                    let extent = MTLSize(width: target.width, height: min(rows, target.height - top), depth: 1)
+                    let origin = Pass.Argument.value(SIMD3<UInt32>(0, UInt32(top), 0))
+                    return Pass(name, bindings: bindings.merging([.buffer(Int(grid_origin_slot)): origin]) { bound, _ in bound }, library: .rendering, grid: .threads(extent))
+                }
         }
         return Array(drawn.joined())
     }

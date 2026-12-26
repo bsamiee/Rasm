@@ -115,7 +115,7 @@ public sealed class AnalysisMeshCache : IDisposable {
                     DataCrc = mesh.DataCRC(current.DataCrc),
                 });
             return Prepare(revision, new AnalysisMeshKey(topology, signature, request),
-                () => own ? AnalysisMesh.Copies<Mesh[]>(meshes, obj.Id, Fin.Succ) : meshes, sample, own, meshes);
+                () => own ? AnalysisMesh.Copies(meshes, obj.Id, Fin.Succ) : meshes, sample, own, meshes);
         }
     }
 
@@ -134,8 +134,8 @@ public sealed class AnalysisMeshCache : IDisposable {
         (GeometryRevision, MeshingSignature) shape = (key.Geometry, key.Meshing);
         Entry? Current() => _entries.TryGet(key, out Entry? entry) ? entry : null;
         bool Usable(Entry entry) => expected is null || entry.Field.Matches(expected);
-        AnalysisPrepared? Cached(Entry? entry) => entry is not null && Usable(entry) && (!own || entry.Group.HasTopology)
-            ? new AnalysisPrepared(entry.Field, own ? entry.Group.Pin() : null) : null;
+        bool Ready(Entry entry) => Usable(entry) && (!own || entry.Group.HasTopology);
+        Fin<AnalysisPrepared> Cached(Entry entry) => new AnalysisPrepared(entry.Field, own ? entry.Group.Pin() : null);
 
         Entry? prior;
         Lifetime<AnalysisTopology>? pin;
@@ -143,8 +143,8 @@ public sealed class AnalysisMeshCache : IDisposable {
             if (_disposed)
                 return Fault.Of(RhinoReason.Unavailable, key);
             prior = Current();
-            if (Cached(prior) is { } cached)
-                return cached;
+            if (prior is not null && Ready(prior))
+                return Cached(prior);
 
             pin = own ? _groups.GetValueOrDefault(shape)?.Pin() : null;
         }
@@ -172,8 +172,8 @@ public sealed class AnalysisMeshCache : IDisposable {
                     return Fault.Of(RhinoReason.Unavailable, key);
 
                 Entry? held = Current();
-                if (Cached(held) is { } cached)
-                    return cached;
+                if (held is not null && Ready(held))
+                    return Cached(held);
 
                 Group? group = _groups.GetValueOrDefault(shape);
                 if (revision != _revision || long.Max(bytes, group?.MeshBytes ?? 0L) + field.Bytes > _budget

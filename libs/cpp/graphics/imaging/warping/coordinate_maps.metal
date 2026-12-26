@@ -11,7 +11,7 @@ struct Source_sampler {
     metal::texture2d<float, metal::access::sample> texture;
     float2 extent;
 
-    auto operator()(const Map_parameters map, const float2 point) const -> float4 {
+    [[gnu::noinline]] auto operator()(const Map_parameters map, const float2 point) const -> float4 {
         constexpr metal::sampler clamp(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
         constexpr metal::sampler mirror(metal::coord::normalized, metal::filter::linear, metal::address::mirrored_repeat);
         constexpr metal::sampler repeat(metal::coord::normalized, metal::filter::linear, metal::address::repeat);

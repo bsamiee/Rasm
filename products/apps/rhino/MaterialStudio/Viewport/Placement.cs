@@ -125,7 +125,7 @@ internal static class Placement {
 
     private static bool Editable(RhinoObject found)
         => !found.IsLocked && !found.IsReference && !found.IsInstanceDefinitionGeometry
-            && (found.ObjectType & (Surfaces | ObjectType.InstanceReference)) != ObjectType.None;
+            && (found.ObjectType & (Surfaces | ObjectType.InstanceReference)) is not ObjectType.None;
 
     internal static bool Face(ComponentIndex component)
         => component.ComponentIndexType is ComponentIndexType.BrepFace or ComponentIndexType.MeshFace or ComponentIndexType.SubdFace
@@ -148,8 +148,8 @@ internal static class Placement {
             let available = rows.Filter(static owner => Editable(owner) && owner.IsSelectable(
                 ignoreSelectionState: true, ignoreGripsState: false, ignoreLayerLocking: false, ignoreLayerVisibility: false))
             let uses = available.Partition(owner => owner.GetRenderMaterial(ComponentIndex.Unset)?.Id == entry.Id)
-            let whole = uses.Item1.Map(static owner => (owner.Id, ObjectSelection.Persistent)).Strict()
-            let faces = uses.Item2.Bind(owner => Conversions.Rows(owner.SubobjectMaterialComponents)
+            let whole = uses.First.Map(static owner => (owner.Id, ObjectSelection.Persistent)).Strict()
+            let faces = uses.Second.Bind(owner => Conversions.Rows(owner.SubobjectMaterialComponents)
                 .Filter(part => Face(part) && owner.GetRenderMaterial(part)?.Id == entry.Id && owner.IsSubObjectSelectable(part, ignoreSelectionState: true))
                 .Map(part => (owner.Id, part, ObjectSelection.Selected))).Strict()
             from selected in whole.IsEmpty && faces.IsEmpty
@@ -228,7 +228,7 @@ internal static class Placement {
                     .Map(length => Quantities.As(length, catalog.Units.Length)),
             };
             bool Accept(FaceHit hit) => Editable(hit.Object) && hit.Object.Document?.RuntimeSerialNumber == catalog.Document.RuntimeSerialNumber
-                && (!face || Face(hit.Face)) && (mode is Projection.Existing || (hit.Object.ObjectType & Surfaces) != ObjectType.None);
+                && (!face || Face(hit.Face)) && (mode is Projection.Existing || (hit.Object.ObjectType & Surfaces) is not ObjectType.None);
 
             SurfacePlacement At(FaceHit hit) {
                 SurfaceTarget target = new(hit.Object.Id, face ? hit.Face : ComponentIndex.Unset);
@@ -241,8 +241,8 @@ internal static class Placement {
                     let show = new Func<Option<SurfacePlacement>, IO<Unit>>(next => catalog.Preview.Show(next.Map<PreviewRequest>(
                         placement => new PreviewRequest.Placed(placement, catalog.Units, bake))))
                     from picked in Prompt.Of(face ? "Pick a face for the material" : "Pick an object for the material", new PointRequest {
-                        Faces = Some<Func<FaceHit, bool>>(Accept),
-                        Handlers = [PointHandler.MouseMove((PointMove move) => show(move.Face.Filter(Accept).Map(At)))],
+                        Faces = Some(Accept),
+                        Handlers = [PointHandler.MouseMove(move => show(move.Face.Filter(Accept).Map(At)))],
                         Preview = Some<Func<PointMove, Widget>>(move => move.Face.Filter(Accept).Map(hit => At(hit).Outline(catalog.Units)).IfNone(Widget.Empty)),
                     }).Ask(catalog.Document)
                     from hit in IO.lift(() => picked.Face.Filter(Accept).ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit))))
@@ -265,7 +265,7 @@ internal static class Placement {
                     Base = Some(start.Frame.Origin),
                     Default = Some(start.Frame.PointAt(start.Width, 0d)),
                     Guide = new Guide { Constraint = Some<GuideConstraint>(new GuideConstraint.OnPlane(start.Frame)), ProjectsSnaps = true },
-                    Handlers = [PointHandler.MouseMove((PointMove move) => show(At(move.At)))],
+                    Handlers = [PointHandler.MouseMove(move => show(At(move.At)))],
                     Preview = Some<Func<PointMove, Widget>>(move => At(move.At).Map(placement => placement.Outline(catalog.Units)).IfNone(Widget.Empty)),
                 }, pick => IO.lift(() => At(pick.Point).ToFin(Fault.Of(RhinoReason.OutOfRange, pick.Point)))).Ask(catalog.Document),
                 _ => IO.pure(start),

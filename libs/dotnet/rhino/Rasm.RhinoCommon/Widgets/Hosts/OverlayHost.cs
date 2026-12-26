@@ -140,7 +140,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                Painted = pipeline => IO.lift(() => Volatile.Read(ref host._closed) ? unit : host._current.Value.Paint(pipeline)),
                Edits = Some(edits),
                Pressed = (doc, viewport, at) => ViewportIdentity.Of(viewport.ParentView, viewport.Id)
-                   .Bind(site => host.Hit(site, viewport, new Point2d(at.X, at.Y), viewport.ParentView.DisplayPipeline?.DpiScale ?? 1d, capture: true))
+                   .Bind(site => host.Hit(site, viewport, new Point2d(at.X, at.Y), viewport.ParentView?.DisplayPipeline?.DpiScale ?? 1d, capture: true))
                    .Match(Some: hit => host.Run(doc, hit, Activation.Click), None: static () => unitIO),
            }, refreshWith(() => host._current.Value.Request)), host.Closed));
 
@@ -383,9 +383,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private bool AcceptsInput(Guid viewport) => Presence is { Visible: true, Enabled: true } && InView(viewport, static _ => Some(unit)).IsSome;
 
     private Unit Hovered(Option<Contact> pointed) {
-        Option<Contact> prior = _hovered.Value;
-        Option<Contact> hovered = pointed.Filter(hit => _pressed.Value.ForAll(held => held.Contact.Same(hit)));
-        _ = _hovered.Swap(_ => hovered);
+        (Option<Contact> prior, Option<Contact> hovered) = atomic(() =>
+            (_hovered.Value, _hovered.Swap(_ => pointed.Filter(hit => _pressed.Value.ForAll(held => held.Contact.Same(hit))))));
         _ = Publish(_source.HoverView, static hit => hit.Part.HoverKey.Map(_ => hit.Site.Id));
         return Publish(_source.ObservedHover, static hit => hit.Part.HoverKey);
 

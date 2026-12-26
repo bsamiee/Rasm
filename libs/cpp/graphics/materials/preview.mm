@@ -4,11 +4,11 @@
 
 #include <bit>
 #include <cmath>
+#include <compare>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <tuple>
 
 #include "graphics/materials/library.hpp"
 #include "graphics/scheduling/transients.hpp"
@@ -264,20 +264,29 @@ auto part_of(const material_maps& maps) -> material_part {
 }
 
 struct Map_cache {
+    struct Key {
+        const material_program* program;
+        std::uint32_t texels;
+        std::array<float, 2U> corner;
+        std::array<float, 2U> extent;
+
+        auto operator<=>(const Key&) const = default;
+    };
+
     std::reference_wrapper<const Library> library;
     scheduling_pace pace;
     std::uint32_t wanted{traced_rows};
-    std::map<std::tuple<const material_program*, std::uint32_t, std::array<float, 4U>>, Baked_maps> baked{};
+    std::map<Key, Baked_maps> baked{};
 
     auto formed(const material_maps& maps) -> std::expected<Baked_maps, Failure> {
         const auto& held = library.get();
-        const auto provided = [&]() -> std::expected<Baked_maps, Failure> {
+        const auto provided = [&] -> std::expected<Baked_maps, Failure> {
             const auto rows = borrowed(maps.rows);
             return held.rows(rows, maps.row_mask, MTLTextureUsageShaderRead) ? std::expected<Baked_maps, Failure>{Baked_maps{.maps = maps, .rows = rows}}
                                                                              : failure(Cause::invalid, "the row mask and readable floating point array do not describe the same rows on this device");
         };
-        const auto rendered = [&]() -> std::expected<Baked_maps, Failure> {
-            const auto key = std::tuple{maps.program, maps.texels, std::array<float, 4U>{maps.corner.x, maps.corner.y, maps.extent.x, maps.extent.y}};
+        const auto rendered = [&](const material_program& program) -> std::expected<Baked_maps, Failure> {
+            const Key key{.program = &program, .texels = maps.texels, .corner = {maps.corner.x, maps.corner.y}, .extent = {maps.extent.x, maps.extent.y}};
             const auto found = baked.find(key);
             const auto texel = std::max(maps.extent.x, maps.extent.y) / static_cast<float>(maps.texels);
             const auto made = [&] {
@@ -288,10 +297,10 @@ struct Map_cache {
                     .across = metal_wrap_mode_code_clamp,
                     .down = metal_wrap_mode_code_clamp
                 };
-                return graphics::materials::rasterized(*maps.program, domain, pace, wanted).transform([&](Baked_maps result) { return baked.emplace(key, std::move(result)).first->second; });
+                return graphics::materials::rasterized(program, domain, pace, wanted).transform([&](Baked_maps result) { return baked.emplace(key, std::move(result)).first->second; });
             };
             return found != baked.end()                                                                                 ? std::expected<Baked_maps, Failure>{found->second}
-                   : library_of(*maps.program).device() != held.device()                                                ? failure(Cause::invalid, "the program and the scene use different devices")
+                   : library_of(program).device() != held.device()                                                      ? failure(Cause::invalid, "the program and the scene use different devices")
                    : maps.texels == 0U || maps.texels > held.longest_side() || !(texel > 0.0F) || !std::isfinite(texel) ? failure(Cause::invalid, "the maps exceed this device's resolution")
                                                                                                                         : made();
         };
@@ -299,7 +308,7 @@ struct Map_cache {
         return !metric                                                          ? failure(Cause::invalid, "maps state their finite positive extent in meters")
                : maps.program == nullptr                                        ? provided()
                : !std::isfinite(maps.corner.x) || !std::isfinite(maps.corner.y) ? failure(Cause::invalid, "the bake needs a finite corner")
-                                                                                : rendered();
+                                                                                : rendered(*maps.program);
     }
 };
 

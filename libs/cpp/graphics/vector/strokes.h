@@ -341,8 +341,8 @@ template <typename Emit>
 // --- [CORNERS]
 
 template <typename Emit>
-[[gnu::always_inline]] static inline auto round_outline(
-    const float2 center, const float2 first, const float2 last, const float sweep, const Projection projection, const float tolerance, const Emit emit) -> void {
+[[gnu::noinline]] static inline auto round_outline(
+    const float2 center, const float2 first, const float2 last, const float sweep, const thread Projection& projection, const float tolerance, const thread Emit& emit) -> void {
     const auto rim = [&](const float share) {
         const float2 spoke = rotation(share * sweep) * (first - center);
         return Boundary{share <= 0.0F ? first : share >= 1.0F ? last : center + spoke, metal::copysign(1.0F, sweep) * float2(-spoke.y, spoke.x)};
@@ -351,8 +351,9 @@ template <typename Emit>
 }
 
 template <typename Emit>
-[[gnu::always_inline]] static inline auto cap_outline(
-    const vector_stroke stroke, const vector_cap cap, const float2 from, const float2 to, const uint seed, const Projection projection, const float tolerance, const Emit emit) -> void {
+[[gnu::noinline]] static inline auto cap_outline(
+    const thread vector_stroke& stroke, const vector_cap cap, const float2 from, const float2 to, const uint seed, const thread Projection& projection, const float tolerance, const thread Emit& emit)
+    -> void {
     const float2 across = to - from;
     const float2 outward = 0.5F * float2(across.y, -across.x);
     const auto line = [&](const float2 a, const float2 b) { emit_line(projection.point(a), projection.point(b), emit); };
@@ -379,8 +380,8 @@ template <typename Emit>
 }
 
 template <typename Emit>
-[[gnu::always_inline]] static inline auto join_outline(
-    const vector_stroke stroke, const Corner corner, const Band band, const bool continuous, const Projection projection, const float tolerance, const Emit emit) -> void {
+[[gnu::noinline]] static inline auto join_outline(
+    const thread vector_stroke& stroke, const Corner corner, const Band band, const bool continuous, const thread Projection& projection, const float tolerance, const thread Emit& emit) -> void {
     const float cosine = metal::dot(corner.arriving, corner.leaving);
     const float turn = metal::precise::atan2(wedge(corner.arriving, corner.leaving), cosine);
     const bool to_left = turn >= 0.0F;
@@ -443,8 +444,14 @@ template <typename Emit>
 // --- [BODIES]
 
 template <typename Banding, typename Emit>
-[[gnu::always_inline]] static inline auto run_outline(
-    const vector_stroke stroke, const Cubic_curve curve, const Stroke_run run, const Banding banding, const uint seed, const Projection projection, const float tolerance, const Emit emit) -> void {
+[[gnu::noinline]] static inline auto run_outline(const thread vector_stroke& stroke,
+    const thread Cubic_curve& curve,
+    const Stroke_run run,
+    const thread Banding& banding,
+    const uint seed,
+    const thread Projection& projection,
+    const float tolerance,
+    const thread Emit& emit) -> void {
     const auto cut = [&](const float t) {
         const Band band = banding(t);
         return Section{

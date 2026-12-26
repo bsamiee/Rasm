@@ -128,7 +128,7 @@ auto render_particles_and_volume(const simulation_library& library, const simula
             };
             auto& cache = *library.spectra;
             auto parameters = bytes(layer.medium);
-            const auto cached_spectrum = [&] -> id<MTLTexture> _Nullable {
+            const auto cached_spectrum = [&]->id<MTLTexture> _Nullable {
                 const std::scoped_lock lock(cache.mutex);
                 return cache.spectrum && cache.spectrum->parameters == parameters ? cache.spectrum->lookup : nil;
             };

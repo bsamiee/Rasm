@@ -1,5 +1,4 @@
 using MaterialStudio.Files;
-using MaterialStudio.Interface;
 using MaterialStudio.Viewport;
 using Rasm.Imaging.Materials;
 using Rasm.Metal.Materials;
@@ -59,10 +58,10 @@ internal closed record MaterialSample {
         Physical physical => physical.Material.Create(doc, name || Some(Title)),
     };
 
-    internal IO<Unit> Write(RenderMaterial material) => (this, material) switch {
-        (Formed formed, MetalMaterial held) => held.Binding.Change(_ => formed.Finish).Map(unit),
-        (Physical physical, _) => physical.Material.Apply(material).Map(unit),
-        _ => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, material.Id)),
+    internal IO<Unit> Write(RenderMaterial material) => this switch {
+        Formed formed when material is MetalMaterial held => held.Binding.Change(_ => formed.Finish).Map(unit),
+        Formed => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, material.Id)),
+        Physical physical => physical.Material.Apply(material).Map(unit),
     };
 }
 
@@ -78,7 +77,7 @@ internal sealed record MaterialCatalog {
         public TextureProfile Profile { get; init; } = TextureProfile.Separate;
         public BakeSide Side { get; init; } = BakeSide.Front;
         public material_view_flags View { get; init; } = material_view_flags.whole;
-        public Projection Placement { get; init; }
+        public Viewport.Projection Placement { get; init; }
         public bool KeepFaces { get; init; } = true;
         public bool SizeAtPick { get; init; } = true;
         public bool Measure { get; init; }
@@ -96,7 +95,9 @@ internal sealed record MaterialCatalog {
 
         internal IO<Unit> Set(Focus focus)
             => Preview.Clear >> State.SwapIO(work => new Work(focus, work.Options with {
-                Preview = focus is Focus.Draft, Original = false, Measure = false,
+                Preview = focus is Focus.Draft,
+                Original = false,
+                Measure = false,
             })).Map(unit);
 
         internal IO<Target<MaterialCatalog>> Read
@@ -117,7 +118,10 @@ internal sealed record MaterialCatalog {
                 }
                 let catalog = new MaterialCatalog(doc, units, this, work, targets, entries, assigned) {
                     Subject = edited, Loaded = sample, Sample = sample, Used = toHashSet(targets.Bind(static target => toSeq(target.Assignments.Values))),
-                    Name = work.Focus switch { Focus.Draft held => held.Name, _ => edited.Map(static entry => entry.Name) },
+                    Name = work.Focus switch {
+                        Focus.Draft held => held.Name,
+                        Focus.Stored or Focus.Selection => edited.Map(static entry => entry.Name),
+                    },
                 }
                 select new Target<MaterialCatalog>(catalog.Identity, catalog)).OnMainThread;
 
@@ -182,7 +186,7 @@ internal sealed record MaterialCatalog {
             Some: held => held.Value.TryOn,
             None: () => Mounted(doc).Restore);
 
-    private IO<Unit> TryOn => Preview.WhileEditing(Preview.Show(Sample.Filter(_ => !Setup.Original && (Setup.Preview || OnSelection && Sample != Loaded))
+    private IO<Unit> TryOn => Preview.WhileEditing(Preview.Show(Sample.Filter(_ => !Setup.Original && (Setup.Preview || (OnSelection && Sample != Loaded)))
         .Map(sample => Shared(sample).Match<PreviewRequest>(
             Some: entry => new PreviewRequest.Stored(entry, Targets),
             None: () => new PreviewRequest.Edited(sample, Targets)))));
@@ -195,7 +199,7 @@ internal sealed record MaterialCatalog {
             + ContentEvent.Family.Of<ContentEvent.Renamed>().In(doc).Signal() + ContentEvent.Family.Of<ContentEvent.TextChanged>().In(doc).Signal();
         return StateSource.Keyed(read.Map(static target => Seq(target)), changes.PerTurn().Signal().Feed,
             commit => (from held in read
-                       from next in IO.lift(() => commit.Selection.Filter(keys => !keys.Contains(held.Identity)).Match<Fin<MaterialCatalog>>(
+                       from next in IO.lift(() => commit.Selection.Filter(keys => !keys.Contains(held.Identity)).Match(
                            Some: static keys => Fault.Of(RhinoReason.Missing, keys),
                            None: () => commit.Change(held.Identity, held.Value)))
                        from saved in held.Value.Write(commit.Name, next)
@@ -229,10 +233,10 @@ internal sealed record MaterialCatalog {
     internal Fin<IO<Unit>> WithSample(Func<MaterialSample, IO<Unit>> run)
         => Sample.ToFin(Fault.Of(RhinoReason.Missing, nameof(Sample))).Map(run);
 
-    internal IO<Unit> UpdateMaps(Seq<MaterialTexture> maps)
+    internal IO<Unit> UpdateMaps(Func<PhysicalMaterial, PhysicalMaterial> update)
         => Source(Document).Apply(new Commit<MaterialCatalog>("Set texture maps", catalog =>
             catalog.Physical.ToFin(Fault.Of(RhinoReason.Missing, nameof(PhysicalMaterial))).Map(material =>
-                catalog with { Sample = new MaterialSample.Physical(material.WithTextures(maps)) })), Some(HashSet(Identity)));
+                catalog with { Sample = new MaterialSample.Physical(update(material)) })), Some(HashSet(Identity)));
 
     internal IO<Unit> Draft(MaterialSample sample, Option<string> name = default)
         => IO.lift(Guid.NewGuid).Bind(id => Current.Set(new Focus.Draft(id, sample, name))) >> MaterialsPanel.Edit(Document) >> Current.Restore;
@@ -303,14 +307,14 @@ internal sealed record MaterialCatalog {
                 .Bind(sample => Draft(sample, Some(Path.GetFileNameWithoutExtension(file.To())))),
             [] => unitIO,
             _ => (from materials in files.MapM(file => Contents.Pending(MaterialDelivery.IsSample(file) switch {
-                    true => MaterialDelivery.Open(file).Bind(sample => sample.Create(Document, Some(Path.GetFileNameWithoutExtension(file.To()))))
-                        .Map(static material => (RenderContent)material),
-                    false => Contents.Create(Document, new ContentSource.Library(file)),
-                }))
-                from added in Contents.Attach(Document, materials)
-                select materials).Bracket().Bind(materials => materials switch {
-                        [RenderMaterial material] => Open(MaterialEntry.Of(material)),
-                        _ => MaterialsPanel.Model(Document),
-                    }).OnMainThread,
+                true => MaterialDelivery.Open(file).Bind(sample => sample.Create(Document, Some(Path.GetFileNameWithoutExtension(file.To()))))
+                    .Map(static material => (RenderContent)material),
+                false => Contents.Create(Document, new ContentSource.Library(file)),
+            }))
+                  from added in Contents.Attach(Document, materials)
+                  select materials).Bracket().Bind(materials => materials switch {
+                      [RenderMaterial material] => Open(MaterialEntry.Of(material)),
+                      _ => MaterialsPanel.Model(Document),
+                  }).OnMainThread,
         };
 }

@@ -291,6 +291,7 @@ public static class Viewports {
             using RhinoViewport? viewport = RhinoViewport.FromId(id);
             return Optional(viewport?.ParentView?.Document);
         }
+
         return id == Guid.Empty ? None : (document || Owner()).Filter(static doc => !doc.IsClosing)
             .Bind(doc => ByViewport(doc, id)).Bind(row => {
                 using (row)

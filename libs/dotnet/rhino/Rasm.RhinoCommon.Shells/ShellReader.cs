@@ -253,11 +253,25 @@ internal sealed class ShellReader(Compilation compilation, ShellOptions options,
             .Concat(fields.SelectMany(static field => Assemblies(field.ReturnType)))
             .Where(name => !string.Equals(name, identity.Name, StringComparison.OrdinalIgnoreCase) && !string.Equals(name, compilation.AssemblyName, StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(static name => name, StringComparer.OrdinalIgnoreCase);
-        return new(ShellWriter.Hosted(options.Body, identity, shared, context, [.. exports.Select(static export => export.Code).OfType<string>()], fields), [
+        return new(ShellWriter.Hosted(options.Body, identity, shared, ObjectiveCAssemblies(), context, [.. exports.Select(static export => export.Code).OfType<string>()], fields), [
             .. methods.Select(static row => row.Error).OfType<Diagnostic>(),
             .. violations,
             .. exports.SelectMany(static row => row.Errors),
         ]);
+    }
+
+    private (ImmutableArray<string> Registrations, IEnumerable<string> Dependencies) ObjectiveCAssemblies() {
+        HashSet<string> visited = [with(StringComparer.OrdinalIgnoreCase)];
+        ImmutableArray<IAssemblySymbol> roots = [.. compilation.SourceModule.ReferencedAssemblySymbols
+            .Where(static assembly => assembly.GetAttributes().Any(static attribute =>
+                attribute.AttributeClass?.ToDisplayString() is "System.Reflection.AssemblyMetadataAttribute"
+                && attribute.ConstructorArguments is [{ Value: "ObjectiveCClasses" }, { Value: "true" }]))];
+        return ([.. roots.Select(static root => root.Identity.Name)], roots.SelectMany(Dependencies));
+
+        IEnumerable<string> Dependencies(IAssemblySymbol assembly)
+            => visited.Add(assembly.Identity.Name)
+                ? assembly.Modules.SelectMany(static module => module.ReferencedAssemblySymbols).SelectMany(Dependencies).Prepend(assembly.Identity.Name)
+                : [];
     }
 
     private static string? Detail(Compilation compilation, IMethodSymbol method, bool exposed)
