@@ -75,6 +75,9 @@ Keep a sparse package flat. Put the manifest, entries and package's primary conc
 
 Use [API design](API.md) to decide what clients can reach. Give implementation details the narrowest scope their readers share.
 
+- Prefer one directly usable export per library file. Give executable files only the entries their host requires
+- Collapse sibling operations by parameterizing what varies. Bind concrete choices at composition and keep the shared operation public
+- Count the concepts clients must learn across imports, property access and required setup. Keep private steps beside their operation
 - Mark privacy by name only where names control access or signal it by convention
 - Give a shared operation a public contract when another library needs it. Merge the libraries when their private state must be shared
 - Keep failures with the operations callers can recover from. Group failures with the same recovery choices and retain their distinct causes
