@@ -1,5 +1,3 @@
-#![feature(default_field_values)]
-
 use core::future::pending;
 use core::iter;
 use std::collections::BTreeMap;
@@ -10,11 +8,8 @@ use clap::{Parser, ValueEnum};
 use futures::{Stream, StreamExt as _, stream};
 use rasm_cli::console::OutputError;
 use rasm_cli_tests::record::Labeled;
-use rasm_telemetry::process::Program;
 use serde::ser::{Error as _, SerializeMap as _};
 use serde::{Serialize, Serializer};
-use tokio::runtime::Builder;
-use tracing_subscriber::layer::Identity;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -130,11 +125,4 @@ fn records(Arguments { scenario, count, text }: Arguments) -> impl Stream<Item =
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-fn main() -> ExitCode {
-    rasm_cli::console::run(
-        Program { scopes: vec![(env!("CARGO_CRATE_NAME"), None)], .. },
-        Identity::new(),
-        |_: &Arguments| Builder::new_current_thread(),
-        async |invocation, output, stop| output.rows(&invocation.styles, records(invocation.args), stop).await,
-    )
-}
+fn main() -> ExitCode { rasm_cli::console::run(rasm_cli::application::<Arguments>([module_path!()]), async |invocation, output| output.rows(records(invocation.args)).await) }

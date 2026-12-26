@@ -291,10 +291,8 @@ disallowed-methods = [
 
     # --- [TELEMETRY_EXPORT]
 
-    { path = "opentelemetry_otlp::MetricExporterBuilder::with_temporality", reason = "Set `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` in the process environment" },
     { path = "opentelemetry_otlp::WithExportConfig::with_endpoint", reason = "Set `OTEL_EXPORTER_OTLP_ENDPOINT` or its signal-specific variant in the process environment" },
     { path = "opentelemetry_otlp::WithExportConfig::with_protocol", reason = "Set `OTEL_EXPORTER_OTLP_PROTOCOL` or its signal-specific variant in the process environment" },
-    { path = "opentelemetry_otlp::WithExportConfig::with_timeout", reason = "Set `OTEL_EXPORTER_OTLP_TIMEOUT` or its signal-specific variant in the process environment" },
     { path = "opentelemetry_otlp::WithHttpConfig::with_compression", reason = "Set `OTEL_EXPORTER_OTLP_COMPRESSION` or its signal-specific variant in the process environment" },
     { path = "opentelemetry_otlp::WithHttpConfig::with_headers", reason = "Set `OTEL_EXPORTER_OTLP_HEADERS` or its signal-specific variant in the process environment" },
     { path = "opentelemetry_otlp::WithTonicConfig::with_compression", reason = "Set `OTEL_EXPORTER_OTLP_COMPRESSION` or its signal-specific variant in the process environment" },

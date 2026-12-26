@@ -1,0 +1,232 @@
+use core::mem;
+use core::net::Ipv4Addr;
+use core::time::Duration;
+use std::collections::BTreeMap;
+
+use rasm_ssh::forward::{Bind, Direction, Forward};
+use rasm_ssh::{ForwardAction, Target};
+use rasm_worktrees::{Snapshot, Worktree};
+use tokio::time::Instant;
+
+use super::{Ran, Run};
+use crate::base::member_warning;
+use crate::cli::ServeArgs;
+use crate::commands::serve::{CapProbe, stopped_state};
+use crate::commands::session::{Connection, RECONNECT_FOR};
+use crate::commands::{CommandError, fetch};
+use crate::errors::AppError;
+use crate::output::Seconds;
+use crate::pool::{self, Taken, lease};
+use crate::runner::Spec;
+use crate::runs::{Outcome, Served, StepRun};
+use crate::stream::Stream;
+use crate::sync::{self, Event, Reconnect, RunCredentials, RunEnd, RunInput, RunMode, Sink, Timing};
+use crate::transport::{self, TransferError, text};
+use crate::{SERVICE, signals};
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Default)]
+struct Progress {
+    synced: Option<Instant>,
+    ready: Option<Seconds>,
+    timing: Timing,
+    steps: BTreeMap<String, StepRun>,
+    cpu_model: Option<String>,
+    listening: Vec<u16>,
+    failed_step: Option<String>,
+    hand_back: Option<String>,
+    no_directory: bool,
+    reattached: bool,
+}
+
+struct Watch<'run> {
+    stream: &'run mut Stream,
+    launched: &'run mut Option<Instant>,
+    connection: &'run Connection<'run>,
+    serve: Option<&'run ServeArgs>,
+    probe: &'run CapProbe<'run>,
+    seen: Progress,
+}
+
+impl Sink for Watch<'_> {
+    fn stdout(&mut self, bytes: &[u8]) { self.stream.stdout(bytes); }
+
+    fn stderr(&mut self, bytes: &[u8]) { self.stream.stderr(bytes); }
+
+    fn note(&mut self, message: core::fmt::Arguments<'_>) { self.stream.note(message); }
+
+    fn event(&mut self, event: Event) {
+        let (store, key) = (&self.connection.pool.store, self.connection.taken.target.alias());
+        match event {
+            Event::Synced => _ = self.seen.synced.get_or_insert_with(Instant::now),
+            Event::Launching(nonce) => lease::record_run(store, key, &nonce).unwrap_or_else(|error| self.stream.note(format_args!("could not record the run: {error}"))),
+            Event::Timing { timing, cpu_model } => (self.seen.timing, self.seen.cpu_model) = (timing, cpu_model),
+            Event::Step { name, seconds, why } => drop(self.seen.steps.insert(name, StepRun { seconds: seconds.into(), why })),
+            Event::NoDirectory => self.seen.no_directory = true,
+            Event::HandBack(line) => self.seen.hand_back = Some(line),
+            Event::Listening(port) => {
+                match forward(&self.connection.taken.target, ForwardAction::Open, port) {
+                    Ok(()) => self.stream.note(format_args!("the command listens on port {port}: it answers at 127.0.0.1:{port} here while the command runs, and other commands can use its sandbox")),
+                    Err(error) => self.stream.note(format_args!("the command listens on port {port}, which could not be forwarded here: {error}")),
+                }
+                self.seen.listening.push(port);
+                lease::share(store, key).unwrap_or_else(|error| self.stream.note(format_args!("could not share the sandbox: {error}")));
+            }
+            Event::Ready if let Some(serve) = self.serve.filter(|_| self.seen.ready.is_none()) => {
+                let after = self.launched.map_or_default(Seconds::since);
+                self.seen.ready = Some(after);
+                self.stream.note(serve.ready_message(after));
+                self.stream.ready(&serve.urls());
+            }
+            Event::Started => {
+                self.launched.get_or_insert_with(|| {
+                    let at = Instant::now();
+                    self.probe.arm(self.connection);
+                    store
+                        .member(key, |member| {
+                            member.commands += 1;
+                            member.last_workspace = Some(self.connection.pool.workspace.key());
+                        })
+                        .map_or_else(|error| self.stream.note(format_args!("could not count the command: {error}")), drop);
+                    at
+                });
+                self.serve.map(|_| lease::set_started(store, key, true)).transpose().map_or_else(|error| self.stream.note(format_args!("could not publish serve forwards: {error}")), drop);
+                self.stream.event(event);
+            }
+            Event::Reattached => {
+                self.seen.reattached = true;
+                self.stream.event(event);
+            }
+            Event::FailedStep(step) => {
+                self.stream.event(Event::FailedStep(step.clone()));
+                self.seen.failed_step = Some(step);
+            }
+            Event::Ready | Event::Other(_) => self.stream.event(event),
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn drive(run: &mut Run<'_>, info: Worktree, spec: &Spec, credentials: &RunCredentials, connection: &mut Connection<'_>) -> Result<Ran, AppError> {
+    let interrupts = signals::install()?;
+    let probe = CapProbe::new(&interrupts, run.serve.as_ref());
+    let attempt = |active: &mut Run<'_>, held: &Connection<'_>| dispatch(active, &info, spec, credentials, held, &probe);
+    let (mirrored, seen) = attempt(run, connection)?;
+    let lost = matches!((&mirrored.end, run.launched, mirrored.cancelled, interrupts.exit_status()), (RunEnd::Lost { status: Some(255) }, None, false, None));
+    let repaired = lost && connection.taken.target.repair_master();
+    let reconnect = lost && !repaired && connection.start.is_none();
+    let outdated = run.launched.is_none() && seen.failed_step.is_some() && run.base_warning.is_some() && connection.start.is_none();
+    let name = &connection.taken.member.name;
+    match (repaired, reconnect, outdated) {
+        (true, ..) => run.stream.note("replaced a stale SSH control master before the command started"),
+        (_, true, _) => run.stream.note(format_args!("the connection to {name} ended before the command started (ssh exit 255); reconnecting and starting it")),
+        (_, _, true) => {
+            run.stream.note(format_args!("{name} started from another base and its steps fail; running the command on another sandbox"));
+            lease::mark_broken(&connection.pool.store, connection.taken.target.alias(), "its steps fail on an older base")?;
+        }
+        _ => {}
+    }
+    (reconnect || outdated)
+        .then(|| {
+            connection.again()?;
+            run.base_warning = member_warning(&connection.taken.member, connection.pool.store.load()?.base_chosen.as_deref());
+            run.lapped(|phases| &mut phases.connect);
+            Ok::<(), AppError>(())
+        })
+        .transpose()?;
+    let retried = repaired || reconnect;
+    let (mirrored, seen) = (retried || outdated).then(|| attempt(run, connection)).transpose()?.unwrap_or((mirrored, seen));
+    let Taken { target, member, .. } = &connection.taken;
+    let end = match mirrored.end {
+        RunEnd::Done(finished) => Ok(Some(finished)),
+        RunEnd::Lost { .. } if mirrored.cancelled => Ok(None),
+        RunEnd::Lost { status: Some(255) }
+            if run.launched.is_some()
+                && let Some(state) = stopped_state(connection) =>
+            Err(CommandError::SandboxStopped { id: target.alias().to_owned(), state }),
+        RunEnd::Lost { status: Some(255) } => Err(CommandError::SessionLost { member: member.name.clone() }),
+        RunEnd::Lost { status: Some(code) } => Err(CommandError::RunFailed { member: member.name.clone(), code }),
+        RunEnd::Lost { status: None } => Err(CommandError::Cut { connection: member.name.clone() }),
+    }?;
+    let interrupted = interrupts.exit_status();
+    let outcome = Outcome {
+        cancelled: interrupted.is_some(),
+        retried,
+        reattached: run.serve.is_none().then_some(seen.reattached),
+        prep_seconds: run.launched.map(|at| at.duration_since(run.began).into()),
+        failed_step: seen.failed_step,
+        cpu_steal_percent: end.as_ref().and_then(|finished| finished.cpu_steal_percent),
+        resources: end.as_ref().map_or_default(|finished| finished.resources),
+        served: run.serve.as_ref().map(|_| Served { capped: probe.fired(), ready_seconds: seen.ready }),
+    };
+    run.record.hand_back = seen.hand_back.filter(|_| end.is_some() && !outcome.cancelled && !mirrored.cancelled);
+    Ok(Ran { mirrored: sync::Outcome { end, ..mirrored }, outcome, info, interrupted })
+}
+
+fn dispatch(run: &mut Run<'_>, info: &Worktree, spec: &Spec, credentials: &RunCredentials, connection: &Connection<'_>, probe: &CapProbe<'_>) -> Result<(sync::Outcome<RunEnd>, Progress), AppError> {
+    let Taken { member, target, .. } = &connection.taken;
+    run.serve.as_ref().map(|serve| lease::serve(&connection.pool.store, target.alias(), serve.service())).transpose()?;
+    run.lapped(|phases| &mut phases.load);
+    let snapshot = match &run.record.commit {
+        Some(_) => Snapshot::committed(info),
+        None => Snapshot::capture(info, SERVICE),
+    }?;
+    run.lapped(|phases| &mut phases.snapshot);
+    run.record.tree = Some(snapshot.tree.clone());
+    fetch::send(target, &run.record.caller.paths)?;
+    let dedicated = run.serve.as_mut().map(|serve| {
+        serve.reserved.clear();
+        serve.bindings().cloned().collect()
+    });
+
+    let request = connection.request(info, &snapshot);
+    let id = target.alias();
+    let repair = || match stopped_state(connection) {
+        Some(state) => Err(CommandError::SandboxStopped { id: id.to_owned(), state }.into()),
+        None if target.answers() || target.repair_master() => Ok(true),
+        None => match pool::connect(connection.pool.paths, &connection.pool.provider, id, true) {
+            Ok(_) => Ok(true),
+            Err(error) => {
+                crate::output::note(format_args!("could not reconnect to {id}: {error}"));
+                Ok(false)
+            }
+        },
+    };
+    let mode = match &run.serve {
+        Some(serve) => RunMode::Serve { ready_port: serve.ready_port, desktop: serve.desktop },
+        None => RunMode::Run { caller: run.record.caller.clone(), reconnect: Some(Reconnect { repair: &repair, window: RECONNECT_FOR }) },
+    };
+    let input = RunInput { command: &run.record.call.command, credentials, workspace: run.record.call.workspace.as_deref(), mode };
+    let mut watch = Watch { stream: &mut run.stream, launched: &mut run.launched, connection, serve: run.serve.as_ref(), probe, seen: Progress::default() };
+    let mirrored = sync::run_command(&connection.pool.host(target, member, Some(spec.clone()), dedicated), &request, &input, &mut watch, probe);
+    let mut seen = watch.seen;
+    seen.listening.iter().for_each(|&port| forward(target, ForwardAction::Cancel, port).unwrap_or_else(|error| run.stream.note(format_args!("could not close the forward: {error}"))));
+
+    let mirrored = mirrored?;
+    let Timing { blocked, apply, steps } = seen.timing;
+    let (began, phases) = (run.lapped, &mut run.record.phases);
+    match (seen.synced, run.launched) {
+        (Some(synced), Some(started)) => {
+            phases.blocked += blocked;
+            phases.apply += apply;
+            phases.steps += steps;
+            phases.transfer += synced.duration_since(began).saturating_sub(blocked + apply);
+            phases.launch += started.duration_since(synced).saturating_sub(steps);
+        }
+        _ => phases.transfer += began.elapsed(),
+    }
+    run.lapped = Instant::now();
+    (run.record.steps, run.record.cpu_model, run.record.listening) = (mem::take(&mut seen.steps), seen.cpu_model.take(), mem::take(&mut seen.listening));
+    (!seen.no_directory)
+        .ok_or_else(|| CommandError::NoDirectory { member: member.name.clone(), directory: run.record.caller.directory.clone().unwrap_or_else(|| connection.pool.project.checkout.clone()) })?;
+    Ok((mirrored, seen))
+}
+
+fn forward(target: &Target, action: ForwardAction, port: u16) -> Result<(), TransferError> {
+    let step = format!("the {action} of port {port}");
+    let forward = Forward::new(Direction::Local, Bind::Address(Ipv4Addr::LOCALHOST.into()), port, port);
+    let answer = transport::output(target.forward_command(action, &forward), &[], &step, Duration::MAX)?;
+    answer.status.success().ok_or_else(|| TransferError::Ssh { step, status: answer.status, stderr: text(&answer.stderr) })
+}

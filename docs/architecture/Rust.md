@@ -16,7 +16,7 @@ Give a package its own version, dependencies and public API when callers can use
 - Products in `products/` compose library capabilities with their own commands, host registrations, defaults and content
 - Suites mirror their subject under `tests/libs/rust/` or `tests/products/`. Benchmarks group related workloads under `tests/benchmarks/rust/`
 
-For example, `terminal/cli` owns command parsing, interactive sessions, stream attachment and child lifetimes. `observability/telemetry` owns signal export and recording for any instrumented program. A protocol transport can select just the terminal streams it uses.
+For example, `terminal/cli` owns command invocation, structured output and interactive sessions. `system/processes` groups child lifetimes, exit observation and login environments under `supervision`. Entry points subscribe to termination events and get process exit codes through `signals`. A transport can launch a command with `capture` or attach to standard streams through `stdio`. `observability/telemetry` owns signal export and recording for any instrumented program.
 
 ## [02]-[TARGETS]
 

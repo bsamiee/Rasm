@@ -95,7 +95,7 @@ impl Released {
         let ended = ends || matches!(phase, Phase::Exited);
         let wait = async |target_pid| match session.attached {
             Some(original) if original.refresh().await?.is_none() => Ok(()),
-            _ => rasm_cli::process::exited(target_pid).await.map_err(DerangError::from),
+            _ => rasm_processes::exited(target_pid).await.map_err(DerangError::from),
         };
         let exited = attempt("program exit", pid.filter(|_| ends).and_then(NonZero::new).map(wait)).await;
         let suspension = match &phase {

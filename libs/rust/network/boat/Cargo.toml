@@ -1,0 +1,39 @@
+cargo-features = ["public-dependency"]
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name                 = "rasm-boat"
+version              = "0.1.0"
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
+publish              = false
+description          = "Typed Boat client for sandboxes, account limits, saved snapshots, environments, and access"
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+derive_more = { workspace = true }
+fs-err      = { workspace = true }
+itertools   = { workspace = true }
+jiff        = { workspace = true, public = true }
+reqwest     = { workspace = true, features = ["blocking", "json", "query", "rustls"], public = true }
+serde       = { workspace = true, public = true }
+serde_json  = { workspace = true }
+strum       = { workspace = true }
+thiserror   = { workspace = true }
+url         = { workspace = true, public = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

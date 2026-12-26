@@ -35,7 +35,7 @@ tests/
 └── support/rust/bench/       # rasm-bench: cases, drivers, counters, reports
 ```
 
-Suites group workloads by domain. Graph dependencies, layout and network analysis share the mathematics suite, with separate inputs and case names. A workload can target a module in a library, such as drawing views or the CLI's process operations.
+Suites group workloads by domain. Graph dependencies, layout and network analysis share the mathematics suite, with separate inputs and case names. The terminal suite groups console and interactive workloads with the process operations they use.
 
 - `[[bench]]` names select their profile, and any other name runs as `timing`
 - Products (`derang`, `muxer`) join the category of the library they drive through artifact dependencies, with `metadata.nx.host` set

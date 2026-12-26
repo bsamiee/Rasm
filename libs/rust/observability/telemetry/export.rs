@@ -4,21 +4,24 @@ use std::error::Report;
 use std::sync::mpsc::SendError;
 use std::sync::nonpoison::Mutex;
 use std::sync::oneshot::{self, RecvTimeoutError};
-use std::thread;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
+use std::{env, thread};
 
 use enum_map::EnumMap;
 use nonempty_collections::NEVec;
 use opentelemetry::logs::{LogRecord as _, Severity};
-use opentelemetry::trace::TracerProvider as _;
+use opentelemetry::trace::{Span as _, Status, Tracer as _, TracerProvider as _};
 use opentelemetry::{InstrumentationScope, KeyValue};
 use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
-use opentelemetry_otlp::{ExporterBuildError, LogExporter, MetricExporter, SpanExporter};
+use opentelemetry_otlp::{
+    ExporterBuildError, LogExporter, MetricExporter, OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
+    SpanExporter, WithExportConfig as _,
+};
 use opentelemetry_resource_detectors::{ContainerResourceDetector, HostResourceDetector, OsResourceDetector, ProcessResourceDetector, ServiceInstanceIdResourceDetector};
 use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
 use opentelemetry_sdk::logs::{LogProcessor, SdkLogRecord, SdkLoggerProvider};
 use opentelemetry_sdk::metrics::exporter::PushMetricExporter;
-use opentelemetry_sdk::metrics::{Aggregation, Instrument, InstrumentKind, SdkMeterProvider, Stream};
+use opentelemetry_sdk::metrics::{Aggregation, Instrument, InstrumentKind, SdkMeterProvider, Stream, Temporality};
 use opentelemetry_sdk::resource::{EnvResourceDetector, ResourceBuilder, ResourceDetector as _, TelemetryResourceDetector};
 use opentelemetry_sdk::trace::{BatchSpanProcessor, Sampler, SdkTracerProvider, SpanProcessor};
 use opentelemetry_sdk::{Resource, logs};
@@ -48,6 +51,35 @@ pub enum Signal {
     Logs,
 }
 
+impl Signal {
+    pub(super) const DISABLED: &str = "OTEL_SDK_DISABLED";
+
+    #[must_use]
+    pub fn configured(supported: &[Self]) -> EnumMap<Self, bool> {
+        let disabled = env::var_os(Self::DISABLED).is_some_and(|value| value.eq_ignore_ascii_case("true"));
+        EnumMap::from_fn(|signal: Self| {
+            !disabled && supported.contains(&signal) && signal.selected(env::var_os(signal.exporter_variable()).filter(|value| !value.is_empty()).map(|value| value.eq_ignore_ascii_case("otlp")))
+        })
+    }
+
+    pub(super) const fn exporter_variable(self) -> &'static str {
+        match self {
+            Self::Traces => "OTEL_TRACES_EXPORTER",
+            Self::Metrics => "OTEL_METRICS_EXPORTER",
+            Self::Logs => "OTEL_LOGS_EXPORTER",
+        }
+    }
+
+    pub(super) fn selected(self, exporter: Option<bool>) -> bool {
+        let endpoint = match self {
+            Self::Traces => OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
+            Self::Metrics => OTEL_EXPORTER_OTLP_METRICS_ENDPOINT,
+            Self::Logs => OTEL_EXPORTER_OTLP_LOGS_ENDPOINT,
+        };
+        exporter.unwrap_or_else(|| [endpoint, OTEL_EXPORTER_OTLP_ENDPOINT].into_iter().filter_map(env::var_os).any(|value| !value.is_empty()))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Providers {
     pub tracer: SdkTracerProvider,
@@ -64,28 +96,66 @@ impl Providers {
         M: PushMetricExporter,
         L: logs::LogExporter + 'static,
     {
-        let (tracer, signals) = (SdkTracerProvider::builder().with_resource(resource.clone()), EnumMap::from_array([spans.is_some(), metrics.is_some(), records.is_some()]));
+        Self::build(EnumMap::from_fn(|_| resource), spans, metrics, records)
+    }
+
+    fn build<S, M, L>(resources: EnumMap<Signal, &Resource>, spans: Option<S>, metrics: Option<M>, records: Option<L>) -> Self
+    where
+        S: SpanProcessor + 'static,
+        M: PushMetricExporter,
+        L: logs::LogExporter + 'static,
+    {
+        let (tracer, signals) = (SdkTracerProvider::builder().with_resource(resources[Signal::Traces].clone()), EnumMap::from_array([spans.is_some(), metrics.is_some(), records.is_some()]));
         Self {
             tracer: match spans {
                 Some(processor) => tracer.with_span_processor(processor),
                 None => tracer.with_sampler(Sampler::parent_based(Sampler::AlwaysOff)),
             }
             .build(),
-            meter: metrics.map(|exporter| SdkMeterProvider::builder().with_resource(resource.clone()).with_periodic_exporter(exporter).with_view(histogram_view).build()),
-            logger: records.map(|exporter| SdkLoggerProvider::builder().with_resource(resource.clone()).with_log_processor(Fatal).with_batch_exporter(exporter).build()),
+            meter: metrics.map(|exporter| SdkMeterProvider::builder().with_resource(resources[Signal::Metrics].clone()).with_periodic_exporter(exporter).with_view(histogram_view).build()),
+            logger: records.map(|exporter| SdkLoggerProvider::builder().with_resource(resources[Signal::Logs].clone()).with_log_processor(Fatal).with_batch_exporter(exporter).build()),
             exported: signals,
         }
     }
 
     pub fn otlp(exported: EnumMap<Signal, bool>, resource: &Resource) -> Result<Self, NEVec<ObservabilityError>> {
-        fn built<B>(selected: EnumMap<Signal, bool>, signal: Signal, build: impl FnOnce() -> Result<B, ExporterBuildError>) -> Validated<Option<B>, ObservabilityError> {
-            selected[signal].then(build).transpose().map_err(|source| ObservabilityError::Exporter { signal, source }).into()
-        }
-        built(exported, Signal::Traces, || SpanExporter::builder().build())
-            .map3(built(exported, Signal::Metrics, || MetricExporter::builder().build()), built(exported, Signal::Logs, || LogExporter::builder().build()), |spans, metrics, records| {
-                Self::new(resource, spans.map(|exporter| BatchSpanProcessor::builder(exporter).build()), metrics, records)
-            })
+        Validated::from(exporter(exported, Signal::Traces, || SpanExporter::builder().build()))
+            .map3(
+                exporter(exported, Signal::Metrics, || MetricExporter::builder().build()).into(),
+                exporter(exported, Signal::Logs, || LogExporter::builder().build()).into(),
+                |spans, metrics, records| Self::new(resource, spans.map(|exporter| BatchSpanProcessor::builder(exporter).build()), metrics, records),
+            )
             .ok()
+    }
+
+    #[must_use]
+    pub fn otlp_http(resources: EnumMap<Signal, Option<&Resource>>, timeout: Duration, temporality: Option<Temporality>) -> (Self, Vec<ObservabilityError>) {
+        let selected = resources.map(|_, resource| resource.is_some());
+        let (spans, trace_error) = partial(exporter(selected, Signal::Traces, || SpanExporter::builder().with_http().with_timeout(timeout).build()));
+        let (metrics, metric_error) = partial(exporter(selected, Signal::Metrics, || {
+            let builder = MetricExporter::builder().with_http().with_timeout(timeout);
+            match temporality {
+                Some(temporality) => builder.with_temporality(temporality),
+                None => builder,
+            }
+            .build()
+        }));
+        let (records, log_error) = partial(exporter(selected, Signal::Logs, || LogExporter::builder().with_http().with_timeout(timeout).build()));
+        let empty = Resource::builder_empty().build();
+        (
+            Self::build(resources.map(|_, resource| resource.unwrap_or(&empty)), spans.map(|exporter| BatchSpanProcessor::builder(exporter).build()), metrics, records),
+            [trace_error, metric_error, log_error].into_iter().flatten().collect(),
+        )
+    }
+
+    pub fn record_span<A>(&self, scope: InstrumentationScope, name: &'static str, started: SystemTime, elapsed: Duration, error: Option<&str>, attributes: impl FnOnce() -> A)
+    where A: IntoIterator<Item = KeyValue> {
+        started.checked_add(elapsed).filter(|_| self.exported[Signal::Traces]).map_or((), |ended| {
+            let tracer = self.tracer.tracer_with_scope(scope);
+            let mut span = tracer.span_builder(name).with_start_time(started).with_attributes(attributes()).start(&tracer);
+            error.into_iter().for_each(|message| span.set_status(Status::error(message.to_owned())));
+            span.end_with_timestamp(ended);
+        })
     }
 
     #[must_use]
@@ -157,6 +227,12 @@ impl LogProcessor for Fatal {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn exporter<B>(selected: EnumMap<Signal, bool>, signal: Signal, build: impl FnOnce() -> Result<B, ExporterBuildError>) -> Result<Option<B>, ObservabilityError> {
+    selected[signal].then(build).transpose().map_err(|source| ObservabilityError::Exporter { signal, source })
+}
+
+fn partial<B>(exporter: Result<Option<B>, ObservabilityError>) -> (Option<B>, Option<ObservabilityError>) { exporter.map_or_else(|error| (None, Some(error)), |built| (built, None)) }
 
 fn histogram_view(instrument: &Instrument) -> Option<Stream> {
     (instrument.kind() == InstrumentKind::Histogram)

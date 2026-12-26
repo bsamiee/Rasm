@@ -111,7 +111,7 @@ impl Generation {
         self: &Arc<Self>,
         relay: &Relay,
         startup: Range<Instant>,
-        mut child: rasm_cli::process::Group,
+        mut child: rasm_processes::Group,
         reader: impl AsyncRead + Send + Unpin + 'static,
         writer: impl AsyncWrite + Send + Unpin + 'static,
     ) -> Result<(), Arc<[Cause]>> {
@@ -119,7 +119,7 @@ impl Generation {
         const LINE: u64 = 4 << 10;
         let mut tail = VecDeque::with_capacity(TAIL);
         let stderr = child.stderr().take().map(|stderr| {
-            rasm_cli::process::lines(stderr, LINE, |line| {
+            rasm_processes::streams::lines(stderr, LINE, |line| {
                 tracing::debug!(line, "server stderr");
                 tail.retain_back(TAIL - 1);
                 tail.push_back(Box::from(line));

@@ -362,7 +362,7 @@ pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, quit: Can
         let app = owned.and_then(Arc::into_inner);
         let pid = app.as_ref().and_then(|app| u32::try_from(app.processIdentifier()).ok()).and_then(NonZero::new);
         match (app.map(|app| (app.terminate(), app)), pid) {
-            (Some((true, _)), Some(pid)) => answered(async { Ok(rasm_cli::process::exited(pid).await?) }).await.unwrap_or_else(report),
+            (Some((true, _)), Some(pid)) => answered(async { Ok(rasm_processes::exited(pid).await?) }).await.unwrap_or_else(report),
             (Some((_, app)), _) if !app.isTerminated() => tracing::warn!("UXP Developer Tools refused to quit"),
             (Some(_) | None, _) => (),
         }

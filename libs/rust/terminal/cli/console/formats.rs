@@ -9,12 +9,14 @@ use anstyle::Style;
 use clap::builder::Styles;
 use clap::{Args, ValueEnum};
 use comfy_table::{Cell, CellAlignment, ContentArrangement, Table, presets};
-use futures::{Stream, StreamExt as _, TryStreamExt as _, stream};
+use futures::future::{BoxFuture, Shared};
+use futures::{FutureExt as _, Stream, StreamExt as _, TryStreamExt as _, stream};
 use itertools::Itertools as _;
 use minus::Pager;
 use minus::hooks::Hook;
 use nonempty_collections::NEVec;
-use serde::Serialize;
+use rasm_processes::signals::Signal;
+use serde_core::Serialize;
 use serde_json::Serializer;
 use serde_json::ser::{Formatter as _, PrettyFormatter};
 use tracing_indicatif::{IndicatifWriter, suspend_tracing_indicatif, writer};
@@ -40,7 +42,7 @@ pub enum Format {
 }
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
-enum Paging {
+pub enum Paging {
     #[default]
     #[value(help = "Page text taller than the terminal")]
     Auto,
@@ -50,25 +52,47 @@ enum Paging {
     Never,
 }
 
-#[derive(Args, Clone, Copy, Debug)]
+#[derive(Args, Clone, Copy, Debug, Default)]
 #[group(skip)]
 #[command(next_help_heading = "Output")]
-pub struct Output {
+pub struct Options {
     #[arg(long, global = true, value_enum, help = "Output format, text on a terminal and JSON lines elsewhere")]
-    format: Option<Format>,
+    pub format: Option<Format>,
     #[arg(long, global = true, value_name = "WHEN", value_enum, default_value_t, help = "Page text on a terminal through the in-process pager")]
-    paging: Paging,
+    pub paging: Paging,
+}
+
+impl Options {
+    #[must_use]
+    pub fn open(self, styles: &Styles, stop: impl Future<Output = Option<Signal>> + Send + 'static) -> Output {
+        let terminal = io::stdout().is_terminal();
+        let format = match self.format {
+            Some(format) => format,
+            None if terminal => Format::Text,
+            None => Format::Jsonl,
+        };
+        let header = match AutoStream::choice(&io::stdout()) {
+            ColorChoice::Never => Style::new(),
+            ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => *styles.get_header(),
+        };
+        Output { format, paging: self.paging, header, stop: stop.boxed().shared(), terminal }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Output {
+    pub format: Format,
+    pub paging: Paging,
+    pub header: Style,
+    pub stop: Shared<BoxFuture<'static, Option<Signal>>>,
+    terminal: bool,
 }
 
 impl Output {
-    #[must_use]
-    pub fn format(self) -> Format { self.format.unwrap_or_else(|| if io::stdout().is_terminal() { Format::Text } else { Format::Jsonl }) }
-
-    pub fn document(self, document: &(impl Serialize + Display)) -> Result<(), OutputError> {
-        let terminal = io::stdout().is_terminal();
-        let mut output = destination(terminal);
-        delivered(match self.format() {
-            Format::Text => shown(document, self.paging, terminal),
+    pub fn document(&self, document: &(impl Serialize + Display)) -> Result<(), OutputError> {
+        let mut output = destination(self.terminal);
+        delivered(match self.format {
+            Format::Text => shown(document, self.paging, self.terminal),
             Format::Json => {
                 let encoded = serde_json::to_vec_pretty(document).map_err(|source| OutputError::Document(source.into()))?;
                 [encoded.as_slice(), b"\n"].into_iter().try_for_each(|part| output.write_all(part)).and_then(|()| output.flush()).map_err(OutputError::from)
@@ -83,18 +107,13 @@ impl Output {
         })
     }
 
-    pub async fn rows<R, E>(self, styles: &Styles, items: impl Stream<Item = Result<R, E>>, stop: impl Future) -> Result<(), NEVec<E>>
+    pub async fn rows<R, E>(&self, items: impl Stream<Item = Result<R, E>>) -> Result<(), NEVec<E>>
     where
         R: Serialize,
         E: From<OutputError>,
     {
-        let terminal = io::stdout().is_terminal();
-        let header = match AutoStream::choice(&io::stdout()) {
-            ColorChoice::Never => Style::new(),
-            ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => *styles.get_header(),
-        };
-        let mut sink = Sink::new(self.format(), destination(terminal));
-        let mut items = pin!(items.take_until(stop));
+        let mut sink = Sink::new(self.format, destination(self.terminal));
+        let mut items = pin!(items.take_until(self.stop.clone()));
         let mut numbered = items.as_mut().enumerate();
         let mut failures = Vec::new();
         let flow = match sink.start() {
@@ -111,8 +130,8 @@ impl Output {
                 .await,
             Err(source) => Err(OutputError::from(source)),
         };
-        let paged = terminal && !items.is_stopped();
-        failures.extend(delivered(flow.and_then(|()| sink.finish(self.paging, paged, &header))).err().map(E::from));
+        let paged = self.terminal && !items.is_stopped();
+        failures.extend(delivered(flow.and_then(|()| sink.finish(self.paging, paged, &self.header))).err().map(E::from));
         NEVec::try_from_vec(failures).map_or(Ok(()), Err)
     }
 }

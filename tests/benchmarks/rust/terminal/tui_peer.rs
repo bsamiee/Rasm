@@ -1,5 +1,3 @@
-#![feature(default_field_values)]
-
 use core::ops::ControlFlow;
 use std::io::{self, Write as _};
 use std::process::ExitCode;
@@ -13,8 +11,6 @@ use rasm_cli::tui::{Action, Binding, Effects, Input, Program, ScreenError};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::widgets::Paragraph;
-use tokio::runtime::Builder;
-use tracing_subscriber::layer::Identity;
 use xxhash_rust::xxh3::Xxh3Default;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -83,16 +79,11 @@ impl Program for Session {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 fn session() -> ExitCode {
-    rasm_cli::tui::run(
-        rasm_telemetry::process::Program { scopes: vec![(env!("CARGO_CRATE_NAME"), None)], .. },
-        Identity::new(),
-        |_: &Arguments| Builder::new_current_thread(),
-        async |invocation| {
-            let bound = invocation.args.keys.chars().zip(0_u16..).map(|(glyph, action)| Binding { code: KeyCode::Char(glyph), modifiers: KeyModifiers::NONE, action: Action::Program(action) });
-            let keys = bound.chain([Binding { code: KeyCode::Enter, modifiers: KeyModifiers::NONE, action: Action::Program(REPORT) }]).collect();
-            Ok((Session { keys, dispatched: Xxh3Default::new(), report: None, failure: None }, stream::empty()))
-        },
-    )
+    rasm_cli::tui::run(rasm_cli::application::<Arguments>([module_path!()]), async |invocation| {
+        let bound = invocation.args.keys.chars().zip(0_u16..).map(|(glyph, action)| Binding { code: KeyCode::Char(glyph), modifiers: KeyModifiers::NONE, action: Action::Program(action) });
+        let keys = bound.chain([Binding { code: KeyCode::Enter, modifiers: KeyModifiers::NONE, action: Action::Program(REPORT) }]).collect();
+        Ok((Session { keys, dispatched: Xxh3Default::new(), report: None, failure: None }, stream::empty()))
+    })
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
