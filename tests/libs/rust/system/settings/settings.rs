@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use nonempty_collections::NEVec;
 use proptest::{prop_assert_eq, property_test};
 use rasm_files::Publication;
-use rasm_settings::{Document, Documents, LoadError, WriteError};
+use rasm_settings::{Document, DocumentError, Documents};
 use rasm_testing::scope::{Scope, scoped, scoped_sync};
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ use toml::Value;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 struct Ports {
     ports: Vec<u16>,
 }
@@ -24,10 +24,9 @@ struct Ports {
 enum Failure {
     Io(io::Error),
     Parse(toml::de::Error),
-    Load(LoadError),
-    Write(WriteError),
+    Load(DocumentError),
     #[display("settings refused: {_0:?}")]
-    Refused(#[error(not(source))] NEVec<LoadError>),
+    Refused(#[error(not(source))] NEVec<DocumentError>),
     #[display("unexpectedly decoded out-of-range ports: {_0:?}")]
     Accepted(#[error(not(source))] Vec<u16>),
     #[display("missing expected value at {_0}")]
@@ -38,7 +37,7 @@ enum Failure {
 
 fn named(index: usize) -> PathBuf { format!("{index}.toml").into() }
 
-fn layers<'text>(texts: impl IntoIterator<Item = &'text str>) -> Result<Documents, NEVec<LoadError>> {
+fn layers<'text>(texts: impl IntoIterator<Item = &'text str>) -> Result<Documents, NEVec<DocumentError>> {
     Documents::parse(texts.into_iter().enumerate().map(|(index, text)| Ok(Document { path: named(index), text: text.into() })))
 }
 
@@ -105,7 +104,7 @@ async fn reading_and_parsing_failures_accumulate_with_source_paths() -> Result<(
         fs_err::tokio::write(&paths[1], "value = [").await?;
         let errors = Documents::read_async(paths.clone()).await.err().ok_or(Location::caller())?;
         let errors = errors.into_iter().collect::<Vec<_>>();
-        assert_matches!(&errors[..], [LoadError::File(source), LoadError::Parse { origin, .. }] if source.kind() == io::ErrorKind::NotFound && origin.document.path == paths[1]);
+        assert_matches!(&errors[..], [DocumentError::File(source), DocumentError::Parse { origin, .. }] if source.kind() == io::ErrorKind::NotFound && origin.document.path == paths[1]);
         Ok(())
     })
     .await
@@ -115,7 +114,7 @@ async fn reading_and_parsing_failures_accumulate_with_source_paths() -> Result<(
 fn decode_diagnostic_identifies_bad_array_element() -> Result<(), Failure> {
     let failure = layers(["ports = [80, 443]", "ports = [81, 70000]"])?.decode::<Ports>().map_or_else(Ok, |config| Err(Failure::Accepted(config.ports)))?;
     match &failure {
-        error @ LoadError::Decode { origin: Some(origin), source } => {
+        error @ DocumentError::Decode { origin: Some(origin), source } => {
             let segments = source.path().iter().collect::<Vec<_>>();
             assert_matches!(segments.as_slice(), [Segment::Map { key }, Segment::Seq { index: 1 }] if key == "ports");
             assert_eq!((&origin.document.path, origin.span.clone().and_then(|span| origin.document.text.get(span))), (&named(1), Some("70000")));
@@ -128,7 +127,7 @@ fn decode_diagnostic_identifies_bad_array_element() -> Result<(), Failure> {
             ");
             Ok(())
         }
-        LoadError::File(_) | LoadError::Parse { .. } | LoadError::Decode { .. } => Err(Failure::Load(failure)),
+        DocumentError::File(_) | DocumentError::Write { .. } | DocumentError::Encode { .. } | DocumentError::Parse { .. } | DocumentError::Decode { .. } => Err(Failure::Load(failure)),
     }
 }
 
@@ -138,10 +137,10 @@ fn file_creation_and_replacement_preserve_the_selected_policy() -> Result<(), Sc
         let path = folder.join("nested/settings.toml");
         let first = Ports { ports: vec![80] };
         let second = Ports { ports: vec![443] };
-        assert!(Document::read_optional(path.clone())?.is_none());
-        Document::write(&path, Publication::Create, &first)?;
-        assert_matches!(Document::write(&path, Publication::Create, &second), Err(WriteError::File { source, .. }) if source.kind() == io::ErrorKind::AlreadyExists);
-        assert_eq!(Document::read(path.clone())?.decode::<Ports>()?, first);
+        assert!(Document::load::<Ports>(&path)?.is_none());
+        assert_eq!(Document::load_or_create(&path, || first.clone())?, first);
+        assert_matches!(Document::write(&path, Publication::Create, &second), Err(DocumentError::Write { source, .. }) if source.kind() == io::ErrorKind::AlreadyExists);
+        assert_eq!(Document::load_or_create(&path, || second.clone())?, first);
         Document::write(&path, Publication::Replace, &second)?;
         assert_eq!(Documents::read([path])?.decode::<Ports>()?, second);
         Ok(())

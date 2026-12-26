@@ -1,8 +1,8 @@
 use core::cell::OnceCell;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::env;
 use std::path::{Path, PathBuf};
-use std::{env, io};
 
 use itertools::Itertools as _;
 use rasm_settings::Document;
@@ -44,9 +44,9 @@ impl Workspace {
 
     pub(crate) fn key(&self) -> String { self.root.display().to_string() }
 
-    pub(crate) fn load_project(&self, paths: &Paths) -> Result<Definition, SettingsError> { Definition::from_document(&document(&self.root, None)?, account::load(paths)?) }
+    pub(crate) fn load_project(&self, paths: &Paths) -> Result<Definition, SettingsError> { self.load_with(account::load(paths)?) }
 
-    pub(crate) fn load_with(&self, account: Account) -> Result<Definition, SettingsError> { Definition::from_document(&document(&self.root, None)?, account) }
+    pub(crate) fn load_with(&self, account: Account) -> Result<Definition, SettingsError> { Definition::load(&self.root, None, account) }
 }
 
 #[derive(Debug, Clone)]
@@ -58,17 +58,18 @@ pub(crate) struct Definition {
 }
 
 impl Definition {
-    fn from_document(document: &Document, account: Account) -> Result<Self, SettingsError> {
-        let config = document.decode::<Config>()?;
+    fn load(root: &Path, committed: Option<Vec<u8>>, account: Account) -> Result<Self, SettingsError> {
+        let path = root.join(DEFINITION);
+        let config = match committed {
+            Some(bytes) => Document { path, text: String::from_utf8_lossy(&bytes).into() }.decode::<Config>()?,
+            None => Document::load(&path)?.ok_or(SettingsError::Missing(path))?,
+        };
         let stated = &config.project.name;
         let (name, settings) = account.for_project(stated, config.sandbox.machine)?;
         Ok(Self { name, checkout: format!("{REMOTE_HOME}/{stated}"), config, settings })
     }
 
-    pub(crate) fn committed(paths: &Paths, info: &Worktree) -> Result<Self, AppError> {
-        let committed = blob(&info.root, &info.head, Path::new(DEFINITION))?.map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned());
-        Ok(Self::from_document(&document(&info.root, committed)?, account::load(paths)?)?)
-    }
+    pub(crate) fn committed(paths: &Paths, info: &Worktree) -> Result<Self, AppError> { Ok(Self::load(&info.root, blob(&info.root, &info.head, Path::new(DEFINITION))?, account::load(paths)?)?) }
 
     pub(crate) fn run_token_source(&self) -> TokenSource { self.config.run.github_token.then_some(TokenSource::Gh).unwrap_or(TokenSource::None) }
 
@@ -116,17 +117,6 @@ impl Definition {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn document(root: &Path, committed: Option<String>) -> Result<Document, SettingsError> {
-    let path = root.join(DEFINITION);
-    match committed {
-        Some(text) => Ok(Document { path, text: text.into() }),
-        None => match Document::read(path.clone()) {
-            Err(source) if source.kind() == io::ErrorKind::NotFound => Err(SettingsError::Missing(path)),
-            read => Ok(read?),
-        },
-    }
-}
 
 fn exported(name: &str) -> bool {
     match name.as_bytes() {

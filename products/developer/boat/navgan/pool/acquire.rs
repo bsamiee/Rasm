@@ -91,25 +91,22 @@ impl Want {
     fn take<F>(&self, pool: &mut ProjectState, caller: &Caller<'_, F>, settings: &Settings, now: u64) -> Result<Option<(Member, How)>, PoolError>
     where F: FnOnce() -> BTreeSet<String> {
         let pid = std::process::id();
-        pool.drop_leases_of(pid);
-        let Caller { workspace, lease, steps, .. } = caller;
+        let Caller { workspace, lease, .. } = caller;
         match self.choose(pool, caller, settings, now) {
             Some(Choice::Take(chosen, how)) => {
                 matches!(self, Self::Named(_)).then(|| check_owner(chosen, workspace)).transpose()?;
                 let key = chosen.create_key.clone();
                 let owns = *self == Self::Own && pool.working_member(workspace, None).is_none_or(|own| own.create_key == key || !own.is_occupied());
+                pool.drop_leases_of(pid);
                 pool.members.iter_mut().filter(|member| owns && member.affinity.as_deref() == Some(*workspace)).for_each(|member| member.affinity = None);
                 let taken = pool.find_mut(&key).map(|member| {
                     (!matches!(self, Self::Named(_))).then(|| member.affinity = owns.then(|| (*workspace).to_owned()));
                     lease.iter().for_each(|lease| member.hold(lease, Some(workspace), now));
-                    member.steps = match how {
-                        How::Own => member.steps.take(),
-                        How::Spare | How::Taken { .. } => Some(BTreeSet::clone(steps)),
-                    };
                     (member.last_workspace, member.last_used_at) = (Some((*workspace).to_owned()), now);
                     (member.clone(), how)
                 });
-                taken.is_some().then(|| pool.waiting.remove(&pid));
+                pool.waiting.remove(&pid);
+                pool.waiting_workspaces.remove(&pid);
                 Ok(taken)
             }
             Some(Choice::Wait(_)) | None => Ok(None),
@@ -186,7 +183,6 @@ impl Acquisition<'_, '_> {
             How::Spare => output::note(format_args!("using the free sandbox {}", member.name)),
             How::Taken { from } => output::note(format_args!("taking over {} from {from} (it saves a start, and nothing uses it)", member.name)),
         }
-        (*how != How::Own).then(|| supply::request(&self.pool.store, &self.pool.project.name));
     }
 
     fn wait_for(&self, state: &ProjectState, registered: &Cell<bool>, since: u64, holder: Option<&Member>, noticed: Option<Instant>) -> Result<Option<Instant>, PoolError> {
@@ -219,8 +215,8 @@ impl Acquisition<'_, '_> {
         let registers = !registered.replace(true);
         registers.then(|| self.waits(true)).transpose()?;
         let awaiting_more = || {
-            let waiting = state.waiting();
-            waiting > 0 && supply::arriving(state, true, system::now_ms()) < waiting
+            let waiting = state.waiting(self.pool.project.config.sandbox.environment.as_deref(), system::now_ms());
+            waiting > 0 && supply::available(state, &self.pool.project, system::now_ms()) < waiting
         };
         (registers || awaiting_more()).then(|| supply::request(&self.pool.store, &self.pool.project.name));
         Ok(())
@@ -229,8 +225,11 @@ impl Acquisition<'_, '_> {
     fn waits(&self, waits: bool) -> Result<(), StateError> {
         let pid = std::process::id();
         self.pool.store.update(|pool| {
-            pool.waiting.retain(|held, since| *held != pid && system::runs_since(*held, *since));
+            let mut runs_since = system::liveness();
+            pool.waiting.retain(|held, since| *held != pid && runs_since(*held, *since));
+            pool.waiting_workspaces.retain(|held, _| pool.waiting.contains_key(held));
             waits.then(|| pool.waiting.insert(pid, system::now_ms()));
+            (waits && *self.want == Want::Own).then(|| pool.waiting_workspaces.insert(pid, self.workspace.clone()));
         })
     }
 

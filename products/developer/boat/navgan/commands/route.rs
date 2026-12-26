@@ -127,7 +127,7 @@ impl Linked {
 
     fn search_path(&self, cwd: &Path) -> Option<OsString> {
         let configured = env::var_os("PATH")?;
-        let mut paths = executable::paths_without_executable(&configured, cwd, &self.name, &self.executable).ok()?.peekable();
+        let mut paths = executable::paths_excluding(&configured, cwd, &self.name, &self.executable).ok()?.peekable();
         paths.peek()?;
         env::join_paths(paths).ok()
     }

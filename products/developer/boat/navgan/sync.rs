@@ -1,9 +1,8 @@
 use core::time::Duration;
 use std::process::Output;
 
-use rasm_worktrees::{History, Storage};
+use rasm_worktrees::History;
 
-use crate::SERVICE;
 use crate::errors::AppError;
 use crate::runner::{EXIT_MISSING, Host};
 use crate::transport::output;
@@ -17,7 +16,6 @@ mod mirror;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-pub(crate) const STORAGE: Storage<'static> = Storage::new(SERVICE);
 pub(crate) const DEFAULT_REMOTE: &str = "origin";
 pub(crate) const DEFAULT_BRANCHES: &[&str] = &["main", "master"];
 

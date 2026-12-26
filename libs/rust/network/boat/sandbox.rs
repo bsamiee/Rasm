@@ -99,9 +99,9 @@ pub struct Sandbox {
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
     #[serde(rename = "type")]
-    pub size: Option<String>,
+    pub size: Option<MachineSize>,
     #[serde(rename = "archiveAfter")]
-    pub auto_stop_at: Option<String>,
+    pub auto_stop_at: Option<Timestamp>,
     pub created_at: Option<Timestamp>,
     pub error: Option<String>,
     pub health: Option<Health>,
@@ -124,23 +124,51 @@ impl Sandbox {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentChoice<'input> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    environment: Option<&'input str>,
+    no_env: bool,
+}
+
+impl<'input> From<Option<&'input str>> for EnvironmentChoice<'input> {
+    fn from(value: Option<&'input str>) -> Self { Self { environment: value, no_env: value.is_none() } }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CreateSandbox {
-    #[serde(skip)]
-    pub idempotency_key: String,
-    pub name: String,
+pub struct CreateSandbox<'input> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<&'input str>,
     #[serde(rename = "type")]
     pub size: MachineSize,
     pub ttl_seconds: Option<u64>,
-    pub labels: BTreeMap<String, String>,
-    pub no_env: bool,
+    pub labels: BTreeMap<&'input str, &'input str>,
+    #[serde(flatten)]
+    pub environment: EnvironmentChoice<'input>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub environment: Option<String>,
+    pub from: Option<&'input str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub from: Option<String>,
+    pub setup_script: Option<&'input str>,
     pub snapshots: bool,
     pub fail_fast: bool,
+}
+
+impl Default for CreateSandbox<'_> {
+    fn default() -> Self {
+        Self {
+            name: None,
+            size: MachineSize::Default,
+            ttl_seconds: Some(3600),
+            labels: BTreeMap::new(),
+            environment: EnvironmentChoice::default(),
+            from: None,
+            setup_script: None,
+            snapshots: true,
+            fail_fast: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

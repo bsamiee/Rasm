@@ -1,19 +1,18 @@
 use core::pin::pin;
 use core::time::Duration;
 use std::fs::File;
-use std::process::Stdio;
 use std::{env, io};
 
 use bytes::Bytes;
-use futures::future::Either;
 use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, future, stream};
-use rasm_processes::{Group, drive};
+use rasm_processes::{Group, drive, stdio};
 use tokio::io::AsyncWriteExt as _;
-use tokio::process::{ChildStdin, Command};
+use tokio::process::ChildStdin;
 use tokio::select;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use tokio::sync::oneshot;
-use tokio::time::{Instant, interval, sleep};
+use tokio::time::{Instant, interval};
+use tokio_stream::wrappers::{IntervalStream, UnboundedReceiverStream};
+use tokio_util::codec::FramedRead;
 use tokio_util::io::ReaderStream;
 
 use crate::errors::AppError;
@@ -112,15 +111,7 @@ impl CancelProbe for NeverCancel {
     fn state(&self) -> CancelState { CancelState::None }
 }
 
-pub(super) async fn cancelled(cancel: &dyn CancelProbe) {
-    stream::unfold((), async |()| {
-        (cancel.state() == CancelState::None).then_some(())?;
-        sleep(TICK).await;
-        Some(((), ()))
-    })
-    .for_each(async |()| ())
-    .await;
-}
+pub(super) async fn cancelled(cancel: &dyn CancelProbe) { _ = IntervalStream::new(interval(TICK)).filter(|_| future::ready(cancel.state() != CancelState::None)).next().await; }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stdin {
@@ -141,7 +132,7 @@ pub(super) struct Job {
 pub(super) struct Spec<'nonce> {
     pub args: Vec<String>,
     pub nonce: &'nonce str,
-    pub header: String,
+    pub header: Vec<u8>,
     pub pack: Option<File>,
     pub sync_limit: Option<Duration>,
     pub stdin: Stdin,
@@ -161,11 +152,8 @@ impl Exchange {
 }
 
 pub(super) fn run(host: &Host, spec: Spec<'_>, job: Option<&mut Job>, sink: &mut dyn Sink, cancel: &dyn CancelProbe) -> Result<Exchange, AppError> {
-    let mut command = Command::from(host.command(&spec.args));
-    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let (control, controls) = unbounded_channel();
     let mut watch = Watch {
-        filter: TrailerFilter::new(spec.nonce),
         control: (spec.stdin != Stdin::Closed).then_some(control),
         sync: spec.sync_limit.map(|limit| (Instant::now(), limit)),
         cleanup: env::var("BOATPARTY_TEST_CLEANUP_SECONDS").ok().and_then(|seconds| seconds.parse().ok()).map_or(CLEANUP_LIMIT, Duration::from_secs).min(CLEANUP_LIMIT),
@@ -175,66 +163,60 @@ pub(super) fn run(host: &Host, spec: Spec<'_>, job: Option<&mut Job>, sink: &mut
         ..
     };
     let ended = drive(async {
-        let mut group = Group::spawn(command, spec.orphan_grace)?;
-        let pipes = group.stdin().take().zip(group.stdout().take()).zip(group.stderr().take());
-        let ((stdin, stdout), stderr) = pipes.ok_or(io::ErrorKind::BrokenPipe)?;
-        let fed = feed(stdin, spec.header, spec.pack, spec.stdin == Stdin::Forwarded, controls);
-        let output = stream::select(ReaderStream::with_capacity(stdout, FRAME).map_ok(Either::Left), ReaderStream::with_capacity(stderr, FRAME).map_ok(Either::Right));
-        let (stop, stopped) = oneshot::channel();
-        let reading = async {
-            let limit = watch.read(output, fed).await;
-            _ = stop.send(limit);
-            limit
-        };
-        Ok(group.reap(Duration::from_millis(1500), async { stopped.await.unwrap_or_default() }, reading).await)
+        let (group, stdin, stdout, stderr) = Group::piped(host.command(&spec.args).into(), spec.orphan_grace)?;
+        let fed = feed(stdin, spec.header, spec.pack, spec.stdin, controls);
+        let output = stream::select(ReaderStream::with_capacity(stdout, FRAME).map_ok(Piece::Stdout), FramedRead::with_capacity(stderr, TrailerFilter::new(spec.nonce), FRAME));
+        Ok(group.reap_after(Duration::from_millis(1500), watch.read(output, fed)).await)
     })
     .flatten()
     .map_err(TransferError::io("starting the runner"))?;
 
-    match &mut watch.job {
-        Some(streamed) if streamed.attached => streamed.stderr += watch.filter.consumed(),
-        _ => watch.sink.stderr(&watch.filter.end()),
-    }
     watch.failure.map(|failure| host.explain_timeout(failure.into())).or_else(|| cancel.failure()).map_or(Ok(()), Err)?;
     Ok(Exchange {
         status: ended.ok().filter(|(_, limit)| *limit != Some(Duration::ZERO)).and_then(|(status, _)| status.code()),
-        trailer: watch.filter.result(),
+        trailer: watch.trailer,
         cancelled: watch.cancelled.is_some(),
         beside: watch.beside,
     })
 }
 
-async fn feed(mut stdin: ChildStdin, header: String, pack: Option<File>, forwards: bool, mut controls: UnboundedReceiver<&'static [u8]>) -> io::Result<()> {
-    stdin.write_all(header.as_bytes()).await?;
+async fn feed(mut stdin: ChildStdin, header: Vec<u8>, pack: Option<File>, mode: Stdin, mut controls: UnboundedReceiver<&'static [u8]>) -> io::Result<()> {
+    stdin.write_all(&header).await?;
+    drop(header);
     future::OptionFuture::from(pack.map(async |file| tokio::io::copy(&mut tokio::fs::File::from_std(file), &mut stdin).await)).await.transpose()?;
     stdin.flush().await?;
-    let available = match forwards {
-        true if controls.recv().await.is_some() => {
-            let forwarded = ReaderStream::with_capacity(tokio::io::stdin(), FRAME).chain(stream::once(future::ready(Ok(Bytes::new())))).try_fold(stdin, async |mut stdin, piece| {
+    match mode {
+        Stdin::Closed => Ok(()),
+        Stdin::Held => UnboundedReceiverStream::new(controls)
+            .map(Ok)
+            .try_fold(stdin, async |mut stdin, bytes| {
+                stdin.write_all(bytes).await?;
+                stdin.flush().await.map(|()| stdin)
+            })
+            .await
+            .map(drop),
+        Stdin::Forwarded if controls.recv().await.is_some() => {
+            let input = ReaderStream::with_capacity(stdio::stdin()?, FRAME).chain(stream::once(future::ready(Ok(Bytes::new()))));
+            let forwarded = input.try_fold(stdin, async |mut stdin, piece| {
                 stdin.write_all(format!("{}\n", piece.len()).as_bytes()).await?;
                 stdin.write_all(&piece).await?;
                 stdin.flush().await.map(|()| stdin)
             });
             select! {
-                sent = forwarded => sent.map(Some),
-                None = controls.recv() => Ok(None),
+                sent = forwarded => {
+                    let _open = sent?;
+                    _ = controls.recv().await;
+                    Ok(())
+                },
+                _ = controls.recv() => Ok(()),
             }
         }
-        _ => Ok(Some(stdin)),
-    }?;
-    future::OptionFuture::from(available.map(|stdin| {
-        stream::unfold(controls, async |mut controls| controls.recv().await.map(|bytes| (Ok(bytes), controls))).try_fold(stdin, async |mut stdin, bytes| {
-            stdin.write_all(bytes).await?;
-            stdin.flush().await.map(|()| stdin)
-        })
-    }))
-    .await
-    .transpose()
-    .map(drop)
+        Stdin::Forwarded => Ok(()),
+    }
 }
 
 struct Watch<'run> {
-    filter: TrailerFilter,
+    trailer: Option<Trailer> = None,
     control: Option<UnboundedSender<&'static [u8]>>,
     sync: Option<(Instant, Duration)>,
     cleanup: Duration,
@@ -249,61 +231,53 @@ struct Watch<'run> {
 }
 
 impl Watch<'_> {
-    async fn read(&mut self, output: impl stream::Stream<Item = io::Result<Either<Bytes, Bytes>>>, fed: impl Future<Output = io::Result<()>>) -> Duration {
-        let (output, fed) = (pin!(output), pin!(fed.fuse()));
-        let ticks = stream::unfold((self, output, fed, interval(TICK), interval(Duration::from_millis(500))), async |(watch, mut output, mut fed, mut tick, mut renewal)| {
-            let ended = select! {
+    async fn read(&mut self, output: impl stream::Stream<Item = io::Result<Piece>>, fed: impl Future<Output = io::Result<()>>) -> Duration {
+        let state = (self, pin!(output), pin!(fed.fuse()), interval(TICK), interval(Duration::from_millis(500)));
+        let ticks = stream::unfold(state, async |(watch, mut output, mut fed, mut tick, mut renewal)| {
+            let end = select! {
                 chunk = output.next() => match chunk {
-                    None => true,
-                    Some(Ok(Either::Left(bytes))) => {
-                        watch.stdout(&bytes);
-                        false
+                    None => Some(EXIT_LIMIT),
+                    Some(piece) => {
+                        piece.into_iter().for_each(|piece| watch.receive(piece));
+                        None
                     }
-                    Some(Ok(Either::Right(bytes))) => {
-                        watch.stderr(bytes);
-                        false
-                    }
-                    Some(Err(_)) => false,
                 },
-                _ = &mut fed => false,
+                _ = &mut fed => None,
                 _ = renewal.tick(), if watch.cancelled.is_none() && watch.job.as_ref().is_some_and(|job| job.armed) => {
                     watch.control(b"H");
-                    false
+                    None
                 }
-                _ = tick.tick() => false
+                _ = tick.tick() => None
             };
-            let limit = ended.then_some(EXIT_LIMIT).or_else(|| watch.overdue().then_some(Duration::ZERO));
-            Some((limit, (watch, output, fed, tick, renewal)))
+            Some((end.or_else(|| watch.overdue().then_some(Duration::ZERO)), (watch, output, fed, tick, renewal)))
         });
         pin!(ticks.filter_map(future::ready)).next().await.unwrap_or(EXIT_LIMIT)
     }
 
     fn control(&self, bytes: &'static [u8]) { _ = self.control.as_ref().map(|control| control.send(bytes)); }
 
-    fn stdout(&mut self, bytes: &[u8]) {
-        self.job.iter_mut().for_each(|job| job.stdout += bytes.len() as u64);
-        self.sink.stdout(bytes);
-    }
-
-    fn stderr(&mut self, bytes: Bytes) {
-        self.filter.push(bytes);
-        self.follow_stderr();
-    }
-
-    fn follow_stderr(&mut self) {
-        match self.filter.next() {
-            Some(piece) => {
-                match piece {
-                    Piece::Bytes(printed) => self.sink.stderr(&printed),
-                    Piece::Event(text) => self.event(text),
-                }
-                become self.follow_stderr()
+    fn receive(&mut self, piece: Piece) {
+        let attached = self.job.as_mut().filter(|job| job.attached);
+        match piece {
+            Piece::Stdout(bytes) => {
+                self.job.iter_mut().for_each(|job| job.stdout += bytes.len() as u64);
+                self.sink.stdout(&bytes);
             }
-            None => {
-                self.filter.complete().then(|| {
-                    self.exited = None;
-                    self.trailed.get_or_insert_with(Instant::now);
-                });
+            Piece::Stderr(bytes) => {
+                attached.into_iter().for_each(|job| job.stderr += bytes.len() as u64);
+                self.sink.stderr(&bytes);
+            }
+            Piece::Event { text, bytes } => {
+                attached.into_iter().for_each(|job| job.stderr += bytes as u64);
+                self.event(text);
+            }
+            Piece::Partial(bytes) => {
+                attached.is_none().then(|| self.sink.stderr(&bytes));
+            }
+            Piece::Trailer(trailer) => {
+                self.exited = None;
+                self.trailed = Some(Instant::now());
+                self.trailer = trailer;
             }
         }
     }

@@ -43,6 +43,6 @@ pub fn isolated_sync(program: impl AsRef<OsStr>, dir: &Path) -> io::Result<proce
 
 #[cfg(unix)]
 pub fn signal(pid: u32, signal: Signal) -> io::Result<()> {
-    let id = i32::try_from(pid).ok().filter(|&value| value > 0).ok_or(io::ErrorKind::InvalidInput)?;
+    let id = pid.checked_cast::<i32>().filter(|&value| value > 0).ok_or(io::ErrorKind::InvalidInput)?;
     kill(Pid::from_raw(id), signal).map_err(io::Error::from)
 }

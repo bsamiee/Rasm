@@ -3,19 +3,18 @@ use std::io;
 use std::time::Instant;
 
 use bytesize::ByteSize;
-use rasm_worktrees::{History, Worktree};
+use rasm_worktrees::{History, Snapshot, Worktree};
 use serde::Serialize;
 
-use super::runner_host;
 use super::session::Connection;
-use crate::Context;
 use crate::errors::{AppError, Failure};
 use crate::output::{self, Named, Seconds};
-use crate::pool::{Pool, Taken, Want};
+use crate::pool::{Pool, Want};
 use crate::runner::Spec;
 use crate::state::{Lease, LeaseKind};
-use crate::sync::{self, Held, MirrorRequest, PackRoute};
+use crate::sync::{self, Held, PackRoute};
 use crate::transport::TransferError;
+use crate::{Context, SERVICE};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,18 +51,15 @@ pub(crate) fn run(ctx: &Context) -> Result<u8, AppError> {
 fn synced(ctx: &Context, connection: &mut Connection<'_>, began: Instant) -> Result<Held, AppError> {
     let Pool { workspace, project, .. } = connection.pool;
     let (info, history) = (Worktree::read(&workspace.root)?, project.config.sync.history);
-    let snapshot = sync::STORAGE.snapshot(&info)?;
+    let snapshot = Snapshot::capture(&info, SERVICE)?;
     let spec = Spec::new(project);
-    let load = |Taken { member, target, .. }: &Taken| {
-        let request = MirrorRequest { project: &project.name, info: &info, snapshot: &snapshot, history, held: &member.sync };
-        sync::mirror(&runner_host(target, member, Some(spec.clone()), None), &request, &mut io::stderr())
-    };
-    let outcome = match load(&connection.taken) {
+    let load = |held: &Connection<'_>| sync::mirror(&held.pool.host(&held.taken.target, &held.taken.member, Some(spec.clone()), None), &held.request(&info, &snapshot), &mut io::stderr());
+    let outcome = match load(connection) {
         Err(error) if connection.taken.warm && matches!(error.cause.as_ref(), Failure::Transfer(TransferError::Connection)) => {
             output::note(format_args!("the connection to {} was stale; reconnecting", connection.taken.member.name));
             connection.taken.target.close_master();
             connection.again()?;
-            load(&connection.taken)
+            load(connection)
         }
         sent => sent,
     }?;

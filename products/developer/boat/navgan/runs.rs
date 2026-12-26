@@ -152,16 +152,7 @@ pub(crate) struct Supplied<'member> {
 }
 
 impl<'member> Supplied<'member> {
-    pub(crate) fn of(
-        at: u64,
-        project: &'member str,
-        member: &'member Member,
-        took: Duration,
-        prepared_in: Duration,
-        steps: BTreeMap<String, StepRun>,
-        error: Option<String>,
-        day: Option<WindowUsage>,
-    ) -> Self {
+    pub(crate) fn of(at: u64, project: &'member str, member: &'member Member, took: Duration, error: Option<String>, day: Option<WindowUsage>) -> Self {
         Self {
             at: rfc3339(at),
             kind: "supply",
@@ -170,8 +161,8 @@ impl<'member> Supplied<'member> {
             sandbox: member.id.as_deref(),
             workspace: member.affinity.as_deref(),
             thread_mib_per_second: member.thread_mib_per_second,
-            start: Started { prepare_seconds: prepared_in.into(), ..member.start.as_ref().filter(|start| start.at >= at).map_or_default(Started::from) },
-            steps,
+            start: member.start.as_ref().filter(|start| start.at >= at).map_or_default(Started::from),
+            steps: BTreeMap::new(),
             starts_day_used: day.map(|day| day.used),
             starts_day_limit: day.map(|day| day.limit),
             seconds: took.into(),
@@ -261,6 +252,7 @@ impl Record {
 #[serde(rename_all = "snake_case")]
 enum Kind {
     Run,
+    Serve,
     Shards,
     Supply,
     #[serde(other)]
@@ -280,7 +272,8 @@ pub(crate) struct HistoryEntry {
     command: Option<String>,
     workspace: Option<String>,
     tree: Option<String>,
-    kind: Option<Kind>,
+    kind: Kind,
+    sandbox: Option<String>,
     shard: Option<String>,
     error: Option<String>,
     cancelled: Option<bool>,
@@ -291,14 +284,16 @@ pub(crate) struct HistoryEntry {
 }
 
 impl HistoryEntry {
-    pub(crate) fn is_whole(&self) -> bool { self.kind == Some(Kind::Run) && self.shard.is_none() && self.cancelled == Some(false) && self.exit_code.is_some() }
+    pub(crate) fn ran_on(&self, id: &str) -> bool { matches!(self.kind, Kind::Run | Kind::Serve) && self.sandbox.as_deref() == Some(id) && self.prep_seconds.is_some() }
 
-    pub(crate) fn is_split(&self) -> bool { self.kind == Some(Kind::Shards) && self.shards > Some(1) }
+    pub(crate) fn is_whole(&self) -> bool { self.kind == Kind::Run && self.shard.is_none() && self.cancelled == Some(false) && self.exit_code.is_some() }
+
+    pub(crate) fn is_split(&self) -> bool { self.kind == Kind::Shards && self.shards > Some(1) }
 
     pub(crate) fn command_duration(&self) -> Option<f64> { Some(self.seconds? - self.prep_seconds?) }
 
     pub(crate) fn start_duration(&self) -> Option<f64> {
-        (self.kind == Some(Kind::Supply) && self.started_member == Some(true) && self.error.is_none()).then_some(())?;
+        (self.kind == Kind::Supply && self.started_member == Some(true) && self.error.is_none()).then_some(())?;
         [self.start_seconds, self.open_seconds, self.prepare_seconds].into_iter().sum()
     }
 }
@@ -316,12 +311,7 @@ pub(crate) fn append(paths: &Paths, record: &impl Serialize) -> Result<(), Trans
 }
 
 pub(crate) fn past(paths: &Paths, naming: &str, same: impl Fn(&HistoryEntry) -> bool) -> io::Result<Vec<HistoryEntry>> {
-    KEPT.matching_lines(&paths.runs_file(), naming.as_bytes(), |line| match serde_json::from_slice(line) {
-        Ok(record) => same(&record).then_some(Ok(record)),
-        Err(error) => error.is_io().then(|| Err(error.into())),
-    })?
-    .into_iter()
-    .collect()
+    KEPT.matching_lines(&paths.runs_file(), naming.as_bytes(), |line| serde_json::from_slice(line).ok().filter(&same))
 }
 
 pub(crate) fn closest<'past>(past: &'past [HistoryEntry], command: &str, kept: impl Fn(&HistoryEntry) -> bool) -> Option<(usize, &'past HistoryEntry)> {

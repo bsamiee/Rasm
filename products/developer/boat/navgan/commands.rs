@@ -1,33 +1,32 @@
 pub(crate) use errors::CommandError;
 use rasm_ssh::Target;
-use rasm_worktrees::Worktree;
+use rasm_ssh::forward::Forward;
 use serde::Serialize;
 
 use crate::account::Account;
-use crate::base::default_tip;
+use crate::cli::{Command, Task};
 use crate::errors::AppError;
 use crate::pool::Pool;
 use crate::project::Workspace;
 use crate::runner::{Host, SignedUpload, Spec};
-use crate::signals::Interrupts;
 use crate::state::{Member, Refusal, Store};
-use crate::{Context, account, output, provider, system};
+use crate::{Context, account, output, system};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
-pub(crate) mod base;
+mod base;
 mod env;
 mod errors;
-pub(crate) mod fetch;
+mod fetch;
 mod forward;
-pub(crate) mod rm;
+mod rm;
 pub(crate) mod route;
-pub(crate) mod run;
-pub(crate) mod serve;
+mod run;
+mod serve;
 mod session;
 mod shards;
-pub(crate) mod start;
-pub(crate) mod status;
+mod start;
+mod status;
 mod sync;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -38,6 +37,22 @@ struct Skipped {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+impl Context {
+    pub(crate) fn dispatch(&self, command: Command) -> Result<u8, AppError> {
+        match command {
+            Command::Start => start::run(self),
+            Command::Run(args) => run::run(self, &args),
+            Command::Serve(args) => serve::run(self, args),
+            Command::Fetch(args) => fetch::run(self, &args),
+            Command::Status => status::run(self),
+            Command::Release => rm::release(self),
+            Command::Rm(args) => rm::run(self, &args),
+            Command::Helper { task: Task::Base { project } } => base::refresh::run(self, &project),
+            Command::Helper { task: Task::Supply { project } } => supply(self, &project),
+        }
+    }
+}
 
 fn active(ctx: &Context) -> Result<Option<(Workspace, Account)>, AppError> {
     let definition = Workspace::defined().map(|workspace| account::load(&ctx.paths).map(|account| (workspace, account))).transpose()?;
@@ -50,12 +65,15 @@ fn active(ctx: &Context) -> Result<Option<(Workspace, Account)>, AppError> {
     }
 }
 
-fn runner_host(target: &Target, member: &Member, spec: Option<Spec>, dedicated: Option<Vec<String>>) -> Host {
-    let upload = member.id.as_ref().and_then(|sandbox_id| Some(SignedUpload { provider: provider::connect().ok()?, sandbox_id: sandbox_id.clone() }));
-    Host { target: target.clone(), upload, spec, dedicated, member: Some(member.name.clone()) }
+impl Pool<'_> {
+    fn signed(&self, member: &Member) -> Option<SignedUpload> { member.id.as_ref().map(|id| SignedUpload { provider: self.provider.clone(), sandbox_id: id.clone() }) }
+
+    fn host(&self, target: &Target, member: &Member, spec: Option<Spec>, dedicated: Option<Vec<Forward>>) -> Host {
+        Host { target: target.clone(), upload: self.signed(member), spec, dedicated, member: Some(member.name.clone()) }
+    }
 }
 
-pub(crate) fn supply(ctx: &Context, project: &str) -> Result<u8, AppError> {
+fn supply(ctx: &Context, project: &str) -> Result<u8, AppError> {
     let store = Store::new(&ctx.paths, project);
     let refused = |error: AppError| store.update(|pool| pool.refusal = Some(Refusal { at: system::now_ms(), message: error.to_string() })).err().map_or(error, AppError::from);
     crate::pool::supply::try_lock(&store)?.map(|lock| supplied(ctx, project, lock).map_err(refused)).transpose().map(|_| 0)
@@ -65,13 +83,9 @@ fn supplied(ctx: &Context, project: &str, alone: std::fs::File) -> Result<(), Ap
     let pool = Pool::open(ctx)?;
     match pool.project.name.as_str() {
         name if name == project => {
-            let root = &pool.workspace.root;
             env::expected_version(&pool)?;
             base::refresh::start(&pool).unwrap_or_else(|error| output::note(format_args!("warning: could not look at the base: {error}")));
-            let commit = default_tip(root).map_or_else(|| Worktree::read(root).map(|info| info.head), Ok)?;
-            crate::pool::supply::replenish(&pool, alone, &pool.project.step_digests(root, &commit)?, |up| {
-                base::prepare(&pool, up, &commit, &Interrupts::install()?).map(|(_, steal, steps)| (steal, steps))
-            })
+            crate::pool::supply::replenish(&pool, alone)
         }
         _ => Ok(()),
     }

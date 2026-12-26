@@ -1,12 +1,11 @@
 use core::num::NonZero;
 use std::collections::BTreeMap;
-use std::io;
 use std::path::PathBuf;
 
 use etcetera::HomeDirError;
 use nutype::nutype;
 use rasm_boat::MachineSize;
-use rasm_settings::LoadError;
+use rasm_settings::DocumentError;
 use rasm_worktrees::History;
 use serde::{Deserialize, Serialize};
 use serde_with::DeserializeFromStr;
@@ -24,7 +23,7 @@ pub(crate) struct ProjectName(String);
 
 #[derive(Debug, thiserror::Error)]
 #[error("project name `{_0}` is invalid: use 1 to {MAX_NAME_LENGTH} lowercase letters, digits and hyphens, starting with a letter or digit")]
-pub(crate) struct NameError(String);
+pub struct NameError(String);
 
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Config {
@@ -92,12 +91,9 @@ enum EnvironmentSelector {
 }
 
 impl From<String> for EnvironmentSelector {
-    fn from(mut value: String) -> Self {
-        match value.strip_suffix('*').map(str::len) {
-            Some(length) => {
-                value.truncate(length);
-                Self::Prefix(value)
-            }
+    fn from(value: String) -> Self {
+        match value.strip_suffix('*') {
+            Some(prefix) => Self::Prefix(prefix.to_owned()),
             None => Self::Exact(value),
         }
     }
@@ -144,9 +140,7 @@ pub(crate) enum SettingsError {
     #[error("cannot find the home directory, set HOME or {HOME}")]
     NoHome(#[from] HomeDirError),
     #[error(transparent)]
-    Read(#[from] io::Error),
-    #[error(transparent)]
-    Decode(#[from] LoadError),
+    Document(#[from] DocumentError),
     #[error("{} does not exist", _0.display())]
     Missing(PathBuf),
     #[error("[account] machine `{machine}` cannot join the project name")]
@@ -156,8 +150,8 @@ pub(crate) enum SettingsError {
 impl From<&SettingsError> for &'static str {
     fn from(value: &SettingsError) -> Self {
         match value {
-            SettingsError::Read(_) => "io",
-            SettingsError::RelativeHome(_) | SettingsError::NoHome(_) | SettingsError::Decode(_) | SettingsError::Missing(_) | SettingsError::Machine { .. } => "config",
+            SettingsError::Document(DocumentError::File(_) | DocumentError::Write { .. }) => "io",
+            SettingsError::RelativeHome(_) | SettingsError::NoHome(_) | SettingsError::Document(_) | SettingsError::Missing(_) | SettingsError::Machine { .. } => "config",
         }
     }
 }

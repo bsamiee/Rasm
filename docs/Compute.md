@@ -53,12 +53,15 @@ Forge puts links before the real tools on `PATH`. A linked call reaches a sandbo
 - `[run] own` keeps commands such as Docker on the checkout's sandbox. A shared call can use the sandbox while a command holds it, without synchronizing over that command's files.
 - When a linked command starts listening on a TCP port, the engine attempts to forward it to the caller's loopback address and shares the sandbox with compatible calls.
 - Sandboxes serve linked builds and suites. Commands selecting local execution run in the caller's checkout under its own shell and limits.
-- On hosts with sandboxes, Forge runs `dev-setup` in the background for new Mac worktrees, prepares new Linux worktrees at their first linked call and releases each sandbox when its last T3 worktree thread settles.
+- Ogden uses the project account for linked commands. The Mac has no transparent Boat account. Its linked tools fall through to local programs. An explicit `navgan run` can use Boat credentials without enabling linked routing.
+- Keep a short related sequence on one warm checkout. When the work is complete, fetch any ignored outputs from the member that produced them. Run `navgan release` before removing the worktree. Forge can also release the checkout when its last T3 thread settles.
 
 ### [02.2]-[OTHER_SYSTEMS]
 
 Sandboxes are Linux x86-64. Run GPU timings, Xcode builds and native Mac integration in the caller's Mac session or through `run-on darwin`.
 
+- Use the linked `nx` command on Ogden for portable plugin checks and Linux work. A named target such as `nx test @rasm/test-nx-metal` can request Darwin. The linked caller runs the returned command after applying the sandbox changes. Explicit `navgan run` reports the remote result without executing a returned command on the caller.
+- Keep Xcode, Apple SDK integration, Metal compilation, native installs and device or host tests on Darwin. A portable suite can skip native cases on Linux. Combine compatible targets in one `nx run-many` graph. When install and diagnostics need separate calls, build shared prerequisites once in the same Darwin checkout before starting the consumers.
 - Nx keeps platform-limited targets in every graph. A sandbox uses `CALLER_PLATFORM` for targets it hands back to its caller, and `REMOTE_PLATFORMS` for named targets it can send through `run-on`.
 - `run-on darwin <command>` syncs to a leased worktree on the Mac, runs in its login session and returns the output, status and tracked edits.
 - `run-on darwin --detach <command>` leaves the call running. Invoke `run-on darwin` to collect its result. An attached call forwards cancellation.
@@ -73,8 +76,7 @@ Sandboxes are Linux x86-64. Run GPU timings, Xcode builds and native Mac integra
 For a standalone Git project, put its identity in `boatparty.toml` at the checkout root, create an initial commit and supply Boat access. An explicit `run` can use the account defaults without an account file.
 
 ```toml
-[project]
-name = "example"
+project.name = "example"
 ```
 
 The name uses lowercase ASCII letters, digits and hyphens, begins with a letter or digit and fits in 41 characters including any machine suffix. Add only settings the project uses.
@@ -104,8 +106,7 @@ Rasm requests full history for Nx and keeps sparse assets and generated SDK prep
 Provide Boat access through `BOATPARTY_BOAT_API_KEY`. For linked commands and `start`/`release`, name the machine once in the account configuration.
 
 ```toml
-[account]
-machine = "laptop"
+account.machine = "laptop"
 ```
 
 The default account file is `~/.config/boatparty/account.toml`. State lives under `~/.local/state/boatparty`. XDG directory overrides apply. Set an absolute `BOATPARTY_HOME` to use its `config` and `state` directories. The machine suffix keeps pools and records distinct on the same Boat account. The sandbox checkout path stays `/home/user/<project>` on every caller.
@@ -114,7 +115,7 @@ The default account file is `~/.config/boatparty/account.toml`. State lives unde
 | :-----: | :--------------------------- | :--------------------------- | :----------------------------------------------------- |
 |  [01]   | `machine`                    | `"default"`                  | Machine size when a project omits its own              |
 |  [02]   | `acquire_wait_seconds`       | 900                          | Time the client can wait for a sandbox                 |
-|  [03]   | `spares`                     | 0                            | Extra warm sandboxes kept for recent checkouts         |
+|  [03]   | `spares`                     | 0                            | Limit on retaining used extra workers for active work         |
 |  [04]   | `idle_minutes`               | 30                           | Boat's idle stop window. Zero disables it              |
 |  [05]   | `max_sandboxes`              | 16                           | Live pool sandboxes allowed per project on one machine |
 |  [06]   | `min_thread_mib_per_second`   | Unset                        | Ranking threshold for slower spare sandboxes           |
@@ -124,11 +125,12 @@ Forge writes the account file from the host's `sandboxes` row and derives the ha
 ## [04]-[SANDBOXES]
 
 - The checkout takes its usable sandbox first. The pool ranks free spares by machine speed and CPU steal, previous checkout use, and how many of the command's preparation steps the spare already holds.
-- A detached helper opens sandboxes when commands wait and keeps one spare per recently active checkout up to `spares`. In-flight starts and recently lent spares count toward supply.
+- A waiting command can start a worker when no ready or arriving worker can serve it. A worker on loan is busy. The helper connects the worker and leaves preparation to the requesting command, which uses the actual snapshot. Only successful preparation records ready steps.
+- The pool can retain a used secondary worker for an active checkout, up to `spares`. The allowance never initiates a start. An unused arrival whose request disappeared goes through surplus cleanup. Releasing the checkout lets the pool retire surplus workers. Boat’s native auto-stop still covers interrupted callers.
 - Boat limits active sandboxes and starts across the entire account. During known start exhaustion, the pool can lend idle sandboxes from other checkouts, preserve useful capacity by clearing auto-stop and restore auto-stop when starts return. Cleanup of broken and stopped sandboxes can still proceed.
 - Ordinary sandboxes use Boat's native auto-stop with snapshots disabled. The engine renews the deadline when it acquires a sandbox that needs more time, and continues renewal after the command starts. An idle sandbox can stop when its caller is offline. The helper can delete surplus spares earlier.
 - A ready SSH connection can serve a restore while Boat fetches remaining files. Forge mounts overlays under `/run` and links package and output paths there so retiring a restore mount leaves those overlays available.
-- Each acquisition runs on one sandbox. A `[run.shards]` row can instead send a command's parts to separate sandboxes. A list of argument lists fixes the split. A single argument list with `<index>` and `<count>` uses run history and start cost to decide whether splitting pays. The output identifies each shard and the overall exit code is the highest result.
+- Each acquisition runs on one sandbox. A `[run.shards]` row can instead send a command's parts to separate sandboxes. A list of argument lists fixes the split. A single argument list with `<index>` and `<count>` uses measured command durations and startup cost to size the split within `max_sandboxes`. Setting `spares` to zero still permits profitable splits. The output identifies each shard and the overall exit code is the highest result.
 
 ### [04.1]-[BASES_AND_ENVIRONMENTS]
 
@@ -203,4 +205,6 @@ Forge assigns Nix daemon and Docker container work to the batch slice on Linux a
 - `runs.jsonl` records local history for sizing and diagnosis. Rotated entries are in `runs.jsonl.1`. Types include `run`, `serve`, `local`, `supply`, `removal` and `shards`. `at` is the call's start. For a run, add `prep_seconds` to find the command's start and `seconds` to find the call's end.
 - `status` gives the pool view, and `boat list --json` gives the account view. During a provider restore, check readiness and hydration independently.
 - The engine emits OTLP spans and delta metrics with exponential histograms to `OTEL_EXPORTER_OTLP_ENDPOINT`. Dashboards select its `boatparty` service identity. Forge panels read preparation phases, CPU steal and per-run details from spans, and aggregate durations, start counts and removals from metrics.
+- `boatparty.runs` and `boatparty.run.duration` count only launched run commands. Serving, provisioning, local work and shard coordination keep their own trace evidence. Split dashboard comparisons at the change in counting policy.
+- Command spans include the checkout under `process.working_directory`. On run spans `boatparty.cgroup_cpu_seconds` measures the CPU charged to the command cgroup, including its runner and children. Elapsed seconds include waiting.
 - Boat exports platform sandbox and account measures separately. Forge collects host CPU, pressure and systemd state. Nx records the task and compiler cache statistics. See [Infrastructure](Infrastructure.md#03-hosts) for endpoints.

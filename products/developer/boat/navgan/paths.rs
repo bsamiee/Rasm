@@ -14,29 +14,24 @@ pub(crate) const HOME: &str = "BOATPARTY_HOME";
 
 #[derive(Debug, Clone)]
 pub(crate) struct Paths {
-    config: PathBuf,
+    pub(crate) config: PathBuf,
     pub(crate) state: PathBuf,
-    pub(crate) coordination: PathBuf,
     pub(crate) control: PathBuf,
 }
 
 impl Paths {
     pub(crate) fn from_env() -> Result<Self, SettingsError> {
         let stated = |name| env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
-        let located = match stated(HOME) {
-            Some(home) if home.is_absolute() => Ok(Self::at(home.join("config"), home.join("state"))),
-            Some(home) => Err(SettingsError::RelativeHome(home)),
-            None => Xdg::new().map_err(SettingsError::NoHome).map(|folders| {
-                let state = folders.state_dir().unwrap_or_else(|| folders.data_dir()).join(SERVICE);
-                Self { coordination: folders.runtime_dir().map_or_else(|| state.clone(), |runtime| runtime.join(SERVICE)), ..Self::at(folders.config_dir().join(SERVICE), state) }
-            }),
-        }?;
-        Ok(Self { control: stated("BOATPARTY_CONTROL_DIR").filter(|folder| folder.is_absolute()).unwrap_or(located.control), ..located })
+        let (config, state) = match stated(HOME) {
+            Some(home) if home.is_absolute() => (home.join("config"), home.join("state")),
+            Some(home) => Err(SettingsError::RelativeHome(home))?,
+            None => {
+                let folders = Xdg::new()?;
+                (folders.config_dir().join(SERVICE), folders.state_dir().unwrap_or_else(|| folders.data_dir()).join(SERVICE))
+            }
+        };
+        Ok(Self { config, state, control: stated("BOATPARTY_CONTROL_DIR").filter(|folder| folder.is_absolute()).unwrap_or_else(|| format!("/tmp/{SERVICE}-{}", rustix::process::getuid()).into()) })
     }
-
-    fn at(config: PathBuf, state: PathBuf) -> Self { Self { config, coordination: state.clone(), state, control: format!("/tmp/{SERVICE}-{}", rustix::process::getuid()).into() } }
-
-    pub(crate) fn account_file(&self) -> PathBuf { self.config.join("account.toml") }
 
     pub(crate) fn runs_file(&self) -> PathBuf { self.state.join("runs.jsonl") }
 

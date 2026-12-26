@@ -6,12 +6,13 @@ use opentelemetry::metrics::{Meter, MeterProvider as _};
 use opentelemetry::{InstrumentationScope, KeyValue};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::metrics::Temporality;
-use opentelemetry_semantic_conventions::attribute::{ERROR_TYPE, SERVICE_NAME, SERVICE_VERSION};
+use opentelemetry_semantic_conventions::attribute::{ERROR_TYPE, PROCESS_WORKING_DIRECTORY, SERVICE_NAME, SERVICE_VERSION};
 use rasm_telemetry::export::{self, Providers, Signal};
 
 use crate::SERVICE;
 use crate::output::Seconds;
-use crate::runs::{Local, Phases, Record, Removed, Supplied};
+use crate::runs::{Call, Local, Record, Removed, Supplied};
+use crate::state::LeaseKind;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -58,114 +59,114 @@ impl Outcome {
     fn error(self) -> Option<&'static str> { (self != Self::Success).then_some(self.into_str()) }
 }
 
-#[derive(Clone, Copy)]
-struct RunMetrics<'run> {
+struct Event<'run> {
+    name: &'static str,
     start: &'static str,
     outcome: Outcome,
     project: Option<&'run str>,
-    acquired: Option<&'static str>,
-    slow: Option<bool>,
+    directory: Option<&'run str> = None,
+    error: Option<&'run str> = None,
 }
 
-impl RunMetrics<'_> {
-    fn record(self, meter: &Meter, duration: Option<f64>) {
-        let start = || KeyValue::new("start", self.start);
-        let slow = || self.slow.map(|value| KeyValue::new("slow_machine", value));
-        let labels = [
-            Some(start()),
-            Some(KeyValue::new("outcome", self.outcome.into_str())),
-            self.project.map(|value| KeyValue::new("project", value.to_owned())),
-            self.acquired.map(|value| KeyValue::new("acquired", value)),
-            slow(),
-        ];
-        meter.u64_counter("boatparty.runs").with_unit("{run}").build().add(1, &labels.into_iter().flatten().collect::<Vec<_>>());
-        duration.into_iter().for_each(|seconds| {
-            let labels = [Some(start()), slow()].into_iter().flatten().collect::<Vec<_>>();
-            meter.f64_histogram("boatparty.run.duration").with_unit("s").build().record(seconds, &labels);
+impl Event<'_> {
+    fn emit<const N: usize>(&self, providers: &Providers, started: SystemTime, elapsed: Duration, attributes: impl FnOnce() -> [Option<KeyValue>; N]) {
+        providers.record_span(scope(), self.name, started, elapsed, self.error.or_else(|| self.outcome.error()), || {
+            [
+                Some(KeyValue::new("boatparty.start", self.start)),
+                Some(KeyValue::new("boatparty.outcome", self.outcome.into_str())),
+                attribute!("project", self.project.map(str::to_owned)),
+                self.directory.map(|path| KeyValue::new(PROCESS_WORKING_DIRECTORY, path.to_owned())),
+                self.error.map(|value| KeyValue::new(ERROR_TYPE, value.to_owned())),
+            ]
+            .into_iter()
+            .chain(attributes())
+            .flatten()
         });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn emit_run(record: &Record, started: SystemTime) {
-    with_exporter(|providers, meter| {
-        let sandbox = record.sandbox.as_ref();
-        let cold = sandbox.filter(|sandbox| sandbox.start.member);
-        let (seconds, outcome) = (record.seconds.value(), Outcome::run(record));
-        let start = cold.map_or("running", |_| "waited");
-        let slow = sandbox.and_then(|sandbox| sandbox.slow_machine);
-        let project = record.call.project.as_deref();
-        let acquired = sandbox.map(|sandbox| sandbox.acquired);
-        let error = outcome.error().map(|code| record.error.unwrap_or(code));
-        report(providers, "boatparty.run", started, seconds, error, || {
+pub(crate) fn emit_run(record: &Record, started: SystemTime, launched: Option<LeaseKind>, elapsed: Duration) {
+    let signals: &[Signal] = match launched {
+        Some(LeaseKind::Run) => &[Signal::Traces, Signal::Metrics],
+        Some(LeaseKind::Serve | LeaseKind::Session) | None => &[Signal::Traces],
+    };
+    with_exporter(signals, |providers, meter| {
+        let allocation = record.sandbox.as_ref();
+        let cold = allocation.filter(|sandbox| sandbox.start.member);
+        let outcome = Outcome::run(record);
+        let event = Event {
+            name: "boatparty.run",
+            start: cold.map_or("running", |_| "waited"),
+            outcome,
+            project: record.call.project.as_deref(),
+            directory: record.call.workspace.as_deref(),
+            error: outcome.error().map(|code| record.error.unwrap_or(code)),
+        };
+        let slow = allocation.and_then(|sandbox| sandbox.slow_machine);
+        let acquired = allocation.map(|sandbox| sandbox.acquired);
+        event.emit(providers, started, elapsed, || {
             let end = record.end.as_ref().map(|end| &end.outcome);
-            let optional = [
-                attribute!("project", project.map(str::to_owned)),
-                attribute!("member", sandbox.map(|sandbox| sandbox.member.clone())),
-                attribute!("sandbox", sandbox.map(|sandbox| sandbox.sandbox.clone())),
-                attribute!("acquired", acquired),
+            let phases = record.phases;
+            [
                 attribute!("slow_machine", slow),
-                attribute!("warm", sandbox.map(|sandbox| sandbox.warm)),
+                attribute!("acquired", acquired),
+                attribute!("member", allocation.map(|sandbox| sandbox.member.clone())),
+                attribute!("sandbox", allocation.map(|sandbox| sandbox.sandbox.clone())),
+                attribute!("warm", allocation.map(|sandbox| sandbox.warm)),
                 attribute!("exit_code", record.exit_code.map(i64::from)),
                 attribute!("repeats", record.repeats.and_then(|count| i64::try_from(count).ok())),
-                attribute!("thread_mib_per_second", sandbox.and_then(|sandbox| sandbox.thread_mib_per_second).map(i64::from)),
-                attribute!("cpu_steal_percent", end.and_then(|outcome| outcome.cpu_steal_percent).map(i64::from)),
-                attribute!("prep_seconds", end.and_then(|outcome| outcome.prep_seconds).map(Seconds::value)),
+                attribute!("thread_mib_per_second", allocation.and_then(|sandbox| sandbox.thread_mib_per_second).map(i64::from)),
+                attribute!("cpu_steal_percent", end.and_then(|result| result.cpu_steal_percent).map(i64::from)),
+                attribute!(
+                    "cgroup_cpu_seconds",
+                    end.filter(|_| launched == Some(LeaseKind::Run)).and_then(|result| result.resources.cpu_usage_usec).map(|usage| Duration::from_micros(usage).as_secs_f64())
+                ),
+                attribute!("prep_seconds", end.and_then(|result| result.prep_seconds).map(Seconds::value)),
                 attribute!("start_seconds", cold.map(|sandbox| sandbox.start.start_seconds.value())),
                 attribute!("prepare_seconds", cold.map(|sandbox| sandbox.start.prepare_seconds.value())),
-                error.map(|value| KeyValue::new(ERROR_TYPE, value)),
-            ];
-            let Phases { waited, connect, snapshot, transfer, apply, steps, launch, .. } = record.phases;
-            [
-                KeyValue::new("boatparty.start", start),
-                KeyValue::new("boatparty.outcome", outcome.into_str()),
-                KeyValue::new("boatparty.waited_seconds", waited.value()),
-                KeyValue::new("boatparty.connect_seconds", connect.value()),
-                KeyValue::new("boatparty.snapshot_seconds", snapshot.value()),
-                KeyValue::new("boatparty.transfer_seconds", transfer.value()),
-                KeyValue::new("boatparty.apply_seconds", apply.value()),
-                KeyValue::new("boatparty.steps_seconds", steps.value()),
-                KeyValue::new("boatparty.launch_seconds", launch.value()),
+                Some(KeyValue::new("boatparty.waited_seconds", phases.waited.value())),
+                Some(KeyValue::new("boatparty.connect_seconds", phases.connect.value())),
+                Some(KeyValue::new("boatparty.snapshot_seconds", phases.snapshot.value())),
+                Some(KeyValue::new("boatparty.transfer_seconds", phases.transfer.value())),
+                Some(KeyValue::new("boatparty.apply_seconds", phases.apply.value())),
+                Some(KeyValue::new("boatparty.steps_seconds", phases.steps.value())),
+                Some(KeyValue::new("boatparty.launch_seconds", phases.launch.value())),
             ]
-            .into_iter()
-            .chain(optional.into_iter().flatten())
-            .collect()
         });
-        meter.into_iter().for_each(|meter| RunMetrics { project, start, outcome, acquired, slow }.record(meter, Some(seconds)));
+        meter.into_iter().for_each(|meter| {
+            let duration = [Some(KeyValue::new("start", event.start)), slow.map(|value| KeyValue::new("slow_machine", value))].into_iter().flatten().collect::<Vec<_>>();
+            meter.f64_histogram("boatparty.run.duration").with_unit("s").build().record(elapsed.as_secs_f64(), &duration);
+            let labels =
+                [Some(KeyValue::new("outcome", outcome.into_str())), event.project.map(|value| KeyValue::new("project", value.to_owned())), acquired.map(|value| KeyValue::new("acquired", value))];
+            meter.u64_counter("boatparty.runs").with_unit("{run}").build().add(1, &duration.into_iter().chain(labels.into_iter().flatten()).collect::<Vec<_>>());
+        });
     });
 }
 
 pub(crate) fn emit_supply(supplied: &Supplied<'_>, started: SystemTime) {
-    with_exporter(|providers, meter| {
-        let start = supplied.start.member.then_some("created").unwrap_or("none");
+    with_exporter(&[Signal::Traces, Signal::Metrics], |providers, meter| {
         let error = supplied.error.as_deref();
-        let outcome = error.map_or(Outcome::Success, |_| Outcome::EngineFailed);
-        let seconds = supplied.seconds.value();
-        report(providers, "boatparty.supply", started, seconds, error, || {
+        Event {
+            name: "boatparty.supply",
+            start: supplied.start.member.then_some("created").unwrap_or("none"),
+            outcome: error.map_or(Outcome::Success, |_| Outcome::EngineFailed),
+            project: Some(supplied.project),
+            error,
+            ..
+        }
+        .emit(providers, started, Duration::try_from_secs_f64(supplied.seconds.value()).unwrap_or_default(), || {
             [
-                KeyValue::new("boatparty.project", supplied.project.to_owned()),
-                KeyValue::new("boatparty.member", supplied.member.to_owned()),
-                KeyValue::new("boatparty.start", start),
-                KeyValue::new("boatparty.outcome", outcome.into_str()),
-                KeyValue::new("boatparty.start_seconds", supplied.start.start_seconds.value()),
-                KeyValue::new("boatparty.open_seconds", supplied.start.open_seconds.value()),
-                KeyValue::new("boatparty.prepare_seconds", supplied.start.prepare_seconds.value()),
+                Some(KeyValue::new("boatparty.member", supplied.member.to_owned())),
+                Some(KeyValue::new("boatparty.start_seconds", supplied.start.start_seconds.value())),
+                Some(KeyValue::new("boatparty.open_seconds", supplied.start.open_seconds.value())),
+                Some(KeyValue::new("boatparty.prepare_seconds", supplied.start.prepare_seconds.value())),
+                attribute!("sandbox", supplied.sandbox.map(str::to_owned)),
+                attribute!("thread_mib_per_second", supplied.thread_mib_per_second.map(i64::from)),
             ]
-            .into_iter()
-            .chain(
-                [
-                    attribute!("sandbox", supplied.sandbox.map(str::to_owned)),
-                    attribute!("thread_mib_per_second", supplied.thread_mib_per_second.map(i64::from)),
-                    error.map(|value| KeyValue::new(ERROR_TYPE, value.to_owned())),
-                ]
-                .into_iter()
-                .flatten(),
-            )
-            .collect()
         });
         meter.into_iter().for_each(|meter| {
-            RunMetrics { project: Some(supplied.project), start, outcome, acquired: None, slow: None }.record(meter, supplied.start.member.then_some(seconds));
             [("boatparty.starts.used", supplied.starts_day_used), ("boatparty.starts.limit", supplied.starts_day_limit)]
                 .into_iter()
                 .filter_map(|(name, value)| Some((name, value?)))
@@ -175,45 +176,38 @@ pub(crate) fn emit_supply(supplied: &Supplied<'_>, started: SystemTime) {
 }
 
 pub(crate) fn emit_local(local: &Local, started: SystemTime) {
-    with_exporter(|providers, meter| {
-        let (start, outcome, project) = ("local", Outcome::exit(local.exit_code.map(i32::from)), local.call.project.as_deref());
-        report(providers, "boatparty.local", started, local.seconds.value(), outcome.error(), || {
-            [
-                Some(KeyValue::new("boatparty.start", start)),
-                Some(KeyValue::new("boatparty.outcome", outcome.into_str())),
-                attribute!("project", project.map(str::to_owned)),
-                attribute!("exit_code", local.exit_code.map(i64::from)),
-            ]
-            .into_iter()
-            .flatten()
-            .collect()
-        });
-        meter.into_iter().for_each(|meter| RunMetrics { project, start, outcome, acquired: None, slow: None }.record(meter, None));
+    with_exporter(&[Signal::Traces], |providers, _| {
+        Event {
+            name: "boatparty.local",
+            start: "local",
+            outcome: Outcome::exit(local.exit_code.map(i32::from)),
+            project: local.call.project.as_deref(),
+            directory: local.call.workspace.as_deref(),
+            ..
+        }
+        .emit(providers, started, Duration::try_from_secs_f64(local.seconds.value()).unwrap_or_default(), || [attribute!("exit_code", local.exit_code.map(i64::from))]);
     });
 }
 
-pub(crate) fn emit_shards(project: Option<&str>, shards: usize, command_seconds: Option<f64>, exit_code: u8, seconds: f64, started: SystemTime) {
-    with_exporter(|providers, meter| {
-        let (start, outcome) = ("split", Outcome::exit(Some(i32::from(exit_code))));
-        report(providers, "boatparty.shards", started, seconds, outcome.error(), || {
-            [
-                Some(KeyValue::new("boatparty.start", start)),
-                Some(KeyValue::new("boatparty.outcome", outcome.into_str())),
-                Some(KeyValue::new("boatparty.shards", i64::try_from(shards).unwrap_or(i64::MAX))),
-                Some(KeyValue::new("boatparty.exit_code", i64::from(exit_code))),
-                attribute!("project", project.map(str::to_owned)),
-                attribute!("command_seconds", command_seconds),
-            ]
-            .into_iter()
-            .flatten()
-            .collect()
-        });
-        meter.into_iter().for_each(|meter| RunMetrics { project, start, outcome, acquired: None, slow: None }.record(meter, Some(seconds)));
+pub(crate) fn emit_shards(call: &Call, shards: usize, command_seconds: Option<f64>, exit_code: u8, seconds: f64, started: SystemTime) {
+    with_exporter(&[Signal::Traces], |providers, _| {
+        Event { name: "boatparty.shards", start: "split", outcome: Outcome::exit(Some(i32::from(exit_code))), project: call.project.as_deref(), directory: call.workspace.as_deref(), .. }.emit(
+            providers,
+            started,
+            Duration::try_from_secs_f64(seconds).unwrap_or_default(),
+            || {
+                [
+                    Some(KeyValue::new("boatparty.shards", i64::try_from(shards).unwrap_or(i64::MAX))),
+                    Some(KeyValue::new("boatparty.exit_code", i64::from(exit_code))),
+                    attribute!("command_seconds", command_seconds),
+                ]
+            },
+        );
     });
 }
 
 pub(crate) fn emit_removal(removed: &Removed<'_>) {
-    with_exporter(|_, meter| {
+    with_exporter(&[Signal::Metrics], |_, meter| {
         meter.into_iter().for_each(|meter| {
             let served = (removed.commands > 0).then_some("commands").unwrap_or("none");
             meter.u64_counter("boatparty.removals").with_unit("{sandbox}").build().add(1, &[
@@ -225,21 +219,18 @@ pub(crate) fn emit_removal(removed: &Removed<'_>) {
     });
 }
 
-fn report(providers: &Providers, name: &'static str, started: SystemTime, seconds: f64, error: Option<&str>, attributes: impl FnOnce() -> Vec<KeyValue>) {
-    let elapsed = Duration::try_from_secs_f64(seconds.max(0.0)).ok();
-    elapsed.into_iter().for_each(|elapsed| providers.record_span(InstrumentationScope::builder(SERVICE).build(), name, started, elapsed, error, attributes));
-}
+fn scope() -> InstrumentationScope { InstrumentationScope::builder(SERVICE).build() }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-fn with_exporter(emit: impl FnOnce(&Providers, Option<&Meter>)) {
-    let exported = Signal::configured(&[Signal::Traces, Signal::Metrics]);
+fn with_exporter(signals: &[Signal], emit: impl FnOnce(&Providers, Option<&Meter>)) {
+    let exported = Signal::configured(signals);
     exported.values().any(|&signal| signal).then(|| {
         let service = [KeyValue::new(SERVICE_NAME, SERVICE), KeyValue::new(SERVICE_VERSION, env!("CARGO_PKG_VERSION"))];
         let traces = exported[Signal::Traces].then(|| export::resource(exported, service.clone()).build());
         let metrics = exported[Signal::Metrics].then(|| Resource::builder_empty().with_attributes(service).build());
         let (providers, _) = Providers::otlp_http(EnumMap::from_array([traces.as_ref(), metrics.as_ref(), None]), TIMEOUT, Some(Temporality::Delta));
-        let meter = providers.meter.as_ref().map(|provider| provider.meter_with_scope(InstrumentationScope::builder(SERVICE).build()));
+        let meter = providers.meter.as_ref().map(|provider| provider.meter_with_scope(scope()));
         emit(&providers, meter.as_ref());
         drop(providers.shutdown(TIMEOUT));
     });

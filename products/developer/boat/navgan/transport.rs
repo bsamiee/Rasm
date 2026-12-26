@@ -44,10 +44,7 @@ pub(crate) enum TransferError {
 }
 
 impl TransferError {
-    pub(crate) fn io(step: impl Into<String>) -> impl FnOnce(io::Error) -> Self {
-        let step = step.into();
-        move |source| Self::Io { step, source }
-    }
+    pub(crate) fn io(step: impl Into<String>) -> impl FnOnce(io::Error) -> Self { move |source| Self::Io { step: step.into(), source } }
 }
 
 impl From<PortInUse> for TransferError {
@@ -74,7 +71,7 @@ pub(crate) fn configure(paths: &Paths, target: &Target, (address, user): &(Socke
 
 pub(crate) fn ensure_key(paths: &Paths) -> Result<String, TransferError> {
     const STEP: &str = "generating the SSH key";
-    ed25519(&paths.ssh_key_file(), "boatparty", Duration::from_secs(30)).map_err(|error| match error {
+    ed25519(&paths.ssh_key_file(), crate::SERVICE, Duration::from_secs(30)).map_err(|error| match error {
         KeyError::Io(source) => TransferError::io(STEP)(source),
         KeyError::Read { path, source } => TransferError::io(format!("reading {}", path.display()))(source),
         KeyError::Timeout(limit) => TransferError::StepTimeout { step: STEP.to_owned(), limit },
@@ -83,15 +80,11 @@ pub(crate) fn ensure_key(paths: &Paths) -> Result<String, TransferError> {
 }
 
 pub(crate) fn run(target: &Target, script: &str, stdout: Stdio, input: &[u8], step: &str, limit: Duration) -> Result<Output, TransferError> {
-    let mut command = target.command(Multiplexing::Shared, ["-T"]);
-    command.arg(script);
-    captured(command, stdout, input, step, limit)
+    captured(target.script(Multiplexing::Shared, script), stdout, input, step, limit)
 }
 
 pub(crate) fn run_quiet(target: &Target, script: &str) -> Result<Output, TransferError> {
-    let mut command = target.command(Multiplexing::Configured, ["-T"]);
-    command.arg(script);
-    output(command, &[], "running SSH control command", Duration::from_secs(30))
+    output(target.script(Multiplexing::Configured, script), &[], "running SSH control command", Duration::from_secs(30))
 }
 
 pub(crate) fn output(command: Command, input: &[u8], step: &str, limit: Duration) -> Result<Output, TransferError> { captured(command, Stdio::piped(), input, step, limit) }

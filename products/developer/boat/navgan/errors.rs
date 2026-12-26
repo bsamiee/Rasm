@@ -38,7 +38,7 @@ impl Failure {
         match self {
             Self::Command(error) => error.into(),
             Self::Connection(error) => error.into(),
-            Self::Git(GitError::NoWorktree(_) | GitError::NoCommit(_)) => "workspace",
+            Self::Git(GitError::NoWorktree(_) | GitError::NoCommit { .. }) => "workspace",
             Self::Git(GitError::Io { .. }) => "io",
             Self::Git(GitError::Rejected { .. }) => "sync_failed",
             Self::Pool(error) => error.into(),

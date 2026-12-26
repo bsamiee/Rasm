@@ -1,12 +1,13 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write as _};
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::Command;
 
 use bstr::ByteSlice as _;
+use itertools::Itertools as _;
 use tempfile::{Builder, NamedTempFile};
 
-use crate::command::{capture, command, run, text};
+use crate::command::{capture, git, run, text};
 use crate::{GitError, Worktree};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -37,35 +38,60 @@ pub enum PatchOutcome {
     },
 }
 
-pub(super) struct Patch<'worktree> {
+#[derive(Debug)]
+pub struct Patch<'worktree> {
     worktree: &'worktree Worktree,
+    namespace: &'worktree str,
     file: NamedTempFile,
 }
 
 impl<'worktree> Patch<'worktree> {
-    pub(super) fn store(worktree: &'worktree Worktree, namespace: &str, bytes: &[u8]) -> Result<Self, GitError> {
+    pub fn store(worktree: &'worktree Worktree, namespace: &'worktree str, bytes: &[u8]) -> Result<Self, GitError> {
         let mut file = Builder::new().prefix(&format!("{namespace}-pullback-")).suffix(".patch").tempfile_in(&worktree.git_dir).map_err(GitError::io(WRITE))?;
         file.write_all(bytes).map_err(GitError::io(WRITE))?;
-        Ok(Self { worktree, file })
+        Ok(Self { worktree, namespace, file })
     }
 
-    pub(super) fn numstat(&self, reversed: bool) -> Result<Vec<u8>, GitError> {
-        let options = ["--numstat", "-z"].into_iter().chain(reversed.then_some("-R"));
-        run(self.command(options), &[], Stdio::piped())
+    pub fn retain(self) -> Result<PatchOutcome, GitError> {
+        let files = names(&run(&mut self.command(["--numstat", "-z"]))?);
+        Ok(PatchOutcome::Kept { files, kept: self.keep()? })
     }
 
-    pub(super) fn apply(&self, options: &[&OsStr]) -> Result<Output, GitError> { capture(&mut self.command(options), &[], Stdio::piped()) }
-
-    pub(super) fn refusal(&self, path: &[u8], reverse: &[u8]) -> Result<Option<String>, GitError> {
-        let attempt = self.apply(&[&including(path)])?;
-        let present = attempt.status.success() || self.apply(&[OsStr::new("--check"), OsStr::new("-R"), &including(reverse)])?.status.success();
-        Ok((!present).then(|| text(&attempt.stderr)))
+    pub fn apply(self) -> Result<PatchOutcome, GitError> {
+        let _lock = self.worktree.lock(self.namespace)?;
+        let attempt = capture(&mut self.command(["--numstat", "-z", "--apply"]))?;
+        match attempt.status.success() {
+            true => Ok(PatchOutcome::Applied { files: names(&attempt.stdout) }),
+            false => self.apply_separately(),
+        }
     }
 
-    pub(super) fn keep(self) -> Result<PathBuf, GitError> { self.file.into_temp_path().keep().map_err(io::Error::from).map_err(GitError::io(WRITE)) }
+    fn apply_separately(self) -> Result<PatchOutcome, GitError> {
+        let forward = run(&mut self.command(["--numstat", "-z"]))?;
+        let reversed = run(&mut self.command(["--numstat", "-z", "-R"]))?;
+        let outcomes = paths(&forward).zip(paths(&reversed).rev()).map(|(path, reverse)| {
+            let attempt = capture(&mut self.command([including(path)]))?;
+            let present = attempt.status.success() || capture(&mut self.command([OsStr::new("--check"), OsStr::new("-R"), &including(reverse)]))?.status.success();
+            let name = String::from_utf8_lossy(path).into_owned();
+            Ok::<_, GitError>(match present {
+                true => Ok(name),
+                false => Err((name, text(&attempt.stderr))),
+            })
+        });
+        let (applied, refused): (Vec<_>, Vec<_>) = outcomes.process_results(|results| results.partition_result())?;
+        match refused.is_empty() {
+            true => Ok(PatchOutcome::Applied { files: applied }),
+            false => {
+                let (files, reasons): (_, Vec<_>) = refused.into_iter().unzip();
+                Ok(PatchOutcome::Conflict { files, applied, kept: self.keep()?, reason: reasons.join("\n") })
+            }
+        }
+    }
+
+    fn keep(self) -> Result<PathBuf, GitError> { self.file.into_temp_path().keep().map_err(io::Error::from).map_err(GitError::io(WRITE)) }
 
     fn command(&self, options: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Command {
-        let mut command = command(&self.worktree.root, &["apply"]);
+        let mut command = git(&self.worktree.root, &["apply"]);
         command.args(options).arg("--").arg(self.file.path());
         command
     }
@@ -73,7 +99,9 @@ impl<'worktree> Patch<'worktree> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn patch_paths(listed: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> { listed.split(|byte| *byte == 0).filter_map(|entry| entry.splitn(3, |byte| *byte == b'\t').nth(2)) }
+fn paths(listed: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> { listed.split(|&byte| byte == 0).filter_map(|entry| entry.splitn(3, |&byte| byte == b'\t').nth(2)) }
+
+fn names(listed: &[u8]) -> Vec<String> { paths(listed).map(|path| String::from_utf8_lossy(path).into_owned()).collect() }
 
 fn including(path: &[u8]) -> OsString {
     let escaped = path.iter().copied().flat_map(|byte| matches!(byte, b'\\' | b'[' | b'*' | b'?').then_some(b'\\').into_iter().chain([byte]));

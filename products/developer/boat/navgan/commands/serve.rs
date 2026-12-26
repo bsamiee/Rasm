@@ -13,41 +13,36 @@ use tokio::time;
 use tokio_util::task::AbortOnDropHandle;
 
 use super::CommandError;
+use super::session::Connection;
 use crate::cli::{Invocation, RunArgs, ServeArgs};
 use crate::errors::AppError;
 use crate::output::{self, Named, Seconds};
 use crate::pool::{Pool, lease};
 use crate::project::Workspace;
 use crate::signals::Interrupts;
-use crate::state::{ForwardKind, Member, Service, ServiceForward, Store};
+use crate::state::{ForwardKind, Service, ServiceForward, Store};
 use crate::stream::Stream;
 use crate::sync::{Caller, CancelProbe, CancelState};
 use crate::transport::{TransferError, forward_url, forwarding};
-use crate::{Context, provider, system};
+use crate::{Context, system};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 impl ServeArgs {
-    pub(super) fn exposed(&self, ctx: &Context, member: &Member) -> Result<Vec<HostedPort>, AppError> {
-        match self.expose.as_slice() {
-            [] => Ok(Vec::new()),
-            ports => {
-                let provider = provider::connect()?;
-                let id = member.id.as_deref().unwrap_or_default();
-                let bind = match self.localhost {
-                    true => "localhost",
-                    false => "0.0.0.0",
-                };
-                ports
-                    .iter()
-                    .map(|&port| {
-                        let hosted = provider.host_port(id, port, self.localhost)?;
-                        output::note(format_args!("exposed port {} of {}, which must listen on {bind}; the URL carries an access token: share it like a password", hosted.port, Named::from(member)));
-                        Ok(hosted)
-                    })
-                    .collect()
-            }
-        }
+    pub(super) fn exposed(&self, held: &Connection<'_>) -> Result<Vec<HostedPort>, AppError> {
+        let bind = self.localhost.then_some("localhost").unwrap_or("0.0.0.0");
+        self.expose
+            .iter()
+            .map(|&port| {
+                let hosted = held.pool.provider.host_port(held.taken.target.alias(), port, self.localhost)?;
+                output::note(format_args!(
+                    "exposed port {} of {}, which must listen on {bind}; the URL carries an access token: share it like a password",
+                    hosted.port,
+                    Named::from(&held.taken.member)
+                ));
+                Ok(hosted)
+            })
+            .collect()
     }
 
     fn ports(&self) -> Vec<u16> {
@@ -60,9 +55,7 @@ impl ServeArgs {
         Service { ports: self.ports(), forwards: forwards.collect(), started: false }
     }
 
-    fn bindings(&self) -> impl Iterator<Item = &Forward> { self.forwards.iter().chain(&self.reverses) }
-
-    pub(super) fn ssh_options(&self) -> impl Iterator<Item = String> { self.bindings().flat_map(Forward::ssh_args) }
+    pub(super) fn bindings(&self) -> impl Iterator<Item = &Forward> { self.forwards.iter().chain(&self.reverses) }
 
     pub(super) fn describe_bindings(&self, stream: &mut Stream) {
         self.bindings().filter(|forward| !forward.is_loopback()).for_each(|forward| stream.note(format_args!("{}: listens on {}, which other machines may reach", forwarding(forward), forward.bind)));
@@ -104,9 +97,11 @@ impl<'run> CapProbe<'run> {
 
     pub(super) const fn fired(&self) -> bool { self.fired.get() }
 
-    pub(super) fn arm(&self, id: &str, provider: &Provider, store: &Store, ttl_seconds: Option<u64>) {
+    pub(super) fn arm(&self, connection: &Connection<'_>) {
         self.polling.get_or_init(|| {
-            let (stopped, id, provider, store) = (Arc::clone(&self.stopped), id.to_owned(), provider.clone(), store.clone());
+            let Pool { provider, store, project, .. } = connection.pool;
+            let ttl_seconds = project.settings.idle_seconds();
+            let (stopped, id, provider, store) = (Arc::clone(&self.stopped), connection.taken.target.alias().to_owned(), provider.clone(), store.clone());
             let interval = ttl_seconds.map_or(Duration::from_secs(60), |ttl| Duration::from_secs((ttl / 2).max(1)));
             AbortOnDropHandle::new(tokio::spawn(async move {
                 stream::repeat((id.clone(), provider, store))
@@ -168,6 +163,6 @@ fn heartbeat(id: &str, provider: &Provider, store: &Store, ttl_seconds: Option<u
     }
 }
 
-pub(super) fn stopped_state(id: &str) -> Option<SandboxState> { stopped(provider::connect().ok()?.get(id).ok()?.state) }
+pub(super) fn stopped_state(connection: &Connection<'_>) -> Option<SandboxState> { stopped(connection.pool.provider.get(connection.taken.target.alias()).ok()?.state) }
 
 fn stopped(state: SandboxState) -> Option<SandboxState> { matches!(state, SandboxState::Stopping | SandboxState::Stopped).then_some(state) }

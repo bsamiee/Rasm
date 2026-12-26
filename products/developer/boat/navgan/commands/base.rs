@@ -16,8 +16,6 @@ use crate::{Context, system};
 mod build;
 pub(crate) mod refresh;
 
-pub(super) use build::prepare;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Default, Serialize)]
@@ -63,7 +61,7 @@ pub(super) fn remove(ctx: &Context) -> Result<u8, AppError> {
     let deleted = wait::retry(|| pool.provider.delete_saved_snapshot(&name))?.then_some(name.as_str());
     pool.store.update(|state| (state.base, state.base_chosen) = (None, None))?;
     let builder = held.builder();
-    builder.into_iter().try_for_each(|builder| pool.discard(builder, Removal::Builder))?;
+    builder.map(|builder| pool.discard(builder, Removal::Builder)).transpose()?;
     let removed = Removed { project, snapshots: deleted.as_slice(), record_removed: held.base.is_some(), builder: builder.map(Named::from) };
     ctx.out.report(removed, || {
         output::text(deleted.map_or_else(|| format!("the provider held no base of {project}"), |gone| format!("deleted the saved snapshot {gone}")));

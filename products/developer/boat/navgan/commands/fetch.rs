@@ -9,8 +9,8 @@ use rasm_ssh::{Multiplexing, Target};
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::CommandError;
 use super::session::with_session;
-use super::{CommandError, signed};
 use crate::Context;
 use crate::cli::FetchArgs;
 use crate::errors::AppError;
@@ -59,7 +59,7 @@ pub(crate) fn run(ctx: &Context, args: &FetchArgs) -> Result<u8, AppError> {
     let began = Instant::now();
     let (interrupted, copied) = with_session(&Pool::open(ctx)?, args.member.as_deref(), format_args!("fetch {}", args.path), |held, _| {
         let remote = Path::new(&held.pool.project.checkout).join(&args.path).display().to_string();
-        let fetched = transfer(&held.taken.target, signed(&held.taken.member).as_ref(), &remote, &args.dest, args.merge)?;
+        let fetched = transfer(&held.taken.target, held.pool.signed(&held.taken.member).as_ref(), &remote, &args.dest, args.merge)?;
         Ok((remote, fetched, held.taken.member.clone()))
     })?;
     match interrupted {
@@ -97,7 +97,8 @@ fn pack_script(path: &str, archive: &str) -> String {
 pub(super) fn send(target: &Target, paths: &[PathBuf]) -> Result<(), AppError> {
     let packing = || TransferError::io("packing with tar");
     paths.iter().filter_map(|path| Some((path, path.parent()?, path.file_name()?))).try_for_each(|(path, parent, name)| {
-        let folder = shell_quote(&parent.to_string_lossy());
+        let parent_path = parent.to_string_lossy();
+        let folder = shell_quote(&parent_path);
         let make = format!("{{ mkdir -p {folder} 2>/dev/null || {{ sudo -n mkdir -p {folder} && sudo -n chown \"$(id -u):$(id -g)\" {folder}; }}; }}");
         let sent = match fs_err::metadata(path).is_ok_and(|metadata| metadata.is_file()) || measured(path).is_ok_and(|(_, bytes)| bytes <= FOLDER_LIMIT) {
             true => {
@@ -109,7 +110,7 @@ pub(super) fn send(target: &Target, paths: &[PathBuf]) -> Result<(), AppError> {
                     .stderr(Stdio::null())
                     .spawn()
                     .map_err(packing())?;
-                let unpacked = target.command(Multiplexing::Shared, ["-T"]).arg(format!("{make} && tar -xzf - -C {folder}")).stdin(pack.stdout.take().map_or_else(Stdio::null, Stdio::from)).output();
+                let unpacked = target.script(Multiplexing::Shared, &format!("{make} && tar -xzf - -C {folder}")).stdin(pack.stdout.take().map_or_else(Stdio::null, Stdio::from)).output();
                 let packed = pack.wait().map_err(packing())?;
                 unpacked.map_err(TransferError::io("unpacking on the sandbox"))?.status.success() && packed.success()
             }

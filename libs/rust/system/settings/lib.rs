@@ -1,3 +1,5 @@
+#![feature(control_flow_into_value)]
+
 // --- [MODULES] -------------------------------------------------------------------------
 
 mod document;
@@ -8,4 +10,4 @@ mod errors;
 
 pub use document::{Document, Origin};
 pub use documents::Documents;
-pub use errors::{LoadError, WriteError};
+pub use errors::DocumentError;

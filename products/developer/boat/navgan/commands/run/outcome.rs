@@ -2,19 +2,19 @@ use std::collections::BTreeMap;
 
 use itertools::Itertools as _;
 use rasm_boat::HostedPort;
-use rasm_worktrees::PatchOutcome;
+use rasm_worktrees::{Patch, PatchOutcome};
 use serde::Serialize;
 
 use super::{Ran, Run};
+use crate::SERVICE;
 use crate::cli::ServeArgs;
-use crate::commands::runner_host;
 use crate::commands::session::Connection;
 use crate::output::{Named, Seconds};
 use crate::runner::{Finished, Resources};
 use crate::runs::{Allocation, Call, Outcome, Phases, Record, StepRun};
 use crate::state::Member;
 use crate::stream::Stream;
-use crate::sync::{self, FetchedPatch, PackRoute, RunEnd};
+use crate::sync::{self, FetchedPatch, PackRoute};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -69,7 +69,7 @@ struct Report<'run> {
     #[serde(flatten)]
     outcome: &'run Outcome,
     #[serde(flatten)]
-    mirrored: &'run sync::Outcome<RunEnd>,
+    mirrored: &'run sync::Outcome<Option<Finished>>,
     git_identity: Option<bool>,
     github_token: Option<bool>,
     copy_back: &'run CopyBack,
@@ -83,15 +83,16 @@ struct Report<'run> {
 
 pub(super) fn copied_back(run: &mut Run<'_>, connection: &Connection<'_>, ran: &Ran) -> CopyBack {
     run.stream.close();
-    match (ran.finished(), ran.outcome.cancelled) {
+    match (ran.mirrored.end.as_ref(), ran.outcome.cancelled) {
         (Some(Finished { exit_code, patch_bytes: bytes @ 1.., resources, .. }), false) => {
             let killed = killed(*exit_code, resources);
-            let host = runner_host(&connection.taken.target, &connection.taken.member, None, None);
+            let host = connection.pool.host(&connection.taken.target, &connection.taken.member, None, None);
             let fetched = sync::fetch_patch(&host, &connection.pool.project.name, &ran.mirrored.nonce, *bytes).and_then(|FetchedPatch { patch, route, fallback }| {
                 fallback.iter().for_each(|reason| run.stream.note(format_args!("the signed download of the command's changes failed ({reason}); fetched them over SSH instead")));
-                let changes = match (&run.commit, &killed) {
-                    (None, None) => sync::STORAGE.apply(&ran.info, &patch),
-                    _ => sync::STORAGE.retain(&ran.info, &patch),
+                let patch = Patch::store(&ran.info, SERVICE, &patch)?;
+                let changes = match (run.commit, &killed) {
+                    (None, None) => patch.apply(),
+                    _ => patch.retain(),
                 }?;
                 Ok((changes, route))
             });
@@ -121,7 +122,7 @@ pub(super) fn copied_back(run: &mut Run<'_>, connection: &Connection<'_>, ran: &
 }
 
 pub(super) fn report(run: &mut Run<'_>, member: &Member, ran: &Ran, exit_code: u8, copy_back: &CopyBack) {
-    let (seconds, record, status) = (Seconds::since(run.began), &run.record, ran.finished().map(|finished| finished.exit_code));
+    let (seconds, record, status) = (Seconds::since(run.began), &run.record, run.record.exit_code);
     match run.stream.json {
         true => run.stream.result(Report {
             call: &record.call,

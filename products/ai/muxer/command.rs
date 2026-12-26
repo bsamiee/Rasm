@@ -14,16 +14,14 @@ use std::sync::nonpoison::Mutex;
 use axum::extract::Request;
 use axum::response::{IntoResponse, Response};
 use clap::{Args, Parser};
-use file_id::FileId;
 use http::uri::Authority;
 use http::{HeaderName, StatusCode};
-use jiff::Timestamp;
 use jiff::fmt::friendly::{SpanParser, SpanPrinter};
 use percent_encoding::percent_decode_str;
-use rasm_processes::{Group, ProgramError};
+use rasm_processes::executable::{Binary, ResolveError};
+use rasm_processes::{Group, ProgramError, environment};
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::task;
 use tokio::time::{self, Instant};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -109,24 +107,14 @@ impl Command {
         deadline: Instant,
     ) -> Result<(Group, impl AsyncRead + Send + Unpin + 'static + use<>, impl AsyncWrite + Send + Unpin + 'static + use<>), LaunchError> {
         const BUFFER: NonZero<usize> = NonZero::new(256 << 10).unwrap();
-        let login = rasm_processes::environment::login(&self.directory, &self.home, deadline.saturating_duration_since(Instant::now()), GRACE).await?;
-        let environment = login.iter().map(|(name, value)| (name.as_os_str(), value.as_os_str())).chain(self.environment.iter().map(|(name, value)| (OsStr::new(name), OsStr::new(value))));
-        let search = environment
-            .clone()
-            .rfind(|&(name, _)| {
-                cfg_select! {
-                    windows => name.eq_ignore_ascii_case("PATH"),
-                    _ => name == "PATH",
-                }
-            })
-            .map(|(_, value)| Arc::from(value));
-
-        let found = time::timeout_at(deadline, self.locate(search.clone())).await.map_err(io::Error::from).map_err(LaunchError::from).flatten().map(Arc::new);
+        let login = environment::login(&self.directory, &self.home, deadline.saturating_duration_since(Instant::now()), GRACE).await?;
+        let search = environment::search_path(&self.environment).or_else(|| environment::search_path(login.iter().map(|(key, value)| (key, value))));
+        let found = time::timeout_at(deadline, self.locate(search.clone())).await.map_err(io::Error::from).map_err(LaunchError::from).and_then(|found| found.map_err(LaunchError::from)).map(Arc::new);
         let binary = found.as_ref().ok().cloned();
         let spawned = found.and_then(|executable| {
-            (deadline > Instant::now()).then_some(()).ok_or(io::Error::from(io::ErrorKind::TimedOut))?;
+            (deadline > Instant::now()).ok_or(io::Error::from(io::ErrorKind::TimedOut))?;
             let mut command = tokio::process::Command::new(&executable.path);
-            command.args(&self.arguments).current_dir(&self.directory).env_clear().envs(environment).stderr(Stdio::piped());
+            command.args(&self.arguments).current_dir(&self.directory).env_clear().envs(login).envs(&self.environment).stderr(Stdio::piped());
             Group::connected(command, BUFFER, GRACE).map_err(LaunchError::from)
         });
 
@@ -135,15 +123,7 @@ impl Command {
         spawned
     }
 
-    pub(crate) async fn locate(&self, search: Option<Arc<OsStr>>) -> Result<Binary, LaunchError> {
-        let (program, directory) = (self.program.clone(), self.directory.clone());
-        task::spawn_blocking(move || {
-            let path = which::which_in(&program, search, directory).map_err(|source| LaunchError::Missing { program, source })?;
-            Binary::identify(path).map_err(LaunchError::Program)
-        })
-        .await
-        .map_err(io::Error::other)?
-    }
+    pub(crate) async fn locate(&self, search: Option<Arc<OsStr>>) -> Result<Binary, ResolveError> { Binary::resolve(self.program.clone(), search, self.directory.clone()).await }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -160,30 +140,6 @@ impl IntoResponse for RequestError {
     fn into_response(self) -> Response { (StatusCode::BAD_REQUEST, Report::new(&self).to_string()).into_response() }
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct Binary {
-    pub(crate) path: PathBuf,
-    id: FileId,
-    modified: Timestamp,
-}
-
-impl Binary {
-    pub(crate) async fn read(path: PathBuf) -> io::Result<Self> { task::spawn_blocking(move || Self::identify(path)).await.map_err(io::Error::other)? }
-
-    fn identify(path: PathBuf) -> io::Result<Self> {
-        let metadata = fs_err::metadata(&path)?;
-        let modified = Timestamp::try_from(metadata.modified()?).map_err(io::Error::other)?;
-        let id = cfg_select! {
-            unix => {{
-                use std::os::unix::fs::MetadataExt as _;
-                FileId::new_inode(metadata.dev(), metadata.ino())
-            }}
-            windows => file_id::get_file_id(&path)?,
-        };
-        Ok(Self { path, id, modified })
-    }
-}
-
 #[derive(Debug, Clone, Default, Serialize)]
 pub(crate) struct Launch {
     pub(crate) binary: Option<Arc<Binary>>,
@@ -194,8 +150,8 @@ pub(crate) struct Launch {
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum LaunchError {
-    #[error("cannot find {} on PATH", program.display())]
-    Missing { program: PathBuf, source: which::Error },
+    #[error(transparent)]
+    Resolve(#[from] ResolveError),
     #[error(transparent)]
     Program(#[from] io::Error),
     #[error(transparent)]

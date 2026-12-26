@@ -38,24 +38,20 @@ impl BytePattern {
             true => input.len(),
             false => from + self.suffix_start(&input[from..]),
         };
-        let (changed, end) = {
-            let mut matches = self.matches(&input, |next| (finished || next.is_some()) && accepts(next));
-            matches.next().map_or_else(
-                || (None, prefix_end(0)),
-                |first| {
-                    let (next, mut output) = iter::once(first).chain(matches).fold((0, Vec::with_capacity(input.len())), |(next, mut output), span| {
-                        output.extend_from_slice(&input[next..span.start]);
-                        output.extend_from_slice(replacement);
-                        (span.end, output)
-                    });
-                    let end = prefix_end(next);
-                    output.extend_from_slice(&input[next..end]);
-                    (Some(output), end)
-                },
-            )
-        };
+        let mut next = 0;
+        let mut output = None;
+        self.matches(&input, |next| (finished || next.is_some()) && accepts(next))
+            .flat_map(|span| [&input[mem::replace(&mut next, span.end)..span.start], replacement])
+            .for_each(|part| output.get_or_insert_with(|| Vec::with_capacity(input.len())).extend_from_slice(part));
+        let end = prefix_end(next);
         pending.extend_from_slice(&input[end..]);
-        changed.map_or_else(|| truncate(input, end), Cow::Owned)
+        match output {
+            None => truncate(input, end),
+            Some(mut output) => {
+                output.extend_from_slice(&input[next..end]);
+                Cow::Owned(output)
+            }
+        }
     }
 }
 

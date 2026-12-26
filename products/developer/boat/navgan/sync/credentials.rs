@@ -1,9 +1,9 @@
-use core::iter;
 use core::time::Duration;
 use std::path::Path;
 use std::process::Command;
 
 use data_encoding::HEXLOWER;
+use itertools::Itertools as _;
 use rasm_worktrees::identity;
 
 use crate::transport::{output, text};
@@ -49,12 +49,12 @@ impl RunCredentials {
     #[must_use]
     pub(crate) const fn has_identity(&self) -> bool { self.git_name.is_some() || self.git_email.is_some() }
 
-    pub(super) fn header(&self) -> String {
+    pub(super) fn header(&self) -> Vec<u8> {
         let printable = |value: &&String| !value.trim().is_empty() && !value.chars().any(char::is_control);
         let named = [("git-name", self.git_name.as_ref()), ("git-email", self.git_email.as_ref()), ("github-token", self.github_token.as_ref().filter(|token| usable(token)))];
-        let named = named.into_iter().filter_map(|(key, value)| Some(format!("{key} {}\n", value.filter(printable)?)));
-        let passed = self.passed.iter().map(|(name, value)| format!("env {name} {}\n", HEXLOWER.encode(value.as_bytes())));
-        named.chain(passed).chain(iter::once("\n".to_owned())).collect()
+        let named = named.into_iter().filter_map(|(key, value)| Some((key, value.filter(printable)?))).format_with("", |(key, value), out| out(&format_args!("{key} {value}\n")));
+        let passed = self.passed.iter().format_with("", |(name, value), out| out(&format_args!("env {name} {}\n", HEXLOWER.encode_display(value.as_bytes()))));
+        format!("{named}{passed}\n").into_bytes()
     }
 }
 

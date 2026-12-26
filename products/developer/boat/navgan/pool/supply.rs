@@ -1,5 +1,4 @@
 use core::cmp::Reverse;
-use core::convert::identity;
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -7,100 +6,108 @@ use std::thread;
 use std::time::{Instant, SystemTime};
 
 use itertools::{Either, Itertools as _};
-use jiff::Timestamp;
 use rasm_boat::{Sandbox, SandboxState};
 use tokio::runtime::Handle;
 
-use super::{LABEL_PROJECT, LABEL_ROLE, Pool, PoolError, Provisioned, connect, lease, millis, provision, wait};
-use crate::account::Settings;
+use super::{LABEL_PROJECT, LABEL_ROLE, Pool, PoolError, lease, millis, provision, wait};
 use crate::errors::AppError;
-use crate::runs::{self, Removal, StepRun, Supplied};
-use crate::state::{AutoStop, BringingUp, Member, ProjectState, Refusal, Role, Start, StateError, Step, Store};
+use crate::project::Definition;
+use crate::runs::{self, Removal, Supplied};
+use crate::state::{AutoStop, BringingUp, Member, ProjectState, Refusal, Role, StateError, Step, Store};
 use crate::{output, system, telemetry};
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const MINUTE_MS: u64 = 60_000;
-const LISTED_AFTER_MS: u64 = 2 * MINUTE_MS;
-const REFUSED_MS: u64 = 5 * MINUTE_MS;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#[derive(Default)]
 struct Plan {
-    start: Vec<Member>,
+    launch: Vec<Member>,
     renew: Vec<String>,
-    discard: Vec<Member>,
+    discard: Vec<(Member, Removal)>,
     ttl: Option<u64>,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fn needs_ttl(member: &Member, wanted_ttl: Option<u64>) -> bool { member.auto_stop.is_some() != wanted_ttl.is_some() }
+fn incoming(member: &Member, environment: Option<&str>) -> bool {
+    member.claimed().is_some_and(|claim| claim.step != Step::Deleting) && member.broken.is_none() && member.is_unowned() && member.serves(environment) && member.live_leases().next().is_none()
+}
 
-pub(super) fn is_due(pool: &ProjectState, environment: Option<&str>, settings: &Settings, now: u64) -> bool {
-    let no_start = pool.has_no_start(now);
-    let ttl = lease::idle_ttl(settings, no_start);
-    pool.pool().any(|member| needs_ttl(member, ttl) && member.is_idle(now))
-        || (!no_start && {
-            let waiting = pool.waiting();
-            let want = spares(pool, settings, now) + waiting;
-            let (free, prepared) = pool
-                .pool()
-                .filter(|member| member.is_ready_spare(now))
-                .fold((0, 0), |(free, prepared), member| (free + 1, prepared + usize::from(member.steps.is_some() && member.serves(environment))));
-            let refused = pool.refusal.as_ref().is_some_and(|refusal| now.saturating_sub(refusal.at) < REFUSED_MS);
-            free > want || (!refused && prepared < want && prepared < want.saturating_sub(arriving(pool, waiting > 0, now)))
+pub(super) fn available(state: &ProjectState, project: &Definition, now: u64) -> usize {
+    let environment = project.config.sandbox.environment.as_deref();
+    state.pool().filter(|member| incoming(member, environment) || member.is_ready_spare(now) && member.serves(environment)).count()
+}
+
+fn active<'state>(state: &'state ProjectState, project: &Definition, now: u64) -> BTreeSet<&'state str> {
+    let recent = |at| project.settings.idle_ms().is_none_or(|idle| now.saturating_sub(at) < idle / 2);
+    state.pool().filter(|member| !member.is_unowned() && (member.busy() || member.running(now) && recent(member.last_used_at))).filter_map(|member| member.affinity.as_deref()).collect()
+}
+
+fn useful(member: &Member, owners: &BTreeSet<&str>, environment: Option<&str>) -> bool {
+    member.commands > 0 && member.last_workspace.as_deref().is_some_and(|owner| owners.contains(owner)) && member.serves(environment)
+}
+
+pub(super) fn is_due(state: &ProjectState, project: &Definition, now: u64) -> bool {
+    let limited = state.has_no_start(now);
+    let ttl = lease::idle_ttl(&project.settings, limited);
+    let idle = || state.pool().filter(|member| member.is_idle(now));
+    idle().any(|member| member.auto_stop.is_some() != ttl.is_some())
+        || (!limited && {
+            let waiting = state.waiting(project.config.sandbox.environment.as_deref(), now);
+            let free = idle().filter(|member| member.is_unowned()).count();
+            waiting > 0 && waiting > available(state, project, now)
+                || free > waiting && {
+                    let owners = active(state, project, now);
+                    let useful = idle().filter(|member| member.is_unowned() && useful(member, &owners, project.config.sandbox.environment.as_deref())).count();
+                    free - waiting > useful.min(project.settings.spares as usize)
+                }
         })
 }
 
-pub(super) fn arriving(pool: &ProjectState, waiting: bool, now: u64) -> usize {
-    let starts = pool.pool().filter_map(|member| member.start.as_ref()).map(Start::duration).sorted().collect_vec();
-    let start = starts.get(starts.len() / 2);
-    pool.pool()
-        .filter(|member| member.is_unowned())
-        .map(|member| {
-            let claimed = member.claimed().is_some_and(|claim| claim.step != Step::Deleting && !(waiting && claim.is_slow(now)));
-            let lent = member.live_leases().any(|lease| start.is_none_or(|start| Duration::from_millis(now.saturating_sub(lease.started_at)) < *start));
-            usize::from(claimed) + usize::from(lent)
-        })
-        .sum()
-}
-
-fn spares(pool: &ProjectState, settings: &Settings, now: u64) -> usize {
-    let recent = |member: &Member| member.busy() || settings.idle_ms().is_none_or(|idle| now.saturating_sub(member.last_used_at) < idle / 2);
-    let active = pool.pool().filter(|member| !member.is_unowned() && member.runs(now) && recent(member)).count();
-    active.min(settings.spares as usize)
-}
-
-fn plan(pool: &mut ProjectState, project: &str, environment: Option<&str>, listed: &BTreeMap<&str, &Sandbox>, current: &BTreeSet<String>, settings: &Settings, now: u64) -> Plan {
-    let (waiting, no_start) = (pool.waiting(), pool.has_no_start(now));
-    let want = spares(pool, settings, now) + waiting;
-    let target = want.saturating_sub(arriving(pool, waiting > 0, now));
-    let ttl = lease::idle_ttl(settings, no_start);
+fn plan(state: &mut ProjectState, project: &Definition, listed: &BTreeMap<&str, &Sandbox>, now: u64) -> Plan {
+    let waiting = state.waiting(project.config.sandbox.environment.as_deref(), now);
+    let limited = state.has_no_start(now);
+    let ttl = lease::idle_ttl(&project.settings, limited);
+    let environment = project.config.sandbox.environment.as_deref();
+    let owners = active(state, project, now);
     let running = |member: &Member| member.id.as_deref().and_then(|id| listed.get(id)).is_some_and(|sandbox| sandbox.state == SandboxState::Running);
-    let fits = |member: &Member| member.is_idle(now) && (no_start || member.serves(environment)) && (waiting > 0 || member.steps.as_ref() == Some(current));
-    let free = pool.pool().filter(|member| member.is_unowned() && !member.busy() && member.broken.is_none());
-    let ranked = free
-        .filter_map(|member| {
-            let ready = fits(member);
-            (ready || running(member)).then_some((member, ready))
+    let free = state.pool().filter(|member| !member.busy() && member.broken.is_none() && (member.running(now) || running(member)));
+    let (owned, spares): (Vec<_>, Vec<_>) = free.partition(|member| !member.is_unowned());
+    let useful = |member: &Member| useful(member, &owners, environment);
+    let serves = |member: &Member| limited || member.serves(environment);
+    let ranked = spares.into_iter().sorted_by_cached_key(|member| Reverse((serves(member), useful(member), member.last_used_at))).collect_vec();
+    let ready = ranked.iter().take_while(|member| serves(member)).count().min(waiting);
+    let spare = ranked[ready..].iter().take_while(|member| serves(member) && useful(member)).take(project.settings.spares as usize).count();
+    let (kept, surplus) = ranked.split_at(match limited {
+        true => ranked.len(),
+        false => ready + spare,
+    });
+    let renew = owned.into_iter().chain(kept.iter().copied()).filter(|member| member.auto_stop.is_some() != ttl.is_some() || !member.running(now)).filter_map(|member| member.id.clone()).collect();
+    let surplus = surplus.iter().filter(|member| running(member)).filter_map(|member| member.id.clone()).collect_vec();
+    let live = state.pool().filter(|member| member.busy() || member.running(now) || running(member)).count();
+    let incoming = state.pool().filter(|member| incoming(member, environment)).count();
+    let missing = waiting.saturating_sub(incoming + ready);
+    let headroom = (project.settings.max_sandboxes as usize).saturating_sub(live);
+    let names = state.vacancies(&project.name, match limited {
+        true => 0,
+        false => missing.min(headroom),
+    });
+    let launch = names
+        .into_iter()
+        .map(|name| {
+            let member = state.add(name, Role::Pool, now);
+            member.bringing_up = Some(BringingUp::new(Step::Checking, now));
+            member.clone()
         })
-        .sorted_by_cached_key(|(member, ready)| Reverse((*ready, member.serves(environment), member.last_used_at)))
-        .collect_vec();
-    let (kept, surplus) = ranked.split_at(want.min(ranked.len()));
-    let (ready, pending) = kept.split_at(kept.partition_point(|(_, ready)| *ready));
-    let (reuse, pending) = pending.split_at(target.saturating_sub(ready.len()).min(pending.len()));
-    let owned_idle = pool.pool().filter(|member| !member.is_unowned() && !member.busy() && member.broken.is_none() && running(member));
-    let renew = ready.iter().chain(pending).map(|(member, _)| *member).chain(owned_idle).filter(|member| needs_ttl(member, ttl)).filter_map(|member| member.id.clone()).collect();
-    let retained = ready.len() + reuse.len();
-    let reuse = reuse.iter().map(|(member, _)| member.create_key.clone()).collect_vec();
-    let surplus = surplus.iter().filter(|(member, _)| !no_start && running(member)).map(|(member, _)| member.create_key.clone()).collect_vec();
-    let live = pool.pool().filter(|member| member.runs(now) || member.claimed().is_some_and(|claim| claim.step != Step::Deleting)).count();
-    let headroom = (settings.max_sandboxes as usize).saturating_sub(live);
-    let create = (retained..target).take(headroom).take_while(|_| !no_start).map(|_| pool.add(pool.next_member_name(project), Role::Pool, now)).collect_vec();
-    let start = reuse.into_iter().chain(create).filter_map(|key| pool.claim(&key, Step::Checking, now)).collect();
-    let discard = surplus.into_iter().filter_map(|key| pool.claim(&key, Step::Deleting, now)).collect();
-    Plan { start, renew, discard, ttl }
+        .collect();
+    let discard = surplus
+        .into_iter()
+        .filter_map(|id| {
+            let member = state.find_mut(&id)?;
+            member.bringing_up = Some(BringingUp::new(Step::Deleting, now));
+            Some((member.clone(), Removal::Unneeded))
+        })
+        .collect();
+    Plan { launch, renew, discard, ttl }
 }
 
 pub(crate) fn try_lock(store: &Store) -> Result<Option<File>, StateError> { store.try_lock("supply") }
@@ -116,129 +123,106 @@ pub(crate) fn request(store: &Store, project: &str) {
     }
 }
 
-fn swept(pool: &mut ProjectState, listed: &BTreeMap<&str, &Sandbox>, now: u64) -> Vec<(Member, Removal)> {
+fn swept(pool: &Pool<'_>, state: &mut ProjectState, listed: &BTreeMap<&str, &Sandbox>, now: u64) -> Vec<(Member, Removal)> {
     let found = |member: &Member| member.id.as_deref().and_then(|id| listed.get(id));
-    pool.members.retain(|member| member.busy() || found(member).is_some() || now.saturating_sub(member.created_at) <= LISTED_AFTER_MS);
-    let known: BTreeSet<&str> = pool.members.iter().map(|member| member.id.as_deref().unwrap_or(&member.name)).collect();
+    state.members.retain(|member| member.busy() || found(member).is_some() || now.saturating_sub(member.created_at) <= millis(Duration::from_mins(2)));
+    let known: BTreeSet<&str> = state.members.iter().map(|member| member.id.as_deref().unwrap_or(&member.name)).collect();
     let is_known = |sandbox: &Sandbox| known.contains(sandbox.id.as_str()) || sandbox.name.as_deref().is_some_and(|name| known.contains(name));
-    let milliseconds = |at: Timestamp| at.as_millisecond().max(0).unsigned_abs();
     let record = |sandbox: &Sandbox| Member {
         name: sandbox.name.clone().unwrap_or_else(|| sandbox.id.clone()),
         id: Some(sandbox.id.clone()),
         create_key: sandbox.id.clone(),
+        commands: runs::past(pool.paths, &sandbox.id, |entry| entry.ran_on(&sandbox.id)).map_or(0, |runs| runs.len()),
         environment: Some(sandbox.environment.clone()),
-        created_at: sandbox.created_at.map_or(now, milliseconds),
-        auto_stop: sandbox.auto_stop_at.as_deref().and_then(|at| at.parse().ok()).map(|at| AutoStop { at_ms: milliseconds(at), ttl_seconds: milliseconds(at).saturating_sub(now) / 1000 }),
+        created_at: sandbox.created_at.map_or(now, system::milliseconds),
+        auto_stop: sandbox.auto_stop_at.map(system::milliseconds).map(|at_ms| AutoStop { at_ms, ttl_seconds: at_ms.saturating_sub(now) / 1000 }),
         ..Member::default()
     };
     let unrecorded = listed.values().filter(|sandbox| !is_known(sandbox)).filter_map(|sandbox| {
         let is_pool = sandbox.labels.get(LABEL_ROLE).is_some_and(|role| role == Role::Pool.into_str());
         match sandbox.state {
             SandboxState::Starting | SandboxState::Running if is_pool => Some(Either::Left(record(sandbox))),
-            SandboxState::Running | SandboxState::Stopped | SandboxState::Error => Some(Either::Right(record(sandbox))),
+            SandboxState::Running | SandboxState::Stopped | SandboxState::Error => Some(Either::Right((record(sandbox), Removal::Unrecorded))),
             SandboxState::Starting | SandboxState::Stopping | SandboxState::Gone => None,
         }
     });
-    let (adopted, orphans): (Vec<_>, Vec<_>) = unrecorded.partition_map(identity);
-    let spent_as = |member: &Member| match found(member).map(|sandbox| sandbox.state) {
-        Some(SandboxState::Stopped | SandboxState::Error) => Some(Removal::Stopped),
-        Some(SandboxState::Running) if member.role == Role::Builder => Some(Removal::Builder),
-        Some(SandboxState::Running) => member.broken.as_ref().map(|_| Removal::Broken),
-        Some(SandboxState::Starting | SandboxState::Stopping | SandboxState::Gone) | None => None,
-    };
-    let spent = pool.members.iter_mut().filter(|member| !member.busy()).filter_map(|member| {
-        let reason = spent_as(member)?;
-        member.bringing_up = Some(BringingUp { step: Step::Deleting, ..BringingUp::new(now) });
+    let (adopted, mut discarded): (Vec<Member>, Vec<(Member, Removal)>) = unrecorded.partition_map(core::convert::identity);
+    state.members.extend(discarded.iter_mut().map(|(orphan, _)| {
+        orphan.bringing_up = Some(BringingUp::new(Step::Deleting, now));
+        orphan.clone()
+    }));
+    discarded.extend(state.members.iter_mut().filter(|member| !member.busy()).filter_map(|member| {
+        let reason = match found(member)?.state {
+            SandboxState::Stopped | SandboxState::Error => Removal::Stopped,
+            SandboxState::Running if member.role == Role::Builder => Removal::Builder,
+            SandboxState::Running if member.broken.is_some() => Removal::Broken,
+            _ => return None,
+        };
+        member.bringing_up = Some(BringingUp::new(Step::Deleting, now));
         Some((member.clone(), reason))
-    });
-    let discarded = orphans.into_iter().map(|orphan| (orphan, Removal::Unrecorded)).chain(spent.collect_vec()).collect();
-    pool.members.extend(adopted);
+    }));
+    state.members.extend(adopted);
     discarded
 }
 
-pub(crate) fn replenish(
-    pool: &Pool<'_>,
-    lock: File,
-    current: &BTreeSet<String>,
-    prepare: impl Fn(&Provisioned) -> Result<(Option<u8>, BTreeMap<String, StepRun>), AppError> + Sync,
-) -> Result<(), AppError> {
-    let starts = round(pool, current)?;
+pub(crate) fn replenish(pool: &Pool<'_>, lock: File) -> Result<(), AppError> {
+    let listed =
+        wait::retry(|| pool.provider.list([(LABEL_PROJECT, pool.project.name.as_str())])).inspect_err(|error| output::note(format_args!("cannot list the sandboxes, so none is swept: {error}")));
+    let by_id = listed.iter().flatten().map(|sandbox| (sandbox.id.as_str(), sandbox)).collect();
+    let (spent, Plan { launch, renew, discard, ttl }) = pool.store.update(|state| {
+        let now = system::now_ms();
+        let spent = listed.is_ok().then(|| swept(pool, state, &by_id, now)).unwrap_or_default();
+        (spent, plan(state, &pool.project, &by_id, now))
+    })?;
     drop(lock);
-    let (runtime, prepare) = (Handle::current(), &prepare);
+    let runtime = Handle::current();
     thread::scope(|scope| {
-        starts.iter().for_each(|member| {
+        launch.iter().for_each(|member| {
             scope.spawn(|| {
                 let _entered = runtime.enter();
-                start(pool, member, current, prepare).unwrap_or_else(|error| output::note(format_args!("{}: {error}", member.name)));
+                start(pool, member).unwrap_or_else(|error| output::note(format_args!("{}: {error}", member.name)));
             });
+        });
+        renew.iter().for_each(|id| {
+            drop(wait::retry(|| lease::set_ttl(&pool.provider, &pool.store, id, ttl)).inspect_err(|error| output::note(format_args!("could not update the stop time of {id}: {error}"))));
+        });
+        spent.into_iter().chain(discard).for_each(|(member, reason)| {
+            let discarded = || {
+                pool.ask_deletion(member.id.as_deref().ok_or(PoolError::NoLease)?)?;
+                pool.removed(&member, reason)
+            };
+            discarded().unwrap_or_else(|error| output::note(format_args!("could not delete {}: {error}", member.name)));
         });
     });
     Ok(())
 }
 
-fn round(pool: &Pool<'_>, current: &BTreeSet<String>) -> Result<Vec<Member>, AppError> {
-    let sandboxes = wait::retry(|| pool.provider.list([(LABEL_PROJECT, pool.project.name.as_str())]));
-    let is_listed = sandboxes.as_ref().inspect_err(|error| output::note(format_args!("cannot list the sandboxes, so none is swept: {error}"))).is_ok();
-    let sandboxes = sandboxes.unwrap_or_default();
-    let listed: BTreeMap<&str, &Sandbox> = sandboxes.iter().map(|sandbox| (sandbox.id.as_str(), sandbox)).collect();
-    let (removed, Plan { start, renew, discard, ttl }) = pool.store.update(|state| {
-        let now = system::now_ms();
-        let removed = is_listed.then(|| swept(state, &listed, now)).unwrap_or_default();
-        (removed, plan(state, &pool.project.name, pool.project.config.sandbox.environment.as_deref(), &listed, current, &pool.project.settings, now))
-    })?;
-    renew
-        .iter()
-        .try_for_each(|id| wait::retry(|| lease::set_ttl(&pool.provider, &pool.store, id, ttl)).map(drop))
-        .unwrap_or_else(|error| output::note(format_args!("could not update the stop time of a free sandbox: {error}; the next round tries again")));
-    let discarded = removed.into_iter().chain(discard.into_iter().map(|member| (member, Removal::Unneeded)));
-    discarded
-        .into_iter()
-        .try_for_each(|(member, reason)| {
-            pool.ask_deletion(member.id.as_deref().unwrap_or_default())?;
-            pool.forget(&member)?;
-            pool.removed(&member, reason)
-        })
-        .unwrap_or_else(|error| output::note(format_args!("could not delete a sandbox nothing needs: {error}; the next helper tries again")));
-    Ok(start)
-}
-
-fn start(pool: &Pool<'_>, member: &Member, current: &BTreeSet<String>, prepare: impl Fn(&Provisioned) -> Result<(Option<u8>, BTreeMap<String, StepRun>), AppError>) -> Result<(), AppError> {
+fn start(pool: &Pool<'_>, member: &Member) -> Result<(), AppError> {
     let (started, at, began) = (SystemTime::now(), system::now_ms(), Instant::now());
-    let brought = match &member.id {
-        None => provision::provision(pool, member),
-        Some(id) => {
-            let no_start = pool.store.load()?.has_no_start(at);
-            let wanted_ttl = lease::idle_ttl(&pool.project.settings, no_start);
-            let kept = wait::retry(|| lease::set_ttl(&pool.provider, &pool.store, id, wanted_ttl)).and_then(|_| wait::retry(|| pool.provider.get(id)));
-            kept.map_err(PoolError::from).and_then(|sandbox| connect(pool.paths, &pool.provider, id, false).map(|target| Provisioned { member: member.clone(), sandbox, target }))
-        }
+    let brought = match provision::provision(pool, member) {
+        Ok(None) => return Ok(()),
+        result => result,
     };
-    let is_awaited = pool.store.load()?.waiting() > 0;
-    let is_discarded = brought.as_ref().is_err_and(|failed| member.id.is_none() || !matches!(failed, PoolError::Provider(unreached) if wait::transient(unreached.kind())));
-    let preparing = Instant::now();
-    let prepared = brought.as_ref().ok().filter(|_| !is_awaited && !is_discarded).map(|up| {
-        pool.at(&up.member, Step::Preparing)?;
-        prepare(up)
-    });
-    let prepared_in = prepared.as_ref().map_or(Duration::ZERO, |_| preparing.elapsed());
-    let held = pool.modify(member, |held| {
-        held.cpu_steal_percent = prepared.as_ref().and_then(|prepared| prepared.as_ref().ok()?.0).or(held.cpu_steal_percent);
-        held.bringing_up = is_discarded.then(|| BringingUp { step: Step::Deleting, ..BringingUp::new(system::now_ms()) });
-        held.steps = prepared.as_ref().map(|_| current.clone());
-        held.start = held.start.take().map(|start| match start {
-            start if start.at >= at => Start { preparing_ms: millis(prepared_in), ..start },
-            previous => previous,
-        });
+    let error = brought.as_ref().err().map(ToString::to_string);
+    let spent = matches!(brought, Err(PoolError::StartsSpent { .. }));
+    let (held, reason, day) = pool.store.try_update(|state| {
+        let now = system::now_ms();
+        let environment = pool.project.config.sandbox.environment.as_deref();
+        let reason = match &brought {
+            Err(_) => Some(Removal::StartFailed),
+            Ok(_) if state.waiting(environment, now) <= state.pool().filter(|member| member.is_ready_spare(now) && member.serves(environment)).count() => Some(Removal::Unneeded),
+            Ok(_) => None,
+        };
+        error.as_ref().filter(|_| !spent).into_iter().for_each(|message| state.refusal = Some(Refusal { at: now, message: message.clone() }));
+        let held = state.find_mut(&member.create_key).ok_or(PoolError::NoLease)?;
+        held.bringing_up = reason.map(|_| BringingUp::new(Step::Deleting, now));
+        Ok::<_, PoolError>((held.clone(), reason, state.limits_cache.as_ref().and_then(|limits| limits.day)))
     })?;
-    let refused = brought.as_ref().err().filter(|failed| member.id.is_none() && !matches!(failed, PoolError::StartsSpent { .. }));
-    refused.map_or(Ok(()), |failed| pool.store.update(|project| project.refusal = Some(Refusal { at: system::now_ms(), message: failed.to_string() })))?;
-    let (steps, unprepared) = prepared.map_or_default(|prepared| prepared.map_or_else(|error| (BTreeMap::new(), Some(error.to_string())), |(_, steps)| (steps, None)));
-    let error = brought.as_ref().err().map(ToString::to_string).or(unprepared);
-    let day = pool.store.load()?.limits_cache.and_then(|limits| limits.day);
-    let supplied = Supplied::of(at, &pool.project.name, &held, began.elapsed(), prepared_in, steps, error, day);
-    runs::append(pool.paths, &supplied)?;
+    let supplied = Supplied::of(at, &pool.project.name, &held, began.elapsed(), error, day);
+    let appended = runs::append(pool.paths, &supplied);
     telemetry::emit_supply(&supplied, started);
-    is_discarded.then(|| pool.discard(&held, Removal::StartFailed)).transpose()?;
+    reason.map(|reason| pool.discard(&held, reason)).transpose()?;
+    appended?;
     match brought {
         Ok(_) | Err(PoolError::StartsSpent { .. }) => Ok(()),
         Err(failed) => Err(failed.into()),

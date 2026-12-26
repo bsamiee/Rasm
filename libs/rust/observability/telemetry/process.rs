@@ -189,7 +189,7 @@ pub struct Options {
     #[arg(long, global = true, add = Variable::Standard, env = Signal::Logs.exporter_variable(), value_name = "EXPORTER", value_parser = Lenient(value_parser!(Exporter)))]
     #[arg(help = "Exporter receiving log records, otlp when unset beside an OTLP endpoint")]
     logs_exporter: Option<Result<Option<Exporter>, Refusal>>,
-    #[arg(long, global = true, add = Variable::Standard, env = "OTEL_SDK_DISABLED", value_name = "BOOL", value_parser = Lenient(|text: &str| text.to_ascii_lowercase().parse::<bool>()))]
+    #[arg(long, global = true, add = Variable::Standard, env = Signal::DISABLED, value_name = "BOOL", value_parser = Lenient(|text: &str| text.to_ascii_lowercase().parse::<bool>()))]
     #[arg(help = "Disable every signal's exporter")]
     sdk_disabled: Option<Result<Option<bool>, Refusal>>,
 
@@ -283,7 +283,7 @@ impl Options {
             .collect();
         let enabled = stated(self.sdk_disabled, &mut refused) != Some(true);
         let exported = EnumMap::from_array([self.traces_exporter, self.metrics_exporter, self.logs_exporter])
-            .map(|signal: Signal, exporter| stated(exporter, &mut refused).map_or_else(|| signal.has_endpoint(), |exporter| exporter == Exporter::Otlp) && enabled);
+            .map(|signal: Signal, exporter| signal.selected(stated(exporter, &mut refused).map(|choice| choice == Exporter::Otlp)) && enabled);
         let described = [KeyValue::new(SERVICE_NAME, command.get_name().to_owned())];
         let versioned = command.get_version().map(|version| KeyValue::new(SERVICE_VERSION, version.to_owned()));
         let resource = export::resource(exported, iter::chain(described, versioned).chain(attributes)).with_attributes(self.service_name.map(|name| KeyValue::new(SERVICE_NAME, name))).build();

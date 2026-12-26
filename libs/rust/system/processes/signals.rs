@@ -1,14 +1,17 @@
+use core::future::{pending, ready};
 use std::io;
 #[cfg(windows)]
 use std::os::windows::process::ExitCodeExt as _;
 use std::process::{ExitCode, Termination};
 
-use futures::stream::{self, StreamExt as _};
+use futures::stream::{self, StreamExt};
 use futures_core::stream::BoxStream;
 #[cfg(unix)]
 use tokio::signal::unix::{SignalKind, signal};
 #[cfg(windows)]
 use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
 #[cfg(windows)]
 use windows::Win32::Foundation::STATUS_CONTROL_C_EXIT;
 
@@ -44,6 +47,9 @@ impl Signal {
     }
 
     #[cfg(unix)]
+    fn exit_status(self) -> u8 { self.status().saturating_cast() }
+
+    #[cfg(unix)]
     const fn kind(self) -> SignalKind {
         match self {
             Self::Interrupt => SignalKind::interrupt(),
@@ -75,10 +81,51 @@ impl Signal {
 impl Termination for Signal {
     fn report(self) -> ExitCode {
         cfg_select! {
-            unix => u8::try_from(self.status()).map_or(ExitCode::FAILURE, ExitCode::from),
+            unix => ExitCode::from(self.exit_status()),
             windows => ExitCode::from_raw(self.status().cast_unsigned()),
         }
     }
+}
+
+#[derive(Debug)]
+pub struct Interrupts {
+    received: watch::Receiver<Option<(Signal, bool)>>,
+    listener: JoinHandle<()>,
+}
+
+impl Interrupts {
+    pub fn install(signals: impl IntoIterator<Item = Signal>) -> io::Result<Self> {
+        let arrivals = subscribe(signals)?;
+        let (sender, received) = watch::channel::<Option<(Signal, bool)>>(None);
+        let listener = tokio::spawn(arrivals.take(2).for_each(move |signal| {
+            sender.send_modify(|seen| *seen = Some(seen.map_or((signal, false), |(first, _)| (first, true))));
+            ready(())
+        }));
+        Ok(Self { received, listener })
+    }
+
+    #[must_use]
+    pub fn received(&self) -> Option<(Signal, bool)> { *self.received.borrow() }
+
+    #[cfg(unix)]
+    #[must_use]
+    pub fn exit_status(&self) -> Option<u8> { self.received().map(|(first, _)| first.exit_status()) }
+
+    pub async fn raised(&self) -> Signal {
+        let mut received = self.received.clone();
+        let first = received.wait_for(Option::is_some).await.map_or_default(|seen| *seen);
+        match first {
+            Some((signal, _)) => signal,
+            None => pending().await,
+        }
+    }
+
+    #[cfg(unix)]
+    pub async fn raised_status(&self) -> u8 { self.raised().await.exit_status() }
+}
+
+impl Drop for Interrupts {
+    fn drop(&mut self) { self.listener.abort(); }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

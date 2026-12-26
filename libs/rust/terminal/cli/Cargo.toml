@@ -22,8 +22,8 @@ bench   = false
 # --- [FEATURES] -------------------------------------------------------------------------
 
 [features]
-default  = ["command"]
-command  = [
+default = ["command"]
+command = [
     "dep:camino",
     "dep:clap",
     "dep:clap_builder",
@@ -45,9 +45,10 @@ command  = [
     "dep:sysexits",
     "dep:thiserror",
     "dep:tokio",
+    "dep:tracing-subscriber",
     "tokio/rt",
 ]
-console  = [
+console = [
     "command",
     "dep:validated",
     "dep:anstream",
@@ -64,10 +65,8 @@ console  = [
     "dep:serde_core",
     "dep:serde_json",
     "dep:tracing-indicatif",
-    "dep:tracing-subscriber",
 ]
-settings = ["dep:camino", "dep:clap", "dep:clap_builder"]
-tui      = [
+tui     = [
     "command",
     "dep:anstream",
     "dep:anstyle",
@@ -92,7 +91,7 @@ tui      = [
 
 [dependencies]
 anstream                           = { workspace = true, optional = true }
-anstyle                            = { workspace = true, optional = true }
+anstyle                            = { workspace = true, optional = true, public = true }
 camino                             = { workspace = true, optional = true, public = true }
 clap                               = { workspace = true, optional = true, public = true, features = ["string"] }
 clap_builder                       = { workspace = true, optional = true, public = true }
@@ -133,7 +132,7 @@ tokio-stream                       = { workspace = true, optional = true, featur
 tracing                            = { workspace = true, optional = true }
 tracing-indicatif                  = { workspace = true, optional = true }
 tracing-log                        = { workspace = true, optional = true }
-tracing-subscriber                 = { workspace = true, optional = true }
+tracing-subscriber                 = { workspace = true, optional = true, public = true }
 tui-logger                         = { workspace = true, optional = true }
 validated                          = { workspace = true, optional = true }
 

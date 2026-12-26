@@ -8,7 +8,7 @@ use std::process::ExitStatus;
 pub enum GitError {
     #[error("{} is not inside a Git working tree", .0.display())]
     NoWorktree(PathBuf),
-    #[error("{} has no commit yet; commit once before syncing", .0.display())]
+    #[error("{} has no commit yet", .0.display())]
     NoCommit(PathBuf),
     #[error("{operation} failed")]
     Io { operation: String, source: io::Error },
@@ -17,8 +17,5 @@ pub enum GitError {
 }
 
 impl GitError {
-    pub(crate) fn io(operation: impl Into<String>) -> impl FnOnce(io::Error) -> Self {
-        let operation = operation.into();
-        move |source| Self::Io { operation, source }
-    }
+    pub(crate) fn io(operation: impl Into<String>) -> impl FnOnce(io::Error) -> Self { move |source| Self::Io { operation: operation.into(), source } }
 }

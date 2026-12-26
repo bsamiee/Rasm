@@ -99,7 +99,7 @@ impl Forward {
         let (bind, listen) = front.rsplit_once(':').map_or((None, front), |(bind, listen)| (Some(bind), listen));
         let listen = match (direction, listen) {
             (Direction::Local, "auto") => Ok(0),
-            (_, port) => parse_port(port),
+            (Direction::Local | Direction::Reverse, port) => parse_port(port),
         };
         Ok(Self::new(direction, bind.map_or(Ok(direction.bind()), str::parse).map_err(wrong)?, listen.map_err(wrong)?, parse_port(target).map_err(wrong)?))
     }
@@ -116,13 +116,20 @@ impl Forward {
             Some(Ok(address)) => write!(formatter, "[{address}]:{target}"),
             Some(Err(AddrParseError { .. })) | None => write!(formatter, "{}:{target}", destination.as_deref().unwrap_or("localhost")),
         });
-        [Some(first), second].into_iter().flatten().flat_map(move |listen| [direction.flag().to_owned(), format!("{listen}:{formatted}")])
+        [Some(first), second].into_iter().flatten().flat_map(move |endpoint| [direction.flag().to_owned(), format!("{endpoint}:{formatted}")])
     }
 
     #[must_use]
     pub const fn is_loopback(&self) -> bool { self.bind.primary().is_loopback() }
 
     pub fn reserve_local(&mut self) -> Result<Vec<TcpListener>, PortInUse> {
+        let ipv6_unavailable = |error: &io::Error| {
+            matches!(error.kind(), io::ErrorKind::AddrNotAvailable | io::ErrorKind::Unsupported)
+                || cfg_select! {
+                    unix => matches!(rustix::io::Errno::from_io_error(error), Some(rustix::io::Errno::AFNOSUPPORT | rustix::io::Errno::PROTONOSUPPORT)),
+                    _ => false,
+                }
+        };
         let listening = |family, port| {
             let address = SocketAddr::new(family, port);
             TcpListener::bind(address).and_then(|listener| Ok((listener.local_addr()?.port(), listener))).map_err(|source| PortInUse { address, source })
@@ -143,6 +150,7 @@ impl Forward {
         Ok(listeners)
     }
 
+    #[must_use]
     pub fn listen_address(&self) -> impl fmt::Display {
         fmt::from_fn(move |formatter| match self.bind {
             Bind::Loopbacks | Bind::Ipv4Loopback | Bind::Localhost => write!(formatter, "{}:{}", self.bind, self.listen),
@@ -181,10 +189,3 @@ pub struct PortInUse {
 
 pub fn parse_port(value: &str) -> Result<u16, ParseError> { value.parse().map(NonZero::get).map_err(|source| ParseError::Port { value: value.to_owned(), source }) }
 
-fn ipv6_unavailable(error: &io::Error) -> bool {
-    matches!(error.kind(), io::ErrorKind::AddrNotAvailable | io::ErrorKind::Unsupported)
-        || cfg_select! {
-            unix => matches!(rustix::io::Errno::from_io_error(error), Some(rustix::io::Errno::AFNOSUPPORT | rustix::io::Errno::PROTONOSUPPORT)),
-            _ => false,
-        }
-}

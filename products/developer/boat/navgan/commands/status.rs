@@ -5,8 +5,8 @@ use std::process::Stdio;
 
 use futures::future::join_all;
 use itertools::Itertools as _;
-use jiff::SignedDuration;
-use rasm_boat::{Health, Hydration, Sandbox, SandboxState};
+use jiff::{SignedDuration, Timestamp};
+use rasm_boat::{Health, Hydration, MachineSize, Sandbox, SandboxState};
 use rasm_processes::capture_async;
 use rasm_ssh::Multiplexing;
 use serde::Serialize;
@@ -60,10 +60,10 @@ pub(super) struct MemberStatus<'state> {
     hydration: Option<Hydration>,
     health: Option<Health>,
     health_reason: Option<&'state str>,
-    size: Option<&'state str>,
+    size: Option<MachineSize>,
     affinity: Option<&'state str>,
     this_workspace: bool,
-    auto_stop_at: Option<&'state str>,
+    auto_stop_at: Option<Timestamp>,
     leases: Vec<&'state Lease>,
     bringing_up: Option<&'state BringingUp>,
     ssh: Option<Ssh>,
@@ -72,22 +72,14 @@ pub(super) struct MemberStatus<'state> {
     broken: Option<&'state str>,
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Serialize, strum::IntoStaticStr)]
 #[serde(into = "&'static str")]
+#[strum(serialize_all = "lowercase")]
 enum MemberState {
+    #[strum(transparent)]
     Recorded(SandboxState),
     Pending,
     Unknown,
-}
-
-impl From<MemberState> for &'static str {
-    fn from(state: MemberState) -> Self {
-        match state {
-            MemberState::Recorded(state) => state.into(),
-            MemberState::Pending => "pending",
-            MemberState::Unknown => "unknown",
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -112,10 +104,10 @@ impl<'state> MemberStatus<'state> {
             hydration: sandbox.map(|sandbox| sandbox.hydration),
             health: sandbox.and_then(|sandbox| sandbox.health),
             health_reason: sandbox.and_then(|sandbox| sandbox.health_reason.as_deref()),
-            size: sandbox.and_then(|sandbox| sandbox.size.as_deref()),
+            size: sandbox.and_then(|sandbox| sandbox.size),
             affinity: member.affinity.as_deref(),
             this_workspace: member.affinity.as_deref() == Some(workspace),
-            auto_stop_at: sandbox.and_then(|sandbox| sandbox.auto_stop_at.as_deref()),
+            auto_stop_at: sandbox.and_then(|sandbox| sandbox.auto_stop_at),
             leases: member.live_leases().collect(),
             bringing_up: member.bringing_up.as_ref(),
             ssh: member.id.as_deref().map(|id| {
@@ -143,7 +135,11 @@ impl Row<'_> {
                         Some(Health::Degraded) => "tunnel degraded ",
                         _ => "",
                     };
-                    write!(f, " {tunnel}files {hydration} auto-stop {}", member.auto_stop_at.unwrap_or("off"))
+                    write!(f, " {tunnel}files {hydration} auto-stop ")?;
+                    match member.auto_stop_at {
+                        Some(at) => at.fmt(f),
+                        None => f.write_str("off"),
+                    }
                 })
                 .transpose()?;
             member.affinity.map(|affinity| write!(f, " for {affinity}")).transpose()?;
@@ -183,8 +179,7 @@ async fn services(paths: &Paths, project: &str, member: &Member, sandbox: Option
         return Ok(None);
     };
     let script = remote_invocation(Some(&spec.checkout), Some(&member.name), &["service".to_owned(), project.to_owned(), format!("spec={}", spec.hash)]);
-    let mut command = transport::sandbox(paths, id).command(Multiplexing::Shared, ["-T"]);
-    command.arg(script);
+    let command = transport::sandbox(paths, id).script(Multiplexing::Shared, &script);
     capture_async(command.into(), Stdio::piped(), &[], Duration::from_secs(5))
         .await
         .ok()

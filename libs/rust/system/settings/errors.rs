@@ -8,7 +8,7 @@ use crate::document::{Document, Origin};
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
-pub enum LoadError {
+pub enum DocumentError {
     #[error(transparent)]
     File(#[from] io::Error),
     #[error("{}", origin.excerpt("cannot parse settings"))]
@@ -21,19 +21,15 @@ pub enum LoadError {
         }
     })]
     Decode { origin: Option<Origin>, source: Box<serde_path_to_error::Error<de::Error>> },
+    #[error("cannot encode settings for {}", path.display())]
+    Encode { path: PathBuf, source: ser::Error },
+    #[error("cannot write settings to {}", path.display())]
+    Write { path: PathBuf, source: io::Error },
 }
 
-impl LoadError {
+impl DocumentError {
     pub(super) fn parse(document: &Document, mut source: de::Error) -> Self {
         source.set_input(None);
         Self::Parse { origin: document.at(source.span()), source: Box::new(source) }
     }
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum WriteError {
-    #[error("cannot encode settings for {}", path.display())]
-    Encode { path: PathBuf, source: ser::Error },
-    #[error("cannot write settings to {}", path.display())]
-    File { path: PathBuf, source: io::Error },
 }

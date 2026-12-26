@@ -12,9 +12,9 @@ use opentelemetry::{InstrumentationScope, Key, KeyValue};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
 use opentelemetry_sdk::logs::{InMemoryLogExporter, LogProcessor, SdkLogRecord, SdkLoggerProvider};
-use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData, ResourceMetrics};
+use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData, ResourceMetrics, ScopeMetrics};
 use opentelemetry_sdk::metrics::reader::MetricReader;
-use opentelemetry_sdk::metrics::{InMemoryMetricExporter, InstrumentKind, Pipeline, SdkMeterProvider, Temporality};
+use opentelemetry_sdk::metrics::{InMemoryMetricExporter, InMemoryMetricExporterBuilder, InstrumentKind, Pipeline, SdkMeterProvider, Temporality};
 use opentelemetry_sdk::trace::{BatchSpanProcessor, InMemorySpanExporter, SdkTracerProvider, Span, SpanData, SpanProcessor};
 use rasm_telemetry::ObservabilityError;
 use rasm_telemetry::events::PANIC;
@@ -131,17 +131,17 @@ fn exporters_suppress_sdk_and_transport_noise_but_preserve_http_tracing_and_fata
 
 #[test]
 fn exporter_keeps_delta_exponential_histograms_without_minimum_or_maximum() -> Result<(), Failure> {
-    let metrics = InMemoryMetricExporter::builder().with_temporality(Temporality::Delta).build();
+    let metrics = InMemoryMetricExporterBuilder::new().with_temporality(Temporality::Delta).build();
     let resource = Resource::builder_empty().build();
     let providers = Providers::new(&resource, None::<Blocked>, Some(metrics.clone()), None::<InMemoryLogExporter>);
     let meter = providers.meter.as_ref().ok_or(Location::caller())?;
-    let histogram = meter.meter_with_scope(InstrumentationScope::builder("fixture").build()).f64_histogram("run.duration").with_unit("s").build();
-    [1.0, 2.0].into_iter().for_each(|seconds| histogram.record(seconds, &[]));
+    let instrument = meter.meter_with_scope(InstrumentationScope::builder("fixture").build()).f64_histogram("run.duration").with_unit("s").build();
+    [1.0, 2.0].into_iter().for_each(|seconds| instrument.record(seconds, &[]));
     meter.force_flush()?;
     let finished = metrics.get_finished_metrics()?;
-    let data = finished.iter().flat_map(ResourceMetrics::scope_metrics).flat_map(|scope| scope.metrics()).filter_map(|metric| match metric.data() {
+    let data = finished.iter().flat_map(ResourceMetrics::scope_metrics).flat_map(ScopeMetrics::metrics).filter_map(|metric| match metric.data() {
         AggregatedMetrics::F64(MetricData::ExponentialHistogram(histogram)) =>
-            Some(histogram.data_points().map(|point| (histogram.temporality(), point.scale(), point.count(), point.sum(), point.min(), point.max()))),
+            Some(histogram.data_points().map(move |point| (histogram.temporality(), point.scale(), point.count(), point.sum(), point.min(), point.max()))),
         _ => None,
     });
     assert_eq!(data.flatten().collect::<Vec<_>>(), [(Temporality::Delta, 2, 2, 3.0, None, None)]);

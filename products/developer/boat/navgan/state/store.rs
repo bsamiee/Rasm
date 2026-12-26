@@ -33,12 +33,14 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    pub(crate) fn new(paths: &Paths, project: &str) -> Self { Self { document: paths.coordination.join(project).join(DOCUMENT) } }
+    pub(crate) fn new(paths: &Paths, project: &str) -> Self { Self { document: paths.state.join(project).join(DOCUMENT) } }
 
-    pub(crate) fn load(&self) -> Result<ProjectState, StateError> {
-        read_optional(&self.document)
-            .map_err(StateError::at(&self.document))?
-            .map_or_else(|| Ok(ProjectState::default()), |bytes| serde_json::from_slice(&bytes).map_err(|source| StateError::Invalid { path: self.document.clone(), source }))
+    pub(crate) fn load(&self) -> Result<ProjectState, StateError> { self.read().map(|(state, _)| state) }
+
+    fn read(&self) -> Result<(ProjectState, Option<Vec<u8>>), StateError> {
+        let bytes = read_optional(&self.document).map_err(StateError::at(&self.document))?;
+        let state = bytes.as_deref().map(serde_json::from_slice).transpose().map_err(|source| StateError::Invalid { path: self.document.clone(), source })?;
+        Ok((state.unwrap_or_default(), bytes))
     }
 
     pub(crate) fn update<R>(&self, change: impl FnOnce(&mut ProjectState) -> R) -> Result<R, StateError> { self.try_update(|state| Ok(change(state))) }
@@ -47,16 +49,10 @@ impl Store {
     where E: From<StateError> {
         let lock_path = self.document.with_extension("lock");
         let _exclusive = lock(&lock_path).map_err(StateError::at(&lock_path))?;
-        let held = self.load()?;
-        let mut state = held.clone();
+        let (mut state, previous) = self.read()?;
         let result = change(&mut state)?;
-        (state != held)
-            .then(|| {
-                let bytes = serde_json::to_vec(&state).map_err(io::Error::from)?;
-                write_atomic(&self.document, Publication::Replace, |file| file.write_all(&bytes))
-            })
-            .transpose()
-            .map_err(StateError::at(&self.document))?;
+        let bytes = serde_json::to_vec(&state).map_err(|source| StateError::Invalid { path: self.document.clone(), source })?;
+        (previous.as_ref() != Some(&bytes)).then(|| write_atomic(&self.document, Publication::Replace, |file| file.write_all(&bytes))).transpose().map_err(StateError::at(&self.document))?;
         Ok(result)
     }
 

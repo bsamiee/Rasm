@@ -58,4 +58,4 @@ impl Settings {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn load(paths: &Paths) -> Result<Account, SettingsError> { Ok(Document::read_optional(paths.account_file())?.map(|document| document.decode()).transpose()?.unwrap_or_default()) }
+pub(crate) fn load(paths: &Paths) -> Result<Account, SettingsError> { Ok(Document::load(&paths.config.join("account.toml"))?.unwrap_or_default()) }

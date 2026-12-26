@@ -46,7 +46,9 @@ impl Pipe {
     const fn new(kind: &'static str) -> Self { Self { kind, held: Vec::new(), utf8: Utf8Chunks::new(), line_open: false } }
 
     fn write(&mut self, json: bool, roots: Option<&(BytePattern, Vec<u8>)>, to: impl io::Write, bytes: &[u8], last: bool) {
-        let text = self.relocated(roots, bytes, last);
+        let text = roots.map_or(Cow::Borrowed(bytes), |(remote, local)| {
+            remote.replace(local, |next| !matches!(next, Some(b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'.' | b'_' | b'-')), &mut self.held, bytes, last)
+        });
         match json {
             true => chunk(self.kind, &self.utf8.push(text)),
             false => {
@@ -54,12 +56,6 @@ impl Pipe {
                 self.line_open = text.last().map_or(self.line_open, |byte| *byte != b'\n');
             }
         }
-    }
-
-    fn relocated<'bytes>(&mut self, roots: Option<&(BytePattern, Vec<u8>)>, bytes: &'bytes [u8], last: bool) -> Cow<'bytes, [u8]> {
-        roots.map_or(Cow::Borrowed(bytes), |(remote, local)| {
-            remote.replace(local, |next| !matches!(next, Some(b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'.' | b'_' | b'-')), &mut self.held, bytes, last)
-        })
     }
 }
 
@@ -124,7 +120,7 @@ fn chunk(kind: &'static str, bytes: &[u8]) {
 pub(crate) fn frame(r#type: &'static str, body: impl Serialize) {
     serde_json::to_vec(&Frame { r#type, body }).into_iter().for_each(|mut line| {
         line.push(b'\n');
-        write(io::stdout(), &line);
+        write(io::stdout().lock(), &line);
     });
 }
 

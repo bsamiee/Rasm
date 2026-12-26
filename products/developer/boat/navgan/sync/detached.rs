@@ -80,7 +80,7 @@ impl Follow<'_> {
     fn attach(&mut self) -> Result<Exchange, AppError> {
         let named = [("nonce", Some(self.nonce.to_owned())), ("out", Some(self.job.stdout.to_string())), ("err", Some(self.job.stderr.to_string())), ("boot", self.job.boot.clone())];
         let again =
-            Spec { args: arguments("reattach", self.project, named), nonce: self.nonce, header: String::new(), pack: None, sync_limit: None, stdin: Stdin::Held, orphan_grace: exchange::CANCEL_GRACE };
+            Spec { args: arguments("reattach", self.project, named), nonce: self.nonce, header: Vec::new(), pack: None, sync_limit: None, stdin: Stdin::Held, orphan_grace: exchange::CANCEL_GRACE };
         self.job.attached = false;
         let exchange = exchange::run(self.host, again, Some(&mut self.job), self.sink, self.cancel)?;
         exchange.runner_missing().then(|| self.host.install()).transpose()?;

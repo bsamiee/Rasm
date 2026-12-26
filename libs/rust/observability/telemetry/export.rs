@@ -52,16 +52,13 @@ pub enum Signal {
 }
 
 impl Signal {
+    pub(super) const DISABLED: &str = "OTEL_SDK_DISABLED";
+
     #[must_use]
     pub fn configured(supported: &[Self]) -> EnumMap<Self, bool> {
-        let disabled = env::var_os("OTEL_SDK_DISABLED").is_some_and(|value| value.eq_ignore_ascii_case("true"));
+        let disabled = env::var_os(Self::DISABLED).is_some_and(|value| value.eq_ignore_ascii_case("true"));
         EnumMap::from_fn(|signal: Self| {
-            !disabled
-                && supported.contains(&signal)
-                && env::var_os(signal.exporter_variable())
-                    .and_then(|value| value.into_string().ok())
-                    .filter(|value| !value.is_empty())
-                    .map_or_else(|| signal.has_endpoint(), |value| value.eq_ignore_ascii_case("otlp"))
+            !disabled && supported.contains(&signal) && signal.selected(env::var_os(signal.exporter_variable()).filter(|value| !value.is_empty()).map(|value| value.eq_ignore_ascii_case("otlp")))
         })
     }
 
@@ -73,13 +70,13 @@ impl Signal {
         }
     }
 
-    pub(super) fn has_endpoint(self) -> bool {
+    pub(super) fn selected(self, exporter: Option<bool>) -> bool {
         let endpoint = match self {
             Self::Traces => OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
             Self::Metrics => OTEL_EXPORTER_OTLP_METRICS_ENDPOINT,
             Self::Logs => OTEL_EXPORTER_OTLP_LOGS_ENDPOINT,
         };
-        [endpoint, OTEL_EXPORTER_OTLP_ENDPOINT].into_iter().filter_map(env::var_os).any(|value| !value.is_empty())
+        exporter.unwrap_or_else(|| [endpoint, OTEL_EXPORTER_OTLP_ENDPOINT].into_iter().filter_map(env::var_os).any(|value| !value.is_empty()))
     }
 }
 
@@ -153,13 +150,12 @@ impl Providers {
 
     pub fn record_span<A>(&self, scope: InstrumentationScope, name: &'static str, started: SystemTime, elapsed: Duration, error: Option<&str>, attributes: impl FnOnce() -> A)
     where A: IntoIterator<Item = KeyValue> {
-        let ended = started.checked_add(elapsed).filter(|_| self.exported[Signal::Traces]);
-        ended.into_iter().for_each(|ended| {
+        started.checked_add(elapsed).filter(|_| self.exported[Signal::Traces]).map_or((), |ended| {
             let tracer = self.tracer.tracer_with_scope(scope);
             let mut span = tracer.span_builder(name).with_start_time(started).with_attributes(attributes()).start(&tracer);
             error.into_iter().for_each(|message| span.set_status(Status::error(message.to_owned())));
             span.end_with_timestamp(ended);
-        });
+        })
     }
 
     #[must_use]

@@ -9,7 +9,7 @@ use rasm_boat::SandboxState;
 #[derive(Debug, thiserror::Error, strum::IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]
 pub(crate) enum CommandError {
-    #[error("no program named {0} is on PATH besides this link to {}", env!("CARGO_PKG_NAME"))]
+    #[error("no program named {0} is on PATH besides this link to {engine}", engine = env!("CARGO_PKG_NAME"))]
     NoProgram(String),
     #[error("cannot run {}", program.display())]
     NotStarted { program: PathBuf, source: std::io::Error },

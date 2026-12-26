@@ -1,19 +1,19 @@
 use core::mem::DropGuard;
 use core::pin::pin;
-use std::io;
 use std::process::{ExitCode, Termination};
+use std::{env, io};
 
 use anstream::AutoStream;
 use clap::{CommandFactory, FromArgMatches};
 use crossterm::terminal;
-use futures::future::{BoxFuture, Either, Shared, select};
+use futures::future::{Either, select};
 use futures::{FutureExt as _, StreamExt as _, executor};
 use inquire::InquireError;
 use inquire::error::InquireResult;
 use minus::MinusError;
 use nonempty_collections::NEVec;
 use rasm_processes::signals::Signal;
-use rasm_telemetry::process::{Layer, Program};
+use rasm_telemetry::process::Layer;
 use tokio::runtime::Builder;
 use tokio::task::JoinError;
 use tracing_indicatif::filter::{IndicatifFilter, hide_indicatif_span_fields};
@@ -21,7 +21,7 @@ use tracing_indicatif::{IndicatifLayer, suspend_tracing_indicatif};
 use tracing_subscriber::fmt::format::DefaultFields;
 use validated::Validated;
 
-use crate::command::{self, Augmented, Failure, Invocation};
+use crate::command::{Application, Augmented, Failure, Invocation};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -88,25 +88,20 @@ where T: Send + 'static {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub fn run<A, L, T, E>(
-    program: Program,
-    layer: L,
-    runtime: impl FnOnce(&A) -> Builder,
-    work: impl AsyncFnOnce(Invocation<A>, Output, Shared<BoxFuture<'static, Option<Signal>>>) -> Result<T, NEVec<E>> + Send + 'static,
+pub fn run<A, T, E>(
+    Application { telemetry, layer, executor }: Application<impl FnOnce(&A) -> Builder, impl Layer>,
+    work: impl AsyncFnOnce(Invocation<A>, Output) -> Result<T, NEVec<E>> + Send + 'static,
 ) -> ExitCode
 where
     A: CommandFactory + FromArgMatches + Send + 'static,
-    L: Layer,
     T: Termination,
     E: Failure + From<OutputError> + Send + 'static,
 {
     let progress = IndicatifLayer::new().with_span_field_formatter(hide_indicatif_span_fields(DefaultFields::new()));
     let stderr = progress.get_stderr_writer();
-    command::run(
-        program,
+    Application { telemetry, layer: progress.with_filter(IndicatifFilter::new(false)).and_then(layer), executor: |Augmented { args, .. }: &Augmented<Options, A>| executor(args) }.dispatch(
+        env::args_os(),
         stderr,
-        progress.with_filter(IndicatifFilter::new(false)).and_then(layer),
-        |Augmented { args, .. }| runtime(args),
         async move |invocation, signals| {
             let Augmented { options, args } = invocation.args;
             let invocation = Invocation { args, ..invocation };
@@ -115,8 +110,9 @@ where
                 inquire::set_global_render_config(theme::prompts(&invocation.styles, AutoStream::choice(&io::stderr())));
                 let initial_raw = terminal::is_raw_mode_enabled().ok();
 
-                let stop = signals.into_future().map(|(signal, _)| signal).boxed().shared();
-                let outcome = match executor::block_on(select(pin!(work(invocation, options, stop.clone())), stop.clone())) {
+                let output = options.open(&invocation.styles, signals.into_future().map(|(signal, _)| signal));
+                let stop = output.stop.clone();
+                let outcome = match executor::block_on(select(pin!(work(invocation, output)), stop.clone())) {
                     Either::Left((outcome, _)) => outcome.map(Termination::report),
                     Either::Right(_) => Ok(ExitCode::SUCCESS),
                 };
@@ -136,4 +132,4 @@ where
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-pub use formats::{Format, Output};
+pub use formats::{Format, Options, Output, Paging};

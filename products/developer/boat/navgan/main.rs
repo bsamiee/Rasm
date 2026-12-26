@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use clap::Parser as _;
 use tokio::runtime::Builder;
 
-use crate::cli::{Cli, Command, Task};
+use crate::cli::{Cli, Command};
 use crate::errors::{AppError, EXIT_TOOL_FAILURE};
 use crate::output::Output;
 use crate::paths::Paths;
@@ -56,20 +56,6 @@ impl Context {
         executor.shutdown_background();
         result
     }
-
-    fn dispatch(&self, command: Command) -> Result<u8, AppError> {
-        match command {
-            Command::Start => commands::start::run(self),
-            Command::Run(args) => commands::run::run(self, &args),
-            Command::Serve(args) => commands::serve::run(self, args),
-            Command::Fetch(args) => commands::fetch::run(self, &args),
-            Command::Status => commands::status::run(self),
-            Command::Release => commands::rm::release(self),
-            Command::Rm(args) => commands::rm::run(self, &args),
-            Command::Helper { task: Task::Base { project } } => commands::base::refresh::run(self, &project),
-            Command::Helper { task: Task::Supply { project } } => commands::supply(self, &project),
-        }
-    }
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -79,7 +65,11 @@ fn main() -> ExitCode {
         Some(link) => link.run(),
         None => {
             let Cli { json, command } = Cli::parse();
-            let out = Output { json, frames: matches!(command, Command::Run(_) | Command::Serve(_)) };
+            let out = match (json, &command) {
+                (false, _) => Output::Text,
+                (true, Command::Run(_) | Command::Serve(_)) => Output::Frames,
+                (true, _) => Output::Json,
+            };
             ExitCode::from(Paths::from_env().map_err(AppError::from).and_then(|paths| Context::within(out, paths, |context| context.dispatch(command))).unwrap_or_else(|error| {
                 out.error(&error);
                 EXIT_TOOL_FAILURE

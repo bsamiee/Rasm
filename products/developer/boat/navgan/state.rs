@@ -1,4 +1,3 @@
-use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -26,6 +25,8 @@ pub(crate) struct ProjectState {
     pub(crate) members: Vec<Member>,
     pub(crate) environment_versions: BTreeMap<String, u64>,
     pub(crate) waiting: BTreeMap<u32, u64>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) waiting_workspaces: BTreeMap<u32, String>,
     pub(crate) refusal: Option<Refusal>,
     pub(crate) starts_free_at: Option<u64>,
     pub(crate) base: Option<BaseRecord>,
@@ -43,9 +44,20 @@ impl ProjectState {
 
     pub(crate) fn pool(&self) -> impl Iterator<Item = &Member> { self.members.iter().filter(|member| member.role == Role::Pool) }
 
-    pub(crate) fn waiting(&self) -> usize {
+    pub(crate) fn waiting(&self, environment: Option<&str>, now: u64) -> usize {
         let refused_at = self.refusal.as_ref().map_or(0, |refusal| refusal.at);
-        self.waiting.iter().filter(|(pid, since)| **since > refused_at && system::runs_since(**pid, **since)).count()
+        let mut covered = BTreeSet::new();
+        let mut runs_since = system::liveness();
+        self.waiting
+            .iter()
+            .filter(|&(&pid, &since)| {
+                since > refused_at
+                    && runs_since(pid, since)
+                    && !self.waiting_workspaces.get(&pid).is_some_and(|workspace| {
+                        self.working_member(workspace, None).is_some_and(|member| member.is_usable(now) && !member.is_occupied() && member.serves(environment) && covered.insert(workspace))
+                    })
+            })
+            .count()
     }
 
     pub(crate) fn has_no_start(&self, now: u64) -> bool { self.starts_free_at.is_some_and(|at| at > now) }
@@ -60,18 +72,14 @@ impl ProjectState {
 
     pub(crate) fn drop_leases_of(&mut self, pid: u32) { self.members.iter_mut().for_each(|member| member.leases.retain(|lease| lease.pid != pid)); }
 
-    pub(crate) fn add(&mut self, name: String, role: Role, now: u64) -> String {
-        self.members.push_mut(Member { create_key: Uuid::new_v4().to_string(), name, role, created_at: now, ..Member::default() }).create_key.clone()
+    pub(crate) fn add(&mut self, name: String, role: Role, now: u64) -> &mut Member {
+        self.members.push_mut(Member { create_key: Uuid::new_v4().to_string(), name, role, created_at: now, ..Member::default() })
     }
 
-    pub(crate) fn claim(&mut self, key: &str, step: Step, now: u64) -> Option<Member> {
-        let member = self.find_mut(key).filter(|member| member.claimed().is_none())?;
-        member.bringing_up = Some(BringingUp { step, ..BringingUp::new(now) });
-        Some(member.clone())
-    }
-
-    pub(crate) fn next_member_name(&self, project: &str) -> String {
-        (1..=self.members.len() + 1).map(|index| format!("bp-{project}-{index}")).find(|name| self.members.iter().all(|member| member.name != *name)).unwrap_or_default()
+    pub(crate) fn vacancies(&self, project: &str, count: usize) -> Vec<String> {
+        let prefix = format!("bp-{project}-");
+        let used: BTreeSet<_> = self.members.iter().filter_map(|member| member.name.strip_prefix(&prefix)?.parse::<usize>().ok()).collect();
+        (1..).filter(|index| !used.contains(index)).take(count).map(|index| format!("{prefix}{index}")).collect()
     }
 }
 
@@ -117,9 +125,12 @@ pub(crate) struct Member {
 impl Member {
     pub(crate) fn is(&self, key: &str) -> bool { self.name == key || self.create_key == key || self.id.as_deref() == Some(key) }
 
-    pub(crate) fn live_leases(&self) -> impl Iterator<Item = &Lease> { self.leases.iter().filter(|lease| system::runs_since(lease.pid, lease.started_at)) }
+    pub(crate) fn live_leases(&self) -> impl Iterator<Item = &Lease> {
+        let mut runs_since = system::liveness();
+        self.leases.iter().filter(move |lease| runs_since(lease.pid, lease.started_at))
+    }
 
-    pub(crate) fn claimed(&self) -> Option<&BringingUp> { self.bringing_up.as_ref().filter(|claim| system::runs_since(claim.pid, claim.started_at)) }
+    pub(crate) fn claimed(&self) -> Option<&BringingUp> { self.bringing_up.as_ref().filter(|claim| system::liveness()(claim.pid, claim.started_at)) }
 
     pub(crate) fn holders(&self) -> Vec<String> {
         let leases = self.live_leases().map(|lease| format!("pid {} ({})", lease.pid, lease.label));
@@ -136,18 +147,19 @@ impl Member {
         self.id.is_some() && self.broken.is_none() && self.claimed().is_none() && (self.auto_stop.is_none_or(|stop| stop.at_ms > now) || self.live_leases().next().is_some())
     }
 
-    pub(crate) fn runs(&self, now: u64) -> bool { self.busy() || (self.id.is_some() && self.auto_stop.is_none_or(|stop| stop.at_ms > now)) }
+    pub(crate) fn running(&self, now: u64) -> bool { self.id.is_some() && self.auto_stop.is_none_or(|stop| stop.at_ms > now) }
 
     pub(crate) fn is_overloaded(&self) -> bool { self.cpu_steal_percent.is_some_and(|percent| percent >= OVERLOADED_PERCENT) }
 
-    pub(crate) fn is_idle(&self, now: u64) -> bool { self.id.is_some() && self.broken.is_none() && self.auto_stop.is_none_or(|stop| stop.at_ms > now) && !self.busy() }
+    pub(crate) fn is_idle(&self, now: u64) -> bool { self.running(now) && self.broken.is_none() && !self.busy() }
 
     pub(crate) fn is_ready_spare(&self, now: u64) -> bool { self.is_unowned() && self.is_idle(now) }
 
     pub(crate) fn serves(&self, environment: Option<&str>) -> bool { self.environment.as_ref().is_none_or(|pin| environment_warning(pin, environment, None).is_none()) }
 
     pub(crate) fn drop_dead_leases(&mut self) {
-        let dead = self.leases.extract_if(.., |lease| !system::runs_since(lease.pid, lease.started_at));
+        let mut runs_since = system::liveness();
+        let dead = self.leases.extract_if(.., |lease| !runs_since(lease.pid, lease.started_at));
         self.orphaned_runs.extend(dead.filter_map(|lease| lease.run));
     }
 
@@ -277,9 +289,7 @@ pub(crate) struct BringingUp {
 }
 
 impl BringingUp {
-    pub(crate) fn new(now: u64) -> Self { Self { pid: std::process::id(), started_at: now, step: Step::Checking, since: now } }
-
-    pub(crate) const fn is_slow(&self, now: u64) -> bool { matches!(self.step, Step::Checking | Step::Starting | Step::Connecting) && now.saturating_sub(self.since) > 90_000 }
+    pub(crate) fn new(step: Step, now: u64) -> Self { Self { pid: std::process::id(), started_at: now, step, since: now } }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,10 +300,6 @@ pub(crate) struct Start {
     pub(crate) starting_ms: u64,
     pub(crate) connecting_ms: u64,
     pub(crate) preparing_ms: u64,
-}
-
-impl Start {
-    pub(crate) const fn duration(&self) -> Duration { Duration::from_millis(self.starting_ms.saturating_add(self.connecting_ms).saturating_add(self.preparing_ms)) }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -31,10 +31,10 @@ fn optional<T>(read: io::Result<T>) -> io::Result<Option<T>> {
 
 fn lock_file(path: &Path) -> io::Result<File> {
     create_parent(path)?;
-    File::options().read(true).write(true).create(true).truncate(false).open(path)
+    fs_err::OpenOptions::new().read(true).write(true).create(true).open(path).map(fs_err::File::into_file)
 }
 
 pub(super) fn create_parent(path: &Path) -> io::Result<&Path> {
-    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let parent = path.parent().filter(|parent| !parent.is_empty()).unwrap_or_else(|| Path::new("."));
     fs_err::create_dir_all(parent).map(|()| parent)
 }

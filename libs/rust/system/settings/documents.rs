@@ -14,67 +14,53 @@ use toml::map::Entry;
 use yoke::{Yoke, Yokeable};
 
 use crate::document::{Document, Origin};
-use crate::errors::LoadError;
+use crate::errors::DocumentError;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Debug)]
-struct Layer {
-    document: Document,
-    offset: usize,
-}
-
-impl Layer {
-    fn overlay<'text>(&'text self, root: &mut DeTable<'text>) -> impl Iterator<Item = LoadError> + use<'text> {
-        let (table, errors) = DeTable::parse_recoverable(&self.document.text);
-        overlay(root, table.into_inner(), self.offset);
-        errors.into_iter().map(move |source| LoadError::parse(&self.document, source))
-    }
-
-    fn local(&self, span: Range<usize>) -> Range<usize> { span.start - self.offset..span.end - self.offset }
-}
 
 #[derive(Debug, Yokeable)]
 struct Effective<'text>(Spanned<DeValue<'text>>);
 
 #[derive(Debug)]
-pub struct Documents(Yoke<Effective<'static>, Box<[Layer]>>);
+pub struct Documents(Yoke<Effective<'static>, Box<[(usize, Document)]>>);
 
 impl Documents {
-    pub fn read(paths: impl IntoIterator<Item = PathBuf>) -> Result<Self, NEVec<LoadError>> { Self::parse(paths.into_iter().map(Document::read).map(|read| read.map_err(LoadError::from))) }
+    pub fn read(paths: impl IntoIterator<Item: Into<PathBuf>>) -> Result<Self, NEVec<DocumentError>> {
+        Self::parse(paths.into_iter().map(|path| Document::read(path.into()).map_err(DocumentError::from)))
+    }
 
     #[cfg(feature = "async")]
-    pub async fn read_async(paths: impl IntoIterator<Item = PathBuf>) -> Result<Self, NEVec<LoadError>> {
-        Self::parse(futures::future::join_all(paths.into_iter().map(Document::read_async)).await.into_iter().map(|read| read.map_err(LoadError::from)))
+    pub async fn read_async(paths: impl IntoIterator<Item: Into<PathBuf>>) -> Result<Self, NEVec<DocumentError>> {
+        Self::parse(futures::future::join_all(paths.into_iter().map(|path| Document::read_async(path.into()))).await.into_iter().map(|read| read.map_err(DocumentError::from)))
     }
 
     pub fn parse<E>(sources: impl IntoIterator<Item = Result<Document, E>>) -> Result<Self, NEVec<E>>
-    where E: From<LoadError> {
+    where E: From<DocumentError> {
         let (documents, unread): (Vec<_>, Vec<_>) = sources.into_iter().partition_result();
         let layers = documents
             .into_iter()
             .scan(1, |next, document| {
                 let offset = *next;
                 *next += document.text.len() + 1;
-                Some(Layer { document, offset })
+                Some((offset, document))
             })
             .collect::<Box<[_]>>();
         Yoke::try_attach_to_cart(layers, |layers| {
             let mut root = DeTable::new();
-            let failures = unread.into_iter().chain(layers.iter().flat_map(|layer| layer.overlay(&mut root)).map(E::from)).collect();
-            NEVec::try_from_vec(failures).map_or_else(|_| Ok(Effective(Spanned::new(0..0, DeValue::Table(root)))), Err)
+            let failures = layers.iter().flat_map(|(offset, document)| {
+                let (table, errors) = DeTable::parse_recoverable(&document.text);
+                overlay(&mut root, table.into_inner(), *offset);
+                errors.into_iter().map(move |source| E::from(DocumentError::parse(document, source)))
+            });
+            NEVec::try_from_vec(unread.into_iter().chain(failures).collect()).map_or_else(|| Ok(Effective(Spanned::new(0..0, DeValue::Table(root)))), Err)
         })
         .map(Self)
     }
 
-    pub fn decode<'text, T>(&'text self) -> Result<T, LoadError>
+    pub fn decode<'text, T>(&'text self) -> Result<T, DocumentError>
     where T: Deserialize<'text> {
-        let root = &self.0.get().0;
-        let local = |span: Range<usize>| match self.layer(span.start) {
-            Some(layer) => layer.local(span),
-            None => span,
-        };
-        serde_path_to_error::deserialize(ValueDeserializer::from(borrowed(root, &local))).map_err(|source| LoadError::Decode { origin: self.origin(source.path()), source: Box::new(source) })
+        serde_path_to_error::deserialize(ValueDeserializer::from(self.borrowed(&self.0.get().0)))
+            .map_err(|source| DocumentError::Decode { origin: self.origin(source.path()), source: Box::new(source) })
     }
 
     #[must_use]
@@ -88,15 +74,24 @@ impl Documents {
             }
             .map_or(ControlFlow::Break(parent), ControlFlow::Continue)
         });
-        let span = match node {
-            ControlFlow::Break(node) | ControlFlow::Continue(node) => node.span(),
-        };
-        self.layer(span.start).map(|layer| layer.document.at(Some(layer.local(span))))
+        let (document, span) = self.local(node.into_value().span())?;
+        Some(document.at(Some(span)))
     }
 
-    fn layer(&self, offset: usize) -> Option<&Layer> {
+    fn local(&self, span: Range<usize>) -> Option<(&Document, Range<usize>)> {
         let layers = self.0.backing_cart();
-        layers.partition_point(|layer| layer.offset <= offset).checked_sub(1).map(|index| &layers[index])
+        let (offset, document) = &layers[layers.partition_point(|(offset, _)| *offset <= span.start).checked_sub(1)?];
+        Some((document, span.start - offset..span.end - offset))
+    }
+
+    fn borrowed<'text>(&self, field: &'text Spanned<DeValue<'text>>) -> Spanned<DeValue<'text>> {
+        let value = match field.get_ref() {
+            DeValue::String(text) => DeValue::String(Cow::Borrowed(text)),
+            DeValue::Array(items) => DeValue::Array(items.iter().map(|item| self.borrowed(item)).collect()),
+            DeValue::Table(fields) => DeValue::Table(fields.iter().map(|(key, value)| (Spanned::new(key.span(), Cow::Borrowed(key.get_ref().as_ref())), self.borrowed(value))).collect()),
+            scalar => scalar.clone(),
+        };
+        Spanned::new(self.local(field.span()).map_or_else(|| field.span(), |(_, span)| span), value)
     }
 }
 
@@ -129,14 +124,4 @@ fn positioned<'text>(field: Spanned<DeValue<'text>>, mut inherited: DeTable<'tex
         scalar => scalar,
     };
     Spanned::new(span.start + offset..span.end + offset, value)
-}
-
-fn borrowed<'text>(field: &'text Spanned<DeValue<'text>>, local: &impl Fn(Range<usize>) -> Range<usize>) -> Spanned<DeValue<'text>> {
-    let value = match field.get_ref() {
-        DeValue::String(text) => DeValue::String(Cow::Borrowed(text)),
-        DeValue::Array(items) => DeValue::Array(items.iter().map(|item| borrowed(item, local)).collect()),
-        DeValue::Table(fields) => DeValue::Table(fields.iter().map(|(key, value)| (Spanned::new(key.span(), Cow::Borrowed(key.get_ref().as_ref())), borrowed(value, local))).collect()),
-        scalar => scalar.clone(),
-    };
-    Spanned::new(local(field.span()), value)
 }

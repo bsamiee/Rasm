@@ -104,11 +104,7 @@ struct Fixture {
 #[tool_router]
 impl Fixture {
     async fn run(self, mut signals: BoxStream<'static, Signal>, linger: Duration) -> io::Result<()> {
-        let transport = cfg_select! {
-            unix => rasm_processes::stdio::streams()?,
-            windows => rmcp::transport::stdio(),
-        };
-        let running = self.serve(transport).await.map_err(io::Error::other)?;
+        let running = self.serve(rasm_processes::stdio::streams()?).await.map_err(io::Error::other)?;
         let stop = running.cancellation_token();
         let mut waiting = pin!(running.waiting());
         tokio::select! {

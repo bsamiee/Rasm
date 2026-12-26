@@ -40,9 +40,7 @@ fn remove(ctx: &Context, selected: Option<&str>) -> Result<u8, AppError> {
     let pool = Pool::open(ctx)?;
     let held = pool.resolve(selected)?;
     check_idle(&held, "delete")?;
-    let deletion = held.id.as_ref().map(|id| pool.delete(&held.name, id)).transpose()?.flatten();
-    pool.forget(&held)?;
-    held.id.as_ref().map(|_| pool.removed(&held, Removal::Rm)).transpose()?;
+    let deletion = pool.discard(&held, Removal::Rm)?;
     let member = Named::from(&held);
     ctx.out.report(Removed { project: &pool.project.name, member, deleted: deletion.is_some(), deletion: deletion.as_ref() }, || match deletion {
         Some(_) => output::text(format_args!("deleted {member}")),

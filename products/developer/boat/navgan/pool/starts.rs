@@ -46,8 +46,7 @@ pub(super) fn start<T>(store: &Store, provider: &Provider, call: impl FnOnce() -
     let started = call();
     let now = Timestamp::now();
     let delay = started.as_ref().err().and_then(|error| match error.kind() {
-        ErrorKind::RateLimited { next_start_at, retry_after, .. } =>
-            Some(retry_after.or_else(|| next_start_at.and_then(|at| at.duration_since(now).try_into().ok())).unwrap_or(Duration::from_secs(30))),
+        ErrorKind::RateLimited { next_start_at, .. } => Some(error.retry_after().or_else(|| next_start_at.and_then(|at| at.duration_since(now).try_into().ok())).unwrap_or(Duration::from_secs(30))),
         _ => None,
     });
     let now_ms = now.as_millisecond().max(0).unsigned_abs();

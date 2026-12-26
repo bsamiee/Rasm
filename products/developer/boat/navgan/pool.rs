@@ -67,39 +67,41 @@ impl<'host> Pool<'host> {
     }
 
     pub(crate) fn builder(&self, lease: &Lease) -> Result<Provisioned, PoolError> {
-        let left = self.store.try_update(|pool| match pool.builder().cloned() {
+        let state = self.store.load()?;
+        match state.builder() {
             Some(builder) if builder.busy() => Err(PoolError::BaseBusy { name: builder.name.clone(), holders: builder.holders() }),
-            held => Ok(held),
-        })?;
-        left.map_or(Ok(()), |builder| self.discard(&builder, Removal::Builder))?;
+            Some(builder) => self.discard(builder, Removal::Builder).map(drop),
+            None => Ok(()),
+        }?;
         let member = self.store.update(|pool| {
             let now = system::now_ms();
-            let key = pool.add(format!("bp-{}-builder", self.project.name), Role::Builder, now);
-            pool.find_mut(&key).map(|builder| {
-                builder.hold(lease, None, now);
-                builder.clone()
-            })
+            let builder = pool.add(format!("bp-{}-builder", self.project.name), Role::Builder, now);
+            builder.hold(lease, None, now);
+            builder.clone()
         })?;
-        let member = member.ok_or(PoolError::NoLease)?;
-        provision::provision(self, &member).inspect_err(|_| drop(self.discard(&member, Removal::StartFailed)))
+        provision::provision(self, &member).and_then(|up| up.ok_or(PoolError::NoLease)).inspect_err(|_| drop(self.discard(&member, Removal::StartFailed)))
     }
 
-    pub(crate) fn discard(&self, member: &Member, reason: Removal) -> Result<(), PoolError> {
-        let id = member.id.clone().or_else(|| self.store.load().ok()?.find(&member.create_key)?.id.clone());
-        id.as_deref().map(|id| self.delete(&member.name, id)).transpose()?;
-        self.forget(member)?;
-        id.map_or(Ok(()), |id| self.removed(&Member { id: Some(id), ..member.clone() }, reason))
+    pub(crate) fn discard(&self, member: &Member, reason: Removal) -> Result<Option<Deletion>, PoolError> {
+        let state = member.id.is_none().then(|| self.store.load()).transpose()?;
+        let member = state.as_ref().and_then(|state| state.find(&member.create_key)).unwrap_or(member);
+        let deletion = member.id.as_deref().map(|id| self.delete(&member.name, id)).transpose()?.flatten();
+        self.removed(member, reason)?;
+        Ok(deletion)
     }
 
     fn removed(&self, member: &Member, reason: Removal) -> Result<(), PoolError> {
-        let removed = Removed::of(&self.project.name, member, reason, system::now_ms());
-        runs::append(self.paths, &removed)?;
-        telemetry::emit_removal(&removed);
-        Ok(())
+        let latest = self.store.update(|state| state.remove(member.id.as_deref().unwrap_or(&member.create_key)))?;
+        latest.as_ref().filter(|held| held.id.is_some()).map_or(Ok(()), |held| {
+            let removed = Removed::of(&self.project.name, held, reason, system::now_ms());
+            runs::append(self.paths, &removed)?;
+            telemetry::emit_removal(&removed);
+            Ok(())
+        })
     }
 
-    fn at(&self, member: &Member, step: Step) -> Result<Member, StateError> {
-        self.modify(member, |held| held.bringing_up.iter_mut().for_each(|claim| (claim.step, claim.since) = (step, system::now_ms())))
+    fn at(&self, member: &Member, step: Step) -> Result<(), StateError> {
+        self.store.member(&member.create_key, |held| held.bringing_up.iter_mut().for_each(|claim| (claim.step, claim.since) = (step, system::now_ms()))).map(drop)
     }
 
     pub(crate) fn resolve(&self, key: Option<&str>) -> Result<Member, PoolError> {
@@ -112,23 +114,9 @@ impl<'host> Pool<'host> {
         })
     }
 
-    fn modify(&self, member: &Member, change: impl FnOnce(&mut Member)) -> Result<Member, StateError> {
-        self.store.update(|pool| {
-            let index = pool.members.iter().position(|held| held.create_key == member.create_key);
-            let held = match index {
-                Some(index) => &mut pool.members[index],
-                None => pool.members.push_mut(member.clone()),
-            };
-            change(held);
-            held.clone()
-        })
-    }
-
-    fn forget(&self, member: &Member) -> Result<(), PoolError> { self.store.update(|pool| drop(pool.remove(&member.create_key))).map_err(PoolError::from) }
-
     pub(crate) fn release(&self) -> Result<(), PoolError> { self.store.update(|pool| pool.drop_leases_of(std::process::id())).map_err(PoolError::from) }
 
-    pub(crate) fn delete(&self, name: &str, id: &str) -> Result<Option<Deletion>, PoolError> {
+    fn delete(&self, name: &str, id: &str) -> Result<Option<Deletion>, PoolError> {
         self.ask_deletion(id)?.map_or_else(
             || {
                 output::note(format_args!("{name} ({id}) was already gone at the provider"));

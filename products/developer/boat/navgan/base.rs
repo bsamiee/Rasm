@@ -1,11 +1,10 @@
 use core::time::Duration;
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use itertools::Itertools as _;
 use jiff::Timestamp;
 use rasm_boat::{Provider, ProviderError, SavedSnapshot, SnapshotStatus};
-use rasm_worktrees::{GitError, TreeChanges, Worktree, changes, commit, commits_between, default_branch};
+use rasm_worktrees::{TreeChanges, Worktree, changes, commit, commits_between, default_branch};
 use serde::{Deserialize, Serialize};
 
 use crate::config;
@@ -57,7 +56,7 @@ impl BaseRecord {
             (None, Some(artifact)) => {
                 let path = record_path();
                 let file = provider.snapshot_file(artifact, path.trim_start_matches(REMOTE_HOME).trim_start_matches('/'))?;
-                file.map(|response| Ok(Self { artifact: Some(artifact.clone()), ..serde_json::from_slice(&response.bytes()?)? })).transpose()
+                file.map(|response| Ok(Self { artifact: Some(artifact.clone()), ..response.json::<Self>()? })).transpose()
             }
             (held, _) => Ok(held),
         }

@@ -1,17 +1,16 @@
-use core::iter;
 use core::time::Duration;
 use std::io::{self, Write};
 use std::path::PathBuf;
 
 use itertools::Itertools as _;
-use rasm_worktrees::{History, Reference, Snapshot, Worktree, remote_url};
+use rasm_worktrees::{History, References, Snapshot, Worktree, remote_url};
 use tempfile::NamedTempFile;
 use url::Url;
 use uuid::Uuid;
 
 use super::credentials::RunCredentials;
 use super::exchange::{self, CancelProbe, Event, Exchange, NeverCancel, Sink, Spec, Stdin};
-use super::{DEFAULT_BRANCHES, DEFAULT_REMOTE, Held, STORAGE, arguments, detached, invoke};
+use super::{DEFAULT_BRANCHES, DEFAULT_REMOTE, Held, arguments, detached, invoke};
 use crate::SERVICE;
 use crate::errors::AppError;
 use crate::runner::{Finished, Host, Trailer, content_hash};
@@ -115,9 +114,9 @@ struct Session<'run> {
     request: &'run MirrorRequest<'run>,
     run: Option<&'run RunInput<'run>>,
     cancel: &'run dyn CancelProbe,
-    listed: String,
+    listed: Vec<u8>,
     digest: String,
-    wanted: Vec<&'run str>,
+    refs: &'run References,
     kept: Vec<&'run str>,
     remote: Option<String>,
 }
@@ -125,22 +124,18 @@ struct Session<'run> {
 impl Session<'_> {
     fn send(&self, sink: &mut dyn Sink, sent: Outcome<()>, prepared: Option<Pack>) -> Result<(Exchange, Outcome<()>), AppError> {
         let MirrorRequest { history, held, .. } = *self.request;
-        let known = match (sent.full_retry, history, held.mode) {
-            (true, ..) | (false, History::Full, History::Head) => &[],
-            (false, ..) => held.known.as_slice(),
-        };
-        let listed = (sent.full_retry || held.refs_digest.as_ref() != Some(&self.digest)).then_some(self.listed.as_str());
+        let listed = (sent.full_retry || held.refs_digest.as_ref() != Some(&self.digest)).then_some(self.listed.as_slice());
         let sent = Outcome { nonce: Uuid::new_v4().simple().to_string(), ..sent };
         let (pack, sent) = match prepared {
             Some(pack) => (pack, sent),
-            None => self.pack(listed.map_or(self.kept.as_slice(), |_| self.wanted.as_slice()), known, sent)?,
+            None => self.pack(listed.is_some(), sent)?,
         };
         let exchange = self.exchange(&sent, &pack, listed, sink)?;
         let sent = Outcome { cancelled: exchange.cancelled, ..sent };
         match exchange.trailer {
             Some(Trailer::Done(_)) if exchange.beside => Ok((exchange, sent)),
             Some(Trailer::Done(_)) => {
-                let synced = Held { mode: history, known: self.kept.iter().copied().unique().map(str::to_owned).collect(), refs_digest: Some(self.digest.clone()) };
+                let synced = Held { mode: history, known: self.kept.iter().copied().map(str::to_owned).collect(), refs_digest: Some(self.digest.clone()) };
                 Ok((exchange, Outcome { sync: synced, ..sent }))
             }
             _ if exchange.cancelled => Ok((exchange, sent)),
@@ -154,9 +149,11 @@ impl Session<'_> {
         }
     }
 
-    fn pack(&self, wanted: &[&str], known: &[String], sent: Outcome<()>) -> Result<(Pack, Outcome<()>), AppError> {
-        let write = STORAGE.thin_pack(self.request.info, self.request.history, wanted, known)?;
-        match write {
+    fn pack(&self, send_refs: bool, sent: Outcome<()>) -> Result<(Pack, Outcome<()>), AppError> {
+        let MirrorRequest { info, history, held, .. } = *self.request;
+        let known = (!sent.full_retry).then_some((held.mode, held.known.as_slice()));
+        let tags = send_refs.then(|| self.refs.tags()).into_iter().flatten().map(|tag| tag.object);
+        match history.thin_pack(info, self.kept.iter().copied().chain(tags), known)? {
             None => Ok((Pack::Empty, sent)),
             Some(file) => {
                 let bytes = file.as_file().metadata().map_err(TransferError::io("reading the pack"))?.len();
@@ -171,7 +168,7 @@ impl Session<'_> {
         }
     }
 
-    fn exchange(&self, sent: &Outcome<()>, pack: &Pack, refs: Option<&str>, sink: &mut dyn Sink) -> Result<Exchange, AppError> {
+    fn exchange(&self, sent: &Outcome<()>, pack: &Pack, refs: Option<&[u8]>, sink: &mut dyn Sink) -> Result<Exchange, AppError> {
         let MirrorRequest { project, info, snapshot, history, .. } = *self.request;
         let Self { host, run, cancel, .. } = *self;
         let flag = |stated: bool| stated.then(|| "1".to_owned());
@@ -206,13 +203,14 @@ impl Session<'_> {
             ("command", run.map(|run| run.command.to_owned())),
             ("workspace", run.and_then(|run| run.workspace).map(str::to_owned)),
         ];
-        let added = snapshot.added.iter().filter(|path| !path.contains('\n')).map(|path| format!("new {path}\n"));
-        let ignored = snapshot.excludes.iter().map(|rule| format!("ignore {rule}\n"));
-        let sections = [run.map(|run| run.credentials.header()), refs.map(str::to_owned)].into_iter().flatten();
+        let added = snapshot.added().filter(|path| !path.contains(&b'\n')).flat_map(|path| line(b"new", path));
+        let ignored = snapshot.excludes().flat_map(|rule| line(b"ignore", rule));
+        let remote = self.remote.iter().flat_map(|url| line(b"remote", url.as_bytes()));
+        let credentials = run.map(|run| run.credentials.header()).unwrap_or_default();
         let spec = Spec {
             args: arguments(mode, project, named.into_iter().chain(stated)),
             nonce: &sent.nonce,
-            header: sections.chain(added).chain(ignored).chain(self.remote.iter().cloned()).chain(iter::once("\n".to_owned())).collect(),
+            header: credentials.into_iter().chain(refs.unwrap_or_default().iter().copied()).chain(added).chain(ignored).chain(remote).chain([b'\n']).collect(),
             pack: file,
             sync_limit: Some(Duration::from_secs(600 + sent.pack_bytes.div_ceil(1_000_000))),
             stdin,
@@ -290,27 +288,26 @@ pub(crate) fn fetch_patch(host: &Host, project: &str, nonce: &str, patch_bytes: 
 fn session(host: &Host, request: &MirrorRequest<'_>, run: Option<&RunInput<'_>>, sink: &mut dyn Sink, cancel: &dyn CancelProbe) -> Result<(Exchange, Outcome<()>), AppError> {
     let MirrorRequest { info, snapshot, history, held, .. } = *request;
     let refs = match history {
-        History::Head => Vec::new(),
-        History::Full => info.references(&["refs/tags", &format!("refs/remotes/{DEFAULT_REMOTE}")])?,
+        History::Head => References::default(),
+        History::Full => References::remote(&info.root, DEFAULT_REMOTE, true)?,
     };
-    let default = Reference::default_remote(&refs, DEFAULT_REMOTE, DEFAULT_BRANCHES);
-    let tags = refs.iter().filter(|reference| reference.is_tag());
-    let listed = tags.clone().chain(default).map(|Reference { object, name, .. }| format!("{object} {name}\n")).join("");
-    let digest = content_hash(format!("{history} {}\n{listed}", info.branch.as_deref().unwrap_or_default()).as_bytes());
-    let commits = [&snapshot.commit, &info.head].into_iter();
-    let wanted = commits.clone().chain(tags.chain(default).map(|reference| &reference.object)).map(String::as_str).collect();
-    let kept = commits.chain(default.map(|reference| &reference.object)).map(String::as_str).collect();
-    let remote = remote_url(&info.root, DEFAULT_REMOTE)?.and_then(|url| origin_url(&url)).map(|url| format!("remote {url}\n"));
-    Session { host, request, run, cancel, listed, digest, wanted, kept, remote }.send(sink, Outcome { sync: held.clone(), ..Outcome::default() }, None)
+    let default = refs.default_branch(DEFAULT_REMOTE, DEFAULT_BRANCHES);
+    let listed: Vec<_> = refs.tags().chain(default).flat_map(|reference| line(reference.object.as_bytes(), reference.name)).collect();
+    let digest = content_hash(&[format!("{history} {}\n", info.branch.as_deref().unwrap_or_default()).as_bytes(), &listed].concat());
+    let kept = [snapshot.commit.as_str(), info.head.as_str()].into_iter().chain(default.map(|branch| branch.object)).unique().collect();
+    let remote = remote_url(&info.root, DEFAULT_REMOTE)?.and_then(|url| origin_url(&url));
+    Session { host, request, run, cancel, listed, digest, refs: &refs, kept, remote }.send(sink, Outcome { sync: held.clone(), ..Outcome::default() }, None)
 }
+
+fn line(key: &[u8], value: &[u8]) -> impl Iterator<Item = u8> { key.iter().copied().chain([b' ']).chain(value.iter().copied()).chain([b'\n']) }
 
 fn origin_url(raw: &str) -> Option<String> {
     let raw = raw.trim();
-    let url = match raw.split_once(':') {
-        Some((authority, path)) if !path.starts_with("//") => Url::parse(&format!("ssh://{authority}/{path}")).ok(),
-        Some(_) => Url::parse(raw).ok(),
-        None => None,
-    }?;
+    let url = match raw.split_once(':')? {
+        (_, path) if path.starts_with("//") => Url::parse(raw),
+        (authority, path) => Url::parse(&format!("ssh://{authority}/{path}")),
+    }
+    .ok()?;
     match url.scheme() {
         "https" | "http" | "ssh" | "git" | "git+ssh" => {
             let [owner, name] = url.path_segments()?.filter(|part| !part.is_empty()).collect_array()?;

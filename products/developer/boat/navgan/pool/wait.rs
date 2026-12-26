@@ -19,7 +19,7 @@ pub(super) fn poll_interval() -> Duration { env::var("BOATPARTY_POLL_MS").ok().a
 
 pub(super) fn seconds(duration: Duration) -> SignedDuration { SignedDuration::try_from(duration).map_or(SignedDuration::MAX, |duration| duration.round(Unit::Second).unwrap_or(duration)) }
 
-pub(super) fn settle<S, T, E>(state: S, step: &mut impl FnMut(S) -> Result<ControlFlow<T, S>, E>) -> Result<T, E> {
+pub(crate) fn settle<S, T, E>(state: S, step: &mut impl FnMut(S) -> Result<ControlFlow<T, S>, E>) -> Result<T, E> {
     match step(state)? {
         ControlFlow::Break(ready) => Ok(ready),
         ControlFlow::Continue(next) => become settle(next, step),
@@ -33,7 +33,7 @@ pub(crate) fn retry_for<T>(limit: Duration, retryable: impl Fn(&ErrorKind) -> bo
     let slept = Rc::clone(&stated);
     call.retry(ExponentialBuilder::new().with_min_delay(shortest).with_max_delay(shortest.saturating_mul(16).min(LONGEST_DELAY)).without_max_times())
         .when(|error: &ProviderError| {
-            stated.set(error.kind().retry_after());
+            stated.set(error.retry_after());
             retryable(error.kind()) && Instant::now() + stated.get().unwrap_or_default().min(LONGEST_DELAY) < end
         })
         .sleep(move |delay| thread::sleep(slept.get().unwrap_or(delay).clamp(shortest.min(Duration::from_millis(100)), LONGEST_DELAY)))
@@ -51,8 +51,8 @@ pub(crate) fn until<T, E>(limit: Duration, mut look: impl FnMut() -> Result<Opti
         .map_or_else(|failure| failure.map_or(Ok(None), Err), |found| Ok(Some(found)))
 }
 
-pub(crate) const fn transient(kind: &ErrorKind) -> bool { matches!(kind, ErrorKind::Transport | ErrorKind::Server | ErrorKind::RequestRateLimited { .. }) }
+pub(crate) const fn transient(kind: &ErrorKind) -> bool { matches!(kind, ErrorKind::Transport | ErrorKind::Server | ErrorKind::RequestRateLimited) }
 
 pub(super) const fn ssh_not_ready(kind: &ErrorKind) -> bool {
-    transient(kind) || matches!(kind, ErrorKind::NotRunning | ErrorKind::Busy { reason: BusyReason::Preparing | BusyReason::Starting | BusyReason::Resuming, .. })
+    transient(kind) || matches!(kind, ErrorKind::NotRunning | ErrorKind::Busy { reason: BusyReason::Preparing | BusyReason::Starting | BusyReason::Resuming })
 }

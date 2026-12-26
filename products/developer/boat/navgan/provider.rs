@@ -1,4 +1,3 @@
-use core::fmt;
 use core::time::Duration;
 use std::sync::OnceLock;
 
@@ -50,14 +49,8 @@ pub(crate) fn connect() -> Result<Provider, AppError> {
 pub(crate) fn upload_timeout(bytes: u64) -> Duration { HTTP_TIMEOUT + Duration::from_secs(bytes / (16 * 1024)) }
 
 pub(crate) fn environment_warning(pin: &EnvironmentPin, expected: Option<&str>, version: Option<u64>) -> Option<String> {
-    let held = (pin.name.as_deref(), pin.version);
-    let fits = pin.matches(expected, version) || expected.is_none() && held == (Some("base"), Some(1));
-    (!fits).then(|| format!("env: {} (expected {})", environment_label(held.0, held.1), environment_label(expected, version)))
-}
-
-fn environment_label(name: Option<&str>, version: Option<u64>) -> impl fmt::Display {
-    fmt::from_fn(move |formatter| {
-        formatter.write_str(name.unwrap_or("none"))?;
-        version.map_or(Ok(()), |version| write!(formatter, " v{version}"))
-    })
+    let label = |name: Option<&str>, pin: Option<u64>| format!("{}{}", name.unwrap_or("none"), pin.map_or_default(|version| format!(" v{version}")));
+    let held = pin.name.as_deref();
+    let fits = pin.matches(expected, version) || expected.is_none() && (held, pin.version) == (Some("base"), Some(1));
+    (!fits).then(|| format!("env: {} (expected {})", label(held, pin.version), label(expected, version)))
 }

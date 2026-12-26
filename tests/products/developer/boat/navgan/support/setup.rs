@@ -41,9 +41,14 @@ impl Setup {
 
     pub(crate) fn sandbox(&self) -> PathBuf { self.scratch.path("sandbox/app") }
 
+    pub(crate) fn guest<'command>(&self, command: &'command mut Command, folder: &str) -> &'command mut Command {
+        let home = self.scratch.path(folder);
+        command.env("SANDBOX", &home).env("BOATPARTY_RUNNER_REPO", home.join("app")).env("BOATPARTY_RUNNER_STATE", home.join(".boatparty")).env("BOATPARTY_RUNNER_HOME", home)
+    }
+
     pub(crate) fn command(&self, program: &str) -> io::Result<Command> {
         let mut command = self.scratch.command(program)?;
-        command
+        self.guest(&mut command, "sandbox")
             .current_dir(&self.repo)
             .envs([
                 ("BOATPARTY_BOAT_API_KEY", "boat_test_key"),
@@ -54,18 +59,8 @@ impl Setup {
                 ("OTEL_SDK_DISABLED", "true"),
             ])
             .envs(
-                [
-                    ("BOATPARTY_HOME", "engine"),
-                    ("BOATPARTY_CONTROL_DIR", "control"),
-                    ("BOATPARTY_RUNNER_REPO", "sandbox/app"),
-                    ("BOATPARTY_RUNNER_STATE", "sandbox/.boatparty"),
-                    ("BOATPARTY_RUNNER_JOBS", "jobs"),
-                    ("BOATPARTY_RUNNER_HOME", "sandbox"),
-                    ("BOATPARTY_RUNNER_CGROUP_ROOT", "cgroups"),
-                    ("SANDBOX", "sandbox"),
-                    ("CALLS", "calls"),
-                ]
-                .map(|(name, path)| (name, self.scratch.path(path))),
+                [("BOATPARTY_HOME", "engine"), ("BOATPARTY_CONTROL_DIR", "control"), ("BOATPARTY_RUNNER_JOBS", "jobs"), ("BOATPARTY_RUNNER_CGROUP_ROOT", "cgroups"), ("CALLS", "calls")]
+                    .map(|(name, path)| (name, self.scratch.path(path))),
             );
         Ok(command)
     }

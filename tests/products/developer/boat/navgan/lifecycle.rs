@@ -3,16 +3,28 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use wiremock::ResponseTemplate;
 
+use crate::support::boat::ID;
 use crate::support::setup::Setup;
-use crate::support::{Failure, git, write};
+use crate::support::{Failure, commit, git, write};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 struct Creation {
     #[serde(rename = "ttlSeconds")]
     ttl_seconds: u64,
     snapshots: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Activity {
+    Removal {
+        sandbox: String,
+        commands: usize,
+    },
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Deserialize)]
@@ -86,28 +98,44 @@ fn a_day_window_refusal_stops_create_requests_until_the_provider_deadline() -> R
 }
 
 #[test]
-fn an_owned_idle_sandbox_and_a_spare_recover_their_native_stop_times() -> Result<(), Failure> {
-    let setup = Setup::new("")?;
+fn only_requested_workers_start_and_only_used_spares_survive_until_release() -> Result<(), Failure> {
+    let setup = Setup::new("[[ensure]]\nname = 'deps'\nrun = 'cat a.txt >>\"$HOME/prepared\" && grep -qx ready a.txt'\n")?;
+    commit(&setup.repo, "prepare the requested snapshot")?;
+    write(&setup.repo.join("a.txt"), "ready\n")?;
     let idle_minutes = 7_u64;
     setup.account("machine = \"m\"", &format!("spares = 1\nidle_minutes = {idle_minutes}\nacquire_wait_seconds = 10"))?;
     setup.run(&["run", "--", "true"])?.succeeded();
     assert!(setup.scratch.settled(), "the initial supply helper still runs");
-
-    let file = setup.state_file();
-    let (ids, creates, requests) = {
-        let world = setup.boat.world();
-        let creates = world
+    let creates = || {
+        setup
+            .boat
+            .world()
             .requests
             .iter()
             .filter(|request| request.method.as_str() == "POST" && request.url.path() == "/sandboxes")
             .map(wiremock::Request::body_json::<Creation>)
-            .collect::<Result<Vec<_>, _>>()?;
-        (world.sandboxes.keys().cloned().collect::<Vec<_>>(), creates, world.requests.len())
+            .collect::<Result<Vec<_>, _>>()
     };
     let ttl_seconds = idle_minutes * 60;
-    assert_eq!(creates, [Creation { ttl_seconds, snapshots: false }, Creation { ttl_seconds, snapshots: false }]);
-    assert_eq!(ids.len(), 2, "{ids:?}");
+    let creation = Creation { ttl_seconds, snapshots: false };
+    assert_eq!(creates()?, [creation]);
+    let committed = |guest: &str, exit| -> Result<(), Failure> {
+        setup.run_with(&["run", "--commit", "HEAD", "--", "true"], |call| setup.guest(call, guest))?.exits(exit);
+        assert!(setup.scratch.settled(), "a helper for {guest} still runs");
+        Ok(())
+    };
+    let ids = || setup.boat.world().sandboxes.keys().cloned().collect::<Vec<_>>();
+    committed("failed", 1)?;
+    assert_eq!(ids(), [ID]);
+    commit(&setup.repo, "satisfy the dependency")?;
+    committed("secondary", 0)?;
+    committed("secondary", 0)?;
+    assert_eq!(creates()?, [creation; 3]);
+    assert_eq!(fs_err::read_to_string(setup.scratch.path("home/prepared"))?, "ready\none\nready\n");
+    let ids = ids();
+    assert_eq!(ids, ["bx_2", ID]);
 
+    let file = setup.state_file();
     let supply = |starts_free_at: Option<i64>, stop_time: Option<u64>, offset: usize| -> Result<usize, Failure> {
         let mut state: Value = serde_json::from_slice(&fs_err::read(&file)?)?;
         state["starts_free_at"] = json!(starts_free_at);
@@ -132,6 +160,22 @@ fn an_owned_idle_sandbox_and_a_spare_recover_their_native_stop_times() -> Result
         Ok(world.requests.len())
     };
     let frozen = (Timestamp::now() + SignedDuration::from_hours(1)).as_millisecond();
+    let requests = setup.boat.world().requests.len();
     let resumed_at = supply(Some(frozen), None, requests)?;
-    supply(None, Some(ttl_seconds), resumed_at).map(drop)
+    supply(None, Some(ttl_seconds), resumed_at)?;
+
+    setup.run(&["release"])?.succeeded();
+    assert!(setup.scratch.settled(), "the release helper still runs");
+    assert!(setup.boat.world().sandboxes.is_empty());
+    let mut removals = fs_err::read_to_string(setup.scratch.path("engine/state/runs.jsonl"))?
+        .lines()
+        .filter_map(|line| match serde_json::from_str(line) {
+            Ok(Activity::Removal { sandbox, commands }) => Some(Ok((sandbox, commands))),
+            Ok(Activity::Other) => None,
+            Err(error) => Some(Err(error)),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    removals.sort_unstable();
+    assert_eq!(removals, [("bx_1".to_owned(), 0), ("bx_2".to_owned(), 2), (ID.to_owned(), 1)]);
+    Ok(())
 }

@@ -28,15 +28,17 @@ struct Member<'taken> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn run(ctx: &Context) -> Result<u8, AppError> {
-    let Some((workspace, account)) = super::active(ctx)? else { return Ok(0) };
-    let project = workspace.load_with(account)?;
-    let pool = Pool::of(ctx, workspace, project)?;
-    let workspace = pool.workspace.key();
-    let Taken { member, acquired, .. } = pool.acquire(&Want::Own, None)?;
-    let sandbox = pool.provider.get(member.id.as_deref().unwrap_or_default())?;
-    let row = Member { status: MemberStatus::of(&ctx.paths, &member, Some(&sandbox), &workspace), acquired, start: member.start.as_ref().map_or_default(Started::from) };
-    ctx.out.report(Report { project: &pool.project.name, workspace: &workspace, member: row }, || {
-        output::text(format_args!("{} is ready ({acquired}); auto-stop {}", Named::from(&member), sandbox.auto_stop_at.as_deref().unwrap_or("off")));
-    });
-    Ok(0)
+    super::active(ctx)?.map_or(Ok(0), |(workspace, account)| {
+        let project = workspace.load_with(account)?;
+        let pool = Pool::of(ctx, workspace, project)?;
+        let workspace = pool.workspace.key();
+        let Taken { member, acquired, target, .. } = pool.acquire(&Want::Own, None)?;
+        let sandbox = pool.provider.get(target.alias())?;
+        let row = Member { status: MemberStatus::of(&ctx.paths, &member, Some(&sandbox), &workspace), acquired, start: member.start.as_ref().map_or_default(Started::from) };
+        ctx.out.report(Report { project: &pool.project.name, workspace: &workspace, member: row }, || {
+            let stop = sandbox.auto_stop_at.map_or_else(|| "off".to_owned(), |at| at.to_string());
+            output::text(format_args!("{} is ready ({acquired}); auto-stop {stop}", Named::from(&member)));
+        });
+        Ok(0)
+    })
 }

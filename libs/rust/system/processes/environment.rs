@@ -3,9 +3,7 @@ use core::pin::pin;
 use core::time::Duration;
 #[cfg(windows)]
 use core::{iter, ptr, slice};
-#[cfg(unix)]
-use std::ffi::OsStr;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 #[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
@@ -14,6 +12,7 @@ use std::os::windows::ffi::OsStringExt as _;
 use std::path::Path;
 #[cfg(unix)]
 use std::process::Stdio;
+use std::sync::Arc;
 
 #[cfg(unix)]
 use bstr::ByteSlice as _;
@@ -51,6 +50,20 @@ use super::Group;
 use super::ProgramError;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub fn search_path(environment: impl IntoIterator<Item = (impl AsRef<OsStr>, impl AsRef<OsStr>)>) -> Option<Arc<OsStr>> {
+    environment
+        .into_iter()
+        .filter_map(|(name, value)| {
+            let matches = cfg_select! {
+                windows => name.as_ref().eq_ignore_ascii_case("PATH"),
+                _ => name.as_ref() == "PATH",
+            };
+            matches.then_some(value)
+        })
+        .last()
+        .map(|value| Arc::from(value.as_ref()))
+}
 
 #[cfg_attr(windows, expect(unsafe_code, reason = "Win32 OpenProcessToken and CreateEnvironmentBlock return raw handles and UTF-16 environment blocks"))]
 pub async fn login(directory: &Path, home: &Path, limit: Duration, grace: Duration) -> Result<Vec<(OsString, OsString)>, ProgramError> {

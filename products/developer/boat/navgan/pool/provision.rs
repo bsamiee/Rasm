@@ -1,11 +1,11 @@
 use core::ops::ControlFlow::{Break, Continue};
 use core::time::Duration;
-use std::collections::BTreeMap;
+use std::borrow::Cow;
 use std::thread;
 use std::time::Instant;
 
 use backon::{BlockingRetryable as _, ExponentialBuilder};
-use rasm_boat::{BusyReason, CreateSandbox, ErrorKind, Provider, Sandbox, SandboxState, SavedSnapshot};
+use rasm_boat::{BusyReason, CreateSandbox, ErrorKind, Provider, Sandbox, SandboxState};
 use rasm_ssh::Target;
 use uuid::Uuid;
 
@@ -40,23 +40,26 @@ pub(crate) struct Provisioned {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn provision(pool: &Pool<'_>, found: &Member) -> Result<Provisioned, PoolError> {
+pub(super) fn provision(pool: &Pool<'_>, found: &Member) -> Result<Option<Provisioned>, PoolError> {
     let (at, began) = (system::now_ms(), Instant::now());
     pool.at(found, Step::Admitting)?;
-    let (member, created, paid) = create(pool, found)?;
-    pool.at(&member, Step::Starting)?;
-    let sandbox = running(pool, &member.name, created)?;
+    let Some((created, paid)) = create(pool, found)? else { return Ok(None) };
+    let sandbox = running(pool, &found.name, created)?;
     let running = Instant::now();
-    sandbox.is_degraded().then(|| output::note(format_args!("{}: {}. Using direct SSH", member.name, sandbox.condition())));
-    pool.at(&member, Step::Connecting)?;
+    sandbox.is_degraded().then(|| output::note(format_args!("{}: {}. Using direct SSH", found.name, sandbox.condition())));
+    pool.at(found, Step::Connecting)?;
     let target = connect(pool.paths, &pool.provider, &sandbox.id, true)?;
     let speed = thread_speed(&target);
     let start = Start { at, paid, starting_ms: millis(running.duration_since(began)), connecting_ms: millis(running.elapsed()), preparing_ms: 0 };
-    let member = pool.modify(&member, |held| {
-        (held.thread_mib_per_second, held.start) = (speed, Some(start));
-        held.environment = Some(sandbox.environment.clone());
-    })?;
-    Ok(Provisioned { member, sandbox, target })
+    let member = pool
+        .store
+        .member(&found.create_key, |held| {
+            (held.thread_mib_per_second, held.start) = (speed, Some(start));
+            held.environment = Some(sandbox.environment.clone());
+            held.clone()
+        })?
+        .ok_or(PoolError::NoLease)?;
+    Ok(Some(Provisioned { member, sandbox, target }))
 }
 
 fn running(pool: &Pool<'_>, name: &str, created: Sandbox) -> Result<Sandbox, PoolError> {
@@ -71,64 +74,79 @@ fn running(pool: &Pool<'_>, name: &str, created: Sandbox) -> Result<Sandbox, Poo
     })
 }
 
-fn create(pool: &Pool<'_>, member: &Member) -> Result<(Member, Sandbox, bool), PoolError> {
+fn create(pool: &Pool<'_>, member: &Member) -> Result<Option<(Sandbox, bool)>, PoolError> {
     let builder = member.role == Role::Builder;
-    let disk = |snapshot: SavedSnapshot| Some((snapshot.artifact.clone()?, snapshot));
+    let project = &pool.project;
     let base = (!builder)
         .then(|| {
-            let name = pool.project.base_name();
+            let name = project.base_name();
             wait::retry(|| pool.provider.saved_snapshot(&name))
         })
         .transpose()?
         .flatten()
-        .and_then(disk);
-    let recorded = base.as_ref().map(|_| pool.store.load()).transpose()?.and_then(|project| project.base);
-    let record = base.as_ref().map(|(_, saved)| BaseRecord::of(recorded, &pool.provider, saved)).transpose()?.flatten();
-    let (from, size) = (base.as_ref().map(|(_, saved)| saved.name.clone()), pool.project.settings.machine);
-    output::note(format_args!("creating {} ({size} machine) from {}", member.name, from.as_deref().unwrap_or("a blank disk")));
-    let stated = &pool.project.config.sandbox.environment;
-    let environment = match member.role {
-        Role::Builder => stated.as_ref().map(|_| BUILDER_ENVIRONMENT.to_owned()),
-        Role::Pool => stated.clone(),
+        .filter(|saved| saved.artifact.is_some());
+    let record = match &base {
+        Some(saved) => BaseRecord::of(pool.store.load()?.base, &pool.provider, saved)?,
+        None => None,
+    };
+    let artifact = base.as_ref().and_then(|saved| saved.artifact.as_deref());
+    let from = base.as_ref().map(|saved| saved.name.as_str());
+    let size = project.settings.machine;
+    output::note(format_args!("creating {} ({size} machine) from {}", member.name, from.unwrap_or("a blank disk")));
+    let stated = project.config.sandbox.environment.as_deref();
+    let (environment, ttl_seconds) = match member.role {
+        Role::Builder => (stated.map(|_| BUILDER_ENVIRONMENT), Some(BUILDER_TTL_SECONDS)),
+        Role::Pool => (stated, project.settings.idle_seconds()),
     };
     let labels = [
-        Some((LABEL_PROJECT, pool.project.name.as_str())),
+        Some((LABEL_PROJECT, project.name.as_str())),
         Some((LABEL_ROLE, member.role.into_str())),
-        (!builder).then(|| (LABEL_BASE, base.as_ref().map_or(NO_BASE, |(artifact, _)| artifact.as_str()))),
+        (!builder).then_some((LABEL_BASE, artifact.unwrap_or(NO_BASE))),
         environment.is_none().then_some((LABEL_NO_ENVIRONMENT, "true")),
     ];
-    let ttl_seconds = match member.role {
-        Role::Builder => Some(BUILDER_TTL_SECONDS),
-        Role::Pool => pool.project.settings.idle_seconds(),
-    };
-    let mut request = CreateSandbox {
-        idempotency_key: member.create_key.clone(),
-        name: member.name.clone(),
+    let request = CreateSandbox {
+        name: Some(&member.name),
         size,
         ttl_seconds,
-        labels: labels.into_iter().flatten().map(|(label, value)| (label.to_owned(), value.to_owned())).collect::<BTreeMap<_, _>>(),
-        no_env: environment.is_none(),
-        environment,
+        labels: labels.into_iter().flatten().collect(),
+        environment: environment.into(),
         from,
         snapshots: builder,
         fail_fast: true,
+        ..CreateSandbox::default()
     };
-    let is_retried = |kind: &ErrorKind| wait::transient(kind) || matches!(kind, ErrorKind::Busy { reason: BusyReason::IdempotencyInProgress, .. } | ErrorKind::AtCapacity { .. });
+    let is_retried = |kind: &ErrorKind| wait::transient(kind) || matches!(kind, ErrorKind::Busy { reason: BusyReason::IdempotencyInProgress } | ErrorKind::AtCapacity);
     let asked = || {
+        let mut key = Cow::Borrowed(member.create_key.as_str());
         wait::retry_for(CREATE_LIMIT, is_retried, || {
-            pool.provider.create(&request).inspect_err(|error| _ = matches!(error.kind(), ErrorKind::AtCapacity { .. }).then(|| request.idempotency_key = Uuid::new_v4().to_string()))
+            pool.provider.create(&request, Some(&key)).inspect_err(|error| _ = matches!(error.kind(), ErrorKind::AtCapacity).then(|| key = Cow::Owned(Uuid::new_v4().to_string())))
         })
     };
+    let needed = || {
+        pool.store.update(|state| {
+            let now = system::now_ms();
+            let needed = !state.has_no_start(now) && state.waiting(stated, now) >= super::supply::available(state, project, now).max(1);
+            (!needed).then(|| state.remove(&member.create_key));
+            needed
+        })
+    };
+    match builder || needed()? {
+        false => return Ok(None),
+        true => {}
+    }
     let (sandbox, paid) = starts::start(&pool.store, &pool.provider, asked)?;
-    base.as_ref().map_or(Ok(()), |(artifact, _)| pool.store.update(|project| (project.base_chosen, project.base) = (Some(artifact.clone()), record.clone())))?;
-    let auto_stop = ttl_seconds.map(|ttl| lease::stop_time(&sandbox, ttl, system::now_ms()));
-    let member = pool.modify(member, |held| {
+    let now = system::now_ms();
+    pool.store.try_update(|state| {
+        let held = state.find_mut(&member.create_key).ok_or(PoolError::NoLease)?;
         held.id = Some(sandbox.id.clone());
-        held.auto_stop = auto_stop;
-        held.recovery.base_pin = Some(base.as_ref().map_or(BasePin::Blank, |(artifact, _)| BasePin::Named(artifact.clone())));
-        held.sync = record.map_or_default(|record| record.sync);
+        held.auto_stop = ttl_seconds.map(|ttl| lease::stop_time(&sandbox, ttl, now));
+        held.recovery.base_pin = Some(artifact.map_or(BasePin::Blank, |id| BasePin::Named(id.to_owned())));
+        held.sync = record.as_ref().map_or_default(|record| record.sync.clone());
+        held.bringing_up.iter_mut().for_each(|claim| (claim.step, claim.since) = (Step::Starting, now));
+        _ = artifact.map(|id| (state.base_chosen, state.base) = (Some(id.to_owned()), record));
+        Ok::<_, PoolError>(())
     })?;
-    Ok((member, sandbox, paid))
+    Ok(Some((sandbox, paid)))
 }
 
 fn thread_speed(target: &Target) -> Option<u32> {

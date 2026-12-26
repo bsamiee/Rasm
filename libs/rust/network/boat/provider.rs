@@ -10,13 +10,12 @@ use itertools::Itertools as _;
 use jiff::Timestamp;
 use reqwest::Method;
 use reqwest::blocking::{Client, RequestBuilder, Response};
-use reqwest::header::RETRY_AFTER;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use url::Url;
 
-use crate::errors::{Cause, ErrorKind, ProviderError};
+use crate::errors::{ErrorKind, ProviderError};
 use crate::sandbox::{CreateSandbox, Deletion, Environment, Sandbox};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -106,37 +105,33 @@ pub struct SavedSnapshot {
     pub saved_at: Option<Timestamp>,
     #[serde(rename = "snapshotId")]
     pub artifact: Option<String>,
+    pub size_bytes: Option<u64>,
+}
+
+impl SavedSnapshot {
+    #[must_use]
+    pub fn saved_from(&self, id: &str, previous: Option<&str>) -> bool {
+        self.status == SnapshotStatus::Ready && self.source_id.as_deref() == Some(id) && previous.zip(self.artifact.as_deref()).is_none_or(|(old, new)| old != new)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr)]
-#[strum(serialize_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case", suffix = "-url")]
 pub enum FileDirection {
-    #[strum(serialize = "upload-url")]
     Upload,
-    #[strum(serialize = "download-url")]
     Download,
 }
 
-macro_rules! envelope {
-    ($($name:ident { $field:ident: $value:ty }),+ $(,)?) => {
-        $(
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct $name {
-                $field: $value,
-            }
-        )+
-    };
+macro_rules! payload {
+    ($field:ident) => {{
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Reply<T> {
+            $field: T,
+        }
+        |reply: Reply<_>| reply.$field
+    }};
 }
-
-envelope!(
-    Environments { environments: Vec<Environment> },
-    SandboxReply { sandbox: Sandbox },
-    DeletionReply { operation: Deletion },
-    SnapshotReply { snapshot: SavedSnapshot },
-    DesktopLink { desktop_url: String },
-    FileLink { url: String },
-);
 
 impl Provider {
     #[must_use]
@@ -148,7 +143,7 @@ impl Provider {
 
     // --- [ENVIRONMENTS] ----------------------------------------------------------------
 
-    pub fn environments(&self) -> Result<Vec<Environment>, ProviderError> { self.request(Method::GET, &["environments"], identity).map(|Environments { environments }| environments) }
+    pub fn environments(&self) -> Result<Vec<Environment>, ProviderError> { self.request(Method::GET, &["environments"], identity).map(payload!(environments)) }
 
     pub fn upgrade_environment(&self, id: &str, sandbox: &str) -> Result<(), ProviderError> {
         #[derive(Deserialize)]
@@ -157,7 +152,7 @@ impl Provider {
             failed: u64,
         }
         let Upgrade { success, failed } = self.request(Method::POST, &["environments", id, "upgrade"], |request| request.json(&json!({ "agentIds": [sandbox] })))?;
-        (success && failed == 0).ok_or_else(|| ProviderError::caused(ErrorKind::Conflict, Cause::UpgradeRefused))
+        (success && failed == 0).ok_or(ProviderError::UpgradeRefused)
     }
 
     // --- [SANDBOXES] -------------------------------------------------------------------
@@ -174,24 +169,26 @@ impl Provider {
     }
 
     pub fn get(&self, id: &str) -> Result<Sandbox, ProviderError> {
-        found(self.request(Method::GET, &["sandboxes", id], identity)).map(|reply| reply.map_or_else(|| Sandbox::gone(id.to_owned()), |SandboxReply { sandbox }| sandbox))
+        found(self.request(Method::GET, &["sandboxes", id], identity)).map(|reply| reply.map_or_else(|| Sandbox::gone(id.to_owned()), payload!(sandbox)))
     }
 
-    pub fn create(&self, sandbox: &CreateSandbox) -> Result<Sandbox, ProviderError> {
-        self.request(Method::POST, &["sandboxes"], |request| request.header("Idempotency-Key", &sandbox.idempotency_key).json(sandbox)).map(|SandboxReply { sandbox }| sandbox)
+    pub fn create(&self, sandbox: &CreateSandbox<'_>, idempotency_key: Option<&str>) -> Result<Sandbox, ProviderError> {
+        let prepare = |request: RequestBuilder| match idempotency_key {
+            Some(key) => request.header("Idempotency-Key", key),
+            None => request,
+        };
+        self.request(Method::POST, &["sandboxes"], |request| prepare(request).json(sandbox)).map(payload!(sandbox))
     }
 
     pub fn set_auto_stop(&self, id: &str, ttl_seconds: Option<u64>) -> Result<Sandbox, ProviderError> {
-        self.request(Method::PATCH, &["sandboxes", id], |request| request.json(&json!({ "ttlSeconds": ttl_seconds }))).map(|SandboxReply { sandbox }| sandbox)
+        self.request(Method::PATCH, &["sandboxes", id], |request| request.json(&json!({ "ttlSeconds": ttl_seconds }))).map(payload!(sandbox))
     }
 
     pub fn delete(&self, id: &str) -> Result<Deletion, ProviderError> {
-        self.request(Method::DELETE, &["sandboxes", id], |request| request.header("X-Ascii-Confirm-Delete", id)).map(|DeletionReply { operation }| operation)
+        self.request(Method::DELETE, &["sandboxes", id], |request| request.header("X-Ascii-Confirm-Delete", id)).map(payload!(operation))
     }
 
-    pub fn deletion(&self, operation_id: &str) -> Result<Deletion, ProviderError> {
-        self.request(Method::GET, &["deletion-operations", operation_id], identity).map(|DeletionReply { operation }| operation)
-    }
+    pub fn deletion(&self, operation_id: &str) -> Result<Deletion, ProviderError> { self.request(Method::GET, &["deletion-operations", operation_id], identity).map(payload!(operation)) }
 
     // --- [ACCESS] ----------------------------------------------------------------------
 
@@ -207,9 +204,7 @@ impl Provider {
         Ok((ssh_endpoint.or_else(|| machine_ip.map(|ip| SocketAddr::new(ip, 22))).ok_or(ErrorKind::InvalidResponse)?, ssh_user))
     }
 
-    pub fn desktop_link(&self, id: &str) -> Result<String, ProviderError> {
-        self.request(Method::POST, &["sandboxes", id, "desktop"], |request| request.json(&json!({}))).map(|DesktopLink { desktop_url }| desktop_url)
-    }
+    pub fn desktop_link(&self, id: &str) -> Result<String, ProviderError> { self.request(Method::POST, &["sandboxes", id, "desktop"], |request| request.json(&json!({}))).map(payload!(desktop_url)) }
 
     pub fn host_port(&self, id: &str, port: u16, localhost: bool) -> Result<HostedPort, ProviderError> {
         #[derive(Serialize)]
@@ -223,8 +218,8 @@ impl Provider {
 
     // --- [FILES] -----------------------------------------------------------------------
 
-    pub fn signed_file_url(&self, direction: FileDirection, id: &str, path: &str, lifetime: Duration) -> Result<String, ProviderError> {
-        self.request(Method::POST, &["sandboxes", id, "files", direction.into()], |request| request.json(&json!({ "path": path, "ttlSeconds": lifetime.as_secs() }))).map(|FileLink { url }| url)
+    pub fn signed_file_url(&self, direction: FileDirection, id: &str, path: &str, lifetime: Duration) -> Result<Url, ProviderError> {
+        self.request(Method::POST, &["sandboxes", id, "files", direction.into()], |request| request.json(&json!({ "path": path, "ttlSeconds": lifetime.as_secs() }))).map(payload!(url))
     }
 
     pub fn upload_file(&self, id: &str, remote_path: &str, file: &Path, timeout: impl FnOnce(u64) -> Duration) -> Result<(), ProviderError> {
@@ -242,12 +237,16 @@ impl Provider {
 
     // --- [SNAPSHOTS] -------------------------------------------------------------------
 
-    pub fn save_snapshot(&self, sandbox_id: &str, name: &str, exact: bool) -> Result<(), ProviderError> {
-        self.request::<IgnoredAny>(Method::POST, &["saved-snapshots"], |request| request.json(&json!({ "sandboxId": sandbox_id, "name": name, "exact": exact }))).map(drop)
+    pub fn save_snapshot(&self, sandbox_id: &str, name: &str, exact: bool) -> Result<SavedSnapshot, ProviderError> {
+        self.request(Method::POST, &["saved-snapshots"], |request| request.json(&json!({ "sandboxId": sandbox_id, "name": name, "exact": exact }))).map(payload!(snapshot))
+    }
+
+    pub fn saved_snapshots(&self) -> Result<Vec<SavedSnapshot>, ProviderError> {
+        self.request(Method::GET, &["saved-snapshots"], |request| request.query(&[("include", "origin")])).map(payload!(snapshots))
     }
 
     pub fn saved_snapshot(&self, name: &str) -> Result<Option<SavedSnapshot>, ProviderError> {
-        found(self.request(Method::GET, &["saved-snapshots", name], |request| request.query(&[("include", "origin")]))).map(|reply| reply.map(|SnapshotReply { snapshot }| snapshot))
+        found(self.request(Method::GET, &["saved-snapshots", name], |request| request.query(&[("include", "origin")]))).map(|reply| reply.map(payload!(snapshot)))
     }
 
     pub fn snapshot_file(&self, artifact: &str, path: &str) -> Result<Option<Response>, ProviderError> {
@@ -260,7 +259,7 @@ impl Provider {
 
     fn request<T>(&self, method: Method, path: &[&str], prepared: impl FnOnce(RequestBuilder) -> RequestBuilder) -> Result<T, ProviderError>
     where T: DeserializeOwned {
-        serde_json::from_slice(&self.send(method, path, prepared)?.bytes()?).map_err(ProviderError::from)
+        self.send(method, path, prepared)?.json().map_err(ProviderError::from)
     }
 
     fn send(&self, method: Method, path: &[&str], prepared: impl FnOnce(RequestBuilder) -> RequestBuilder) -> Result<Response, ProviderError> {
@@ -269,10 +268,7 @@ impl Provider {
         let response = prepared(self.client.request(method, url).bearer_auth(&self.key)).send()?;
         match response.status() {
             status if status.is_success() => Ok(response),
-            status => {
-                let retry_after = response.headers().get(RETRY_AFTER).and_then(|delay| delay.to_str().ok()?.parse().ok());
-                Err(ProviderError::refused(status, retry_after, &response.bytes()?))
-            }
+            _ => Err(ProviderError::refused(response)),
         }
     }
 }

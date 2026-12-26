@@ -14,7 +14,6 @@ use crate::errors::{AppError, Failure};
 use crate::pool::lease::detach;
 use crate::pool::{LABEL_ROLE, Pool, PoolError, START_LIMIT};
 use crate::runs::rfc3339;
-use crate::signals::Interrupts;
 use crate::state::{ProjectState, Refresh, Role};
 use crate::transport::TransferError;
 use crate::{Context, output, system};
@@ -32,7 +31,7 @@ impl Progress {
     pub(super) fn of(held: &ProjectState) -> Self {
         match &held.refresh {
             None => Self::default(),
-            Some(Refresh::Running { pid, at }) if system::runs_since(*pid, *at) => Self { refreshing: true, ..Self::default() },
+            Some(Refresh::Running { pid, at }) if system::liveness()(*pid, *at) => Self { refreshing: true, ..Self::default() },
             Some(Refresh::Running { at, .. }) => Self::failed("interrupted", "the refresh process exited without reporting a result", *at, system::now_ms()),
             Some(Refresh::Failed { code, message, at }) => Self::failed(code, message, *at, system::now_ms()),
         }
@@ -135,7 +134,7 @@ fn logged(pool: &Pool<'_>, commit: &str, recipe: Recipe) -> Result<(), AppError>
     let mut log = OpenOptions::new().append(true).create(true).open(path).map_err(TransferError::io("opening the base refresh log"))?;
     let mut write = |line: String| writeln!(log, "{} {line}", rfc3339(system::now_ms())).map_err(TransferError::io("writing the base refresh log"));
     write(format!("building the base from {commit}"))?;
-    let built = build(pool, &Interrupts::install()?, commit, recipe);
+    let built = build(pool, &crate::signals::install()?, commit, recipe);
     write(built.as_ref().map_or_else(|error| format!("failed ({})", error.code()), |record| format!("saved {}", record.snapshot)))?;
     built.map(drop)
 }

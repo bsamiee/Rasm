@@ -3,12 +3,14 @@
 mod trailer;
 
 use core::time::Duration;
+use std::borrow::Cow;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, LazyLock};
 
 use itertools::Itertools as _;
 use rasm_boat::Provider;
+use rasm_ssh::forward::Forward;
 use rasm_ssh::{Multiplexing, Target};
 use serde_json::json;
 use xxhash_rust::xxh3::xxh3_64;
@@ -54,7 +56,8 @@ impl Spec {
             "services": service,
         })
         .to_string();
-        Self { hash: content_hash(text.as_bytes()).into(), text: text.into(), checkout: Arc::from(project.checkout.as_str()) }
+        let hash = content_hash(text.as_bytes()).into();
+        Self { text: text.into(), hash, checkout: Arc::from(project.checkout.as_str()) }
     }
 }
 
@@ -72,7 +75,7 @@ pub(crate) struct Host {
     pub target: Target,
     pub upload: Option<SignedUpload>,
     pub spec: Option<Spec>,
-    pub dedicated: Option<Vec<String>>,
+    pub dedicated: Option<Vec<Forward>>,
     pub member: Option<String>,
 }
 
@@ -82,26 +85,27 @@ pub(crate) struct SignedUpload {
 }
 
 impl Host {
-    fn write(&self, path: &str, content: &str) -> Result<(), AppError> {
-        let quoted = shell_quote(path);
-        let step = format!("uploading {path} to {}", self.target.alias());
-        let folder = Path::new(path).parent().and_then(Path::to_str).unwrap_or(".");
-        let script = format!("mkdir -p {} && cat >{quoted}.$$ && mv {quoted}.$$ {quoted}", shell_quote(folder));
-        let sent = transport::run(&self.target, &script, Stdio::piped(), content.as_bytes(), &step, Duration::from_mins(2)).map_err(|error| self.explain_timeout(error.into()))?;
-        Ok(sent.status.success().ok_or_else(|| TransferError::Ssh { step, status: sent.status, stderr: text(&sent.stderr) })?)
-    }
-
     pub(crate) fn command(&self, args: &[String]) -> Command {
         let dedicated = self.dedicated.as_deref().filter(|_| args.first().is_some_and(|mode| mode == "serve"));
-        let mut command = dedicated
-            .map_or_else(|| self.target.command(Multiplexing::Shared, ["-q", "-T"]), |forwards| self.target.command(Multiplexing::Dedicated, forwards.iter().map(String::as_str).chain(["-T"])));
+        let mut command = dedicated.map_or_else(|| self.target.command(Multiplexing::Shared, ["-q", "-T"]), |forwards| self.target.tunnel(forwards));
         command.arg(remote_invocation(self.spec.as_ref().map(|spec| spec.checkout.as_ref()), self.member.as_deref(), args));
         command
     }
 
     pub(crate) fn install(&self) -> Result<(), AppError> {
-        self.write(&SCRIPT_PATH, SCRIPT)?;
-        self.spec.as_ref().map_or(Ok(()), |spec| self.write(&format!("{REMOTE_STATE_DIR}/specs/{}.json", spec.hash), &spec.text))
+        let path = SCRIPT_PATH.as_str();
+        let (script, input) = match self.spec.as_ref() {
+            None => (format!("cat >{path}.$$"), Cow::Borrowed(SCRIPT.as_bytes())),
+            Some(spec) => {
+                let definition = format!("{REMOTE_STATE_DIR}/specs/{}.json", spec.hash);
+                let split = format!("head -c {} >{path}.$$ && cat >{definition}.$$ && mv {definition}.$$ {definition}", SCRIPT.len());
+                (split, Cow::Owned([SCRIPT.as_bytes(), spec.text.as_bytes()].concat()))
+            }
+        };
+        let script = format!("mkdir -p {REMOTE_STATE_DIR}/bin {REMOTE_STATE_DIR}/specs && {script} && mv {path}.$$ {path}");
+        let step = format!("uploading {path} to {}", self.target.alias());
+        let sent = transport::run(&self.target, &script, Stdio::piped(), &input, &step, Duration::from_mins(2)).map_err(|error| self.explain_timeout(error.into()))?;
+        Ok(sent.status.success().ok_or_else(|| TransferError::Ssh { step, status: sent.status, stderr: text(&sent.stderr) })?)
     }
 
     pub(crate) fn explain_timeout(&self, error: AppError) -> AppError {
@@ -136,8 +140,11 @@ pub(crate) fn content_hash(bytes: &[u8]) -> String { format!("{:016x}", xxh3_64(
 pub(crate) fn upload_threshold() -> u64 { std::env::var("BOATPARTY_SIGNED_URL_MIN_BYTES").ok().and_then(|value| value.trim().parse().ok()).unwrap_or(512 * 1024) }
 
 pub(crate) fn remote_invocation(checkout: Option<&str>, member: Option<&str>, args: &[String]) -> String {
-    let environment = [("BOATPARTY_RUNNER_REPO", checkout), (MEMBER_ENV, member)].into_iter().filter_map(|(name, value)| Some(format!("{name}={} ", shell_quote(value?))));
-    format!("[ -f {path} ] || exit {EXIT_MISSING}; {}exec bash {path} {}", environment.format(""), args.iter().map(|arg| shell_quote(arg)).format(" "), path = *SCRIPT_PATH)
+    let environment = [("BOATPARTY_RUNNER_REPO", checkout), (MEMBER_ENV, member)]
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, shell_quote(value?))))
+        .format_with("", |(name, value), out| out(&format_args!("{name}={value} ")));
+    format!("[ -f {path} ] || exit {EXIT_MISSING}; {environment}exec bash {path} {}", args.iter().map(|arg| shell_quote(arg)).format(" "), path = *SCRIPT_PATH)
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -9,10 +9,10 @@ use std::sync::{Arc, OnceLock};
 use std::{env, io};
 
 use camino::Utf8PathBuf;
-use clap::builder::{CommandExt, Resettable, Styles};
 use clap::error::ErrorKind;
 use clap::parser::ValueSource;
 use clap::{Arg, ArgMatches, Args, Command, CommandFactory, FromArgMatches, Parser, ValueHint, value_parser};
+use clap_builder::builder::{CommandExt, Resettable, Styles};
 use clap_complete::CompleteEnv;
 use enum_map::EnumMap;
 use etcetera::base_strategy::{BaseStrategy, Xdg, choose_native_strategy};
@@ -24,6 +24,7 @@ use rasm_processes::signals::{Signal, subscribe};
 use rasm_telemetry::process::{self, Filter, Layer, Lenient, MakeWriter, Program, Refusal, Variable};
 use strum::VariantArray as _;
 use tokio::runtime::Builder;
+use tracing_subscriber::layer::Identity;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -69,12 +70,9 @@ pub enum Folder {
 
 impl Folder {
     #[must_use]
-    pub fn nested(self, mut root: Utf8PathBuf) -> Utf8PathBuf {
+    pub fn nested(self, root: Utf8PathBuf) -> Utf8PathBuf {
         match self {
-            Self::Output(artifact) => {
-                root.push(<&str>::from(artifact));
-                root
-            }
+            Self::Output(artifact) => root.join(<&str>::from(artifact)),
             Self::Config | Self::Cache | Self::State | Self::Runtime => root,
         }
     }
@@ -89,25 +87,30 @@ pub enum BaseDirectories {
 
 impl BaseDirectories {
     #[must_use]
-    pub fn folder(self, program: &str, folder: Folder) -> Option<Utf8PathBuf> {
-        let base: Box<dyn BaseStrategy> = match self {
-            Self::Native => Box::new(choose_native_strategy().ok()?),
-            Self::Xdg => Box::new(Xdg::new().ok()?),
-        };
-        let path = match (folder, base.state_dir()) {
-            (Folder::Output(Artifact::Log) | Folder::State, Some(state)) => state.join(program),
-            (Folder::Output(Artifact::Log), None) => cfg_select! {
-                windows => base.cache_dir().join(program).join("logs"),
-                _ => base.home_dir().join("Library").join("Logs").join(program),
-            },
-            (Folder::Output(artifact @ (Artifact::Image | Artifact::Video | Artifact::Audio)), _) => base.cache_dir().join(program).join(<&str>::from(artifact)),
-            (Folder::Config, Some(_)) => base.config_dir().join(program),
-            (Folder::State, None) if cfg!(windows) => base.cache_dir().join(program),
-            (Folder::Config | Folder::State, None) => base.data_dir().join(program),
-            (Folder::Cache, _) => base.cache_dir().join(program),
-            (Folder::Runtime, _) => base.runtime_dir().unwrap_or_else(|| base.cache_dir()).join(program),
-        };
-        Utf8PathBuf::from_path_buf(path).ok()
+    pub fn folders(self, program: &str) -> impl Fn(Folder) -> Option<Utf8PathBuf> {
+        let base = std::cell::LazyCell::new(move || -> Option<Box<dyn BaseStrategy>> {
+            Some(match self {
+                Self::Native => Box::new(choose_native_strategy().ok()?),
+                Self::Xdg => Box::new(Xdg::new().ok()?),
+            })
+        });
+        move |folder| {
+            let base = base.as_deref()?;
+            let path = match (folder, base.state_dir()) {
+                (Folder::Output(Artifact::Log) | Folder::State, Some(state)) => state.join(program),
+                (Folder::Output(Artifact::Log), None) => cfg_select! {
+                    windows => base.cache_dir().join(program).join("logs"),
+                    _ => base.home_dir().join("Library").join("Logs").join(program),
+                },
+                (Folder::Output(artifact @ (Artifact::Image | Artifact::Video | Artifact::Audio)), _) => base.cache_dir().join(program).join(<&str>::from(artifact)),
+                (Folder::Config, Some(_)) => base.config_dir().join(program),
+                (Folder::State, None) if cfg!(windows) => base.cache_dir().join(program),
+                (Folder::Config | Folder::State, None) => base.data_dir().join(program),
+                (Folder::Cache, _) => base.cache_dir().join(program),
+                (Folder::Runtime, _) => base.runtime_dir().unwrap_or_else(|| base.cache_dir()).join(program),
+            };
+            Utf8PathBuf::from_path_buf(path).ok()
+        }
     }
 }
 
@@ -131,7 +134,9 @@ impl clap::builder::TypedValueParser for Manual {
 #[derive(Args)]
 #[group(skip)]
 #[command(next_help_heading = "Process")]
-struct Named {
+struct Options {
+    #[command(flatten)]
+    color: colorchoice_clap::Color,
     #[arg(long, global = true, add = Variable::Prefixed, value_name = "DIRECTORY", value_hint = ValueHint::DirPath, value_parser = Lenient(Utf8PathBuf::from_str))]
     #[arg(help = "Folder of logs, images, video, and audio, each kind in its own subfolder, default the program's own per-user log folder and its cache folder by kind")]
     output_dir: Option<Result<Option<Utf8PathBuf>, Refusal>>,
@@ -152,13 +157,12 @@ struct Named {
     telemetry: process::Options,
 }
 
-#[derive(Args)]
+#[derive(Args, Debug)]
 #[group(skip)]
-struct Options {
-    #[command(flatten)]
-    color: colorchoice_clap::Color,
-    #[command(flatten)]
-    named: Named,
+pub struct Layers {
+    #[arg(long, global = true, add = Variable::Prefixed, value_name = "PATH", value_hint = ValueHint::FilePath)]
+    #[arg(help = "Settings file layered over earlier ones and field defaults")]
+    pub settings: Vec<Utf8PathBuf>,
 }
 
 #[derive(Debug)]
@@ -217,8 +221,8 @@ pub struct Invocation<A> {
 
 #[derive(Debug, derive_more::Display)]
 pub enum Operation {
-    #[display("start async runtime")]
-    Runtime,
+    #[display("start async executor")]
+    Executor,
     #[display("read this executable")]
     Executable,
     #[display("listen for shutdown signals")]
@@ -244,10 +248,6 @@ impl From<InvocationError> for sysexits::ExitCode {
             InvocationError::Folder { .. } => Self::Config,
         }
     }
-}
-
-impl From<InvocationError> for NEVec<InvocationError> {
-    fn from(value: InvocationError) -> Self { Self::new(value) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -288,110 +288,144 @@ fn environment(command: &Command, matches: &ArgMatches) -> (Vec<(OsString, OsStr
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub fn run<A, W, L, T, E>(
-    program: Program,
-    stderr: W,
-    layer: L,
-    runtime: impl FnOnce(&A) -> Builder,
-    work: impl AsyncFnOnce(Invocation<A>, BoxStream<'static, Signal>) -> Result<T, NEVec<E>>,
-) -> ExitCode
-where
-    A: CommandFactory + FromArgMatches,
-    W: MakeWriter,
-    L: Layer,
-    T: Termination,
-    E: Failure,
-{
-    fn class<F>(failures: NEVec<F>) -> sysexits::ExitCode
-    where F: Into<sysexits::ExitCode> {
-        failures.into_nonempty_iter().next().0.into()
+#[derive(Debug)]
+pub struct Application<B, L = Identity> {
+    pub telemetry: Program,
+    pub layer: L,
+    pub executor: B,
+}
+
+#[must_use]
+pub fn application<A>(scopes: impl IntoIterator<Item = &'static str>) -> Application<fn(&A) -> Builder> {
+    Application { telemetry: Program { scopes: scopes.into_iter().map(|scope| (scope, None)).collect(), .. }, layer: Identity::new(), executor: |_| Builder::new_current_thread() }
+}
+
+impl<B, L: Layer> Application<B, L> {
+    pub fn run<A, T, E>(self, work: impl AsyncFnOnce(Invocation<A>, BoxStream<'static, Signal>) -> Result<T, E>) -> ExitCode
+    where
+        A: CommandFactory + FromArgMatches,
+        B: FnOnce(&A) -> Builder,
+        T: Termination,
+        E: Failure,
+    {
+        self.dispatch(env::args_os(), io::stderr, async |invocation, signals| work(invocation, signals).await.map_err(NEVec::new))
     }
 
-    let factory = || {
-        fn prefixed(command: Command, prefix: &str) -> Command {
-            command
-                .mut_args(|argument| match argument.get::<Variable>() {
-                    Some(Variable::Prefixed) => {
-                        let key = argument.get_id().as_str().to_shouty_snake_case();
-                        argument.env(format!("{prefix}_{key}"))
-                    }
-                    Some(Variable::Standard) | None => argument,
-                })
-                .mut_subcommands(|command| prefixed(command, prefix))
+    pub fn dispatch<A, T, E>(
+        self,
+        arguments: impl IntoIterator<Item: Into<OsString>>,
+        stderr: impl MakeWriter,
+        work: impl AsyncFnOnce(Invocation<A>, BoxStream<'static, Signal>) -> Result<T, NEVec<E>>,
+    ) -> ExitCode
+    where
+        A: CommandFactory + FromArgMatches,
+        B: FnOnce(&A) -> Builder,
+        T: Termination,
+        E: Failure,
+    {
+        fn class<F>(failures: NEVec<F>) -> sysexits::ExitCode
+        where F: Into<sysexits::ExitCode> {
+            failures.into_nonempty_iter().next().0.into()
         }
-        let command = Augmented::<Options, A>::command();
-        let command = if command.is_multicall_set() { command.multicall(false).no_binary_name(true).display_name("") } else { command };
-        let command = command.arg(
-            Arg::new(MANUAL).long(MANUAL).global(true).value_name("DIRECTORY").value_hint(ValueHint::DirPath).help("Write man pages into DIRECTORY and exit").value_parser(value_parser!(Utf8PathBuf)),
-        );
-        let prefix = command.get_name().to_shouty_snake_case();
-        prefixed(command, &prefix)
-    };
-    CompleteEnv::with_factory(factory).complete();
 
-    let manual = Arc::new(OnceLock::new());
-    let mut command = factory().mut_arg(MANUAL, |arg| arg.value_parser(Manual(manual.clone())));
-    let arguments = env::args_os().collect::<Vec<_>>();
-    let arguments = match arguments.as_slice() {
-        [called, rest @ ..] if command.is_no_binary_name_set() => {
-            let called = Path::new(called);
-            let applet = cfg_select! {
-                windows => called.file_stem(),
-                _ => called.file_name(),
-            };
-            iter::chain(applet, rest.iter().map(OsString::as_os_str)).collect::<Vec<_>>()
-        }
-        arguments => arguments.iter().map(OsString::as_os_str).collect(),
-    };
-    let ExitStatus(status) = command.get().copied().unwrap_or_default();
-    let directories = command.get::<BaseDirectories>().copied().unwrap_or_default();
-    let printed = |error: &clap::Error, printed: ExitCode| error.print().map_or_else(|source| status(source.into()), |()| printed);
-    let exited = |error: &clap::Error| printed(error, if error.use_stderr() { status(sysexits::ExitCode::Usage) } else { ExitCode::SUCCESS });
-    let started = command.try_get_matches_from_mut(arguments).map_err(|error| match manual.get() {
-        Some(directory) => Either::Left(directory.clone()),
-        None => Either::Right(exited(&error)),
-    });
-    let reported = |error: InvocationError| printed(&clap::Error::raw(ErrorKind::Io, format_args!("{}\n", Report::new(&error))).with_cmd(&command), status(error.into()));
-    let written = |directory: Utf8PathBuf| {
-        try bikeshed Result<(), InvocationError> {
-            fs_err::create_dir_all(&directory).map_err(InvocationError::File)?;
-            let mut documented = factory().disable_help_subcommand(true);
-            documented.build();
-            let applets = documented.is_no_binary_name_set().then(|| documented.get_subcommands().cloned().collect());
-            applets
-                .unwrap_or_else(|| vec![documented])
-                .into_iter()
-                .try_for_each(|page| clap_mangen::generate_to(page, &directory))
-                .map_err(|source| InvocationError::Io { operation: Operation::Manual(directory), source })?
-        }
-        .map_or_else(reported, |()| ExitCode::SUCCESS)
-    };
-
-    let finished = try bikeshed Result<ExitCode, ExitCode> {
-        let mut matches = started.map_err(|action| action.either(written, convert::identity))?;
-        let (export, settings) = environment(&command, &matches);
-        let Augmented { options: Options { color, named: Named { output_dir, config_dir, cache_dir, state_dir, runtime_dir, telemetry } }, args } =
-            Augmented::<Options, A>::from_arg_matches_mut(&mut matches).map_err(|error| exited(&error.format(&mut command.clone())))?;
-        color.write_global();
-
-        let executable = env::current_exe().map_err(|source| reported(InvocationError::Io { operation: Operation::Executable, source }))?;
-        let runtime = runtime(&args).enable_all().build().map_err(|source| reported(InvocationError::Io { operation: Operation::Runtime, source }))?;
-        let chosen = EnumMap::<Root, _>::from_array([output_dir, config_dir, cache_dir, state_dir, runtime_dir].map(|row| row.transpose().map(Option::flatten)));
-        let folders = EnumMap::from_fn(|folder: Folder| {
-            chosen[Root::from(folder)].as_ref().ok().and_then(Option::as_ref).map(|root| folder.nested(root.clone())).or_else(|| directories.folder(command.get_name(), folder))
-        });
-
-        let (log, styles) = (folders[Folder::Output(Artifact::Log)].clone(), command.get_styles().clone());
-        let program = Program { refused: program.refused.into_iter().chain(chosen.into_values().filter_map(Result::err)).collect(), ..program };
-        runtime.block_on(async {
-            match subscribe(Signal::VARIANTS.iter().copied()) {
-                Ok(signals) => telemetry
-                    .instrumented(&command, program, log, stderr, layer, async |filter, parent| work(Invocation { args, executable, styles, folders, filter, parent, settings, export }, signals).await)
-                    .await
-                    .map_or_else(|failures| status(failures.either(class, class)), Termination::report),
-                Err(source) => reported(InvocationError::Io { operation: Operation::Signal, source }),
+        let Self { telemetry: program, layer, executor } = self;
+        let factory = || {
+            fn prefixed(command: Command, prefix: &str) -> Command {
+                command
+                    .mut_args(|argument| match argument.get::<Variable>() {
+                        Some(Variable::Prefixed) => {
+                            let key = argument.get_id().as_str().to_shouty_snake_case();
+                            argument.env(format!("{prefix}_{key}"))
+                        }
+                        Some(Variable::Standard) | None => argument,
+                    })
+                    .mut_subcommands(|command| prefixed(command, prefix))
             }
-        })
-    };
-    finished.unwrap_or_else(convert::identity)
+            let command = match Augmented::<Options, A>::command() {
+                command if command.is_multicall_set() => command.multicall(false).no_binary_name(true).display_name(""),
+                command => command,
+            };
+            let command = command.arg(
+                Arg::new(MANUAL)
+                    .long(MANUAL)
+                    .global(true)
+                    .value_name("DIRECTORY")
+                    .value_hint(ValueHint::DirPath)
+                    .help("Write man pages into DIRECTORY and exit")
+                    .value_parser(value_parser!(Utf8PathBuf)),
+            );
+            let prefix = command.get_name().to_shouty_snake_case();
+            prefixed(command, &prefix)
+        };
+        let arguments = arguments.into_iter().map(Into::into).collect::<Vec<OsString>>();
+        let completed = CompleteEnv::with_factory(factory).try_complete(&arguments, env::current_dir().ok().as_deref());
+        let manual = Arc::new(OnceLock::new());
+        let mut command = factory().mut_arg(MANUAL, |arg| arg.value_parser(Manual(manual.clone())));
+        let arguments = match arguments.as_slice() {
+            [called, rest @ ..] if command.is_no_binary_name_set() => {
+                let called = Path::new(called);
+                let applet = cfg_select! {
+                    windows => called.file_stem(),
+                    _ => called.file_name(),
+                };
+                Either::Left(iter::chain(applet, rest.iter().map(OsString::as_os_str)))
+            }
+            arguments => Either::Right(arguments.iter().map(OsString::as_os_str)),
+        };
+        let ExitStatus(status) = command.get().copied().unwrap_or_default();
+        let directories = command.get::<BaseDirectories>().copied().unwrap_or_default();
+        let printed = |error: &clap::Error, printed: ExitCode| error.print().map_or_else(|source| status(source.into()), |()| printed);
+        let exited = |error: &clap::Error| match error {
+            error if error.use_stderr() => printed(error, status(sysexits::ExitCode::Usage)),
+            error => printed(error, ExitCode::SUCCESS),
+        };
+        let started = completed.map_err(|error| Either::Right(exited(&error))).and_then(|completed| {
+            (!completed).ok_or(Either::Right(ExitCode::SUCCESS))?;
+            command.try_get_matches_from_mut(arguments).map_err(|error| manual.get().cloned().map_or_else(|| Either::Right(exited(&error)), Either::Left))
+        });
+        let reported = |error: InvocationError| printed(&clap::Error::raw(ErrorKind::Io, format_args!("{}\n", Report::new(&error))).with_cmd(&command), status(error.into()));
+        let written = |directory: Utf8PathBuf| {
+            try bikeshed Result<(), InvocationError> {
+                fs_err::create_dir_all(&directory).map_err(InvocationError::File)?;
+                let mut documented = factory().disable_help_subcommand(true);
+                documented.build();
+                let applets = documented.is_no_binary_name_set().then(|| documented.get_subcommands().cloned().collect());
+                applets
+                    .unwrap_or_else(|| vec![documented])
+                    .into_iter()
+                    .try_for_each(|page| clap_mangen::generate_to(page, &directory))
+                    .map_err(|source| InvocationError::Io { operation: Operation::Manual(directory), source })?
+            }
+            .map_or_else(reported, |()| ExitCode::SUCCESS)
+        };
+
+        let finished = try bikeshed Result<ExitCode, ExitCode> {
+            let mut matches = started.map_err(|action| action.either(written, convert::identity))?;
+            let (export, settings) = environment(&command, &matches);
+            let Augmented { options: Options { color, output_dir, config_dir, cache_dir, state_dir, runtime_dir, telemetry }, args } =
+                Augmented::<Options, A>::from_arg_matches_mut(&mut matches).map_err(|error| exited(&error.format(&mut command.clone())))?;
+            color.write_global();
+
+            let executable = env::current_exe().map_err(|source| reported(InvocationError::Io { operation: Operation::Executable, source }))?;
+            let executor = executor(&args).enable_all().build().map_err(|source| reported(InvocationError::Io { operation: Operation::Executor, source }))?;
+            let chosen = EnumMap::<Root, _>::from_array([output_dir, config_dir, cache_dir, state_dir, runtime_dir].map(|row| row.transpose().map(Option::flatten)));
+            let defaults = directories.folders(command.get_name());
+            let folders = EnumMap::from_fn(|folder: Folder| chosen[Root::from(folder)].as_ref().ok().and_then(Option::as_ref).map(|root| folder.nested(root.clone())).or_else(|| defaults(folder)));
+
+            let (log, styles) = (folders[Folder::Output(Artifact::Log)].clone(), command.get_styles().clone());
+            let program = Program { refused: program.refused.into_iter().chain(chosen.into_values().filter_map(Result::err)).collect(), ..program };
+            executor.block_on(async {
+                match subscribe(Signal::VARIANTS.iter().copied()) {
+                    Ok(signals) => telemetry
+                        .instrumented(&command, program, log, stderr, layer, async |filter, parent| {
+                            work(Invocation { args, executable, styles, folders, filter, parent, settings, export }, signals).await
+                        })
+                        .await
+                        .map_or_else(|failures| status(failures.either(class, class)), Termination::report),
+                    Err(source) => reported(InvocationError::Io { operation: Operation::Signal, source }),
+                }
+            })
+        };
+        finished.unwrap_or_else(convert::identity)
+    }
 }

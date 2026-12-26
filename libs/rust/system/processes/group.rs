@@ -16,6 +16,7 @@ use std::process::{ExitStatus, Stdio};
 #[cfg(unix)]
 use std::{env, thread};
 
+use futures::FutureExt as _;
 #[cfg(unix)]
 use nix::sys::signal::{SIGHUP, SIGINT, SIGTERM, SigSet, SigmaskHow, Signal, killpg, pthread_sigmask};
 #[cfg(unix)]
@@ -31,7 +32,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::UnixStream;
 #[cfg(unix)]
 use tokio::process::Child;
-use tokio::process::Command;
+use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::time::error::Elapsed;
 use tokio::time::timeout;
 
@@ -69,10 +70,11 @@ impl Group {
                     .stdin(watch)
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
+                    .kill_on_drop(true)
                     .process_group(0);
                 _ = unsafe { keeper.pre_exec(move || pthread_sigmask(SigmaskHow::SIG_BLOCK, Some(&shielded), None).map_err(io::Error::from)) };
                 let leader = keeper.spawn()?;
-                let group = leader.id().and_then(|id| i32::try_from(id).ok()).ok_or(io::ErrorKind::NotFound)?;
+                let group = leader.id().and_then(u32::checked_cast::<i32>).ok_or(io::ErrorKind::NotFound)?;
                 let mut command = command;
                 let child = command.process_group(group).kill_on_drop(true).spawn()?;
                 Ok(Self { inner: OwnedGroup { child, leader, group: Pid::from_raw(group), parent: Some(parent) } })
@@ -82,6 +84,13 @@ impl Group {
                 CommandWrap::from(command).wrap(KillOnDrop).wrap(JobObject).spawn().map(|inner| Self { inner })
             }}
         }
+    }
+
+    pub fn piped(mut command: Command, grace: Duration) -> io::Result<(Self, ChildStdin, ChildStdout, ChildStderr)> {
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = Self::spawn(command, grace)?;
+        let ((stdin, stdout), stderr) = child.stdin().take().zip(child.stdout().take()).zip(child.stderr().take()).ok_or(io::ErrorKind::BrokenPipe)?;
+        Ok((child, stdin, stdout, stderr))
     }
 
     pub fn connected(mut command: Command, buffer: NonZero<usize>, grace: Duration) -> Result<(Self, impl AsyncRead + Send + Unpin + 'static, impl AsyncWrite + Send + Unpin + 'static), ProgramError> {
@@ -110,6 +119,11 @@ impl Group {
                 },
         }
         .map_err(|source| ProgramError { program, source })
+    }
+
+    pub async fn reap_after(self, grace: Duration, reading: impl Future<Output = Duration>) -> io::Result<(ExitStatus, Option<Duration>)> {
+        let reading = reading.shared();
+        self.reap(grace, reading.clone(), reading).await
     }
 
     pub async fn reap<T>(mut self, grace: Duration, stopping: impl Future<Output = Duration>, reading: impl Future<Output = T>) -> io::Result<(ExitStatus, Option<T>)> {
@@ -153,7 +167,10 @@ impl Group {
         });
 
         let (status, read) = tokio::select! {
-            status = &mut ended => (status, timeout(grace, reading).await.ok()),
+            status = &mut ended => (status, match timeout(grace, reading).await {
+                Ok(value) => Some(value),
+                Err(Elapsed { .. }) => None,
+            }),
             read = &mut reading => (ended.await, Some(read)),
         };
         Ok((status?, read))

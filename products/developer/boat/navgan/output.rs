@@ -2,9 +2,9 @@ use core::fmt::Display;
 use core::ops::AddAssign;
 use core::time::Duration;
 use std::io::{self, Write as _};
-use std::time::Instant;
 
 use serde::Serialize;
+use tokio::time::Instant;
 
 use crate::errors::AppError;
 use crate::state::Member;
@@ -13,24 +13,28 @@ use crate::stream;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Output {
-    pub(crate) json: bool,
-    pub(crate) frames: bool,
+pub(crate) enum Output {
+    #[default]
+    Text,
+    Json,
+    Frames,
 }
 
 impl Output {
+    pub(crate) const fn is_json(self) -> bool { !matches!(self, Self::Text) }
+
     pub(crate) fn report(self, document: impl Serialize, text: impl FnOnce()) {
-        match self.json {
-            true => print(&Document::of(Ok(document))),
-            false => text(),
+        match self {
+            Self::Text => text(),
+            Self::Json | Self::Frames => print(&Document::of(Ok(document))),
         }
     }
 
     pub(crate) fn error(self, error: &AppError) {
-        match (self.json, self.frames) {
-            (true, true) => stream::frame("result", Document::<()>::of(Err(error))),
-            (true, false) => print(&Document::<()>::of(Err(error))),
-            (false, _) => {}
+        match self {
+            Self::Frames => stream::frame("result", Document::<()>::of(Err(error))),
+            Self::Json => print(&Document::<()>::of(Err(error))),
+            Self::Text => {}
         }
         note(format_args!("error: {error}"));
     }

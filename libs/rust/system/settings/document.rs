@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use annotate_snippets::{AnnotationKind, Element, Level, Renderer, Snippet};
 use rasm_files::{Publication, read_text_optional, write_atomic};
+use serde_core::de::DeserializeOwned;
 use serde_core::{Deserialize, Serialize};
 use toml::de::{DeTable, Deserializer};
 
-use crate::errors::{LoadError, WriteError};
+use crate::errors::DocumentError;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,20 +22,37 @@ pub struct Document {
 impl Document {
     pub fn read(path: PathBuf) -> io::Result<Self> { fs_err::read_to_string(&path).map(|text| Self { path, text: text.into() }) }
 
-    pub fn read_optional(path: PathBuf) -> io::Result<Option<Self>> { read_text_optional(&path).map(|text| text.map(|text| Self { path, text: text.into() })) }
+    pub fn load<T>(path: &Path) -> Result<Option<T>, DocumentError>
+    where T: DeserializeOwned {
+        read_text_optional(path)?.map(|text| Self { path: path.to_owned(), text: text.into() }.decode()).transpose()
+    }
+
+    pub fn load_or_create<T>(path: &Path, initial: impl FnOnce() -> T) -> Result<T, DocumentError>
+    where T: DeserializeOwned + Serialize {
+        Self::load(path)?.map_or_else(
+            || {
+                let value = initial();
+                match Self::write(path, Publication::Create, &value) {
+                    Err(DocumentError::Write { source, .. }) if source.kind() == io::ErrorKind::AlreadyExists => Self::read(path.to_owned())?.decode(),
+                    published => published.map(|()| value),
+                }
+            },
+            Ok,
+        )
+    }
 
     #[cfg(feature = "async")]
     pub async fn read_async(path: PathBuf) -> io::Result<Self> { fs_err::tokio::read_to_string(&path).await.map(|text| Self { path, text: text.into() }) }
 
-    pub fn decode<'text, T>(&'text self) -> Result<T, LoadError>
+    pub fn decode<'text, T>(&'text self) -> Result<T, DocumentError>
     where T: Deserialize<'text> {
-        let table = DeTable::parse(&self.text).map_err(|source| LoadError::parse(self, source))?;
-        serde_path_to_error::deserialize(Deserializer::from(table)).map_err(|source| LoadError::Decode { origin: Some(self.at(source.inner().span())), source: Box::new(source) })
+        let table = DeTable::parse(&self.text).map_err(|source| DocumentError::parse(self, source))?;
+        serde_path_to_error::deserialize(Deserializer::from(table)).map_err(|source| DocumentError::Decode { origin: Some(self.at(source.inner().span())), source: Box::new(source) })
     }
 
-    pub fn write(path: &Path, publication: Publication, value: &impl Serialize) -> Result<(), WriteError> {
-        let text = toml::to_string(value).map_err(|source| WriteError::Encode { path: path.to_owned(), source })?;
-        write_atomic(path, publication, |file| file.write_all(text.as_bytes())).map_err(|source| WriteError::File { path: path.to_owned(), source })
+    pub fn write(path: &Path, publication: Publication, value: &impl Serialize) -> Result<(), DocumentError> {
+        let text = toml::to_string(value).map_err(|source| DocumentError::Encode { path: path.to_owned(), source })?;
+        write_atomic(path, publication, |file| file.write_all(text.as_bytes())).map_err(|source| DocumentError::Write { path: path.to_owned(), source })
     }
 
     pub(super) fn at(&self, span: Option<Range<usize>>) -> Origin { Origin { document: self.clone(), span } }

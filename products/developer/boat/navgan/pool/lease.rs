@@ -5,10 +5,9 @@ use std::os::unix::process::CommandExt as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use jiff::Timestamp;
 use rasm_boat::{Provider, ProviderError, Sandbox};
 
-use super::{PoolError, supply, wait};
+use super::{Pool, PoolError, supply, wait};
 use crate::account::Settings;
 use crate::commands::route::HELPER;
 use crate::errors::AppError;
@@ -21,7 +20,7 @@ use crate::{output, sync, system};
 pub(super) fn idle_ttl(settings: &Settings, starts_refused: bool) -> Option<u64> { settings.idle_seconds().filter(|_| !starts_refused) }
 
 pub(super) fn stop_time(sandbox: &Sandbox, ttl_seconds: u64, now: u64) -> AutoStop {
-    let at_ms = sandbox.auto_stop_at.as_deref().and_then(|at| at.parse::<Timestamp>().ok()).map_or_else(|| now + ttl_seconds * 1000, |at| at.as_millisecond().max(0).unsigned_abs());
+    let at_ms = sandbox.auto_stop_at.map_or_else(|| now.saturating_add(ttl_seconds.saturating_mul(1000)), system::milliseconds);
     AutoStop { at_ms, ttl_seconds }
 }
 
@@ -39,16 +38,15 @@ pub(crate) fn mark_broken(store: &Store, id: &str, reason: &str) -> Result<(), P
     Ok(())
 }
 
-pub(crate) fn finish(store: &Store, project: &str, environment: Option<&str>, id: &str, settings: &Settings, change: impl FnOnce(&mut Member)) -> Result<(), PoolError> {
-    let due = store.update(|pool| {
-        pool.drop_leases_of(std::process::id());
-        pool.find_mut(id).zip(Some(change)).into_iter().for_each(|(member, change)| {
-            member.drop_dead_leases();
-            change(member);
-        });
-        supply::is_due(pool, environment, settings, system::now_ms())
+pub(crate) fn finish(pool: &Pool<'_>, key: &str, change: impl FnOnce(&mut Member)) -> Result<(), PoolError> {
+    let due = pool.store.try_update(|state| {
+        let member = state.find_mut(key).ok_or(PoolError::NoLease)?;
+        member.leases.retain(|lease| lease.pid != std::process::id());
+        member.drop_dead_leases();
+        change(member);
+        Ok::<_, PoolError>(supply::is_due(state, &pool.project, system::now_ms()))
     })?;
-    due.then(|| supply::request(store, project));
+    due.then(|| supply::request(&pool.store, &pool.project.name));
     Ok(())
 }
 
@@ -96,9 +94,8 @@ pub(crate) fn set_started(store: &Store, key: &str, started: bool) -> Result<(),
 
 fn own(member: &mut Member) -> Result<&mut Lease, PoolError> { member.leases.iter_mut().find(|lease| lease.pid == std::process::id()).ok_or(PoolError::NoLease) }
 
-pub(crate) fn cancel_orphaned_runs(store: &Store, key: &str, host: &Host, project: &str) -> Result<usize, AppError> {
-    let orphaned = store.load()?.find(key).is_some_and(|member| !member.orphaned_runs.is_empty());
-    let nonces = orphaned.then(|| store.member(key, |member| mem::take(&mut member.orphaned_runs))).transpose()?.flatten().unwrap_or_default();
+pub(crate) fn cancel_orphaned_runs(store: &Store, held: &Member, host: &Host, project: &str) -> Result<usize, AppError> {
+    let nonces = (!held.orphaned_runs.is_empty()).then(|| store.member(&held.create_key, |member| mem::take(&mut member.orphaned_runs))).transpose()?.flatten().unwrap_or_default();
     nonces.iter().for_each(|nonce| drop(sync::invoke(host, &["cancel-run", project, &format!("nonce={nonce}")].map(str::to_owned), &[], Duration::from_mins(1))));
     Ok(nonces.len())
 }

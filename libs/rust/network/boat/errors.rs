@@ -1,22 +1,28 @@
-use core::error::Error;
-use core::fmt;
-use core::time::Duration;
+use core::num::ParseFloatError;
+use core::time::{Duration, TryFromFloatSecsError};
+use core::{fmt, iter};
 use std::io;
 
 use jiff::Timestamp;
 use reqwest::StatusCode;
-use serde::de::DeserializeOwned;
-use serde_json::Value;
+use reqwest::blocking::Response;
+use reqwest::header::{RETRY_AFTER, ToStrError};
+use serde::Deserialize;
 
 use crate::provider::StartWindow;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString)]
+#[strum(serialize_all = "snake_case")]
 pub enum BusyReason {
+    #[strum(serialize = "sandbox_restoring", serialize = "sandbox_securing", serialize = "ssh_host_key_unavailable")]
     Preparing,
+    #[strum(serialize = "sandbox_starting", serialize = "desktop_not_ready")]
     Starting,
+    #[strum(serialize = "sandbox_resuming")]
     Resuming,
+    #[strum(serialize = "sandbox_stopping")]
     Stopping,
     IdempotencyInProgress,
     SaveInProgress,
@@ -30,28 +36,46 @@ pub enum ErrorKind {
         Some(window) => write!(formatter, "the provider's {window} start limit is full"),
         None => formatter.write_str("a provider start limit is full"),
     }))]
-    RateLimited { window: Option<StartWindow>, next_start_at: Option<Timestamp>, retry_after: Option<Duration> },
+    RateLimited { window: Option<StartWindow>, next_start_at: Option<Timestamp> },
     #[error("too many API requests from this address")]
-    RequestRateLimited { retry_after: Option<Duration> },
+    RequestRateLimited,
     #[strum(serialize = "provider_at_capacity")]
     #[error("the provider has no machine available right now")]
-    AtCapacity { retry_after: Option<Duration> },
-    #[error("{0} on sandboxes running at once is reached")]
-    ConcurrencyLimit(&'static str),
-    #[error("{0}")]
-    Billing(&'static str),
+    AtCapacity,
+    #[error("the plan's limit on sandboxes running at once is reached")]
+    ConcurrencyLimit,
+    #[strum(serialize = "concurrency_limit")]
+    #[error("your organization's limit on sandboxes running at once is reached")]
+    MemberLimit,
+    #[error("the account needs a payment")]
+    Billing,
+    #[strum(serialize = "billing")]
+    #[error("the trial's compute time is used")]
+    TrialLimit,
+    #[strum(serialize = "billing")]
+    #[error("your organization usage cap is used")]
+    MemberCap,
     #[error("not found")]
     NotFound,
     #[strum(serialize = "provider_busy")]
     #[error("the sandbox is busy; retry shortly")]
-    Busy { reason: BusyReason, retry_after: Option<Duration> },
+    Busy { reason: BusyReason },
     #[error("the sandbox has no running machine")]
     NotRunning,
     #[error("the API key is missing or invalid")]
     Unauthorized,
     #[strum(serialize = "key_scope_forbidden")]
-    #[error("the API key {0}")]
-    ScopeForbidden(String),
+    #[error("the API key does not allow the action {0}")]
+    ActionForbidden(String),
+    #[strum(serialize = "key_scope_forbidden")]
+    #[error("the API key does not cover this sandbox")]
+    SandboxForbidden,
+    #[strum(serialize = "key_scope_forbidden")]
+    #[error("the API key has expired")]
+    KeyExpired,
+    #[strum(serialize = "key_scope_forbidden")]
+    #[error("the API key cannot act for this organization")]
+    OrganizationForbidden,
     #[error("the provider refused the request")]
     Forbidden,
     #[error("the request conflicts with the sandbox's state")]
@@ -71,29 +95,9 @@ pub enum ErrorKind {
     Unknown,
 }
 
-impl ErrorKind {
-    #[must_use]
-    pub const fn retry_after(&self) -> Option<Duration> {
-        match self {
-            Self::RateLimited { retry_after, .. } | Self::RequestRateLimited { retry_after } | Self::AtCapacity { retry_after } | Self::Busy { retry_after, .. } => *retry_after,
-            Self::ConcurrencyLimit(_)
-            | Self::Billing(_)
-            | Self::NotFound
-            | Self::NotRunning
-            | Self::Unauthorized
-            | Self::ScopeForbidden(_)
-            | Self::Forbidden
-            | Self::Conflict
-            | Self::InvalidRequest
-            | Self::Server
-            | Self::Transport
-            | Self::InvalidResponse
-            | Self::Unknown => None,
-        }
-    }
-
-    fn of_status(status: StatusCode) -> Self {
-        match status {
+impl From<StatusCode> for ErrorKind {
+    fn from(value: StatusCode) -> Self {
+        match value {
             StatusCode::BAD_REQUEST => Self::InvalidRequest,
             StatusCode::UNAUTHORIZED => Self::Unauthorized,
             StatusCode::FORBIDDEN => Self::Forbidden,
@@ -102,137 +106,173 @@ impl ErrorKind {
             _ => Self::Unknown,
         }
     }
-
-    fn of_code(status: StatusCode, code: &str, body: &Value, retry_after: Option<Duration>) -> Self {
-        let busy = |reason| Self::Busy { reason, retry_after };
-        match code {
-            "rate_limited" => Self::RateLimited { window: stated(body, "window").next(), next_start_at: stated(body, "nextStartAt").next(), retry_after },
-            "IP_RATE_LIMIT_EXCEEDED" => Self::RequestRateLimited { retry_after },
-            "limit_reached" => Self::ConcurrencyLimit("the plan's limit"),
-            "member_limit_reached" => Self::ConcurrencyLimit("your organization's limit"),
-            "trial_compute_limit_reached" => Self::Billing("the trial's compute time is used"),
-            "billing_required" | "credit_required" => Self::Billing("the account needs a payment"),
-            "team_member_cap_reached" => Self::Billing("your organization usage cap is used"),
-            "no_ready_machine" | "out_of_capacity" | "service_unavailable" => Self::AtCapacity { retry_after },
-            "legacy_snapshot" | "snapshot_not_indexed" | "base_image_file" | "inventory_too_large" | "is_symlink" => Self::NotFound,
-            "sandbox_restoring" | "sandbox_securing" | "ssh_host_key_unavailable" => busy(BusyReason::Preparing),
-            "sandbox_starting" | "desktop_not_ready" => busy(BusyReason::Starting),
-            "sandbox_resuming" => busy(BusyReason::Resuming),
-            "sandbox_stopping" => busy(BusyReason::Stopping),
-            "idempotency_in_progress" => busy(BusyReason::IdempotencyInProgress),
-            "save_in_progress" => busy(BusyReason::SaveInProgress),
-            "sandbox_direct_failed" if stated(body, "retryable").next() == Some(true) || stated::<String>(body, "message").any(|message| message == "sandbox_restoring") => busy(BusyReason::Preparing),
-            "sandbox_direct_failed" => Self::Server,
-            "machine_not_running" | "sandbox_not_ready" | "sandbox_unresponsive" => Self::NotRunning,
-            "api_key_action_forbidden" => Self::ScopeForbidden(format!("does not allow the action {}", stated::<String>(body, "action").next().unwrap_or_default())),
-            "api_key_sandbox_forbidden" => Self::ScopeForbidden("does not cover this sandbox".to_owned()),
-            "api_key_expired" => Self::ScopeForbidden("has expired".to_owned()),
-            "api_key_org_mismatch" | "api_key_org_forbidden" => Self::ScopeForbidden("cannot act for this organization".to_owned()),
-            "account_not_ready" | "resume_failed" | "snapshots_disabled" | "idempotency_key_reused" => Self::Conflict,
-            "type_too_small" => Self::InvalidRequest,
-            _ => Self::of_status(status),
-        }
-    }
 }
 
-#[derive(Debug)]
-pub struct ProviderError {
-    kind: ErrorKind,
-    source: Option<Box<Cause>>,
+#[derive(Debug, thiserror::Error)]
+pub enum ProviderError {
+    #[error(transparent)]
+    Invalid(#[from] ErrorKind),
+    #[error("{kind}")]
+    Http { kind: ErrorKind, source: reqwest::Error },
+    #[error("{}", ErrorKind::Transport)]
+    File(#[from] io::Error),
+    #[error("the provider failed to upgrade the sandbox")]
+    UpgradeRefused,
+    #[error(transparent)]
+    Refused(Box<Refusal>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+pub enum RetryError {
+    #[error(transparent)]
+    Header(#[from] ToStrError),
+    #[error(transparent)]
+    Number(#[from] ParseFloatError),
+    #[error(transparent)]
+    Duration(#[from] TryFromFloatSecsError),
+}
+
+#[derive(Debug, thiserror::Error)]
 pub struct Refusal {
+    pub kind: ErrorKind,
     pub status: StatusCode,
     pub code: Option<String>,
     pub message: Option<String>,
     pub request_id: Option<String>,
+    pub retry_after: Option<Duration>,
+    pub retry_error: Option<RetryError>,
+    #[source]
+    pub body_error: Option<reqwest::Error>,
 }
 
-impl fmt::Display for ProviderError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}", self.kind)?;
-        self.refusal().map_or(Ok(()), |Refusal { code, message, request_id, .. }| {
-            message.as_ref().filter(|message| Some(*message) != code.as_ref()).map_or(Ok(()), |message| write!(formatter, ": {message}"))?;
-            code.as_ref().map_or(Ok(()), |code| write!(formatter, " ({code})"))?;
-            self.kind.retry_after().map_or(Ok(()), |delay| write!(formatter, "; retry after {}s", delay.as_secs()))?;
-            request_id.as_ref().map_or(Ok(()), |id| write!(formatter, " [request {id}]"))
-        })
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.kind)?;
+        self.message.as_deref().filter(|&message| Some(message) != self.code.as_deref()).map_or(Ok(()), |message| write!(f, ": {message}"))?;
+        self.code.as_ref().map_or(Ok(()), |code| write!(f, " ({code})"))?;
+        self.retry_after.map_or(Ok(()), |delay| write!(f, "; retry after {}s", delay.as_secs()))?;
+        self.retry_error.as_ref().map_or(Ok(()), |error| write!(f, "; invalid retry delay: {error}"))?;
+        self.request_id.as_ref().map_or(Ok(()), |id| write!(f, " [request {id}]"))
     }
 }
 
-impl Error for ProviderError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self.source.as_deref()? {
-            Cause::Http(source) => Some(source),
-            Cause::Json(source) => Some(source),
-            Cause::File(source) => Some(source),
-            source @ Cause::UpgradeRefused => Some(source),
-            Cause::Refused(_) => None,
-        }
-    }
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Detail {
+    Code(String),
+    Fields(Box<Fields>),
 }
 
-#[derive(Debug, thiserror::Error)]
-pub(super) enum Cause {
-    #[error(transparent)]
-    Http(reqwest::Error),
-    #[error(transparent)]
-    Json(serde_json::Error),
-    #[error(transparent)]
-    File(io::Error),
-    #[error("the provider failed to upgrade the sandbox")]
-    UpgradeRefused,
-    #[error("the provider returned HTTP {}", .0.status)]
-    Refused(Refusal),
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Fields {
+    code: Option<String>,
+    error: Option<Detail>,
+    details: Option<Box<Self>>,
+    message: Option<String>,
+    request_id: Option<String>,
+    retry_after_seconds: Option<f64>,
+    retry_after: Option<f64>,
+    retryable: Option<bool>,
+    window: Option<StartWindow>,
+    next_start_at: Option<Timestamp>,
+    action: Option<String>,
 }
 
 impl ProviderError {
-    pub(super) fn refused(status: StatusCode, header: Option<f64>, body: &[u8]) -> Self {
-        let body = &serde_json::from_slice(body).unwrap_or_default();
-        let retry_after = stated(body, "retryAfterSeconds").chain(stated(body, "retryAfter")).chain(header).next().and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
-        let code = stated::<String>(body, "code").chain(stated(body, "error")).find(|code| !code.is_empty());
-        let kind = ErrorKind::of_code(status, code.as_deref().unwrap_or_default(), body, retry_after);
-        Self::caused(kind, Cause::Refused(Refusal { status, code, message: stated(body, "message").next(), request_id: stated(body, "requestId").next() }))
+    pub(super) fn refused(response: Response) -> Self {
+        let status = response.status();
+        let header = response.headers().get(RETRY_AFTER).cloned();
+        let (body, body_error) = match response.json::<Fields>() {
+            Ok(body) => (Some(body), None),
+            Err(error) => (None, Some(error.without_url())),
+        };
+        let fields = || {
+            iter::successors(body.as_ref(), |field| match &field.error {
+                Some(Detail::Fields(inner)) => Some(inner.as_ref()),
+                Some(Detail::Code(_)) | None => field.details.as_deref(),
+            })
+        };
+        let code = fields()
+            .filter_map(|field| field.code.as_deref())
+            .chain(fields().filter_map(|field| match &field.error {
+                Some(Detail::Code(code)) => Some(code.as_str()),
+                Some(Detail::Fields(_)) | None => None,
+            }))
+            .find(|code| !code.is_empty());
+        let message = fields().find_map(|field| field.message.clone());
+        let request_id = fields().find_map(|field| field.request_id.clone());
+        let delay = || -> Result<_, RetryError> {
+            let seconds = match fields().find_map(|field| field.retry_after_seconds).or_else(|| fields().find_map(|field| field.retry_after)) {
+                Some(value) => Some(value),
+                None => header.as_ref().map(|value| Ok::<_, RetryError>(value.to_str()?.parse()?)).transpose()?,
+            };
+            Ok(seconds.map(Duration::try_from_secs_f64).transpose()?)
+        };
+        let (retry_after, retry_error) = match delay() {
+            Ok(duration) => (duration, None),
+            Err(error) => (None, Some(error)),
+        };
+        let kind = match code {
+            Some(code) if let Ok(reason) = BusyReason::try_from(code) => ErrorKind::Busy { reason },
+            Some("rate_limited") => ErrorKind::RateLimited { window: fields().find_map(|field| field.window), next_start_at: fields().find_map(|field| field.next_start_at) },
+            Some("IP_RATE_LIMIT_EXCEEDED") => ErrorKind::RequestRateLimited,
+            Some("limit_reached") => ErrorKind::ConcurrencyLimit,
+            Some("member_limit_reached") => ErrorKind::MemberLimit,
+            Some("trial_compute_limit_reached") => ErrorKind::TrialLimit,
+            Some("billing_required" | "credit_required") => ErrorKind::Billing,
+            Some("team_member_cap_reached") => ErrorKind::MemberCap,
+            Some("no_ready_machine" | "out_of_capacity" | "service_unavailable") => ErrorKind::AtCapacity,
+            Some("legacy_snapshot" | "snapshot_not_indexed" | "base_image_file" | "inventory_too_large" | "is_symlink") => ErrorKind::NotFound,
+            Some("sandbox_direct_failed") if fields().find_map(|field| field.retryable) == Some(true) || fields().any(|field| field.message.as_deref() == Some("sandbox_restoring")) =>
+                ErrorKind::Busy { reason: BusyReason::Preparing },
+            Some("sandbox_direct_failed") => ErrorKind::Server,
+            Some("machine_not_running" | "sandbox_not_ready" | "sandbox_unresponsive") => ErrorKind::NotRunning,
+            Some("api_key_action_forbidden") => fields().find_map(|field| field.action.clone()).map_or(ErrorKind::Forbidden, ErrorKind::ActionForbidden),
+            Some("api_key_sandbox_forbidden") => ErrorKind::SandboxForbidden,
+            Some("api_key_expired") => ErrorKind::KeyExpired,
+            Some("api_key_org_mismatch" | "api_key_org_forbidden") => ErrorKind::OrganizationForbidden,
+            Some("account_not_ready" | "resume_failed" | "snapshots_disabled" | "idempotency_key_reused") => ErrorKind::Conflict,
+            Some("type_too_small") => ErrorKind::InvalidRequest,
+            _ => status.into(),
+        };
+        Self::Refused(Box::new(Refusal { kind, status, code: code.map(str::to_owned), message, request_id, retry_after, retry_error, body_error }))
     }
 
-    pub(super) fn caused(kind: ErrorKind, source: Cause) -> Self { Self { source: Some(Box::new(source)), ..kind.into() } }
-
     #[must_use]
-    pub const fn kind(&self) -> &ErrorKind { &self.kind }
+    pub const fn kind(&self) -> &ErrorKind {
+        match self {
+            Self::Refused(refusal) => &refusal.kind,
+            Self::Invalid(kind) | Self::Http { kind, .. } => kind,
+            Self::File(_) => &ErrorKind::Transport,
+            Self::UpgradeRefused => &ErrorKind::Conflict,
+        }
+    }
 
     #[must_use]
     pub fn refusal(&self) -> Option<&Refusal> {
-        match self.source.as_deref()? {
-            Cause::Refused(refusal) => Some(refusal),
-            Cause::Http(_) | Cause::Json(_) | Cause::File(_) | Cause::UpgradeRefused => None,
+        match self {
+            Self::Refused(refusal) => Some(refusal),
+            Self::Invalid(_) | Self::Http { .. } | Self::File(_) | Self::UpgradeRefused => None,
         }
     }
+
+    #[must_use]
+    pub fn retry_after(&self) -> Option<Duration> { self.refusal()?.retry_after }
 }
 
 impl From<&ProviderError> for &'static str {
-    fn from(value: &ProviderError) -> Self { (&value.kind).into() }
-}
-
-impl From<ErrorKind> for ProviderError {
-    fn from(value: ErrorKind) -> Self { Self { kind: value, source: None } }
+    fn from(value: &ProviderError) -> Self { value.kind().into() }
 }
 
 impl From<reqwest::Error> for ProviderError {
-    fn from(value: reqwest::Error) -> Self { Self::caused(value.status().map_or(ErrorKind::Transport, ErrorKind::of_status), Cause::Http(value.without_url())) }
-}
-
-impl From<serde_json::Error> for ProviderError {
-    fn from(value: serde_json::Error) -> Self { Self::caused(ErrorKind::InvalidResponse, Cause::Json(value)) }
-}
-
-impl From<io::Error> for ProviderError {
-    fn from(value: io::Error) -> Self { Self::caused(ErrorKind::Transport, Cause::File(value)) }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn stated<T>(body: &Value, name: &str) -> impl Iterator<Item = T>
-where T: DeserializeOwned {
-    ["", "/error", "/error/details"].into_iter().filter_map(move |level| T::deserialize(body.pointer(level)?.get(name)?).ok())
+    fn from(value: reqwest::Error) -> Self {
+        let kind = match value.status() {
+            Some(status) => status.into(),
+            None if value.is_decode() => ErrorKind::InvalidResponse,
+            None if value.is_builder() => ErrorKind::InvalidRequest,
+            None => ErrorKind::Transport,
+        };
+        Self::Http { kind, source: value.without_url() }
+    }
 }

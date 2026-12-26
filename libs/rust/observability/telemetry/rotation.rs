@@ -1,5 +1,5 @@
 use core::iter;
-use core::num::{IntErrorKind, NonZero};
+use core::num::NonZero;
 use std::collections::BTreeMap;
 use std::error::Report;
 #[cfg(windows)]
@@ -38,13 +38,12 @@ impl Rotation {
         let (mut buffer, mut records) = (Vec::new(), Vec::new());
         snapshot(path, self.files)?.into_iter().try_for_each(|mut file| {
             buffer.clear();
-            buffer.try_reserve_exact(usize::try_from(file.limit()).map_err(|_| io::ErrorKind::OutOfMemory)?).map_err(io::Error::other)?;
+            buffer.try_reserve_exact(usize::try_from(file.limit()).map_err(io::Error::other)?).map_err(io::Error::other)?;
             file.read_to_end(&mut buffer)?;
-            match needle {
-                [] => records.extend(
-                    (!buffer.is_empty()).then_some(buffer.as_slice()).into_iter().flat_map(|bytes| bytes.strip_suffix(b"\n").unwrap_or(bytes).rsplit(|&byte| byte == b'\n')).filter_map(&mut decode),
-                ),
-                line if !line.contains(&b'\n') => records.extend(matching_lines(&finder, &buffer).filter_map(&mut decode)),
+            match (needle, buffer.as_slice()) {
+                ([], []) => (),
+                ([], bytes) => records.extend(bytes.strip_suffix(b"\n").unwrap_or(bytes).rsplit(|&byte| byte == b'\n').filter_map(&mut decode)),
+                (line, bytes) if !line.contains(&b'\n') => records.extend(matching_lines(&finder, bytes).filter_map(&mut decode)),
                 _ => (),
             }
             Ok::<_, io::Error>(())
@@ -85,11 +84,7 @@ impl Write for RotatingFile {
                 unix => fs_err::metadata(&*path).map(|metadata| (inode(&metadata), metadata)),
                 _ => fs_err::metadata(&*path).and_then(|metadata| file_id::get_file_id(&*path).map(|id| (id, metadata))),
             };
-            let metadata = match observed {
-                Err(source) if source.kind() == io::ErrorKind::NotFound => None,
-                outcome => Some(outcome?),
-            };
-            let metadata = match metadata {
+            let metadata = match optional(observed)? {
                 Some((id, metadata)) if id == active.1 => metadata,
                 _ => {
                     *active = opened(path, Some(now))?;
@@ -198,9 +193,9 @@ fn retained(path: &Utf8Path, rotation: Rotation, shift: usize, now: Timestamp) -
     let (last, limit) = (rotation.files.map_or(usize::MAX, NonZero::get).saturating_sub(shift), rotation.age.map_or(SignedDuration::MAX, Age::into_inner));
     archives(path.as_std_path())?
         .into_iter()
-        .map(|(index, entry)| match index <= last && age(entry.metadata()?.modified()?, now)? < limit {
-            true => Ok(Some((index, entry.path()))),
-            false => fs_err::remove_file(entry.path()).map(|()| None),
+        .map(|(index, entry)| match index {
+            index if index <= last && age(entry.metadata()?.modified()?, now)? < limit => Ok(Some((index, entry.path()))),
+            _ => fs_err::remove_file(entry.path()).map(|()| None),
         })
         .filter_map(Result::transpose)
         .collect()
@@ -215,13 +210,9 @@ fn archives(path: &Path) -> io::Result<BTreeMap<usize, DirEntry>> {
         .map(|entry| {
             let entry = entry?;
             let name = entry.file_name();
-            let digits = name.as_encoded_bytes().strip_prefix(prefix).and_then(|suffix| match suffix {
-                [b'.', digits @ [b'1'..=b'9', ..]] => Some(digits),
+            let index = match name.as_encoded_bytes().strip_prefix(prefix).and_then(|suffix| suffix.strip_prefix(b".")) {
+                Some(digits @ [b'1'..=b'9', ..]) => usize::from_ascii_bytes(digits).ok(),
                 _ => None,
-            });
-            let index = match digits.map(usize::from_ascii_bytes).transpose() {
-                Err(source) if matches!(source.kind(), IntErrorKind::InvalidDigit | IntErrorKind::PosOverflow) => None,
-                outcome => outcome.map_err(|source| io::Error::new(io::ErrorKind::InvalidData, source))?,
             };
             Ok(index.map(|index| (index, entry)))
         })
