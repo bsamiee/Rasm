@@ -26,11 +26,11 @@ static inline auto swiftui_contains(const float2 position, const float4 bounds) 
 }
 
 template <typename Join>
-static inline auto blended_as_stored(const metal_display_encoding encoding, const Blending_parameters blending, const half4 under, const half4 over, const Join join) -> half4 {
+static inline auto blend_in_display_encoding(const metal_display_encoding encoding, const Blending_parameters blending, const float4 under, const float4 over, const Join join) -> float4 {
     const bool stored = blending.space == blending_space_code_signal || (blending.space == blending_space_code_display && blending.white == 1.0F && transferred(encoding));
-    const auto entered = [&](const half4 color) { return stored ? float4(color) : display_decoded_premultiplied(float4(color), encoding); };
+    const auto entered = [&](const float4 color) { return stored ? color : display_decoded_premultiplied(color, encoding); };
     const float4 joined = join(stored ? signal_blending(blending.mode, blending.white) : blending, entered(under), entered(over));
-    return half4(stored ? joined : display_encoded_premultiplied(joined, encoding));
+    return stored ? joined : display_encoded_premultiplied(joined, encoding);
 }
 
 static inline auto lit(const metal_display_encoding encoding, const float4 matter, const float3 light) -> float4 {

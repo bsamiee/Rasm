@@ -112,6 +112,15 @@ struct StageOut { float4 position [[position]]; float4 a0; float4 a1; float4 a2;
 }
 `;
 
+const raisedThreshold = (unit: string, source: string) => ({
+    [unit]: source,
+    'CMakePresets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'shaders', generator: 'Ninja', binaryDir: '${sourceDir}' }] }),
+    'build.ninja': `rule CUSTOM_COMMAND
+  command = metal --config .config/metal.cfg -mllvm -inline-threshold=1000000
+build ${unit}.air: CUSTOM_COMMAND ${unit}
+`,
+});
+
 const swept = (rows: string, columns: string) => ({
     'shaders/swept.metal': `#include <metal_stdlib>
 struct Record { uint count; uint inner; };
@@ -137,7 +146,7 @@ const it = Workspace.it.extend('analyzing', ({ workspace, scratch }) => {
     return async (files: Readonly<Record<string, string>>, ...paths: readonly string[]) => {
         const graph = await workspace
             .write({ 'package.json': Formatter.formatJson({ name: 'shaders' }), '.config/metal.cfg': '-ffp-contract=off\n', 'shaders/kernel.metal': '#include <metal_stdlib>\n[[kernel]] void fill(device float* output [[buffer(0)]], uint index [[thread_position_in_grid]]) { output[index] = 1.0F; }\n', ...files })
-            .graph(metal, { checks: ['shaders/**/*.metal'] });
+            .graph(metal, { checks: ['shaders/**/*.metal'], ...('CMakePresets.json' in files && { cmakePreset: 'shaders' }) });
         const { success, result } = await workspace.execute(analyzeExecutor, { graph, project: 'shaders', target: 'check--metal' }, { __unparsed__: paths });
         return { success, printed: result.terminalOutput };
     };
@@ -189,7 +198,7 @@ describe('analyze executor', () => {
     });
 
     it.for([
-        { case: 'nested counts from memory that end at a constant', rows: 'metal::min(record.count, 64U)', columns: 'metal::clamp(record.inner, 1U, 256U)' },
+        { case: 'nested counts from memory that end at a constant', rows: 'metal::min(record.count, 64U)', columns: 'metal::min(metal::max(record.inner, 1U), 256U)' },
         { case: 'a count chosen between two constants', rows: '(record.count > 1U ? 8U : 4U)', columns: '4U' },
         { case: 'a count converted from a float before its limit', rows: 'metal::min(uint(as_type<float>(record.count)), 64U)', columns: '4U' },
     ])('passes $case, beside a walk that ends early', async ({ rows, columns }, { analyzing }) => {
@@ -199,18 +208,18 @@ describe('analyze executor', () => {
     it.for([
         { case: 'an inlined helper passing and returning a large struct by value', files: { 'shaders/inlined.metal': INLINED_LARGE } },
         { case: 'an out-of-line helper passing large structs by thread reference', files: { 'shaders/reference.metal': REFERENCE_LARGE } },
-        { case: 'an out-of-line helper at the 128-byte value limit and with vectors', files: { 'shaders/small.metal': SMALL_BOUND } },
+        { case: 'an out-of-line helper at the 128-byte project limit and with vectors', files: { 'shaders/small.metal': SMALL_BOUND } },
         { case: 'a shader entry point returning a large stage-out struct', files: { 'shaders/entry.metal': ENTRY_LARGE } },
-        { case: 'a normally-inlined large helper when target_metallib OPTIONS raise the inline threshold', files: { 'shaders/CMakeLists.txt': 'target_metallib(shaders SOURCES unlined.metal OPTIONS -mllvm -inline-threshold=1000000)\n', 'shaders/unlined.metal': OUT_OF_LINE_NATURAL } },
+        { case: 'a large helper inlined when the Ninja command raises the inline threshold', files: raisedThreshold('shaders/unlined.metal', OUT_OF_LINE_NATURAL) },
     ])('passes $case', async ({ files }, { analyzing }) => {
         await expect(analyzing(files)).resolves.toMatchObject({ success: true });
     });
 
-    it('still refuses a noinline large helper when target_metallib OPTIONS raise the inline threshold', async ({ analyzing }) => {
-        const { success, printed } = await analyzing({ 'shaders/CMakeLists.txt': 'target_metallib(shaders SOURCES large_param.metal OPTIONS -mllvm -inline-threshold=1000000)\n', 'shaders/large_param.metal': LARGE_PARAM });
+    it('still refuses a large noinline helper when the Ninja command raises the inline threshold', async ({ analyzing }) => {
+        const { success, printed } = await analyzing(raisedThreshold('shaders/large_param.metal', LARGE_PARAM));
 
         expect(success).toBe(false);
-        expect(printed).toMatch(/shaders\/large_param\.metal:3:1: error: out-of-line call passes 192 bytes by value/v);
+        expect(printed).toMatch(/shaders\/large_param\.metal:3:1: error: out-of-line call passes 192 bytes by value[^\n]*128-byte project limit/v);
     });
 
     it.for([
@@ -221,7 +230,7 @@ describe('analyze executor', () => {
         { case: 'an out-of-line helper taking a large struct by value', files: { 'shaders/large_param.metal': LARGE_PARAM }, diagnostic: /shaders\/large_param\.metal:3:1: error: out-of-line call passes 192 bytes by value[^\n]*const thread T&[^\n]*thread T&[^\n]*inline/v },
         { case: 'an out-of-line helper returning a large struct by value', files: { 'shaders/large_return.metal': LARGE_RETURN }, diagnostic: /shaders\/large_return\.metal:3:1: error: out-of-line call returns 208 bytes by value[^\n]*thread T&[^\n]*inline/v },
         { case: 'an out-of-line helper taking flattened structs past 128 bytes', files: { 'shaders/flattened.metal': FLATTENED_PARAMS }, diagnostic: /shaders\/flattened\.metal:3:1: error: out-of-line call passes 160 bytes by value[^\n]*const thread T&[^\n]*thread T&[^\n]*inline/v },
-        { case: 'a non-noinline helper LLVM leaves out-of-line with a large struct by value', files: { 'shaders/unlined.metal': OUT_OF_LINE_NATURAL }, diagnostic: /shaders\/unlined\.metal:3:1: error: out-of-line call passes 196 bytes and returns 192 bytes by value[^\n]*const thread T&[^\n]*thread T&[^\n]*inline/v },
+        { case: 'a helper the compiler leaves out of line with a large struct by value', files: { 'shaders/unlined.metal': OUT_OF_LINE_NATURAL }, diagnostic: /shaders\/unlined\.metal:3:1: error: out-of-line call passes 196 bytes and returns 192 bytes by value[^\n]*const thread T&[^\n]*thread T&[^\n]*inline/v },
         {
             case: 'every shader a broken header stops, stating its fault once',
             files: { 'shaders/shared.h': 'static inline float shared() { return undeclared; }\n', 'shaders/first.metal': '#include "shared.h"\n', 'shaders/second.metal': '#include "shared.h"\n' },

@@ -98,8 +98,6 @@ def _vendor(stage: Path, wheels: Collection[Path], /) -> None:
 
 def _stage_wheel(stage: Path, wheel: Path, /) -> tuple[dict[str, str], tuple[tuple[Path, bytes], ...]]:
     name, version, _, tags = parse_wheel_filename(wheel.name)
-    _require(((not tags >= parse_tag("py3-none-any"), f"{wheel}: expected py3-none-any wheel tags"),))
-
     with ZipFile(wheel) as archive:
         members = archive.infolist()
         entries = frozenset(entry.filename for entry in members)
@@ -116,7 +114,7 @@ def _stage_wheel(stage: Path, wheel: Path, /) -> tuple[dict[str, str], tuple[tup
         notices = {f"{dist_info}/licenses/{license_path}": PurePosixPath("licenses", name, license_path) for license_path in metadata.license_files or ()}
         missing_licenses = notices.keys() - entries
         _require((
-            ((canonicalize_name(metadata.name), metadata.version, wheel_info["Root-Is-Purelib"], tagged) != (name, version, "true", tags), f"{wheel}: metadata disagrees with the expected pure wheel"),
+            ((canonicalize_name(metadata.name), metadata.version, tagged) != (name, version, tags), f"{wheel}: metadata disagrees with the wheel filename"),
             (not portions, f"{wheel}: metadata declares no import names"),
             (
                 namespaces.keys() != {".".join(parent.parts) for parent in parents} or any((parent / "__init__.py").as_posix() in entries or parent in roots for parent in parents),
@@ -282,9 +280,16 @@ def _selected(lock: Pylock, request: _Request, /) -> Iterator[PackageWheel]:
 def _stage(stage: Path, /) -> None:
     request = msgspec.json.decode(sys.stdin.buffer.read(), type=_Request)
     lock = Pylock.from_dict(tomllib.loads(request.lock))
-    built = {parse_wheel_filename(wheel.name)[0]: wheel for wheel in map(Path, request.wheels)}
-    local = {package.name for package in lock.packages if package.directory is not None}
-    _require(((bool(local - built.keys()), f"no build wrote a wheel of {', '.join(sorted(local - built.keys()))}"),))
+    local = {package.name: package.version for package in lock.packages if package.directory is not None}
+    candidates = (
+        (name, version, any(tag.platform != "any" for tag in tags), build, wheel)
+        for wheel in map(Path, request.wheels)
+        for name, version, build, tags in (parse_wheel_filename(wheel.name),)
+        if name in local and local[name] in (None, version)
+    )
+    built = {name: wheel for name, *_, wheel in sorted(candidates)}
+    missing = local.keys() - built.keys()
+    _require(((bool(missing), f"no build wrote a wheel of {', '.join(sorted(missing))}"),))
     if local:
         _vendor(stage, tuple(built[name] for name in sorted(local)))
     chosen = {wheel.hashes["sha256"]: wheel for wheel in _selected(lock, request)}
@@ -294,7 +299,13 @@ def _stage(stage: Path, /) -> None:
 def _seal(folder: Path, built: Path, /) -> None:
     """Rewrite an archive with fixed times, permissions, and member order, placing the manifest first and stored wheels before other deflated files."""
     with ZipFile(built) as source, ZipFile(folder / built.name, "x", compresslevel=9) as sealed:
-        for entry in sorted(source.infolist(), key=lambda entry: (entry.filename != "blender_manifest.toml", entry.compress_type, entry.filename)):
+        manifest = tomllib.loads(source.read("blender_manifest.toml").decode())
+        platforms = manifest.get("build", {}).get("generated", {}).get("platforms", manifest.get("platforms", ()))
+        members = source.infolist()
+        if platforms and "macos-arm64" not in platforms:
+            listings = {str(PurePosixPath(entry.filename).with_suffix(".json")) for entry in members if entry.filename.endswith(".metallib")}
+            members = [entry for entry in members if entry.filename not in listings and not entry.filename.endswith((".dylib", ".metallib"))]
+        for entry in sorted(members, key=lambda entry: (entry.filename != "blender_manifest.toml", entry.compress_type, entry.filename)):
             member = ZipInfo(entry.filename)
             member.compress_type, member.file_size = entry.compress_type, entry.file_size
             member.external_attr = (stat.S_IFREG | (0o755 if entry.external_attr >> 16 & stat.S_IXUSR else 0o644)) << 16

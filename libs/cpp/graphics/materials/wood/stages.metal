@@ -16,3 +16,4 @@ MATERIAL_STAGE(material_sawing);
 MATERIAL_STAGE(material_log);
 MATERIAL_STAGE(material_timber);
 MATERIAL_STAGE(material_strand_board);
+MATERIAL_STAGE(material_plywood);

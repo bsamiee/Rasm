@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/blend.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/numerics/reservation.h"
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
@@ -57,31 +58,64 @@ auto transposed(const uint bits, const uint lane) -> uint {
     device vector_tile* const tiles [[buffer(3)]],
     device vector_totals& totals [[buffer(4)]],
     device vector_tile_reference* const dense [[buffer(5)]],
-    const uint shape [[threadgroup_position_in_grid]],
+    constant uint& capacity [[buffer(6)]],
+    const uint2 group [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]]) {
     struct Row {
         int winding;
         uint slot;
         uint dense;
+        uint coverage;
+        uint checkpoint;
     };
 
+    struct Counts {
+        uint segments;
+        uint dense;
+        uint most;
+        uint coverage;
+        uint checkpoints;
+    };
+
+    const uint shape = grid_group(group, uint2(simd_lanes, 1U)).x;
     const uint first = placements[shape].first_tile;
     const uint2 extent = placements[shape].outline.extent;
     const Steps<vector_grid_limit> steps(extent.x);
     each(Steps<vector_grid_limit / simd_lanes>((metal::subsat(extent.y, lane) + simd_lanes - 1U) / simd_lanes), [&](const uint round) {
         device vector_tile* const held = tiles + first + (round * simd_lanes + lane) * extent.x;
-        const uint3 counts = fold(steps, uint3(0U), [&](const uint column, const uint3 sum) {
+        const Counts counts = fold(steps, Counts{}, [&](const uint column, const Counts sum) {
             const uint count = held[column].count;
-            return uint3(sum.x + count, sum.y + uint(count > vector_tile_segments), metal::max(sum.z, count));
+            const bool partitioned = count > vector_dense_segments;
+            return Counts{
+                metal::addsat(sum.segments, count),
+                sum.dense + uint(count > vector_tile_segments && !partitioned),
+                metal::max(sum.most, count),
+                sum.coverage + coverage_planes(count),
+                sum.checkpoints + uint(partitioned)
+            };
         });
-        metal::atomic_fetch_max_explicit(reinterpret_cast<device metal::atomic_uint*>(&totals.most), counts.z, metal::memory_order_relaxed);
-        const Row start{0, reserved(reinterpret_cast<device metal::atomic_uint&>(totals.segments), counts.x), reserved(reinterpret_cast<device metal::atomic_uint&>(totals.dense), counts.y)};
+        const Row start{
+            0,
+            reserved(reinterpret_cast<device metal::atomic_uint&>(totals.segments), counts.segments),
+            reserved(reinterpret_cast<device metal::atomic_uint&>(totals.dense), counts.dense),
+            reserved(reinterpret_cast<device metal::atomic_uint&>(totals.coverage), counts.coverage),
+            reserved(reinterpret_cast<device metal::atomic_uint&>(totals.checkpoints), counts.checkpoints),
+        };
+        const uint most = counts.segments >= vector_none - start.slot ? uint(vector_none) : counts.most;
+        metal::atomic_fetch_max_explicit(reinterpret_cast<device metal::atomic_uint*>(&totals.most), most, metal::memory_order_relaxed);
         fold(steps, start, [&](const uint column, const Row before) {
             const vector_tile counted = held[column];
             const bool crowded = counted.count > vector_tile_segments;
-            const Row next{before.winding + counted.backdrop, before.slot + counted.count, before.dense + uint(crowded)};
-            held[column] = {next.winding, next.slot, counted.count, crowded ? before.dense : uint(vector_none)};
-            crowded ? void(dense[before.dense] = {shape, uint(&held[column] - tiles)}) : void();
+            const bool partitioned = counted.count > vector_dense_segments;
+            const Row next{
+                before.winding + counted.backdrop,
+                before.slot + counted.count,
+                before.dense + uint(crowded && !partitioned),
+                before.coverage + coverage_planes(counted.count),
+                before.checkpoint + uint(partitioned),
+            };
+            held[column] = {next.winding, next.slot, counted.count, crowded ? before.coverage : uint(vector_none)};
+            crowded ? void(dense[partitioned ? capacity - 1U - before.checkpoint : before.dense] = {shape, uint(&held[column] - tiles)}) : void();
             return next;
         });
     });
@@ -92,8 +126,9 @@ auto transposed(const uint bits, const uint lane) -> uint {
     const device vector_placement* const placements [[buffer(2)]],
     device vector_tile_row* const rows [[buffer(8)]],
     device uint* const row_shapes [[buffer(9)]],
-    const uint row [[threadgroup_position_in_grid]],
+    const uint2 group [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]]) {
+    const uint row = grid_group(group, uint2(simd_lanes, 1U)).x;
     const Steps<vector_shape_limit / simd_lanes> steps((view.shape_count + simd_lanes - 1U) / simd_lanes);
     const auto crossed = [&](const uint batch) {
         const uint shape = batch * simd_lanes + lane;
@@ -120,8 +155,9 @@ auto transposed(const uint bits, const uint lane) -> uint {
     const device vector_paint* const paints [[buffer(7)]],
     const device vector_tile_row* const rows [[buffer(8)]],
     const device uint* const row_shapes [[buffer(9)]],
-    const uint2 group [[threadgroup_position_in_grid]],
+    const uint2 local [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]]) {
+    const uint2 group = grid_group(local, uint2(simd_lanes, 1U));
     const uint2 grid = vector_tile_grid(view);
     const uint2 first(group.x * simd_lanes, group.y);
     const uint width = metal::min(metal::subsat(grid.x, first.x), simd_lanes);

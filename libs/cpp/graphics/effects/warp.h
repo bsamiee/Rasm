@@ -20,6 +20,8 @@ enum { shader_ripple_most_waves = 64 };
 
 typedef enum shader_sort_metric : uint32_t { shader_sort_metric_luma, shader_sort_metric_hue, shader_sort_metric_saturation } shader_sort_metric;
 
+enum : uint32_t { shader_pixel_sort_view_run = 1024U };
+
 typedef struct shader_ripple {
     uint32_t count;
     uint32_t pinned MEANING("1 holds the edges of the picture still, 0 lets them ride the waves");

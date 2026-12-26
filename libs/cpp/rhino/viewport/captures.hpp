@@ -13,7 +13,6 @@
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
 #include "rhino/viewport/frames.h"
 
 namespace rhino::viewport {
@@ -66,8 +65,6 @@ inline auto active_viewport_of(const CRhinoDisplayPipeline& pipeline) -> std::op
     const auto* const detail = pipeline.InDetailViewDraw();
     return values::borrowed(detail != nullptr ? &detail->Viewport() : pipeline.GetRhinoVP());
 }
-
-auto capture_viewport(const CRhinoDoc& doc, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error>;
 
 inline auto screen_port_of(const ON_Viewport& viewport) -> std::optional<rhino_frame_screen_port> {
     rhino_frame_screen_port port{};

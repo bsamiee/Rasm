@@ -49,7 +49,7 @@ inline auto material_metal_leaf::operator()(const Surface_state held) const -> S
         const Surface_location stock = leaf.state.stock;
         const float4 draws = drawn(int4(as_type<int>(leaf.state.element), 0, 0, 0), leaves.seed);
         const auto overlapped = [&](const int axis) {
-            const Dual<2> inside(leaf.local[axis] + leaf.half_extent[axis], float2(stock.dx[axis], stock.dy[axis]));
+            const Dual<2> inside(leaf.within.point[axis] + leaf.half_extent[axis], float2(leaf.within.dx[axis], leaf.within.dy[axis]));
             return 1.0F + coverage(inside - metal::mix(lap[0], lap[1], draws[axis])) - coverage(inside);
         };
         const Dual<2> layers = overlapped(0) * overlapped(1) * lognormal(spread, normal_quantile(draws.z));
@@ -64,7 +64,7 @@ inline auto material_metal_leaf::operator()(const Surface_state held) const -> S
         const Dual<2> kept = (1.0F - (tears.sheets + tears.divisions > 0U ? cracked() : Dual<2>())) * (1.0F - (dose > 0.0F ? worn() : Dual<2>())) * (1.0F - leaf.state.wear);
 
         const Strand_sample creases = wrinkles.density > 0.0F ? wrinkles(straight_guide(stock, 0.0F)) : empty_strands();
-        const Stroked hand = burnishing.laid(held.site, 0.0F);
+        const Stroke_sample hand = burnishing.laid(held.site, 0.0F);
         const float pressed = metal::saturate(burnished * hand.load.value) * hand.cover.value;
         const float ground = metal::mix(held.surface.roughness, held.surface.coat_roughness, held.surface.coat.a);
         const auto smooth = roughened(dielectric_surface(float3(1.0F), metal::mix(ground, roughness, pressed)), creases.spread + hand.spread, held.site);

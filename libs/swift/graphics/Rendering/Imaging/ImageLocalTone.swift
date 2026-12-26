@@ -115,7 +115,7 @@ internal import MemberwiseInit
         let variance = tolerance * tolerance
         try RenderingError.require(radius > 0 && variance > 0 && variance.isFinite && downsample > 0 && (channels == 1 || channels == 4), .parameters)
         let grid = (width: 1 + (target.width - 1) / downsample, height: 1 + (target.height - 1) / downsample)
-        let reach = UInt32(1 + (min(max(target.width, target.height), radius) - 1) / downsample)
+        let reach = UInt32(clamping: 1 + (radius - 1) / downsample)
         let light = Pass.Argument.value(GuideLightParameters(luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), external: guide == nil ? 0 : 1))
         let pairs = try (channels == 1 ? [1, 1] : [3, 2]).map { layers throws(RenderingError) in
             (try source.layers(layers, width: grid.width, height: grid.height, format: .rgba32Float), try source.layers(layers, width: grid.width, height: grid.height, format: .rgba32Float))

@@ -5,9 +5,11 @@ if(NOT DEFINED interface_include)
     set(interface_include "${root}")
 endif()
 find_program(clang clang REQUIRED)
+set(deployment "$ENV{MACOSX_DEPLOYMENT_TARGET}")
+list(TRANSFORM deployment PREPEND "-mmacosx-version-min=")
 list(TRANSFORM interface_headers PREPEND "-include;" OUTPUT_VARIABLE included)
 execute_process(
-    COMMAND "${clang}" -MM -MG -MT interface -x c -std=c2y -nostdlibinc -I "${interface_include}" ${included} /dev/null
+    COMMAND "${clang}" ${deployment} -MM -MG -MT interface -x c -std=c2y -nostdlibinc -I "${interface_include}" ${included} /dev/null
     OUTPUT_VARIABLE rule
     COMMAND_ERROR_IS_FATAL ANY
 )
@@ -50,6 +52,7 @@ string(SUBSTRING "${digest}" 0 16 digest)
 
 # --- [OUTPUT] ---------------------------------------------------------------------------
 
+list(JOIN headers "\n" header_lines)
 foreach(output content IN ZIP_LISTS interface_output interface_content)
     string(REPLACE "\\n" "\n" content "${content}")
     file(CONFIGURE OUTPUT "${output}" CONTENT "${content}\n" @ONLY)

@@ -15,7 +15,7 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [05]   | `.config/cmake/toolchains/<family>.cmake`      | Compiler, standard library, and linker of one family                       |
 |  [06]   | `.config/cmake/triplets/<triplet>.cmake`       | Architecture, linkage, build type, ABI hash inputs, sanitizer of ports     |
 |  [07]   | `.config/cmake/ports/<port>/`                  | Port the registry lacks or needs patched: `version`, `SHA512`, patches     |
-|  [08]   | `.config/cmake/package.cmake`                  | Warnings, ARC, dSYMs, lint header units, install, exports, SBOM, CPack     |
+|  [08]   | `.config/cmake/package.cmake`                  | Warnings, ARC, dSYMs, lint header units, file set installation, SBOM, CPack |
 |  [09]   | `.config/cmake/digest.cmake`                   | Interface digest of a header set                                           |
 |  [10]   | `.config/cmake/Find<package>.cmake`            | Imported targets of `rhino_sdk_cpp` and `compiler-rt` and their components |
 |  [11]   | `assets/sdks/rhino/rhino/cpp/`                 | Reference Windows libraries, Mac link stubs, and Xcode settings            |
@@ -59,7 +59,7 @@ Layout rules:
 - Preset `unreal` appends the engine root to its preset name in the build tree and output paths
 - Each folder with a `project()` call that declares a target is one Nx project, named by that call
 - Root `CMakeLists.txt` sets `CMAKE_PROJECT_INCLUDE` to `package.cmake`, and each `project()` call defers `package_member` to its folder's end
-- Member files state no warning, hardening, or ARC flag, install rule, export, or CPack variable, and `clang.cmake` and `package.cmake` add them
+- Toolchain and package files supply shared flags and installation rules. Members select symbol prefixes and install runtime files they own
 - Use `docs/architecture/Cpp.md` for categories, package boundaries, and file sets
 
 ## [02]-[TOOLCHAIN]
@@ -136,7 +136,7 @@ Family toolchains:
 `vcpkg.json` is the one port catalog:
 - Each feature names a capability. Keep ports required together in one feature, including the benchmark harness and its dependencies
 - `default-features` names every feature the tree builds with, for every preset, and `platform` of a dependency limits it to a system
-- Preset `unreal` takes no default feature and names `boost-scope` alone, as it builds libraries without their suites
+- Preset `unreal` takes no default feature and selects `boost-scope` and `eigen3` for the portable libraries without their suites
 - Features outside `default-features` install nowhere
 - `configuration` names the overlay roots, and root `CMakeLists.txt` makes every file under them a configure input
 - Overlay port `oidn` builds Open Image Denoise's Metal device alone, dynamic and unversioned as `liboidn-metal`
@@ -144,7 +144,7 @@ Family toolchains:
 - Overlay port `sqlite-vec` builds `vec0.dll` for Windows ARM64. The registry port supplies only a static library
 - Overlay port `benchmark` lets [all-skipped complexity families](https://github.com/google/benchmark/pull/2365) report errors in place of crashing
 
-Members take one form, which `libs/cpp/data/handles/CMakeLists.txt` holds:
+An interface library declares its installed headers and the dependencies its readers need.
 
 ```cmake
 project(<name> VERSION 0.1.0 DESCRIPTION "<description>" LANGUAGES CXX)
@@ -165,7 +165,7 @@ target_link_libraries(<name> INTERFACE <package>::<target>)
 - Root `CMakeLists.txt` lists members once, under what decides them: every system, `if(APPLE)`, and Apple silicon alone for denoising and Rhino
 - `BUILD_TESTING` takes suites, benchmarks and their support out of a tree, as preset `unreal` does
 - Members hold no gate of their own, and a missing dependency fails the configure with CMake's message
-- `VERSION` in `project()` marks a member `package.cmake` packages
+- `VERSION` in `project()` enables packaging of eligible targets under [Publishing](#07-publishing)
 - `package_dependencies` names the packages an installed config finds again through `find_dependency`
 - `find_package` takes `CONFIG REQUIRED GLOBAL`, and later members and suites read its imported targets
 - Frameworks link through `find_library(<variable> <framework> NO_CACHE REQUIRED)`, since `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses a bare name
@@ -202,8 +202,8 @@ Settings in force beyond tool defaults:
 |  [20]   | `CMAKE_VISIBILITY_INLINES_HIDDEN`              | Root `CMakeLists.txt`        | Inline functions stay out of library exports           |
 |  [21]   | `errors` (author, unusedCli)                   | `CMakePresets.json` `tree`   | Author findings and unread variables fail a configure  |
 |  [22]   | `CMD_UNINITIALIZED` as `SEND_ERROR`            | `package.cmake`              | Unset-variable reads fail the deferred member pass     |
-|  [23]   | `install(PACKAGE_INFO)`, `install(SBOM)`       | `package.cmake`              | CPS packages of shared C ABIs, an SBOM per member      |
-|  [24]   | `-exported_symbol` prefix                      | Member `CMakeLists.txt`      | Shared libraries export public C functions alone       |
+|  [23]   | `install(PACKAGE_INFO)`, `install(SBOM)`       | `package.cmake`              | CPS for shared libraries, one SBOM per package         |
+|  [24]   | `-exported_symbol` prefix                      | Member `CMakeLists.txt`      | Filters shared library exports by prefix               |
 |  [25]   | `--experimental-custom-checks`, `CustomChecks` | Preset `tidy`, `.clang-tidy` | Queries run as `custom-*` checks                       |
 |  [26]   | `--allow-enabling-analyzer-alpha-checkers`     | Preset `tidy`, `.clang-tidy` | Block reading a freed stack frame, named by glob       |
 
@@ -232,7 +232,7 @@ Toolchain flags:
 Member options from `package.cmake`:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
 - Lint trees check each header once through CMake's `VERIFY_<SCOPE>_HEADER_SETS`, `.hpp` in the target's language and `.h` as C alone
-- Header units skip file sets `msl_headers` and `clang_module`, which no C-family compiler reads
+- Header units skip the `msl_headers` and `clang_module` sets containing shader headers and importer metadata
 - Root `CMakeLists.txt` passes the hash of `.clang-tidy` to clang-tidy, so a config change lints every unit again
 - Apple shared libraries write a fresh dSYM after each link outside lint trees
 
@@ -245,19 +245,19 @@ Triplets:
 Clang tooling:
 - `Checks` omits `custom-*`, which preset `tidy` adds through `--checks`
 - `hk check` runs clang-tidy on standalone C++ fixtures and Objective-C templates on macOS
-- `nx check <project>` runs `custom-*` on the translation units of the lint preset, and `clangd` reads the standard checks
-- `nx check--cpp-clangd rasm -- <path>` prints what an editor shows in C, C++ and Objective-C files below a path, or in all of them
+- `nx check <project>` runs configured clang-tidy groups and `custom-*` on translation units in the lint preset
+- `nx check--cpp-clangd rasm -- <path>` reports the first diagnostics publication per selected C-family file, including notices, hints and related locations. Omit the path for workspace scope
 - That target is part of `nx check rasm` and runs where the tree builds every member, as Linux lacks the SDK of Apple files
 - Setup step `clangd` configures `xcode-lint` for editors on a Mac. Headless `run-on` checkouts skip this editor step. Nx configures the tree for targets that need it
 - `.clangd` reads `.cache/.build/cmake/lint` for libraries, suites, test support, and benchmarks on every host
-- Lint trees write a database entry for each `.hpp` of a file set through `database_headers`, so editors read it with its target's flags
+- Lint trees give file-set `.hpp` headers their target's flags through `database_headers`. In native trees, `.clangd` opens them as Objective-C++ headers with C++2d and ARC
 - `.clangd` uses `/usr/bin/clang` for standalone Apple sources and headers. `QueryDriver` and `-nobuiltininc` select its built-in headers once
 - `nx upgrade @rasm/darwin`, `hk check` on macOS and `clangd` compile `sdk.cpp` with `libs/typescript/macos/darwin/compile_flags.txt`
 - `.clangd` selects C++2d for fixtures and C2y with ARC for Objective-C templates. It skips background indexing of `.hpp` files
-- It reads the shared declarations in `tests/libs/cpp/graphics/shading/math.metal` as C2y
+- The shading tests compile `math.metal` and `noise.metal` as C and as Metal. Clangd reads their C2y declarations through the lint database
 - It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `tests/support/cpp/msl`, `products/cli/mahak` and `limits`
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
-- `.clangd` reads every `.h` of C++ trees as C2y with no forced include, so a header no database holds yet reads as its package builds it
+- `.clangd` opens `.h` files in native trees as C2y headers and removes forced includes
 - `gersemi` reads vcpkg's, Catch2's, `.config/cmake`, and `tests/support/cpp` command definitions, and formats their keyword arguments
 
 ## [05]-[TARGETS]
@@ -334,23 +334,22 @@ Run workspace tasks through Nx from the flake shell, which states the tools and 
 
 Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tests)`, in the root group of their member:
 - Catch2 support supplies string makers and matchers, and test registration links it with Catch2's own `main`
-- Test registration `(<target> [GPU] [TIMEOUT <seconds>] [SPEC <tests>])` adds each Catch2 case at test time as `<target>::<case>`, tags as labels
+- `catch2_suite(<target> [GPU] [TIMEOUT <seconds>] [SPEC <tests>])` registers matching cases at test time as `<target>::<case>`, tags as labels
 - Registered cases that assert nothing fail
 - Test registration runs each Catch2 case as its own CTest process in the suite's source folder, and `SKIP_IS_FAILURE` fails a skipped case
 - Rhino suites run their cases in one process. Cases on `test::Headless_document` take its `tags`, which give each a process of its own
 - Tag any other case `[isolated]` where it can crash the host
-- Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
-- Tag a GPU case `[native]` where validation compiles its shader for minutes, and register `[native]` apart from `~[native]`, which runs it without
-- Shader validation counts threadgroup memory twice, so a tested kernel declares at most 16 KB of it
-- Shader library compilation writes `<target>.metallib` beside `<target>` through `.config/metal.cfg`
+- `GPU` sets `RESOURCE_LOCK gpu`, serializing GPU cases within one CTest run
+- GPU registration enables Metal API and shader validation except for the exact filter `SPEC "[native]"`. Register the rest with `SPEC "~[native]"`
+- `target_metallib` writes `<target>.metallib` under `CMAKE_RUNTIME_OUTPUT_DIRECTORY`
 - Presets, checkouts and `nx check` share each compiled shader through one store keyed by the content of every file read and the flags
 - Compiles and clangd take one of `cores / 2` places every run on the machine shares, and two runs asking for one shader share its compile
-- `INCLUDE_TARGETS` adds member header roots and compiles their `kernels` file sets when `SOURCES` names no file
-- Each shader compiles once per tree and option set with the header roots of its own member, and every library holding it links that result
-- Metal fixtures open the library beside their executable, and other targets embed it with `#embed "<target>.metallib"`
+- Explicit `SOURCES` use the include roots of all `INCLUDE_TARGETS`. Otherwise each provider's `kernels` set compiles with its own include roots
+- When shader sources declare material stages, the listing combines those sources with the headers named by `INTERFACE`
+- Fixtures open the shader library at the path their target supplies. `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`
 - Metal support and Metal suites build and run on Apple silicon
 - Fuzz harnesses link `compiler-rt::fuzzer`, which adds the compiler's fuzzer headers through `-idirafter`, after clang-tidy's own resource headers
-- Fuzz registration takes `(<target> SEEDS <folder> LIBRARIES <harness>... [OPTIONS <flags>...])` and adds a harness's fuzzer and its test
+- `fuzz_suite(<target> SEEDS <folder> LIBRARIES <harness>... [OPTIONS <flags>...])` registers each seed and the fuzz run
 - `asan` and `xcode-asan` set `fuzzer-no-link` in `TOOLCHAIN_SANITIZERS` to register fuzzers. Crash inputs go to `.artifacts/crashes/`
 - `test_package` installs and relocates a package, builds a consumer with the tree's toolchain, standards, and warnings, then removes the fixture
 - `test_consumer(<package>)` checks the relocated prefix, includes, interface digest, standalone headers, exports, and load commands
@@ -361,13 +360,14 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tes
 
 ## [07]-[PUBLISHING]
 
-`package.cmake` packages each member declaring `project(VERSION)` and exporting a `HEADERS` file set from an interface, static, or shared library:
-- Shared libraries install a CPS package through `install(PACKAGE_INFO)`, and others CMake configs through `install(EXPORT)` under `<project>::`
-- Config packages find `package_dependencies` again and take `SameMinorVersion`, architecture-independent for header-only members
-- Shared libraries export the C functions of one prefix through `-exported_symbol`, and package suites compare them with the installed headers
+In a versioned project, `package.cmake` packages each interface, static or shared library exposing the default `HEADERS` set.
+
+- Each packaged target installs every set in `INTERFACE_HEADER_SETS` and `INTERFACE_SOURCE_SETS`. Members install additional runtime files separately
+- A shared library in the export selects `install(PACKAGE_INFO)` for the whole project. Other projects use `install(EXPORT)` under `<project>::`
+- CMake config packages find `package_dependencies` again and use `SameMinorVersion`. Header-only packages are architecture-independent
+- Linkers filter exports by prefix. Package suites compare Mach-O exports with the functions declared in installed C headers
 - Shared libraries generate `interface_digest.h`, declaring constant `<library>_interface_digest`, and a `.digest` sidecar
-- Digests are the first 64 bits of a SHA-256 over sorted header paths and declarations, so comments and spacing keep it
-- Changed digests rebuild only units including `interface_digest.h`
+- The interface digest starts from `.h` files in all interface header sets and follows local includes. It takes the first 64 bits of SHA-256 over a sorted list of relative paths and normalized content hashes
 - Shared libraries take Mach-O versions from `PROJECT_VERSION` and publish their C standard
 - Every packaged member installs an SBOM through `install(SBOM)` and a stripped `TXZ` through CPack
 - Version actions write `project(VERSION)` as major.minor.patch alone, and a packed member with a version is a release project
@@ -426,7 +426,7 @@ Add a suite or benchmark:
 1. Write `tests/libs/cpp/<category>/<package>/CMakeLists.txt`, or a benchmark folder under `tests/benchmarks/cpp/`
 2. Register tests through Catch2 registration, and link benchmarks to the benchmark harness
 3. Add `add_subdirectory` under `BUILD_TESTING` in its member's group of root `CMakeLists.txt`
-4. Run `nx test <project>` for a suite or `nx bench <project>` for a benchmark
+4. Use `nx test <project>` for a portable suite, `nx test-host <project>` for a hosted suite and `nx bench <project>` for a benchmark
 
 ## [09]-[TRAPS]
 
@@ -449,6 +449,6 @@ Cases that cost sessions time:
 - Editor errors on a file no database holds -> add its folder to a `.clangd` route and configure that preset, or list a `.hpp` in a file set
 - Editor misses every header, `interface_digest.h`, a `.metallib` or generated cases -> run `dev-setup clangd`, which prepares the lint tree
 - New `add_custom_command` whose output a source includes -> mark it `CODEGEN`, so configuring a lint preset writes it
-- Metal source errors -> use metal-analyzer for shader bodies and clangd for the C2y view of the shared `math.metal` fixture
+- Metal source errors -> use metal-analyzer for shader bodies and clangd for the C2y declarations in `math.metal` and `noise.metal`
 - `unreal` absent from `cmake --list-presets` -> set `UNREAL_ENGINE_ROOT`, which `@rasm/nx-unreal` sets for its runs
 - Moved native outputs or ports -> update `NativeOutputRoot` or `NativeTreeRoot` in `Directory.Build.props` and the affected `NativeAsset` rows

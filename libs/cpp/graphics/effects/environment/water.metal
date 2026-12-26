@@ -12,11 +12,13 @@
 #include "graphics/shading/surface_layers.h"
 #include "graphics/shading/transport.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Swell {
     metal::texture2d_array<float, metal::access::sample> waves;
@@ -29,7 +31,8 @@ struct Swell {
     auto gathered(const metal::texture2d_array<float, metal::access::read> spectrum) const -> metal::float2x4 {
         return fold(Steps<ocean_bands>(), metal::float2x4(0.0F), [&](const uint band, const metal::float2x4 held) {
             const Ocean_relief relief = Ocean_relief::of(band, [&](const uint map) { return waves.sample(tiled, origin / sizes[band], map); });
-            return held + metal::float2x4(close[band] * float4(relief.slope, relief.compression, relief.height), float4((1.0F - close[band]) * spectrum.read(uint2(0U), band).w));
+            const float unresolved = metal::fma(-close[band], close[band], 1.0F) * spectrum.read(uint2(0U), band).w;
+            return held + metal::float2x4(close[band] * float4(relief.slope, relief.compression, relief.height), float4(unresolved));
         });
     }
 
@@ -77,7 +80,7 @@ struct Water {
             const float crossed = under / metal::max(toward.y - metal::dot(relief.xy, toward.xz), grazing);
             const float3 passed = metal::exp(-loss * width);
             const float3 arriving = direct * metal::exp(-loss * crossed) + even * metal::exp(-loss * under);
-            return Seen{held.light + held.kept * (1.0F - passed) * M_2_PI_F * sea.water * arriving, held.kept * passed};
+            return Seen{held.light + held.kept * shading::removed_share(loss * width, passed) * M_2_PI_F * sea.water * arriving, held.kept * passed};
         });
     }
 
@@ -140,7 +143,7 @@ template <bool Sky>
     const float2 point = crossing(ray);
     const auto open = [&] {
         const float2 beside = point - sea.observer.xy;
-        const auto shaded = [&] { return Cloud_shade{Cloud_shell::around(layer, air.medium.planet_radius, 0.0F, float(clouds.get_width())), clouds}.passed(float3(beside.x, 0.0F, beside.y), sun); };
+        const auto shaded = [&] { return Cloud_shade{Cloud_shell::around(layer, air.medium.planet_radius, float(clouds.get_width())), clouds}.passed(float3(beside.x, 0.0F, beside.y), sun); };
         return metal::is_null_texture(clouds) ? 1.0F : shaded();
     };
     const float3 sunlight = Sky ? sun_at_surface() * open() : float3(sea.sunlight);

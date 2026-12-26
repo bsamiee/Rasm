@@ -1,11 +1,11 @@
 ---
 name: prose
-description: "Use when writing, rewriting, or reviewing any project text, names and comments included, covering automatic checks and fixes of Markdown and source comments"
+description: "Use when drafting, rewriting, or reviewing project prose, covering terminology, technical explanations, Markdown, comments, and messages"
 ---
 
 # [WRITING_PROSE]
 
-Applies to project text, including Markdown, comments, messages, identifiers, and file names. Corrections remove whole problem categories through deletion before replacement. Rewrites preserve facts and stated uncertainty without adding unstated causes or frequencies. Rewrites reduce words and bytes unless a fact is wrong or missing.
+Applies to project prose in Markdown, comments, and messages. Rewrites preserve facts, conditions, and stated uncertainty. Use `writing:names` when choosing identity or structural names.
 
 [REFERENCES]:
 - [01]-[WORD_MAP](references/word-map.md): Word choice
@@ -58,15 +58,9 @@ Words that fail take the current term for what they name, real field terms (SIMD
 |  [30]   | `pluggable`, `publication-quality`, `settled` (fact)              | Delete                                                           |
 |  [31]   | `toolkit`, `suite` (after a package name), `hard-won`             | Delete                                                           |
 
-Names in code, build, and rule files come from their subject:
-1. Names state what the code is, in place of what it does to data
-2. Subjects belong to a field (a language, a domain), and names and divider labels take that field's own terms
-3. Packages hold one concern of their field whole, named by the term its practitioners use, and modules name the concepts inside it
-
-Names outside their declaration take these forms:
-- Renames use language tooling and update every reference, test, file, and folder
-- Prose writes code names in backticks with exact spelling, a tool use as its command (`ruff check`), and tool or product names used as words plain
-- Names, control labels, and text another system resolves or emits stay exact, reports name each coupling
+Names in prose:
+- Write code identifiers and commands in backticks with exact spelling. Use plain text for tool and product names used as words
+- Preserve control labels and text another system resolves or emits
 - Guidance examples, snippets, and comments use placeholder names (`<tool>`, `<dir>`, `Item`) and neutral values
 - Repository, product, and organization names belong in required identifiers, package descriptions, CLI help, README openings, and product contrasts
 
@@ -74,27 +68,24 @@ Names outside their declaration take these forms:
 
 Words stay only when rereading the sentence without them loses something of value:
 - Words that narrow what a sentence permits (`only`, `alone`, `in place of`, `nothing else`) stay
-- Articles, conjunctions, qualifiers, and word map rows are common deletions
-- Connective deletion keeps each clause's verb and joins clauses with a comma
+- Restore ordinary grammar after a cut. Join related clauses with a conjunction or give independent statements their own sentences
 - Facts after additive markers join their list or stand alone
 - Obvious reasons and reasons readers cannot act on go with their connective
 - Tool behavior and decision criteria precede instructions as conditions or stand as facts
-- Measured or real uncertainty stays as `can` or an explicit condition
+- Preserve the difference between an observation, a hypothesis, and a confirmed cause
 - Real values keep their original spelling, counts of items a reader can see go
 - Versions stay in their project file, or in prose where a fact holds for one version alone
 
-Facts one run produced are observations, and prose keeps the rule they showed:
+Keep observations with their conditions in reports. In reusable guidance, state the decision the evidence supports.
 
 | [INDEX] | [OBSERVATION]                                           | [KEEP]                                               |
 | :-----: | :------------------------------------------------------ | :--------------------------------------------------- |
-|  [01]   | Duration, size, or count an output printed              | Condition or shape that decides case                 |
+|  [01]   | Duration, size, or count an output printed              | Measured result and conditions when relevant         |
 |  [02]   | Line number in a generated or external file             | Literal the code spells, read through a search       |
 |  [03]   | Release version, issue number, or defect of one release | Behavior, and retirement condition when one is known |
 |  [04]   | Path, key, or name of one run or session                | Placeholder form (`<run>`, `<session>`)              |
 
-Stated values stay with their source named, every other threshold goes:
-- Values a declaration, project file, or option states (`timeout: 600000`)
-- Size, byte, duration, and count limits a named tool enforces
+Name the source of a threshold and the condition where it applies. Distinguish a configured value, a tool limit, and a measurement.
 
 Examples are commands, sequences, or cases of a file's subject with a source on disk or in tool documentation.
 
@@ -107,7 +98,7 @@ Sentences state one plain point a newcomer understands on first read, in active 
 - Second sentences in an entry hold only a fact a reader acts on
 - Long passages and oversized entries are rebuilt whole into fewer words; one point split across sentences or items keeps the defect
 - `plus` names a math operation alone, elsewhere the word goes with no replacement
-- Clauses that complete one fact continue after a comma or "and"
+- Join clauses only when they express one fact and the relationship stays clear
 - Lines a reader must act on are instructions, lines that record what a system does are statements
 - Statements and entries open with subject nouns, plural when generic, or instruction verbs; conditions precede verbs with a comma
 - Noun chains stop at 3 words, a longer chain is rebuilt whole
@@ -115,27 +106,27 @@ Sentences state one plain point a newcomer understands on first read, in active 
 - Forbidden forms go in the section's anti-pattern table beside the correct form, or stay as facts when the section has none
 - Warnings precede their step and state its command or condition, then its risk
 - Statements name their actor as subject, passive voice stays for an unknown actor
-- Modals are must for a requirement, can for a possibility, will for what comes next
-- `should` becomes must or goes as a suggestion, `may`, `might`, `could`, and `would` become can or condition, `may have` stays
+- Use `must` for a requirement, `can` for a possibility, and `will` for an expected next event
+- State advice as a recommendation and name the condition that favors it. Preserve uncertainty when evidence leaves the cause open
 - One word names one concept across a file and every file of its area, identifiers included
 - Contractions expand, present perfect becomes simple past or present, spelling is American
 - Em dashes appear as `value — description` in a list item or table cell alone
 - Case lists map each condition to its action as `<condition> -> <action>`, one case per item
 - Parentheses hold a phrase, a sentence inside them folds into its sentence or goes
 - Tail clauses (participle or relative clause after a comma) fold into their sentence or go
-- `such as` becomes a parenthetical or list, `whose` becomes `with` or `that`
-- `e.g.` and `i.e.` become their words, `etc.` names items, `and/or` names one or both
-- Demonstratives (`this`, `these`, `that`, `those`) as a determiner or subject go, or the noun repeats
-- Pronouns and possessives for an evident subject repeat the noun or go
+- Use a parenthetical or list for examples when it shortens the sentence without losing the relation
+- Spell out `e.g.` and `i.e.`, name the items behind `etc.`, and state whether `and/or` means one or both
+- Replace vague pronouns and demonstratives with the noun when the reference could point to different subjects
 - Text omits subjects supplied by its field, heading, or file
 - Subject names stay where a text spans more than one subject or a fact otherwise attaches to another subject
 - Facts sit where readers need them without passage cross-references
 - Questions outside a quoted message become fact or purpose
 
-`the` appears at most once per sentence, referring to a noun named in the same sentence, heading, or preceding sentence. Extra articles require rewriting; swaps with `a`, `each`, or `this` preserve the defect:
+Articles distinguish a specific referent from an arbitrary instance. Keep them where the distinction or ordinary grammar needs them. Rebuild generic subjects and redundant appositions as whole phrases.
+
 - Sentence and entry text opens without articles, including text after field keys or markup
 - Nouns before an identifier take no article (target `lint`)
-- `the <noun> of the <noun>` becomes a compound noun or a possessive (`store keys`, `file's diff`)
+- Use a compound noun or possessive where it keeps the relationship clear (`store keys`, `file's diff`)
 - Appositions listing an output or a file's contents drop
 
 ## [04]-[DOCUMENTS]
@@ -150,9 +141,8 @@ Sections follow work or dependency order under `## [NN]-[NOUN]` headings without
 - Reference topics stay in reference files; pointers use one line, `Use <name> for <purpose>`
 - Pointers name files and purposes; internal headings, rows, lines, and categories drift
 - Pointer purposes name one category a reader recognizes a task by, a list stays where no term covers its members
-- `Use <name>` excludes every other source, tail naming one (`in place of memory`) restates the instruction
-- Links locate what readers open
-- External URLs outside a package page, download, or tool document go, the fact they cited is stated
+- State exclusive requirements explicitly when the choice of source changes the result
+- Link the source when readers need the original evidence, instructions, or file
 - Tree and index lines with a list as their fact keep the list
 - Guidance states category rules; code members, quirks, and tool configuration rows stay with their owner
 - Labels for commands, identifiers, paths, sections, diagram nodes, and references state purpose; contents and steps stay with their owner
@@ -203,20 +193,16 @@ Code files hold section dividers and tool directives alone, laid out by the file
 - Commit and pull request bodies state past facts
 - Commit types mark behavior: `feat` adds, `fix` corrects, `refactor` reworks, and `perf` improves performance
 - Changes with no product behavior use `build`, `ci`, `docs`, `test`, `style`, or `chore`
-- Commit scopes are the exact project name the workspace tool prints (`@acme/web-ui` in `nx show projects`, never `ui`), none across projects
-- Comments warning of a wrong call result go; calls use parameters or forms that return the required result
+- Commit scopes use the project name the workspace declares. Omit the scope for changes spanning projects
+- When a comment conceals an incorrect call, distinguish the code defect from a wording problem
 
 ## [06]-[PROCESS]
 
-Rewrite of an existing file:
-1. Read the whole file, linked files, and every `references/` file before editing
-2. List facts and owners and mark restatements
-3. Rewrite sentences in owning sections using word-map meanings and reader action verbs; add unlisted words to their category
-4. Run `scripts/prose.py --fix` over each file the edit touched, and rebuild each line it reports
+Read the passage in context and trace its technical claims to their source. Rewrite the owning sentences and preserve the facts readers act on. Extend an existing rule when a new case shares its cause.
 
-Guidance and message edits rewrite or delete owning lines and widen categories for new cases. Appended restatements are regressions. New text uses direct positive statements without framing or validation language.
+When formatting is in scope, the execution owner applies it to the combined edits. `scripts/prose.py` reads tracked Markdown and source files under the given paths, defaulting to the working folder. It skips files marked `linguist-generated` and Markdown after a top-level `<!-- timeline -->` marker.
 
-`scripts/prose.py` reads each Markdown and source file `git ls-files` lists under its paths, the working folder without paths, and skips files `.gitattributes` marks `linguist-generated`. Fixes format Markdown blocks and tables, normalize dividers and remove empty sections. Subsections belong to their enclosing group. Consecutive repeats merge and a lone label drops. Spacing preserves literal content and native formatter rules. Code fences get divider text and spacing alone. Reports cover code comments outside dividers and directives, sections out of the order a `[SECTIONS]:` table in the repository sets, list items and table rows over 150 columns, and wording. Markdown below a top-level `<!-- timeline -->` comment is GBrain's timeline grammar, which the script leaves unread.
+Formatting normalizes Markdown blocks, tables, and dividers while preserving literal content. Diagnostics cover wording, comment forms, section order, and list items or table rows over 150 columns.
 
 Runs report findings at their lines on disk, and `--fix` writes fixes and reports remaining findings:
 

@@ -15,7 +15,7 @@ dependencies = [
     "rasm-datablocks",
     "rasm-editors",
     "rasm-image-data[commands]",
-    "rasm-materials",
+    "rasm-materials[materialx]",
     "rasm-nodes",
     "rasm-rasters",
     "rasm-render-jobs",

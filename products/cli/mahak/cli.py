@@ -1,26 +1,28 @@
-"""The `mahak` command: draws what is missing of each subject, has it told apart blind and searched, measures it, appends its grade to the record and prints one line a subject."""
+"""Compare captured or formed visual work with a reference and keep each study."""
 
-import ctypes
+from contextlib import nullcontext
 from importlib import metadata
-import os
 from pathlib import Path
 import sys
 from typing import Annotated, Final
+from uuid import uuid4
 
 from anyio import CapacityLimiter, run_process
 from cyclopts import App, config, Parameter
+from cyclopts.types import NonNegativeInt, PositiveFloat, PositiveInt
 from expression import Error, Ok
+from expression.extra.result import catch
 import msgspec
 
 from rasm.mahak.drawing import shaders
 from rasm.mahak.grading import Kind, Light, View
 from rasm.mahak.judges import Judge
-from rasm.mahak.kits import swept
-from rasm.mahak.record import appended, Grade, standing
-from rasm.mahak.rounds import rounded, Studio
-from rasm.mahak.subjects import Maps, Source, Subject, subjects, titles
+from rasm.mahak.record import appended, Grade, recorded, standing
+from rasm.mahak.rounds import compare, Study
+from rasm.mahak.subjects import Design, mapped, Subject, subjects
 from rasm.mahak.tasks import gathered
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import Name
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -44,59 +46,60 @@ async def graded(
     reference: str | None = None,
     kind: Kind | None = None,
     judges: Annotated[tuple[Judge, ...] | None, Parameter(consume_multiple=True)] = tuple(Judge),
+    models: dict[str, str] | None = None,
     views: Annotated[tuple[View, ...], Parameter(consume_multiple=True)] = tuple(View),
     lights: Annotated[tuple[Light, ...], Parameter(consume_multiple=True)] = tuple(Light),
-    pixels: int | None = None,
-    sandboxes: int = 48,
+    pixels: PositiveInt | None = None,
+    rate: PositiveFloat | None = None,
+    sandboxes: PositiveInt = 48,
     library: Path = LIBRARY,
     commit: str = "",
-    seed: int = 0,
+    seed: NonNegativeInt = 0,
+    study: str | None = None,
     record: Path | None = None,
 ) -> int:
-    """Grades each subject and prints one line for it, or without subjects where everything stands, the worst first.
-
-    The family `calibration` holds sets with a settled grade, which tell how far each judge strays from it.
+    """Grades each subject, or lists the latest study of each subject and route.
 
     Args:
-        words: Families, rows, chains of presets as `stage/preset+stage/preset`, design documents, lists with `#row`, folders of maps, pictures, films and folders of them.
-        reference: The real thing each subject stands beside, in place of the set its row names: a folder of maps, a picture or a film.
-        kind: What the subjects are graded as, a material where they are drawn and a film otherwise.
-        judges: Families that judge, `none` to stop after the pairs.
-        views: Views a surface is drawn in.
-        lights: Lights among those of each view that it is drawn in.
-        pixels: Pixels a side of each still that is shown in crops.
-        sandboxes: Sandboxes that draw side by side, one patch each.
-        library: Folder holding the sets surfaces are judged against, each in a folder named by its title.
-        commit: Commit whose shaders are drawn, the working tree without one.
-        seed: Draws the places of crops and the sides of pairs.
-        record: File the grades are appended to, by default the record of the repository the command runs in.
+        words: Subjects, material families, preset chains, design JSON, stills, clips, frame folders or capture manifests.
+        reference: One reference subject, such as a design, material maps, a still, a clip or a capture manifest.
+        kind: The category of a loose picture, clip or frame folder.
+        judges: Model families to ask, or none to prepare anonymous review packets.
+        models: Explicit model for a family, for example --models.codex MODEL.
+        views: Physical views to draw for both planned surfaces.
+        lights: Lights to draw among those of each planned view.
+        pixels: Native still width to evaluate for shader views.
+        rate: Frames per second of loose numbered sequences. Omit to retain their order without assuming a cadence.
+        sandboxes: Concurrent Cycles drawing workers.
+        library: Folder holding the titled reference map sets.
+        commit: Revision supplying the CPU-lowered shader source, using the working tree when omitted.
+        seed: Controls the deterministic sampling of physical or pixel positions.
+        study: Study to resume, using a fresh identifier when omitted.
+        record: Ledger to append, rooted in the repository when omitted.
 
     Returns:
-        0 once every subject has a line, 1 where one was refused.
+        0 for a completed round, including an open result. 1 if acquisition was refused.
     """
-    if sys.platform != "win32":
-        os.setpriority(os.PRIO_PROCESS, 0, 19)
-    if sys.platform == "darwin":
-        ctypes.CDLL(None).setiopolicy_np(3, 0, 2)
-    root = Path((await run_process(("git", "rev-parse", "--show-toplevel"))).stdout.decode().strip())
-    book = record or root / RECORD
+    checkout = await run_process(("git", "rev-parse", "--show-toplevel"), check=False)
+    root = Path(checkout.stdout.decode().strip())
+    book = (record or root / RECORD).resolve()
 
-    def known(token: str, grades: dict[str, Grade], /) -> dict[Judge, float]:
-        settled = {subject.name: subject.known for subject in subjects(token, library).default_value(()) if subject.known is not None}
-        apart = [(judge, grades[name].judges[judge], grade) for name, grade in settled.items() if name in grades for judge in grades[name].judges]
-        means = {judge: [sum(heard.grades.values()) / len(heard.grades) - grade for own, heard, grade in apart if own is judge and heard.grades] for judge in Judge}
-        return {judge: sum(held) / len(held) for judge, held in means.items() if held}
+    def opponent(held: tuple[Subject, ...], /) -> Outcome[Subject]:
+        match held:
+            case (only,):
+                return Ok(only)
+            case _:
+                return Error(Fault.of(Reason.INVALID, reference or "", member="one reference subject"))
 
-    def beside(subject: Subject, /) -> Outcome[Source | None]:
-        if reference is not None:
-            return subjects(reference, library).map(lambda held: held[0].source)
-        folder = titles(library).get(subject.title)
-        return Ok(None) if not subject.title else Maps.of(folder, subject.width) if folder is not None else Error(Fault.of(Reason.ABSENT, library, member=subject.title))
+    async def shown(plan: Study, subject: Subject, chosen: Subject | None, /) -> bool:
+        beside = mapped(library, subject.title, subject.width).map(lambda maps: Subject(name=subject.title, token=subject.title, source=maps)) if chosen is None and subject.title else Ok(chosen)
+        outcome = await beside.abind(lambda real: compare(plan, subject, real))
 
-    async def shown(studio: Studio, grades: dict[str, Grade], subject: Subject, /) -> bool:
-        outcome = await beside(subject).abind(lambda real: rounded(studio, subject, real))
-        prior = grades.get(subject.name)
-        match outcome.bind(lambda grade: Ok(prior) if prior is not None and prior == msgspec.structs.replace(grade, at=prior.at, commit=prior.commit) else appended(book, grade)):
+        def logged(grade: Grade, /) -> Outcome[Grade]:
+            prior = next((held for held in reversed(plan.history) if held.study == grade.study and held.digest == grade.digest), None)
+            return Ok(prior) if prior is not None and prior == msgspec.structs.replace(grade, at=prior.at) else appended(book, grade)
+
+        match outcome.bind(logged):
             case Ok(grade):
                 sys.stdout.write(f"{grade.line}\n")
                 sys.stdout.flush()
@@ -105,13 +108,20 @@ async def graded(
                 sys.stderr.writelines(f"{subject.name}: {fault.message}\n" for fault in faults)
                 return False
 
-    match standing(book), accumulated(subjects(word, library) for word in words):
-        case Ok(grades), Ok(()):
-            sys.stdout.writelines(f"{grade.line}\n" for grade in grades.values())
+    def selected() -> dict[Judge, Name]:
+        return msgspec.convert({key: model.strip() for key, model in (models or {}).items()}, dict[Judge, Name])
+
+    panel = catch(selected, exception=msgspec.ValidationError)().map_error(lambda error: Fault.of(Reason.INVALID, "models", error))
+    comparison = subjects(reference, library, rate=rate).bind(opponent) if reference is not None and words else Ok(None)
+    match recorded(book), accumulated(subjects(word, library, rate=rate) for word in words), panel, comparison:
+        case Ok(history), Ok(()), Ok(), Ok():
+            sys.stdout.writelines(f"{grade.line}\n" for grade in standing(history))
             return 0
-        case Ok(grades), Ok(groups):
-            with shaders(root, commit) as source:
-                studio = Studio(
+        case Ok(history), Ok(groups), Ok(selected_models), Ok(real):
+            work = tuple({(subject.token, subject.name, subject.kind): subject for group in groups for subject in group}.values())
+            owns_design = any(isinstance(subject.source, Design) for subject in (*work, real) if subject is not None)
+            with shaders(root, commit) if owns_design else nullcontext() as source:
+                plan = Study(
                     root=root,
                     shaders=source,
                     views=views,
@@ -119,18 +129,19 @@ async def graded(
                     pixels=pixels,
                     seed=seed,
                     kind=kind,
-                    judges={judge: CapacityLimiter(12) for judge in judges or ()},
-                    strays=known("calibration", dict(grades)),
+                    identifier=study or uuid4().hex,
+                    judges={judge: (selected_models.get(judge, judge.model), CapacityLimiter(4)) for judge in judges or ()},
+                    history=history,
                     drawing=CapacityLimiter(sandboxes),
                 )
-                done = await gathered(*(shown(studio, dict(grades), subject) for group in groups for subject in group))
-            swept(grade.digest for grade in standing(book).default_value({}).values())
+                done = await gathered(*(shown(plan, subject, real) for subject in work))
             return int(not all(done))
-        case refused, unread:
-            sys.stderr.writelines(f"{fault.message}\n" for outcome in (refused, unread) if isinstance(outcome, Error) for fault in outcome.error)
+        case refused:
+            sys.stderr.writelines(f"{fault.message}\n" for outcome in refused if isinstance(outcome, Error) for fault in outcome.error)
             return 1
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
+
 
 __all__ = ["app"]

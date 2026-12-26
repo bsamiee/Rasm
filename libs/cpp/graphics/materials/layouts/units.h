@@ -3,17 +3,16 @@
 #include "../../shading/primitives.h"
 #include "../stage.h"
 
+#ifdef __METAL_VERSION__
+#include "../../shading/fields.h"
+#include "../../shading/gradient_noise.h"
+#include "../../shading/strewing.h"
+#include "../structure/relief.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum {
-    material_cell_corners = 32,
-    material_cell_units = 16,
-    material_unit_divisions = 32,
-    material_ashlar_divisions = 4,
-    material_unit_window = 16,
-    material_unit_visits = 64,
-    material_unit_contenders = 16
-};
+enum { material_cell_corners = 32, material_cell_units = 16, material_unit_divisions = 32, material_ashlar_divisions = 4, material_unit_window = 16, material_arch_units = 1023 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,6 +27,7 @@ typedef struct material_cell_part {
     uint32_t sides PARAMETER(parameter_unit_one, 0, material_cell_corners, "Corners the unit takes in turn, 2 spanning a rectangle and 0 for no unit");
     packed_float2 pitch PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Lengths and heights across after which the unit repeats by itself, as in courses of their own width, 0 to repeat with the cell");
     uint32_t kind PARAMETER(parameter_unit_one, 0, 3, "Kind of unit it is, for stages that treat headers, dots or every other tile differently");
+    float rise PARAMETER(parameter_unit_meter, -0.25F, 0.25F, "Face height above the course for a projecting or recessed unit");
 } material_cell_part;
 
 typedef struct material_cell {
@@ -87,12 +87,23 @@ typedef struct material_crown {
 #endif
 } material_crown;
 
+typedef struct material_arch {
+    simd_float2 spring PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Midpoint of the springing line in layout coordinates");
+    float span PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Clear width between springings, 0 for no arch");
+    float rise PARAMETER(parameter_unit_meter, 0.0F, 50.0F, "Rise of the intrados above the springing line, up to half the span");
+    float ring PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Radial thickness of the ring, one unit length with its joint at 0");
+    float jamb PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Height of the opening below the springing line, 0 for an arch inlaid in its wall");
+    uint32_t voussoirs PARAMETER(parameter_unit_one, 0, material_arch_units, "Number of wedges, 0 to derive an odd count from the course height");
+    uint32_t kind PARAMETER(parameter_unit_one, 0, 3, "Kind passed to finishes for the bricks of the ring");
+} material_arch;
+
 typedef struct ROLE(finish, 1.0F) material_units {
     simd_float2 size PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Length and height of a unit, or of one step in a pattern of many sizes");
     simd_float2 joint PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the gap between units beside each other and between units above each other") USUAL(0.0F, 0.02F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of that gap where nothing fills it") USUAL(0.002F, 0.05F);
     float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the whole layout, which then repeats by no tile");
     material_cell cell MEANING("Pattern the units are laid in");
+    material_arch arch MEANING("Segmental or semicircular ring cut into the surrounding pattern");
     simd_float2 scatter PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Departure of corners the units share, in lengths and heights, neighbors staying joined");
     float stagger PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Largest departure of a whole straight course along its line, over the length of a unit") USUAL(0.0F, 0.25F);
     material_tessellation tessellation;
@@ -107,6 +118,8 @@ typedef struct ROLE(finish, 1.0F) material_units {
     uint32_t seed MEANING("Draw of the units");
 #ifdef __METAL_VERSION__
     auto laid(const Surface_state held) const -> struct Laid_unit;
+    template <typename Forming>
+    auto laid(const Surface_state held, const Forming forming) const -> struct Laid_unit;
 
     auto module(const float2 period) const -> struct Unit_module;
 #endif
@@ -115,23 +128,25 @@ typedef struct ROLE(finish, 1.0F) material_units {
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/fields.h"
-#include "../../shading/strewing.h"
-#include "../structure/relief.h"
-
-// --- [TYPES] ---------------------------------------------------------------------------
+struct Unit_outline {
+    Dual<2> edge = -INFINITY;
+    float2 normal = 0.0F;
+};
 
 struct Unit_side {
     float reach = INFINITY;
-    Dual<2> line = -INFINITY;
-    float2 normal = float2(0.0F);
+    float level = -INFINITY;
+    float2 normal = 0.0F;
+    float bend = 0.0F;
+    float2 nearest = 0.0F;
     bool beyond = false;
     uint index = 0U;
-};
 
-struct Unit_outline {
-    Dual<2> edge;
-    float2 normal;
+    auto measured(const Surface_location at, const float inset) const -> Dual<2> {
+        const float2 tangent(-normal.y, normal.x);
+        const float2 turn(metal::dot(tangent, at.dx.xy), metal::dot(tangent, at.dy.xy));
+        return {level + inset, float2(metal::dot(normal, at.dx.xy), metal::dot(normal, at.dy.xy)), Dual<2>::outer(turn, turn * bend)};
+    }
 };
 
 struct Unit_contour {
@@ -140,8 +155,87 @@ struct Unit_contour {
     float3 last;
     bool inside;
 
+    auto extended(const float3 next, const float2 place, const uint index) const -> Unit_contour;
+
     template <typename Inset, typename Radius>
-    auto outline(const uint count, const Inset inset, const Radius radius) const -> Unit_outline;
+    auto outline(const Surface_location at, const uint count, const Inset inset, const Radius radius) const -> Unit_outline;
+};
+
+struct Unit_points {
+    float4 x;
+    float4 y;
+
+    auto lane(const int index) const -> float2 { return float2(x[index], y[index]); }
+
+    auto squared() const -> float4 { return x * x + y * y; }
+
+    auto length() const -> float4 { return metal::sqrt(squared()); }
+
+    auto turned() const -> Unit_points { return {y, -x}; }
+
+    auto dot(const Unit_points other) const -> float4 { return x * other.x + y * other.y; }
+
+    auto chosen(const Unit_points other, const bool4 select) const -> Unit_points { return {metal::select(x, other.x, select), metal::select(y, other.y, select)}; }
+
+    static auto along(const float2 axis, const float4 step) -> Unit_points { return {step * axis.x, step * axis.y}; }
+
+    friend auto operator+(const Unit_points a, const Unit_points b) -> Unit_points { return {a.x + b.x, a.y + b.y}; }
+
+    friend auto operator+(const Unit_points a, const float2 b) -> Unit_points { return {a.x + b.x, a.y + b.y}; }
+
+    friend auto operator-(const Unit_points a, const Unit_points b) -> Unit_points { return {a.x - b.x, a.y - b.y}; }
+
+    friend auto operator*(const Unit_points a, const float4 b) -> Unit_points { return {a.x * b, a.y * b}; }
+};
+
+struct Unit_sides {
+    float4 reach = INFINITY;
+    float4 level = -INFINITY;
+    Unit_points normal = {};
+    uint4 end = 0U;
+
+    auto chosen(const Unit_sides other, const bool4 select) const -> Unit_sides {
+        return {metal::select(reach, other.reach, select), metal::select(level, other.level, select), normal.chosen(other.normal, select), metal::select(end, other.end, select)};
+    }
+};
+
+struct Unit_contours {
+    Unit_sides first;
+    Unit_sides second;
+    Unit_points last;
+    bool4 inside;
+
+    [[gnu::always_inline]] auto extended(const Unit_points next, const Unit_points point, const float bulge, const uint index) const -> Unit_contours {
+        const Unit_points chord = next - last;
+        const Unit_points offset = point - last;
+        const float4 span = chord.length();
+        const Unit_points heading = chord * safe_div(float4(1.0F), span);
+        const Unit_points facing = heading.turned();
+        const float4 distance = offset.dot(facing);
+        const auto straight = [&] {
+            const Unit_points nearest = offset - heading * metal::clamp(offset.dot(heading), float4(0.0F), span);
+            return Unit_sides{nearest.squared(), distance, facing, uint4(index)};
+        };
+        const auto arced = [&] {
+            const float sign = metal::copysign(1.0F, bulge);
+            const float square = bulge * bulge;
+            const float4 radius = span * ((1.0F + square) / (4.0F * metal::abs(bulge)));
+            const float4 shift = span * ((1.0F - square) / (4.0F * bulge));
+            const Unit_points spoke = offset - chord * 0.5F + facing * shift;
+            const float4 radial = metal::max(spoke.length(), FLT_MIN);
+            const float4 level = (offset.dot(offset - chord) + 2.0F * shift * distance) / (radial + radius);
+            const Unit_points outward = spoke * (sign / radial);
+            const bool4 on_arc = outward.dot(facing) * (1.0F + square) >= 1.0F - square;
+            const float4 nearest = metal::min(offset.squared(), (point - next).squared());
+            return Unit_sides{metal::select(nearest, level * level, on_arc), sign * level, outward, uint4(index)};
+        };
+        const Unit_sides side = bulge == 0.0F ? straight() : arced();
+        const bool4 crossed = ((last.y > point.y) != (next.y > point.y)) && point.x < last.x + safe_div(offset.y * chord.x, chord.y);
+        const bool4 beyond = bulge != 0.0F && side.level * bulge < 0.0F && distance * bulge > 0.0F;
+        const bool4 nearer = span > 0.0F && side.reach < first.reach;
+        const bool4 closer = span > 0.0F && side.reach < second.reach;
+        return {first.chosen(side, nearer), second.chosen(side, closer).chosen(first, nearer), next, (inside != crossed) != beyond};
+    }
 };
 
 struct Unit_module {
@@ -164,92 +258,168 @@ struct Unit_pose {
     metal::float2x2 turned;
 };
 
-struct Unit {
+struct Unit_distortion {
+    float2 shrinkage = 0.0F;
+    float2 bow = 0.0F;
+
+    auto operator()(const uint, const float2, const float2) const -> Unit_distortion { return *this; }
+
+    auto operator()(const uint4, const Unit_points, const float2) const -> Unit_points { return Unit_points::along(shrinkage, 1.0F); }
+};
+
+struct Unit_contact {
     Dual<2> edge = FLT_MAX;
-    Dual<2> face;
     float2 normal;
+    float2 middle;
+    float2 half_extent;
+    float2 axis;
+    float2 sector;
+    uint4 words;
+    uint part;
+    float rise;
+    Unit_distortion distortion;
+};
+
+struct Unit {
+    Dual<2> edge;
+    Dual<2> face;
+    float2 setback;
     float2 toward;
-    float2 local;
+    Surface_location within;
     float2 half_extent;
     float open;
     Surface_location stock;
     uint key;
     uint part;
+    float2 center;
 };
 
 struct Unit_pair {
-    Unit first;
-    Unit second;
+    Unit_contact first;
+    Unit_contact second;
 
-    auto met(const Unit next) const -> Unit_pair { return next.edge.value < first.edge.value ? Unit_pair{next, first} : next.edge.value < second.edge.value ? Unit_pair{first, next} : *this; }
+    auto met(const Unit_contact next) const -> Unit_pair { return next.edge.value < first.edge.value ? Unit_pair{next, first} : next.edge.value < second.edge.value ? Unit_pair{first, next} : *this; }
+};
+
+struct Laid_neighbors {
+    Unit_pair pair;
+    Dual<2> opening = INFINITY;
 };
 
 struct Laid_unit {
     Surface_state state;
-    float2 local;
-    float2 half_extent;
+    Surface_location within;
+    float2 half_extent = INFINITY;
+    float2 center = 0.0F;
+    float2 period = 0.0F;
+    Dual<2> opening = INFINITY;
+
+    auto clipped(const Surface_state finished, const float solid = 1.0F) const -> Surface_state {
+        return finished.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(finished.surface, finished.surface.opacity * coverage(-opening).value * solid));
+    }
+};
+
+struct Arch_ring {
+    Surface_location at;
+    float2 crown;
+    float radius;
+    float width;
+    float half_sweep;
+    float rise;
+    float half_span;
+    float jamb;
+
+    auto distance() const -> Dual<2> {
+        const Dual<2> across = plane_axis(at, float2(1.0F, 0.0F));
+        const Dual<2> up = plane_axis(at, float2(0.0F, 1.0F));
+        const Dual<2> radial = length(across, up + radius);
+        const float signed_distance = safe_div(across.value * across.value + up.value * (2.0F * radius + up.value), radial.value + radius);
+        return with<&Dual<2>::value>(radial, signed_distance);
+    }
+
+    auto aperture(const Dual<2> radial) const -> Dual<2> {
+        const Dual<2> across = abs(plane_axis(at, float2(1.0F, 0.0F))) - half_span;
+        const Dual<2> above = plane_axis(at, float2(0.0F, 1.0F)) + rise;
+        return jamb > 0.0F ? max(above.value >= 0.0F ? radial : across, -above - jamb) : Dual<2>(INFINITY);
+    }
+
+    auto band(const Dual<2> radial) const -> Dual<2> {
+        const float2 shoulder = bearing(half_sweep);
+        const Dual<2> side = abs(plane_axis(at, float2(1.0F, 0.0F))) * shoulder.x - (plane_axis(at, float2(0.0F, 1.0F)) + radius) * shoulder.y;
+        return max(max(radial - width, -radial), side);
+    }
+
+    auto point(const float angle, const float outward) const -> float2 {
+        const float reach = radius + outward;
+        const float half_sine = metal::sin(0.5F * angle);
+        return crown + float2(-reach * metal::sin(angle), outward - 2.0F * reach * half_sine * half_sine);
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [OUTLINES]
 
-static inline auto unit_side(const float3 from, const float2 to, const float2 at, const float2 dx, const float2 dy, const uint index) -> Unit_side {
+static inline auto unit_side(const float3 from, const float2 to, const float2 at, const uint index) -> Unit_side {
     const float2 chord = to - from.xy;
     const float2 offset = at - from.xy;
     const float span = metal::length(chord);
-    const float2 heading = chord / span;
+    const float2 heading = safe_div(chord, float2(span));
     const float2 facing(heading.y, -heading.x);
     const float bulge = from.z;
-    const auto sided = [&](const float reach, const float level, const float2 normal, const float bend, const bool beyond) {
-        const float2 turn(metal::dot(float2(-normal.y, normal.x), dx), metal::dot(float2(-normal.y, normal.x), dy));
-        return Unit_side{reach, Dual<2>(level, float2(metal::dot(normal, dx), metal::dot(normal, dy)), Dual<2>::outer(turn, turn * bend)), normal, beyond, index};
-    };
     const auto straight = [&] {
         const float2 nearest = offset - heading * metal::clamp(metal::dot(offset, heading), 0.0F, span);
-        return sided(metal::length(nearest), metal::dot(offset, facing), facing, 0.0F, false);
+        return Unit_side{metal::length(nearest), metal::dot(offset, facing), facing, 0.0F, nearest, false, index};
     };
     const auto arced = [&] {
         const float side = metal::copysign(1.0F, bulge);
         const float squared = bulge * bulge;
         const float radius = span * (1.0F + squared) / (4.0F * metal::abs(bulge));
-        const float2 spoke = offset - 0.5F * chord + facing * (span * (1.0F - squared) / (4.0F * bulge));
+        const float shift = span * (1.0F - squared) / (4.0F * bulge);
+        const float2 spoke = offset - 0.5F * chord + facing * shift;
         const float distance = metal::max(metal::length(spoke), FLT_MIN);
+        const float level = (metal::dot(offset, offset - chord) + 2.0F * shift * metal::dot(offset, facing)) / (distance + radius);
         const float2 outward = spoke / distance;
         const bool facing_arc = metal::dot(outward, facing) * side * (1.0F + squared) >= 1.0F - squared;
-        const float reach = facing_arc ? metal::abs(distance - radius) : metal::min(metal::length(offset), metal::length(at - to));
-        return sided(reach, side * (distance - radius), side * outward, side / distance, distance < radius && metal::dot(offset, facing) * side > 0.0F);
+        const float2 nearest = facing_arc ? level * outward : metal::dot(offset, heading) < 0.5F * span ? offset : at - to;
+        return Unit_side{metal::length(nearest), side * level, side * outward, side / distance, nearest, level < 0.0F && metal::dot(offset, facing) * side > 0.0F, index};
     };
     return span > 0.0F ? bulge == 0.0F ? straight() : arced() : Unit_side{};
 }
 
-template <typename Corner>
-static inline auto unit_contour(const Corner corner, const uint count, const Surface_location at) -> Unit_contour {
-    const float2 place = at.point.xy;
-    return fold(Steps<material_cell_corners>(count), Unit_contour{{}, {}, corner(count - 1U), false}, [&](const uint index, const Unit_contour held) {
-        const float3 next = corner(index);
-        const float3 last = held.last;
-        const Unit_side side = unit_side(last, next.xy, place, at.dx.xy, at.dy.xy, index);
-        const bool crossed = (last.y > place.y) != (next.y > place.y) && place.x < last.x + (place.y - last.y) * (next.x - last.x) / (next.y - last.y);
-        const bool nearest = side.reach < held.first.reach;
-        return Unit_contour{nearest ? side : held.first, nearest ? held.first : side.reach < held.second.reach ? side : held.second, next, (held.inside != crossed) != side.beyond};
-    });
+inline auto Unit_contour::extended(const float3 next, const float2 place, const uint index) const -> Unit_contour {
+    const Unit_side side = unit_side(last, next.xy, place, index);
+    const bool crossed = (last.y > place.y) != (next.y > place.y) && place.x < last.x + (place.y - last.y) * (next.x - last.x) / (next.y - last.y);
+    const bool nearest = side.reach < first.reach;
+    return {nearest ? side : first, nearest ? first : side.reach < second.reach ? side : second, next, (inside != crossed) != side.beyond};
 }
 
-static inline auto unit_corner(const Dual<2> one, const Dual<2> other, const float round) -> Dual<2> {
-    return metal::min(one.value, other.value) > -round ? length(one + round, other + round) - round : max(one, other);
+static inline auto unit_corner(const Unit_outline one, const Unit_outline other, const float radius) -> Unit_outline {
+    const float cosine = metal::dot(one.normal, other.normal);
+    const float sine = metal::abs(wedge(one.normal, other.normal));
+    const Dual<2> x = one.edge + radius;
+    const Dual<2> y = other.edge + radius;
+    const auto rounded = [&] {
+        const Dual<2> along = (y - cosine * x) * (1.0F / sine);
+        const float2 tangent = (other.normal - cosine * one.normal) / sine;
+        return Unit_outline{length(x, along) - radius, safe_normalize(x.value * one.normal + along.value * tangent)};
+    };
+    return sine > 0.0F && x.value > cosine * y.value && y.value > cosine * x.value ? rounded() : one.edge.value > other.edge.value ? one : other;
 }
 
 template <typename Inset, typename Radius>
-inline auto Unit_contour::outline(const uint count, const Inset inset, const Radius radius) const -> Unit_outline {
-    const Dual<2> nearer = first.line + inset(first.normal);
+inline auto Unit_contour::outline(const Surface_location at, const uint count, const Inset inset, const Radius radius) const -> Unit_outline {
+    const auto shifted = [&](const Unit_side side) { return Unit_outline{side.measured(at, inset(side.normal)), side.normal}; };
     const auto plain = [&] {
-        const float side = inside ? -1.0F : 1.0F;
-        return first.line.mapped(inset(first.normal) + side * first.reach, side * metal::copysign(1.0F, first.line.value));
+        const float sign = inside ? -1.0F : 1.0F;
+        const float2 normal = first.reach > 0.0F ? first.nearest * (sign / first.reach) : first.normal;
+        const float bend = first.reach > metal::abs(first.level) + FLT_EPSILON * first.reach ? sign / first.reach : first.bend;
+        const Unit_side closest{first.reach, sign * first.reach, normal, bend};
+        return Unit_outline{closest.measured(at, inset(first.normal)), normal};
     };
     const float ahead = (first.index + 1U) % count == second.index ? 1.0F : (second.index + 1U) % count == first.index ? -1.0F : 0.0F;
-    const auto cornered = [&] { return unit_corner(nearer, second.line + inset(second.normal), radius(ahead > 0.0F ? first.index : second.index)); };
-    return {ahead * wedge(first.normal, second.normal) > 0.0F ? cornered() : plain(), first.normal};
+    const auto cornered = [&] { return unit_corner(shifted(first), shifted(second), radius(ahead > 0.0F ? first.index : second.index)); };
+    return ahead * wedge(first.normal, second.normal) > 0.0F ? cornered() : plain();
 }
 
 template <typename Inset, typename Radius>
@@ -260,13 +430,20 @@ static inline auto unit_box(const Surface_location at, const float2 half_extent,
     const float2 up(0.0F, side.y);
     const Dual<2> x = plane_axis(at, across) + (inset(across) - half_extent.x);
     const Dual<2> y = plane_axis(at, up) + (inset(up) - half_extent.y);
-    return {unit_corner(x, y, radius(uint(beyond.x) + 2U * uint(beyond.y))), x.value > y.value ? across : up};
+    return unit_corner({x, across}, {y, up}, radius(uint(beyond.x) + 2U * uint(beyond.y)));
 }
 
-// --- [SECTIONS]
+// --- [FACE_PROFILES]
+
+static inline auto unit_coverage(const Dual<2> edge, const float blend = 0.0F) -> Dual<2> { return coverage(edge, metal::sqrt(blend * blend + metal::max(edge.slope_variance(), 0.0F))); }
 
 inline auto material_edge_section::fall(const Dual<2> across, const float below) const -> Dual<2> {
-    return swept([this, below](const float at) { return at > 0.0F ? -depth - below : at > -width ? -depth * rounded(1.0F + at / width, fullness) : 0.0F; }, across);
+    const auto bevel = [&] {
+        const float profile = metal::max(fullness, 0.1F);
+        return swept([&](const float at) { return -depth * rounded(metal::saturate(1.0F + at / width), profile); }, across);
+    };
+    const Dual<2> open = unit_coverage(-across);
+    return (depth > 0.0F && width > 0.0F ? bevel() : open * -depth) - open.without_unresolved_variance() * below;
 }
 
 inline auto material_breaks::lost(const Dual<2> edge, const float2 toward, const Surface_location stock, const uint key) const -> Dual<2> {
@@ -292,7 +469,7 @@ inline auto material_crown::raised(const Surface_location within, const float2 h
     };
     const Dual<2> along = plane_axis(within, float2(1.0F, 0.0F)) * (1.0F / half_extent.x);
     const Dual<2> up = plane_axis(within, float2(0.0F, 1.0F)) * (1.0F / half_extent.y);
-    return (rise.x != 0.0F ? arched(rise.x, along, rolls) : Dual<2>()) + (rise.y != 0.0F ? arched(rise.y, up, 1U) : Dual<2>());
+    return (rise.x != 0.0F ? arched(rise.x, along, metal::max(rolls, 1U)) : Dual<2>()) + (rise.y != 0.0F ? arched(rise.y, up, 1U) : Dual<2>());
 }
 
 // --- [PLACEMENT]
@@ -335,22 +512,40 @@ static inline auto turned_by(const metal::float2x2 frame, const Surface_location
     return {turn(at.point), turn(at.dx), turn(at.dy)};
 }
 
+static inline auto outline_variation(const material_tolerance tolerance, const float2 period, const Surface_location at, const uint seed) -> Dual_vector<2, 2> {
+    const auto drawn = [&] {
+        const float reach = metal::max(tolerance.reach, finest_relief);
+        const float2 cells = metal::select(float2(0.0F), metal::clamp(metal::rint(period / reach), 1.0F, 0x1p24F), period > 0.0F);
+        const float2 frequency = metal::select(float2(1.0F / reach), cells / metal::max(period, FLT_MIN), cells > 0.0F);
+        const float detail = metal::log2(reach / finest_relief);
+        const float keep = tolerance.raggedness;
+        const float gain = tolerance.wander * summed_octaves(keep, detail + 1.0F) / (noise_deviation * metal::sqrt(summed_octaves(keep * keep, detail + 1.0F)));
+        const metal::float2x2 pixel(at.dx.xy * frequency, at.dy.xy * frequency);
+        const auto field = [&](const int lane) {
+            const auto wave = fbm(branch(seed, uint(lane)), {.detail = detail, .roughness = keep, .lacunarity = 2.0F}).tiled(int2(cells));
+            return wave(at.point.xy * frequency, pixel).pulled_back(pixel) * gain;
+        };
+        return Dual_vector<2, 2>::made(field);
+    };
+    return tolerance.wander * tolerance.reach > 0.0F ? drawn() : Dual_vector<2, 2>{};
+}
+
+template <typename Forming>
 struct Unit_layout {
     const material_units& units;
     Unit_module grid;
     Surface_location at;
     float margin;
+    Forming forming;
+    Dual_vector<2, 2> variation;
 
     // --- [ADDRESSES]
 
-    auto grain() const -> float { return metal::min(grid.pitch.x, grid.pitch.y) / 48.0F; }
+    auto grain() const -> float2 { return grid.pitch * grid.stretch * metal::sqrt(FLT_EPSILON); }
 
-    auto homed(const float2 place) const -> float2 { return metal::select(place, place - grid.period * metal::floor((place + 0.5F * grain()) / metal::max(grid.period, FLT_MIN)), grid.period > 0.0F); }
+    auto homed(const float2 place) const -> float2 { return place - grid.period * metal::floor(safe_div(place + 0.5F * grain(), grid.period)); }
 
-    auto address(const float2 place) const -> int2 {
-        constexpr float aside = 0.37F;
-        return int2(metal::rint(homed(place) / grain() + aside));
-    }
+    auto address(const float2 place) const -> int2 { return lattice_at(homed(place) / grain() + 0.5F).cell; }
 
     auto departed(const float2 place) const -> float2 {
         const auto moved = [&] { return place + units.scatter * grid.pitch * (2.0F * unit_draws(int4(address(place), 0, 1), units.seed).xy - 1.0F); };
@@ -361,18 +556,13 @@ struct Unit_layout {
 
     auto near(const float2 middle, const float2 half_extent) const -> bool { return metal::all(metal::abs(at.point.xy - middle) <= half_extent + margin); }
 
-    auto beside(const float2 middle, const float2 half_extent) const -> float {
-        const float2 outside = metal::abs(at.point.xy - middle) - half_extent;
-        return metal::max(outside.x, outside.y);
-    }
-
     struct Run {
         int first;
         uint count;
 
         static auto within(const float2 range) -> Run {
             const float first = metal::max(metal::ceil(range.x), metal::rint(0.5F * (range.x + range.y)) - 0.5F * float(material_unit_window));
-            return {int(first), Steps<material_unit_window>(metal::floor(range.y) - first + 1.0F).count};
+            return metal::isfinite(first) ? Run{int(first), Steps<material_unit_window>(metal::floor(range.y) - first + 1.0F).count} : Run{};
         }
     };
 
@@ -383,77 +573,144 @@ struct Unit_layout {
         float2 half_extent;
         float2 axis;
         uint corners = 0U;
-        uint first = 0U;
-        float2 moved = 0.0F;
         metal::array<float3, 4> sett = {};
-        Unit_side cover = {};
+        Unit_outline cover = {};
+        float2 sector = 0.0F;
+        float rise = 0.0F;
 
         static auto boxed(const int4 name, const uint part, const float2 low, const float2 high) -> Place {
-            const float2 size = high - low;
+            const float2 size = metal::abs(high - low);
             return {name, part, 0.5F * (low + high), 0.5F * size, size.x >= size.y ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F)};
+        }
+
+        static auto wedge_shaped(
+            const int4 name, const uint part, const float2 center, const float2 radial, const float inner, const float width, const float half_angle, const bool upright, const Unit_outline cover = {})
+            -> Place {
+            const float2 tangent(-radial.y, radial.x);
+            const float bulge = metal::tan(0.5F * half_angle);
+            const float sine = metal::sin(half_angle);
+            const float sag = bulge * sine;
+            const float outer = inner + width;
+            const float2 extent(0.5F * width + inner * sag, outer * sine);
+            const float2 far = center + radial * (0.5F * width - outer * sag);
+            const float2 near = center - radial * extent.x;
+            const float2 outside = tangent * extent.y;
+            const float2 inside = tangent * (inner * sine);
+            return {
+                .name = name,
+                .part = part,
+                .middle = center,
+                .half_extent = metal::abs(radial) * extent.x + metal::abs(tangent) * extent.y,
+                .axis = upright ? radial : tangent,
+                .corners = inner > 0.0F ? 4U : 3U,
+                .sett = {{float3(far - outside, bulge), float3(far + outside, 0.0F), float3(near + inside, inner > 0.0F ? -bulge : 0.0F), float3(near - inside, 0.0F)}},
+                .cover = cover,
+                .sector = upright ? extent : extent.yx
+            };
         }
     };
 
-    auto met(const Unit_pair held, const Place place) const -> Unit_pair {
-        const float2 middle = place.middle;
-        const float2 half_extent = place.half_extent;
-        const auto evaluated = [&]() __attribute__((always_inline)) {
-            const material_tolerance tolerance = units.tolerance;
-            const Unit_pose pose = tolerance.posed(hashed(place.name, units.seed), 0.5F * units.joint);
-            const metal::float2x2 back = metal::transpose(pose.turned);
-            const Surface_location local = turned_by(back, {float3(at.point.xy - middle - pose.shift, at.point.z), at.dx, at.dy});
-            const auto inset = [&](const float2 facing) __attribute__((always_inline)) {
-                return 0.5F * metal::length(facing * units.joint) + metal::dot(metal::abs(facing * rotation(place.axis)), 0.5F * grid.spare) - metal::dot(metal::abs(facing), pose.growth);
-            };
-            const auto radius = [&](const uint meeting) __attribute__((always_inline)) {
-                return metal::min(-units.edge.corner * metal::log(unit_draws(pcg(uint3(pose.words.xy, meeting))).x), metal::min(half_extent.x, half_extent.y));
-            };
-            const auto corner = [&](const uint index) __attribute__((always_inline)) {
-                const auto listed = [&] {
-                    const material_cell_corner stated = units.cell.corners[place.first + index];
-                    return float3(departed(grid.place(float4(stated.reach)) + place.moved), stated.bulge);
-                };
-                return units.tessellation == material_tessellation_fan ? place.sett[index % 4U] : listed();
-            };
-            const auto traced = [&]() __attribute__((always_inline)) {
-                return unit_contour(corner, place.corners, {local.point + float3(middle, 0.0F), local.dx, local.dy}).outline(place.corners, inset, radius);
-            };
-            const Unit_outline own = place.corners > 0U ? traced() : unit_box(local, half_extent, inset, radius);
-            const Dual<2> edge = max(own.edge, place.cover.line);
-            const float2 normal = place.cover.line.value >= edge.value ? place.cover.normal : pose.turned * own.normal;
+    struct Projection {
+        Unit_pose pose;
+        Surface_location local;
+    };
 
-            const metal::float2x2 framed = metal::transpose(rotation(place.axis));
-            const metal::float2x2 seated = rotation(math_tau * metal::floor(pose.facing * float(units.turns)) / float(metal::max(units.turns, 1U))) * framed;
-            const Surface_location within = turned_by(seated, local);
-            const Surface_location stock{within.point + float3(seated * homed(middle), 0.0F) + (pose.slab - 0.5F) * float3(units.cut), within.dx, within.dy};
-            const float2 lean = units.lap + pose.lean;
-            const float2 taken =
-                metal::saturate(1.0F - (units.joint + float2(metal::abs(rotation(place.axis)[0] * grid.spare.x) + metal::abs(rotation(place.axis)[1] * grid.spare.y))) / (2.0F * half_extent));
-            const bool strays = tolerance.wander * tolerance.reach > 0.0F && edge.value > -margin - units.edge.width - units.edge.breaks.size;
-            const auto crowned = [&] { return units.crown.raised(turned_by(framed, local), metal::abs(framed[0]) * half_extent.x + metal::abs(framed[1]) * half_extent.y); };
-            const auto strayed = [&] { return edge + ruggedness(stock, tolerance.reach, tolerance.raggedness, branch(pose.words.x, 3U)) * tolerance.wander; };
-            const auto seen = [&]() __attribute__((always_inline)) {
-                return held.met(
-                    {strays ? strayed() : edge,
-                        plane_axis(local, lean) + pose.proud + (units.crown.rolls > 0U ? crowned() : Dual<2>()),
-                        normal,
-                        seated * (back * normal),
-                        within.point.xy,
-                        metal::abs(seated[0]) * half_extent.x + metal::abs(seated[1]) * half_extent.y,
-                        1.0F - taken.x * taken.y,
-                        stock,
-                        pose.words.x,
-                        place.part});
-            };
-            return edge.value - farthest_deviation * tolerance.wander < held.second.edge.value ? seen() : held;
+    auto projected(const uint4 words, const float2 middle) const -> Projection {
+        const Unit_pose pose = units.tolerance.posed(words, 0.5F * units.joint);
+        const Surface_location offset{float3(at.point.xy - middle - pose.shift, at.point.z), at.dx, at.dy};
+        return {pose, turned_by(metal::transpose(pose.turned), offset)};
+    }
+
+    auto contact(const Unit_pair held, const Place place, const Projection view, const Unit_contour contour) const -> Unit_pair {
+        const Unit_pose pose = view.pose;
+        const Unit_distortion distortion = forming(metal::max(pose.words.x, 1U), homed(place.middle), grid.period);
+        const float2 setback = grid.spare + 2.0F * distortion.shrinkage;
+        const metal::float2x2 axes = rotation(place.axis);
+        const auto inset = [&](const float2 facing) {
+            const float2 stock_axes = metal::abs(facing * axes);
+            return 0.5F * (metal::length(facing * units.joint) + metal::dot(stock_axes, setback)) - metal::dot(metal::abs(facing), pose.growth);
         };
-        return near(middle, half_extent) && place.cover.line.value < margin ? evaluated() : held;
+        const auto radius = [&](const uint meeting) {
+            return metal::min(-units.edge.corner * metal::log(unit_draws(pcg(uint3(pose.words.xy, meeting))).x), metal::min(place.half_extent.x, place.half_extent.y));
+        };
+        const Unit_outline own = place.corners > 0U ? contour.outline(view.local, place.corners, inset, radius) : unit_box(view.local, place.half_extent, inset, radius);
+        const float2 direction = bearing(math_tau * unit_draws(pose.words).w);
+        const Dual<2> edge = own.edge + dot(variation, direction);
+        const bool clipped = place.cover.edge.value >= edge.value;
+        return held.met(
+            {clipped ? place.cover.edge : edge,
+                clipped ? place.cover.normal : pose.turned * own.normal,
+                place.middle,
+                place.half_extent,
+                place.axis,
+                place.sector,
+                pose.words,
+                place.part,
+                place.rise,
+                distortion});
+    }
+
+    auto met(const Unit_pair held, const Place place) const -> Unit_pair {
+        const auto evaluated = [&] {
+            const Projection view = projected(hashed(place.name, units.seed), place.middle);
+            const auto traced = [&] {
+                const float2 point = view.local.point.xy + place.middle;
+                return fold(Steps<4U>(place.corners), Unit_contour{{}, {}, place.sett[place.corners - 1U], false}, [&](const uint side, const Unit_contour contour) {
+                    return contour.extended(place.sett[side], point, side);
+                });
+            };
+            return contact(held, place, view, place.corners > 0U ? traced() : Unit_contour{});
+        };
+        return near(place.middle, place.half_extent) && place.cover.edge.value < margin ? evaluated() : held;
+    }
+
+    auto finished(const Unit_contact found) const -> Unit {
+        const Projection view = projected(found.words, found.middle);
+        const Unit_pose pose = view.pose;
+        const Surface_location local = view.local;
+        const float2 center = homed(found.middle);
+        const float2 setback = grid.spare + 2.0F * found.distortion.shrinkage;
+        const metal::float2x2 axes = rotation(found.axis);
+        const metal::float2x2 framed = metal::transpose(axes);
+        const metal::float2x2 turn = rotation(math_tau * metal::floor(pose.facing * float(units.turns)) / float(metal::max(units.turns, 1U)));
+        const metal::float2x2 seated = turn * framed;
+        const Surface_location within = turned_by(seated, local);
+        const Surface_location stock{within.point + float3(seated * center, 0.0F) + (pose.slab - 0.5F) * float3(units.cut), within.dx, within.dy};
+        const auto bounds = [](const metal::float2x2 frame, const float2 size) { return metal::max(metal::abs(frame[0]) * size.x + metal::abs(frame[1]) * size.y, finest_relief); };
+        const bool curved = found.sector.x > 0.0F;
+        const float2 extent = curved ? metal::max(found.sector, finest_relief) : bounds(framed, found.half_extent);
+        const float2 interval(metal::length(axes[0] * units.joint), metal::length(axes[1] * units.joint));
+        const float2 taken = metal::saturate(1.0F - (interval + setback) / (2.0F * extent));
+        const auto crowned = [&] {
+            const Surface_location face = turned_by(framed, local);
+            const material_crown warp{.rise = found.distortion.bow, .fullness = 2.0F, .share = 1.0F, .rolls = 1U};
+            return (units.crown.rolls > 0U ? units.crown.raised(face, extent) : Dual<2>()) + warp.raised(face, extent);
+        };
+        const float2 span = local.span().xy * 0.5F / metal::max(found.half_extent, finest_relief);
+        const float visible = noise_visibility(metal::max(span.x, span.y));
+        const Dual<2> leaned = plane_axis(local, units.lap + pose.lean) + pose.proud;
+        const Dual<2> face = leaned * visible + hidden(leaned, 1.0F, visible) + found.rise;
+        const float2 normal = planar_normal(at, found.edge);
+        const float2 toward = metal::any(normal != 0.0F) ? normal : found.normal;
+        return {
+            found.edge,
+            face + (units.crown.rolls > 0U || metal::any(found.distortion.bow != 0.0F) ? crowned() : Dual<2>()),
+            setback,
+            seated * (toward * pose.turned),
+            within,
+            curved ? bounds(turn, extent) : bounds(seated, found.half_extent),
+            1.0F - taken.x * taken.y,
+            stock,
+            metal::max(pose.words.x, 1U),
+            found.part,
+            center
+        };
     }
 
     // --- [CELL]
 
     static auto span(const float offset, const float step, const float reach) -> float2 {
-        const float2 ends = (offset + float2(-reach, reach)) / step;
+        const float2 ends = safe_div(offset + float2(-reach, reach), float2(step));
         return step == 0.0F ? float2(-INFINITY, INFINITY) : float2(metal::min(ends.x, ends.y), metal::max(ends.x, ends.y));
     }
 
@@ -461,83 +718,337 @@ struct Unit_layout {
         float2 from;
         int first;
         uint count;
-        uint number;
     };
 
-    struct Listed {
-        const Unit_layout& layout;
+    struct Cell_part {
         uint index;
         uint first;
         uint count;
         metal::float2x2 step;
+
+        auto end() const -> uint { return first + count; }
+    };
+
+    struct Repeating_unit {
         float2 middle;
         float2 half_extent;
         Run rows;
-
-        auto corner(const uint next) const -> float2 { return layout.grid.place(float4(layout.units.cell.corners[first + next].reach)); }
-
-        auto row(const uint next) const -> Row {
-            const float2 laid = float(rows.first + int(next)) * step[1];
-            const auto staggered = [&] {
-                return laid + float2(layout.units.stagger * layout.grid.pitch.x * (2.0F * unit_draws(int4(layout.address(float2(0.0F, middle.y + laid.y)), 0, 6), layout.units.seed).x - 1.0F), 0.0F);
-            };
-            const float2 from = layout.units.stagger > 0.0F && step[0].y == 0.0F ? staggered() : laid;
-            const float2 offset = layout.at.point.xy - middle - from;
-            const float2 reach = half_extent + layout.margin;
-            const float2 across = span(offset.x, step[0].x, reach.x);
-            const float2 along = span(offset.y, step[0].y, reach.y);
-            const Run columns = Run::within(float2(metal::max(across.x, along.x), metal::min(across.y, along.y)));
-            return {from, columns.first, columns.count, next};
-        }
-
-        auto moved(const Row row, const uint column) const -> float2 { return float(row.first + int(column)) * step[0] + row.from; }
     };
 
-    auto listed(const uint index) const -> Listed {
-        const auto sides = [&](const uint part) { return uint(units.cell.parts[part].sides); };
-        const uint first = metal::min(fold(Steps<material_cell_units>(index), 0U, [&](const uint before, const uint sum) { return sum + sides(before); }), uint(material_cell_corners));
-        const uint count = metal::min(sides(index), uint(material_cell_corners) - first);
-        const float4 box = fold(Steps<material_cell_corners>(count), float4(INFINITY, INFINITY, -INFINITY, -INFINITY), [&](const uint next, const float4 held) {
-            const float2 corner = grid.place(float4(units.cell.corners[first + next].reach));
-            return float4(metal::min(held.xy, corner), metal::max(held.zw, corner));
-        });
-        const float own = grid.stretch.x * metal::dot(float2(units.cell.parts[index].pitch), grid.pitch);
+    auto part_at(const uint index, const uint first) const -> Cell_part {
+        const material_cell_part part = units.cell.parts[index];
+        const float own = grid.stretch.x * metal::dot(float2(part.pitch), grid.pitch);
         const float closed = grid.period.x > 0.0F && own > 0.0F ? grid.period.x / metal::max(metal::rint(grid.period.x / own), 1.0F) : own;
         const float2 up = grid.place(float4(units.cell.up));
         const metal::float2x2 step(own > 0.0F ? float2(closed, 0.0F) : grid.place(float4(units.cell.along)), own > 0.0F ? float2(0.0F, up.y) : up);
+        return {index, first, metal::min(part.sides, uint(material_cell_corners) - first), step};
+    }
+
+    auto corner(const Cell_part part, const uint next) const -> float2 { return grid.place(float4(units.cell.corners[part.first + next].reach)); }
+
+    auto bounds(const Cell_part part, const uint index, const float4 box) const -> float4 {
+        const float2 point = corner(part, index);
+        const float bulge = part.count > 2U ? units.cell.corners[part.first + index].bulge : 0.0F;
+        const auto bent = [&] {
+            const float2 chord = corner(part, (index + 1U) % part.count) - point;
+            const float2 sag = 0.5F * bulge * float2(chord.y, -chord.x);
+            const float2 scatter = metal::abs(bulge) * (units.scatter * grid.pitch).yx;
+            return float4(metal::min(point, point + chord) + metal::min(sag, 0.0F) - scatter, metal::max(point, point + chord) + metal::max(sag, 0.0F) + scatter);
+        };
+        const float4 side = bulge != 0.0F ? bent() : float4(point, point);
+        return float4(metal::min(box.xy, side.xy), metal::max(box.zw, side.zw));
+    }
+
+    auto enclosed(const Cell_part part, const float4 box) const -> Repeating_unit {
         const float2 middle = 0.5F * (box.xy + box.zw);
         const float2 half_extent = 0.5F * (box.zw - box.xy) + units.scatter * grid.pitch;
-        const Run rows = Run::within(span(wedge(step[0], at.point.xy - middle), wedge(step[0], step[1]), metal::dot(metal::abs(step[0].yx), half_extent + margin)));
-        return {*this, index, first, count, step, middle, half_extent, {rows.first, count > 1U ? rows.count : 0U}};
+        const float step_area = wedge(part.step[0], part.step[1]);
+        const Run rows =
+            part.count > 1U && step_area != 0.0F ? Run::within(span(wedge(part.step[0], at.point.xy - middle), step_area, metal::dot(metal::abs(part.step[0].yx), half_extent + margin))) : Run{};
+        return {middle, half_extent, rows};
     }
 
-    auto repeated() const -> Ranking<material_unit_contenders> {
-        return fold(Steps<material_cell_units>(), Ranking<material_unit_contenders>{}, [&](const uint index, const Ranking<material_unit_contenders> before) {
-            const Listed part = listed(index);
-            return fold_groups(
-                Steps<material_unit_visits>(),
-                part.rows.count,
-                before,
-                [&](const uint next) { return part.row(next); },
-                [&](const Row row, const uint column, const Ranking<material_unit_contenders> held) {
-                    return held.met(beside(part.middle + part.moved(row, column), part.half_extent), (index * uint(material_unit_window) + row.number) * uint(material_unit_window) + column);
-                });
-        });
+    auto course(const Cell_part part, const Repeating_unit unit, const uint next) const -> Row {
+        const float2 laid = float(unit.rows.first + int(next)) * part.step[1];
+        const auto staggered = [&] { return laid + float2(units.stagger * grid.pitch.x * (2.0F * unit_draws(int4(address(float2(0.0F, unit.middle.y + laid.y)), 0, 6), units.seed).x - 1.0F), 0.0F); };
+        const float2 from = units.stagger > 0.0F && part.step[0].y == 0.0F ? staggered() : laid;
+        const float2 offset = at.point.xy - unit.middle - from;
+        const float2 reach = unit.half_extent + margin;
+        const float2 across = span(offset.x, part.step[0].x, reach.x);
+        const float2 along = span(offset.y, part.step[0].y, reach.y);
+        const Run columns = Run::within(float2(metal::max(across.x, along.x), metal::min(across.y, along.y)));
+        return {from, columns.first, columns.count};
     }
 
-    auto celled(const uint visit) const -> Place {
-        const Listed part = listed(visit / uint(material_unit_window * material_unit_window));
-        const float2 moved = part.moved(part.row(visit / uint(material_unit_window) % uint(material_unit_window)), visit % uint(material_unit_window));
-        const float2 center = part.middle + moved;
-        const uint kind = units.cell.parts[part.index].kind;
+    auto place_unit(const Cell_part part, const Repeating_unit unit, const float2 moved, const Unit_outline trim) const -> Place {
+        const float2 center = unit.middle + moved;
+        const material_cell_part details = units.cell.parts[part.index];
         const int4 name(address(center), int(part.index), 0);
-        const float2 low = part.corner(0U) + moved;
-        const float2 high = part.corner(1U) + moved;
-        const auto spanned = [&] {
-            return Place::boxed(
-                name, kind, float2(departed(float2(low.x, center.y)).x, departed(float2(center.x, low.y)).y), float2(departed(float2(high.x, center.y)).x, departed(float2(center.x, high.y)).y));
+        const float2 low = corner(part, 0U) + moved;
+        const float2 high = corner(part, 1U) + moved;
+        const auto place_rectangle = [&] {
+            return Place::boxed(name,
+                details.kind,
+                float2(departed(float2(low.x, center.y)).x, departed(float2(center.x, low.y)).y),
+                float2(departed(float2(high.x, center.y)).x, departed(float2(center.x, high.y)).y));
         };
-        return part.count == 2U ? spanned() : Place{name, kind, center, part.half_extent, safe_normalize(high - low), part.count, part.first, moved};
+        const Place placed = part.count == 2U ? place_rectangle() : Place{name, details.kind, center, unit.half_extent, safe_normalize(high - low), part.count};
+        return with<&Place::rise, &Place::cover>(placed, details.rise, trim);
+    }
+
+    // --- [REPEATED_OUTLINES]
+
+    struct Impression {
+        float distance = FLT_MAX;
+        uint index;
+        uint first;
+        float2 middle;
+        float2 half_extent;
+        float2 moved;
+    };
+
+    struct Nearest {
+        Impression first;
+        Impression second;
+
+        auto met(const Impression next) const -> Nearest { return next.distance < first.distance ? Nearest{next, first} : next.distance < second.distance ? Nearest{first, next} : *this; }
+    };
+
+    struct Impressions {
+        Unit_points center;
+        Unit_points extent;
+        Unit_points axis;
+        Unit_points local;
+        Unit_points growth;
+        uint4 keys;
+    };
+
+    auto cell_keys(const Unit_points points, const uint index, const uint kind) const -> uint4 {
+        const auto components = [&](const float4 places, const int axis) {
+            const float width = grain()[axis];
+            const float period = grid.period[axis];
+            const float4 local = period > 0.0F ? places - period * metal::floor((places + 0.5F * width) / period) : places;
+            return wrap_hash_cell<uint4>(metal::floor(local / width + 0.5F));
+        };
+        const uint4 across = mixed_word(cell_root(units.seed) + components(points.x, 0));
+        const uint4 along = mixed_word(across + components(points.y, 1));
+        return mixed_word(mixed_word(along + index) + kind);
+    }
+
+    auto displaced(const Unit_points points, const int axis) const -> float4 {
+        const float4 position = axis == 0 ? points.x : points.y;
+        const auto moved = [&] { return position + units.scatter[axis] * grid.pitch[axis] * (2.0F * unit_draws(cell_word(cell_keys(points, 0U, 1U), axis)) - 1.0F); };
+        return units.scatter[axis] > 0.0F ? moved() : position;
+    }
+
+    [[gnu::always_inline]] auto impressions(const Cell_part part, const Repeating_unit unit, const Unit_points moved) const -> Impressions {
+        const Unit_points middle = moved + unit.middle;
+        const uint4 keys = cell_keys(middle, part.index, 0U);
+        const float2 low = corner(part, 0U);
+        const float2 high = corner(part, 1U);
+        const auto rectangle = [&] {
+            const auto limit = [&](const float2 end) { return Unit_points{displaced(moved + float2(end.x, unit.middle.y), 0), displaced(moved + float2(unit.middle.x, end.y), 1)}; };
+            const Unit_points a = limit(low);
+            const Unit_points b = limit(high);
+            const Unit_points size{metal::abs(b.x - a.x), metal::abs(b.y - a.y)};
+            return Impressions{(a + b) * 0.5F, size * 0.5F, {float4(size.x >= size.y), float4(size.x < size.y)}, {}, {}, keys};
+        };
+        const auto polygon = [&] { return Impressions{middle, Unit_points::along(unit.half_extent, 1.0F), Unit_points::along(safe_normalize(high - low), 1.0F), {}, {}, keys}; };
+        const Impressions shape = part.count == 2U ? rectangle() : polygon();
+        const auto spread = [&](const int axis) { return normal_quantile(unit_draws(cell_word(keys, axis))); };
+        const auto shifted = [&](const int axis) {
+            const float slack = 0.5F * units.joint[axis];
+            return metal::clamp(spread(axis) * units.tolerance.shift[axis], -slack, slack);
+        };
+        const Unit_points relative{at.point.x - shape.center.x - shifted(0), at.point.y - shape.center.y - shifted(1)};
+        const uint4 angles = lanes_of<4, uint>([&](const int lane) { return pcg(cell_words(keys[lane])).x; });
+        const float4 turn = normal_quantile(unit_draws(angles)) * units.tolerance.turn;
+        const Unit_points axis{metal::cos(turn), metal::sin(turn)};
+        const Unit_points local{relative.dot(axis), axis.dot(relative.turned())};
+        const Unit_points growth{0.5F * spread(2) * units.tolerance.size.x, 0.5F * spread(3) * units.tolerance.size.y};
+        return with<&Impressions::local, &Impressions::growth>(shape, local, growth);
+    }
+
+    auto distances(const Impressions& shape, const Unit_contours& contour, const uint count) const -> float4 {
+        const auto homed_axis = [&](const float4 positions, const int axis) {
+            const float period = grid.period[axis];
+            return period > 0.0F ? positions - period * metal::floor((positions + 0.5F * grain()[axis]) / period) : positions;
+        };
+        const Unit_points centers{homed_axis(shape.center.x, 0), homed_axis(shape.center.y, 1)};
+        const Unit_points widths = forming(metal::max(cell_word(shape.keys, 0), 1U), centers, grid.period) * 2.0F + grid.spare;
+        const auto radius = [&](const uint4 index) {
+            const uint4 words = lanes_of<4, uint>([&](const int lane) { return pcg(uint3(cell_words(shape.keys[lane]).xy, index[lane])).x; });
+            return metal::min(-units.edge.corner * metal::log(unit_draws(words)), metal::min(shape.extent.x, shape.extent.y));
+        };
+        const auto rectangle = [&] {
+            const float4 x = metal::abs(shape.local.x) + (0.5F * (units.joint.x + shape.axis.x * widths.x + shape.axis.y * widths.y) - shape.growth.x - shape.extent.x);
+            const float4 y = metal::abs(shape.local.y) + (0.5F * (units.joint.y + shape.axis.y * widths.x + shape.axis.x * widths.y) - shape.growth.y - shape.extent.y);
+            const float4 round = radius(uint4(shape.local.x >= 0.0F) + 2U * uint4(shape.local.y >= 0.0F));
+            const Unit_points from{x + round, y + round};
+            return metal::select(metal::max(x, y), from.length() - round, metal::min(x, y) > -round);
+        };
+        const auto polygon = [&] {
+            const auto inset = [&](const Unit_points normal) {
+                const Unit_points joint{normal.x * units.joint.x, normal.y * units.joint.y};
+                const float4 stock = metal::abs(normal.dot(shape.axis)) * widths.x + metal::abs(shape.axis.dot(normal.turned())) * widths.y;
+                return 0.5F * (joint.length() + stock) - metal::abs(normal.x) * shape.growth.x - metal::abs(normal.y) * shape.growth.y;
+            };
+            const Unit_sides a = contour.first;
+            const Unit_sides b = contour.second;
+            const float4 first = inset(a.normal);
+            const float4 second = inset(b.normal);
+            const float4 plain = first + metal::select(float4(1.0F), float4(-1.0F), contour.inside) * metal::sqrt(a.reach);
+            const bool4 ahead = (a.end + 1U) % count == b.end;
+            const bool4 behind = (b.end + 1U) % count == a.end;
+            const float4 sine = a.normal.dot(b.normal.turned());
+            const float4 cosine = a.normal.dot(b.normal);
+            const bool4 cornered = (ahead && sine > 0.0F) || (behind && sine < 0.0F);
+            const float4 round = radius(metal::select(b.end, a.end, ahead));
+            const float4 x = a.level + first + round;
+            const float4 y = b.level + second + round;
+            const Unit_points from{x, safe_div(y - cosine * x, sine)};
+            const float4 rounded = metal::select(metal::max(a.level + first, b.level + second), from.length() - round, x > cosine * y && y > cosine * x);
+            return metal::select(plain, rounded, cornered);
+        };
+        const float4 phase = math_tau * unit_draws(cell_word(shape.keys, 3));
+        const float4 wander = metal::cos(phase) * variation[0].value + metal::sin(phase) * variation[1].value;
+        return (count == 2U ? rectangle() : polygon()) + wander;
+    }
+
+    [[gnu::always_inline]] auto resolved(const Impression& hit, const Unit_outline trim, const Unit_pair& pair) const -> Unit_pair {
+        const Cell_part part = part_at(hit.index, hit.first);
+        const Place place = place_unit(part, {hit.middle, hit.half_extent, {}}, hit.moved, trim);
+        const Projection view = projected(hashed(place.name, units.seed), place.middle);
+        const auto traced = [&] {
+            const auto corner_point = [&](const uint index) { return float3(departed(corner(part, index) + hit.moved), units.cell.corners[part.first + index].bulge); };
+            const Unit_contour start{{}, {}, corner_point(part.count - 1U), false};
+            return fold(Steps<material_cell_corners>(part.count), start, [&](const uint index, const Unit_contour held) {
+                return held.extended(corner_point(index), view.local.point.xy + place.middle, index);
+            });
+        };
+        return contact(pair, place, view, place.corners > 0U ? traced() : Unit_contour{});
+    }
+
+    auto repeated(const Unit_outline trim) const -> Unit_pair {
+        struct Course {
+            Nearest nearest;
+            Cell_part part;
+            uint bounded = 0U;
+            float4 box = float4(INFINITY, INFINITY, -INFINITY, -INFINITY);
+            Repeating_unit unit = {};
+            uint line = 0U;
+            Row row = {};
+            uint column = 0U;
+            uint side = 0U;
+            Impressions shape = {};
+            Unit_contours contour = {};
+        };
+
+        constexpr uint lanes = 4U;
+        const auto advanced = [&](const uint, const Course& held) __attribute__((always_inline)) {
+            const Cell_part part = held.part;
+            const auto measured = [&] {
+                const float4 box = bounds(part, held.bounded, held.box);
+                const uint next = held.bounded + 1U;
+                return with<&Course::bounded, &Course::box, &Course::unit>(held, next, box, next == part.count ? enclosed(part, box) : Repeating_unit{});
+            };
+            const auto entered = [&] {
+                const uint next = part.index + 1U;
+                const bool more = next < material_cell_units && part.end() < material_cell_corners;
+                return Course{held.nearest, more ? part_at(next, part.end()) : Cell_part{.index = material_cell_units}};
+            };
+            const auto laid = [&] { return with<&Course::line, &Course::row, &Course::column>(held, held.line + 1U, course(part, held.unit, held.line), 0U); };
+            const auto traced = [&](const Course& current) __attribute__((always_inline)) {
+                const uint4 columns = current.column + uint4(0U, 1U, 2U, 3U);
+                const Unit_points moved = Unit_points::along(part.step[0], float4(int4(columns) + current.row.first)) + current.row.from;
+                const bool start = current.side == 0U;
+                const Impressions shape = start ? impressions(part, current.unit, moved) : current.shape;
+                const auto outlined = [&] {
+                    const auto vertices = [&](const uint index) {
+                        const Unit_points points = moved + corner(part, index);
+                        const auto scattered = [&] {
+                            const uint4 keys = cell_keys(points, 0U, 1U);
+                            const auto shift = [&](const int axis) { return units.scatter[axis] * grid.pitch[axis] * (2.0F * unit_draws(cell_word(keys, axis)) - 1.0F); };
+                            return points + Unit_points{shift(0), shift(1)};
+                        };
+                        return metal::any(units.scatter > 0.0F) ? scattered() : points;
+                    };
+                    const uint from = start ? part.count - 1U : current.side - 1U;
+                    const Unit_contours contour = start ? Unit_contours{{}, {}, vertices(from), bool4(false)} : current.contour;
+                    const Unit_points point = shape.local + shape.center;
+                    const auto added = [&](const Unit_contours& prior, const uint start_index, const uint end_index)
+                                           __attribute__((always_inline)) { return prior.extended(vertices(end_index), point, units.cell.corners[part.first + start_index].bulge, end_index); };
+                    const Unit_contours first = added(contour, from, current.side);
+                    const Unit_contours second = added(first, current.side, current.side + 1U);
+                    return current.side + 3U == part.count ? added(second, current.side + 1U, current.side + 2U) : second;
+                };
+                const Unit_contours contour = part.count > 2U ? outlined() : Unit_contours{};
+                const auto competed = [&] {
+                    const float4 levels = metal::max(distances(shape, contour, part.count), trim.edge.value);
+                    const float4 valid = metal::select(float4(FLT_MAX), levels, columns < current.row.count);
+                    const int closest = highest_lane(-valid);
+                    const float4 remaining = metal::select(valid, float4(FLT_MAX), columns == columns[closest]);
+                    const int other = highest_lane(-remaining);
+                    const auto hit = [&](const int index) { return Impression{valid[index], part.index, part.first, current.unit.middle, current.unit.half_extent, moved.lane(index)}; };
+                    const Nearest first = current.nearest.met(hit(closest));
+                    const Nearest next = remaining[other] < FLT_MAX ? first.met(hit(other)) : first;
+                    return with<&Course::nearest, &Course::column, &Course::side>(current, next, current.column + lanes, 0U);
+                };
+                return current.side + 3U >= part.count ? competed() : with<&Course::shape, &Course::contour, &Course::side>(current, shape, contour, current.side + 2U);
+            };
+            const auto crossed = [&] {
+                const Course current = held.column < held.row.count ? held : laid();
+                return current.column < current.row.count ? traced(current) : current;
+            };
+            return held.bounded < part.count ? measured() : held.column < held.row.count || held.line < held.unit.rows.count ? crossed() : entered();
+        };
+        constexpr uint pairs = (material_cell_corners / 2U) * material_unit_window * ((material_unit_window + lanes - 1U) / lanes);
+        const Nearest found =
+            fold(Steps<material_cell_units + material_cell_corners + pairs>(), Course{{}, part_at(0U, 0U)}, advanced, [](const Course& held) { return held.part.index < material_cell_units; }).nearest;
+        const Unit_pair first = found.first.distance < FLT_MAX ? resolved(found.first, trim, {}) : Unit_pair{};
+        return found.second.distance < FLT_MAX ? resolved(found.second, trim, first) : first;
+    }
+
+    auto openness(const float2 setback) const -> float {
+        struct Area {
+            float solid;
+            uint first;
+        };
+
+        const auto added = [&](const uint index, const Area held) {
+            const Cell_part part = part_at(index, held.first);
+            const float repeat = metal::abs(wedge(part.step[0], part.step[1]));
+            const auto body = [&] {
+                const float2 axis = corner(part, 1U) - corner(part, 0U);
+                const auto area = [&] {
+                    const metal::float2x2 stock = rotation(safe_normalize(axis));
+                    const auto edge = [&](const uint to, const float accumulated) {
+                        const uint from = to > 0U ? to - 1U : part.count - 1U;
+                        const float2 first = corner(part, from);
+                        const float2 last = corner(part, to);
+                        const float2 side = last - first;
+                        const float span = metal::length(side);
+                        const float bulge = units.cell.corners[part.first + from].bulge;
+                        const float turn = 4.0F * metal::atan(bulge);
+                        const auto curved = [&] {
+                            const float radius = 0.25F * span * (1.0F + bulge * bulge) / metal::abs(bulge);
+                            return float2(0.5F * radius * radius * (turn - metal::sin(turn)), radius * metal::abs(turn) / span);
+                        };
+                        const float2 arc = metal::abs(bulge) > 0.002F && span > 0.0F ? curved() : float2(span * span * bulge / 3.0F, 1.0F);
+                        const float2 normal(-side.y, side.x);
+                        const float loss = metal::length(normal * units.joint) + metal::dot(metal::abs(normal * stock), setback);
+                        return accumulated + 0.5F * wedge(first, last) + arc.x - 0.5F * arc.y * loss;
+                    };
+                    return fold(Steps<material_cell_corners>(part.count), 0.0F, edge);
+                };
+                const float2 span = metal::abs(axis);
+                const float2 size = metal::max(span - units.joint - (span.x >= span.y ? setback : setback.yx), 0.0F);
+                return part.count == 2U ? size.x * size.y : area();
+            };
+            const float area = part.count > 1U && repeat > 0.0F ? metal::max(body(), 0.0F) / repeat : 0.0F;
+            return Area{held.solid + area, part.end()};
+        };
+        return metal::saturate(1.0F - fold(Steps<material_cell_units>(), Area{}, added, [](const Area held) { return held.first < material_cell_corners; }).solid);
     }
 
     // --- [ASHLAR]
@@ -570,23 +1081,19 @@ struct Unit_layout {
         });
     }
 
-    auto ashlar() const -> Ranking<material_unit_contenders> {
+    template <typename Consider>
+    auto ashlar(const Consider consider) const -> Unit_pair {
         constexpr uint leaves = 1U << uint(material_ashlar_divisions);
-        return fold(Steps<9U>(), Ranking<material_unit_contenders>{}, [&](const uint index, const Ranking<material_unit_contenders> before) {
+        return fold(Steps<9U>(), Unit_pair{}, [&](const uint index, const Unit_pair before) {
             const Block whole = block(index);
-            const auto leaf = [&](const uint path, const Ranking<material_unit_contenders> held) {
+            const auto leaf = [&](const uint path, const Unit_pair held) {
                 const Block part = halved(whole, path);
-                return part.whole ? held.met(beside(0.5F * (part.box.xy + part.box.zw), 0.5F * (part.box.zw - part.box.xy)), index * leaves + path) : held;
+                const int4 name(part.name.xy, int(path), 3);
+                return part.whole ? consider(held, Place::boxed(name, 0U, part.box.xy, part.box.zw)) : held;
             };
             return near(0.5F * (whole.box.xy + whole.box.zw), 0.5F * (whole.box.zw - whole.box.xy)) ? fold(Steps<leaves>(1U << Steps<material_ashlar_divisions>(units.divisions).count), before, leaf)
                                                                                                     : before;
         });
-    }
-
-    auto hewn(const uint visit) const -> Place {
-        constexpr uint leaves = 1U << uint(material_ashlar_divisions);
-        const Block part = halved(block(visit / leaves), visit % leaves);
-        return Place::boxed(int4(part.name.xy, int(visit % leaves), 3), 0U, part.box.xy, part.box.zw);
     }
 
     // --- [FAN]
@@ -614,11 +1121,10 @@ struct Unit_layout {
             const float2 spoke = place - center(line, nearest_column(line));
             const float distance = metal::max(metal::length(spoke), FLT_MIN);
             const float2 outward = sign * spoke / distance;
-            return Unit_side{
-                0.0F, Dual<2>(sign * (distance - radius) + 0.5F * metal::length(outward * units.joint), float2(metal::dot(outward, at.dx.xy), metal::dot(outward, at.dy.xy))), outward, false, 0U
-            };
+            const Unit_side boundary{distance, sign * (distance - radius), outward, sign / distance};
+            return Unit_outline{boundary.measured(at, 0.5F * metal::length(outward * units.joint)), outward};
         };
-        const auto outer = [](const Unit_side one, const Unit_side other) { return one.line.value > other.line.value ? one : other; };
+        const auto outer = [](const Unit_outline one, const Unit_outline other) { return one.edge.value > other.edge.value ? one : other; };
         const int line = fan.lines.first + int(visit / 4U);
         const int column = nearest_column(line);
         const float2 tip = center(line, column) + float2(0.0F, radius);
@@ -626,55 +1132,85 @@ struct Unit_layout {
         const float distance = metal::length(spoke) / ring;
         const float turn = metal::fract(metal::precise::atan2(spoke.y, spoke.x) / math_tau);
         const int level = int(distance) + int(visit / 2U % 2U) * (metal::fract(distance) < 0.5F ? -1 : 1);
-        const int count = int(metal::rint(math_tau * (float(level) + 0.5F)));
+        const int count = int(metal::rint(math_tau * (float(metal::max(level, 0)) + 0.5F)));
         const int2 named = address(center(line, column));
         const float along = metal::fract(turn - unit_draws(int4(named, level, 4), units.seed).x) * float(count);
-        const float bulge = metal::tan(0.25F * math_tau / float(count));
         const int index = int(metal::floor(along)) + int(visit % 2U) * (metal::fract(along) < 0.5F ? -1 : 1);
-        const auto heading = [&](const float share) { return bearing(math_tau * (turn + (float(index) + share - along) / float(count))); };
-        const metal::float2x2 sides(heading(0.0F), heading(1.0F));
-        const float2 middle = heading(0.5F);
-        const float2 rings = ring * (float(level) + float2(0.0F, 1.0F));
-        return {
-            int4(named, level, 5 + (index + count) % count),
-            0U,
-            tip + middle * (ring * (float(level) + 0.5F)),
-            ring,
-            float2(-middle.y, middle.x),
-            level >= 0 ? 4U : 0U,
-            0U,
-            float2(0.0F),
-            {{float3(tip + sides[0] * rings.y, bulge), float3(tip + sides[1] * rings.y, 0.0F), float3(tip + sides[1] * rings.x, -bulge), float3(tip + sides[0] * rings.x, 0.0F)}},
-            outer(rimmed(line, 1.0F), outer(rimmed(line + 1, -1.0F), rimmed(line + 2, -1.0F)))
-        };
+        const float2 radial = bearing(math_tau * (turn + (float(index) + 0.5F - along) / float(count)));
+        const float inner = float(level) * ring;
+        const Unit_outline cover = outer(rimmed(line, 1.0F), outer(rimmed(line + 1, -1.0F), rimmed(line + 2, -1.0F)));
+        return level >= 0 ? Place::wedge_shaped(int4(named, level, 5 + (index + count) % count), 0U, tip + radial * (inner + 0.5F * ring), radial, inner, ring, M_PI_F / float(count), false, cover)
+                          : Place{};
     }
 
-    auto setts() const -> Ranking<material_unit_contenders> {
+    template <typename Consider>
+    auto setts(const Consider consider) const -> Unit_pair {
         const Fan fan = fanned();
-        return fold(Steps<4U * material_unit_window>(4U * fan.lines.count), Ranking<material_unit_contenders>{}, [&](const uint visit, const Ranking<material_unit_contenders> held) {
+        return fold(Steps<4U * material_unit_window>(4U * fan.lines.count), Unit_pair{}, [&](const uint visit, const Unit_pair held) {
             const Place place = sett(fan, visit);
-            return place.corners > 0U ? held.met(metal::max(beside(place.middle, place.half_extent), place.cover.line.value), visit) : held;
+            return place.corners > 0U ? consider(held, place) : held;
         });
+    }
+
+    // --- [ARCHES]
+
+    auto arched() const -> Arch_ring {
+        const material_arch arch = units.arch;
+        const float half_span = 0.5F * arch.span;
+        const float rise = metal::min(arch.rise, half_span);
+        const float radius = 0.5F * (rise + half_span * (half_span / rise));
+        const float spring = radius - rise;
+        const float width = arch.ring > 0.0F ? arch.ring : grid.pitch.x * grid.stretch.x;
+        const float2 relative = at.point.xy - arch.spring - float2(0.0F, 0.5F * (rise + width - arch.jamb));
+        const float2 fits(arch.span + 2.0F * width, rise + width + arch.jamb);
+        const float2 period = metal::select(float2(0.0F), grid.period, grid.period >= fits);
+        const float2 repeat = period * metal::rint(safe_div(relative, period));
+        const float2 crown = arch.spring + repeat + float2(0.0F, rise);
+        return {{at.point - float3(crown, 0.0F), at.dx, at.dy}, crown, radius, width, metal::precise::atan2(half_span, spring), rise, half_span, arch.jamb};
+    }
+
+    auto voussoirs(const Arch_ring ring, const Unit_pair start) const -> Unit_pair {
+        const float pitch = grid.pitch.y * grid.stretch.y;
+        const float middle_radius = ring.radius + 0.5F * ring.width;
+        const float sweep = 2.0F * ring.half_sweep;
+        const uint pairs = Steps<material_arch_units / 2U>(metal::rint((sweep * middle_radius / pitch - 1.0F) * 0.5F)).count;
+        const uint count = units.arch.voussoirs > 0U ? metal::min(units.arch.voussoirs, uint(material_arch_units)) : 2U * pairs + 1U;
+        const float step = sweep / float(count);
+        const float offset = metal::precise::atan2(-ring.at.point.x, ring.at.point.y + ring.radius);
+        const float across = metal::clamp((offset + ring.half_sweep) / step, 0.0F, float(count - 1U));
+        const float angular = metal::min(metal::precise::atan2(margin, ring.radius) / step + 1.0F, 0.5F * float(material_unit_window - 1));
+        const Run nearby = Run::within(metal::clamp(metal::floor(across) + float2(-angular, angular), 0.0F, float(count - 1U)));
+        const auto addressable = [&](const uint visit, const Unit_pair held) {
+            const int index = nearby.first + int(visit);
+            const float yaw = (float(index) + 0.5F) * step - ring.half_sweep;
+            const float2 heading = bearing(yaw);
+            return met(held,
+                Place::wedge_shaped(
+                    int4(address(ring.crown), index, -1), units.arch.kind, ring.point(yaw, 0.5F * ring.width), float2(-heading.y, heading.x), ring.radius, ring.width, 0.5F * step, true));
+        };
+        return fold(Steps<material_unit_window>(nearby.count), start, addressable);
     }
 
     // --- [SEARCH]
 
-    auto nearest() const -> Unit_pair {
-        const bool blocked = units.tessellation == material_tessellation_ashlar;
-        const bool swept = units.tessellation == material_tessellation_fan;
-        const Ranking<material_unit_contenders> found = blocked ? ashlar() : swept ? setts() : repeated();
-        return fold(Steps<material_unit_contenders>(), Unit_pair{}, [&](const uint rank, const Unit_pair held) {
-            const uint visit = found.visit(rank);
-            return found.order(rank) < INFINITY ? met(held, blocked ? hewn(visit) : swept ? sett(fanned(), visit) : celled(visit)) : held;
-        });
+    auto nearest(const Unit_outline trim = {}) const -> Unit_pair {
+        const auto consider = [&](const Unit_pair held, const Place candidate) { return met(held, trim.edge.value > candidate.cover.edge.value ? with<&Place::cover>(candidate, trim) : candidate); };
+        switch (units.tessellation) {
+        case material_tessellation_cell:
+            return repeated(trim);
+        case material_tessellation_ashlar:
+            return ashlar(consider);
+        case material_tessellation_fan:
+            return setts(consider);
+        }
     }
 };
 
-// --- [LAYING]
+// --- [SURFACE_SAMPLING]
 
 inline auto material_units::module(const float2 period) const -> Unit_module {
     constexpr uint longest = 64U;
-    const float2 asked = size + joint;
+    const float2 asked = metal::max(size + joint, finest_relief);
     const bool celled = tessellation == material_tessellation_cell;
     const bool woven = metal::any(float4(cell.along).zw != 0.0F) && metal::any(period > 0.0F);
     const float ratio = !celled ? 0.0F : cell.ratio > 0.0F ? cell.ratio : woven ? metal::rint(asked.x / asked.y) : 0.0F;
@@ -683,48 +1219,61 @@ inline auto material_units::module(const float2 period) const -> Unit_module {
     const Unit_module loose{pitch, pitch - asked, float2(1.0F), float2(0.0F)};
     const float2 along = loose.place(float4(cell.along));
     const float2 up = loose.place(float4(cell.up));
-    const auto closed = [&](const float first, const float second) {
-        const float shift = safe_div(second, first);
-        const uint rows = fold(
-            Steps<longest>(),
-            1U,
-            [](const uint, const uint held) { return held + 1U; },
-            [&](const uint held) { return metal::abs(float(held) * shift - metal::rint(float(held) * shift)) * float(longest) >= 1.0F; });
-        return float(rows) * float2(1.0F, shift);
+    const auto closed = [&](const float2 first, const float2 second) {
+        const float shift = safe_div(-second.y, first.y);
+        const auto winding = [&](const uint rows) { return metal::rint(float(rows) * shift); };
+        const auto open = [&](const uint rows) {
+            const float stated = float(rows) * shift;
+            return metal::abs(stated - winding(rows)) > 4.0F * FLT_EPSILON * metal::max(1.0F, metal::abs(stated));
+        };
+        const uint rows = fold(Steps<longest>(), 1U, [](const uint, const uint held) { return held + 1U; }, open);
+        return first.y == 0.0F ? metal::abs(first.x) : rows <= longest ? metal::abs(winding(rows) * first.x + float(rows) * second.x) : 0.0F;
     };
-    const auto cell_repeat = [&] {
-        const float2 level = closed(along.y, up.y);
-        const float2 upright = closed(along.x, up.x);
-        return metal::abs(float2(along.y == 0.0F ? along.x : level.x * up.x - level.y * along.x, upright.x * up.y - upright.y * along.y));
-    };
-    const bool2 tiled = period > 0.0F && angle == 0.0F;
-    const float2 repeat = celled && metal::any(tiled) ? cell_repeat() : pitch * (tessellation == material_tessellation_ashlar ? 2.0F : 1.0F);
-    const float2 count = metal::max(metal::rint(period / repeat), 1.0F);
-    return {pitch, loose.spare, metal::select(float2(1.0F), period / (count * repeat), tiled), metal::select(float2(0.0F), period, tiled)};
+    const bool2 requested = period > 0.0F && angle == 0.0F;
+    const float2 repeat = celled && metal::any(requested) ? float2(closed(along, up), closed(along.yx, up.yx)) : pitch * (tessellation == material_tessellation_ashlar ? 2.0F : 1.0F);
+    const bool2 tiled = requested && repeat > 0.0F;
+    const float2 safe_repeat = metal::select(float2(1.0F), repeat, tiled);
+    const float2 count = metal::max(metal::rint(period / safe_repeat), 1.0F);
+    return {pitch, loose.spare, metal::select(float2(1.0F), period / (count * safe_repeat), tiled), metal::select(float2(0.0F), period, tiled)};
 }
 
-inline auto material_units::laid(const Surface_state held) const -> Laid_unit {
+template <typename Forming>
+inline auto material_units::laid(const Surface_state held, const Forming forming) const -> Laid_unit {
     const Unit_module grid = module(held.period);
     const Surface_location place{held.site.point - float3(origin, 0.0F), held.site.dx, held.site.dy};
     const Surface_location at = swayed(tolerance, grid.period, seed, turned_by(metal::transpose(rotation(angle)), place));
     const float margin = metal::max(joint.x, joint.y) + metal::max(grid.spare.x, grid.spare.y)
                          + farthest_deviation * (metal::length(tolerance.shift) + metal::length(tolerance.size) + tolerance.wander)
                          + metal::min(metal::max(at.span().x, at.span().y), metal::max(grid.pitch.x, grid.pitch.y));
-    const Unit_pair pair = Unit_layout{*this, grid, at, margin}.nearest();
-    const Unit unit = pair.first.edge.value < FLT_MAX ? pair.first : Unit{.edge = margin, .local = at.point.xy, .half_extent = 0.5F * grid.pitch, .open = 1.0F, .stock = at};
-    const Unit neighbor = pair.second;
-
-    const bool joined = neighbor.edge.value < FLT_MAX;
-    const float half_pixel = 0.5F * metal::length(unit.edge.slope);
-    const float seen = noise_visibility(half_pixel / metal::min(unit.half_extent.x, unit.half_extent.y));
-    const auto merged = [&] {
-        const Dual<2> mean(-2.0F * half_pixel * metal::sin(metal::asin(1.0F - 2.0F * unit.open) / 3.0F), unit.edge.slope);
-        return mix(mean, unit.edge + min(neighbor.edge - half_pixel, 0.0F), seen);
+    const Unit_layout<Forming> layout{*this, grid, at, margin, forming, outline_variation(tolerance, grid.period, at, branch(seed, 3U))};
+    const auto built = [&] {
+        const Arch_ring ring = layout.arched();
+        const Dual<2> radial = ring.distance();
+        const Dual<2> aperture = ring.aperture(radial);
+        const Dual<2> band = ring.band(radial);
+        const Dual<2> trim = -min(band, aperture);
+        const float2 normal = planar_normal(at, trim);
+        const Unit_outline clip{.edge = trim + 0.5F * metal::length(normal * joint), .normal = normal};
+        const Unit_pair wall = clip.edge.value < margin ? layout.nearest(clip) : Unit_pair{};
+        return Laid_neighbors{band.value < margin ? layout.voussoirs(ring, wall) : wall, aperture};
     };
-    const Dual<2> outline = joined ? merged() : unit.edge;
-    const float beside = metal::max(unit.edge.value, 0.0F);
-    const float gap = joined ? beside + metal::max(neighbor.edge.value, 0.0F) : 0.0F;
-    const Dual<2> bed = held.height + (joined ? mix(unit.face, neighbor.face, metal::min(safe_div(beside, gap), 0.5F)) : unit.face);
+    const auto [pair, opening] = arch.span > 0.0F && arch.rise > 0.0F ? built() : Laid_neighbors{layout.nearest()};
+    const Unit unit = pair.first.edge.value < FLT_MAX ? layout.finished(pair.first) : Unit{.edge = margin, .within = at, .half_extent = 0.5F * grid.pitch, .open = 1.0F, .stock = at};
+    const bool joined = pair.second.edge.value < FLT_MAX;
+    const Unit neighbor = joined ? layout.finished(pair.second) : unit;
+    const float half_pixel = 0.5F * metal::sqrt(metal::length_squared(unit.edge.slope) + metal::max(unit.edge.slope_variance(), 0.0F));
+    const float2 footprints = unit.within.span().xy * 0.5F / unit.half_extent;
+    const float seen = noise_visibility(metal::max(footprints.x, footprints.y));
+    const auto merged = [&] {
+        const float open = tessellation == material_tessellation_cell && arch.span * arch.rise == 0.0F ? layout.openness(unit.setback) : unit.open;
+        const Dual<2> mean(-2.0F * half_pixel * metal::sin(metal::asin(1.0F - 2.0F * open) / 3.0F));
+        return mix(mean, unit.edge, seen) + hidden(unit.edge, 1.0F, seen);
+    };
+    const Dual<2> outline = joined && seen < 1.0F ? merged() : unit.edge;
+    const Dual<2> beside = max(unit.edge, 0.0F);
+    const Dual<2> gap = joined ? beside + max(neighbor.edge, 0.0F) : Dual<2>();
+    const Dual<2> toward = gap.value > 0.0F ? min(beside / gap, 0.5F) : Dual<2>();
+    const Dual<2> bed = held.height + (joined ? mix(unit.face, neighbor.face, toward) : unit.face);
 
     const bool breaking = edge.breaks.share * edge.breaks.size > 0.0F && outline.value > -edge.breaks.size - 2.0F * half_pixel;
     const Dual<2> loss = breaking ? edge.breaks.lost(outline, unit.toward, unit.stock, unit.key) : Dual<2>();
@@ -740,11 +1289,19 @@ inline auto material_units::laid(const Surface_state held) const -> Laid_unit {
                 &Surface_state::part,
                 &Surface_state::wear>(unit.stock, float2(0.0F), outline, bed, gap, depth, unit.key, unit.part, worn)
             .raised(unit.face + edge.fall(outline, depth) - loss),
-        unit.local,
-        unit.half_extent
+        unit.within,
+        unit.half_extent,
+        unit.center,
+        grid.period,
+        opening
     };
 }
 
-inline auto material_units::operator()(const Surface_state held) const -> Surface_state { return laid(held).state; }
+inline auto material_units::laid(const Surface_state held) const -> Laid_unit { return laid(held, Unit_distortion{}); }
+
+inline auto material_units::operator()(const Surface_state held) const -> Surface_state {
+    const Laid_unit unit = laid(held);
+    return unit.clipped(unit.state);
+}
 
 #endif

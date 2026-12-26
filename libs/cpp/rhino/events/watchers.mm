@@ -4,6 +4,7 @@
 #include <dispatch/dispatch.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +15,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stop_token>
 #include <utility>
 #include <vector>
 
@@ -26,14 +28,12 @@ namespace rhino::events {
 
 namespace {
 
-constexpr auto phase_kinds = bit_for(rhino_event_kind_before_post_read_view_update)
-                             | bit_for(rhino_event_kind_after_post_read_view_update)
-                             | bit_for(rhino_event_kind_document_closing)
-                             | bits_between(rhino_event_kind_display_update_begin, rhino_event_kind_display_update_ended)
-                             | bits_between(rhino_event_kind_content_blossom_begin, rhino_event_kind_content_blossom_end)
-                             | bits_between(rhino_event_kind_factory_deleting, rhino_event_kind_factory_deleted);
-
-constexpr auto ballot_kind = rhino_event_kind_delete_layer_check;
+constexpr auto sdk_phase_kinds = bit_for(rhino_event_kind_before_post_read_view_update)
+                                 | bit_for(rhino_event_kind_after_post_read_view_update)
+                                 | bit_for(rhino_event_kind_document_closing)
+                                 | bits_between(rhino_event_kind_display_update_begin, rhino_event_kind_display_update_ended)
+                                 | bits_between(rhino_event_kind_content_blossom_begin, rhino_event_kind_content_blossom_end)
+                                 | bits_between(rhino_event_kind_factory_deleting, rhino_event_kind_factory_deleted);
 
 }
 
@@ -48,12 +48,14 @@ constexpr auto origin_of(bool headless_application, bool headless_document) noex
 
 }
 
-class Continuous_loop {
+// --- [MAIN_LOOP]
+
+class Continuous_main_loop {
 public:
-    static auto acquire() -> std::shared_ptr<Continuous_loop> {
+    static auto acquire() -> std::shared_ptr<Continuous_main_loop> {
         const auto start = [] static {
             static_cast<void>(::RhinoEnableContinuousMainLoop());
-            std::shared_ptr<Continuous_loop> loop{&lease, [](const Continuous_loop*) static noexcept { values::contain(&::RhinoDisableContinuousMainLoop); }};
+            std::shared_ptr<Continuous_main_loop> loop{&lease, [](const Continuous_main_loop*) static noexcept { values::contain(&::RhinoDisableContinuousMainLoop); }};
             current = loop;
             return loop;
         };
@@ -62,25 +64,18 @@ public:
     }
 
 private:
-    static Continuous_loop lease;
-    [[clang::no_destroy]] static inline constinit std::weak_ptr<Continuous_loop> current{};
+    static Continuous_main_loop lease;
+    [[clang::no_destroy]] static inline constinit std::weak_ptr<Continuous_main_loop> current{};
 };
 
-constinit Continuous_loop Continuous_loop::lease{};
+constinit Continuous_main_loop Continuous_main_loop::lease{};
+
+// --- [SUBSCRIPTIONS]
 
 class Subscription {
 public:
-    Subscription(const rhino_watch& watch, std::optional<std::uint32_t> document, std::shared_ptr<const std::atomic<bool>> open) noexcept
-        : open_{std::move(open)}, kinds_{watch.kinds}, document_{document}, headless_{watch.headless}, delivery_{watch.delivery}, answers_{watch.answers} {}
-
-    auto adopt(std::shared_ptr<values::Registration<rhino_watch_callbacks>> registration) noexcept -> void {
-        registration->adopt();
-        gate_.run([&] noexcept { registration_ = std::move(registration); });
-    }
-
-    auto withdraw() noexcept {
-        return gate_.run([this] noexcept { return std::move(registration_); });
-    }
+    Subscription(const rhino_watch& watch, std::optional<std::uint32_t> document, const std::shared_ptr<values::Registration<rhino_watch_callbacks>>& registration) noexcept
+        : registration_{registration}, kinds_{watch.kinds}, document_{document}, headless_{watch.headless}, delivery_{watch.delivery}, answers_{watch.answers} {}
 
     auto kinds() const noexcept -> std::uint64_t { return active() ? kinds_ : 0U; }
 
@@ -96,39 +91,36 @@ public:
     auto answers(bool main) const noexcept -> bool { return answers_ && (main || delivery_ != rhino_watch_delivery_default); }
 
     auto active() const noexcept -> bool {
-        return open_->load(std::memory_order_acquire) && gate_.run([this] noexcept { return static_cast<bool>(registration_); });
+        const auto registration = registration_.lock();
+        return registration && registration->active();
     }
 
     auto notify(const rhino_event& event) const noexcept -> void {
-        const auto held = pin();
-        std::ranges::for_each(values::borrowed(held.get()), [&event](const auto& registration) { registration.notify(event); });
+        const auto registration = registration_.lock();
+        std::ranges::for_each(values::borrowed(registration.get()), [&event](const auto& callback) { callback.notify(event); });
     }
 
-    auto answer(const rhino_event& ballot) const noexcept -> bool {
-        const auto held = pin();
-        return held && held->ask(ballot) && active();
+    auto request_decision(const rhino_event& event) const noexcept -> bool {
+        const auto registration = registration_.lock();
+        return registration && registration->ask(event);
     }
 
 private:
-    auto pin() const noexcept -> std::shared_ptr<const values::Registration<rhino_watch_callbacks>> {
-        return gate_.run([this] noexcept { return open_->load(std::memory_order_acquire) ? registration_ : nullptr; });
-    }
-
-    std::shared_ptr<const std::atomic<bool>> open_;
-    std::shared_ptr<values::Registration<rhino_watch_callbacks>> registration_{};
+    std::weak_ptr<const values::Registration<rhino_watch_callbacks>> registration_;
     std::uint64_t kinds_;
     std::optional<std::uint32_t> document_;
     rhino_headless_flags headless_;
-    values::Unfair_lock gate_{};
     rhino_watch_delivery delivery_;
     bool answers_;
 };
 
 struct Watcher::Listeners {
-    std::vector<std::shared_ptr<Subscription>> rows;
+    std::vector<Subscription> subscriptions;
 
-    auto kinds() const noexcept -> std::uint64_t { return std::ranges::fold_left(rows | std::views::transform(&Subscription::kinds), std::uint64_t{}, std::bit_or{}); }
+    auto kinds() const noexcept -> std::uint64_t { return std::ranges::fold_left(subscriptions | std::views::transform(&Subscription::kinds), std::uint64_t{}, std::bit_or{}); }
 };
+
+// --- [DELIVERY]
 
 struct Watcher::Notice {
     std::shared_ptr<const Listeners> listeners;
@@ -139,17 +131,17 @@ struct Watcher::Notice {
 
     auto recipients(this const Notice& self [[clang::lifetimebound]], bool inline_observation, bool headless_document) {
         const auto origin = origin_of(self.headless_application, headless_document);
-        const bool phase = (phase_kinds & bit_for(self.kind)) != 0U;
-        return self.listeners->rows | std::views::filter([&self, origin, phase, inline_observation](const auto& row) {
-            return row->accepts(self.kind, origin, self.event) && row->inline_observation(phase, self.main) == inline_observation;
+        const bool phase = (sdk_phase_kinds & bit_for(self.kind)) != 0U;
+        return self.listeners->subscriptions | std::views::filter([&self, origin, phase, inline_observation](const Subscription& subscription) {
+            return subscription.accepts(self.kind, origin, self.event) && subscription.inline_observation(phase, self.main) == inline_observation;
         });
     }
 
     auto send(bool inline_observation) const -> void {
         const auto& document = event.document;
         const bool headless = document.headless.or_else([&] { return Document_origin::from(document.serial).headless; }).value_or(true);
-        const auto wire = event.encode(kind);
-        std::ranges::for_each(recipients(inline_observation, headless), [&wire](const auto& row) { row->notify(wire); });
+        const auto encoded = event.encode(kind);
+        std::ranges::for_each(recipients(inline_observation, headless), [&encoded](const Subscription& subscription) { subscription.notify(encoded); });
     }
 };
 
@@ -276,8 +268,7 @@ auto Event::encode(rhino_event_kind kind) const -> rhino_event {
     });
 }
 
-// --- [WATCHES]
-
+// --- [WATCHER_CALLBACKS]
 Watcher::Callback::Callback(const Watcher& owner) noexcept
     : owner_{owner.weak_from_this().lock()} {
     Queue::instance.enter();
@@ -303,11 +294,11 @@ auto Watcher::receiving(rhino_event_kind kind) const noexcept -> std::shared_ptr
     return interested(kind) ? publication.run([this] noexcept { return listeners_; }) : nullptr;
 }
 
-auto Watcher::including(const std::shared_ptr<Subscription>& subscription) const -> std::shared_ptr<const Listeners> {
+auto Watcher::including(const Subscription& subscription) const -> std::shared_ptr<const Listeners> {
     const auto current = publication.run([this] noexcept { return listeners_; });
-    auto rows = current ? current->rows | std::views::filter(&Subscription::active) | std::ranges::to<std::vector>() : std::vector<std::shared_ptr<Subscription>>{};
-    rows.emplace_back(subscription);
-    return std::make_shared<const Listeners>(std::move(rows));
+    auto subscriptions = current ? current->subscriptions | std::views::filter(&Subscription::active) | std::ranges::to<std::vector>() : std::vector<Subscription>{};
+    subscriptions.push_back(subscription);
+    return std::make_shared<const Listeners>(std::move(subscriptions));
 }
 
 auto Watcher::publish(std::shared_ptr<const Listeners> listeners) noexcept -> void {
@@ -333,25 +324,27 @@ auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rhin
 
 auto Watcher::vote(const CRhinoDoc& document, std::span<std::int32_t> layers, bool quiet) -> std::optional<int> {
     const Callback callback{*this};
-    const auto listeners = callback.owner().transform([](const Watcher& held) static { return held.receiving(ballot_kind); }).value_or(nullptr);
-    return values::borrowed(listeners.get()).and_then([&](const Listeners& held) -> std::optional<int> {
+    const auto listeners = callback.owner().transform([](const Watcher& watcher) static { return watcher.receiving(rhino_event_kind_delete_layer_check); }).value_or(nullptr);
+    return values::borrowed(listeners.get()).and_then([&](const Listeners& recipients) -> std::optional<int> {
         const Event event{.document = Document_origin::from(document), .flag = quiet};
         const auto origin = origin_of(RhinoApp().IsHeadless(), event.document.headless.value_or(true));
         const bool main = values::on_main_thread();
-        auto voters = held.rows | std::views::filter([&](const auto& row) { return row->answers(main) && row->accepts(ballot_kind, origin, event) && row->active(); });
-        const auto tally = [&] -> std::optional<int> {
-            std::vector<std::int32_t> ballot(layers.size());
-            auto wire = event.encode(ballot_kind);
-            wire.layers = ballot.data();
-            wire.layer_count = ballot.size();
+        auto handlers = recipients.subscriptions | std::views::filter([&](const Subscription& subscription) {
+            return subscription.answers(main) && subscription.accepts(rhino_event_kind_delete_layer_check, origin, event) && subscription.active();
+        });
+        const auto decide = [&] -> std::optional<int> {
+            std::vector<std::int32_t> requested(layers.size());
+            auto encoded = event.encode(rhino_event_kind_delete_layer_check);
+            encoded.layers = requested.data();
+            encoded.layer_count = requested.size();
 
-            const auto retained = std::ranges::fold_left(voters, std::optional<std::vector<std::int32_t>>{}, [&](auto result, const auto& row) {
-                std::ranges::copy(layers, ballot.begin());
+            const auto retained = std::ranges::fold_left(handlers, std::optional<std::vector<std::int32_t>>{}, [&](auto result, const Subscription& subscription) {
+                std::ranges::copy(layers, requested.begin());
                 const auto allowed = [&](std::span<const std::int32_t> kept) {
-                    return std::views::zip_transform([](auto original, auto choice, auto prior) static { return choice == original ? prior : -1; }, layers, ballot, kept)
+                    return std::views::zip_transform([](auto original, auto choice, auto prior) static { return choice == original ? prior : -1; }, layers, requested, kept)
                            | std::ranges::to<std::vector>();
                 };
-                return row->answer(wire) ? std::optional{allowed(result ? std::span<const std::int32_t>{*result} : layers)} : std::move(result);
+                return subscription.request_decision(encoded) ? std::optional{allowed(result ? std::span<const std::int32_t>{*result} : layers)} : std::move(result);
             });
             return retained.transform([&](const auto& kept) {
                 enum class Layer_decision : std::uint8_t { deny, allow, partial };
@@ -368,14 +361,14 @@ auto Watcher::vote(const CRhinoDoc& document, std::span<std::int32_t> layers, bo
                 __builtin_verbose_trap("events", "layer decision outside Layer_decision");
             });
         };
-        return voters.empty() ? std::nullopt : tally();
+        return handlers.empty() ? std::nullopt : decide();
     });
 }
 
-Watchers::Watchers(const ON_UUID& product, std::uint32_t first_pool)
-    : open_{std::make_shared<std::atomic<bool>>(true)}, product_{product}, subscriptions_{first_pool}, loops_{first_pool + 1U} {}
+// --- [REGISTRATIONS]
 
-Watchers::~Watchers() { close(); }
+Watchers::Watchers(const ON_UUID& product, std::uint32_t first_pool, std::stop_token closing)
+    : closing_{std::move(closing)}, product_{product}, subscriptions_{first_pool}, loops_{first_pool + 1U} {}
 
 auto Watchers::watch(const rhino_watch& watch, rhino_watch_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> { return register_watch(watch, callbacks, std::nullopt); }
 
@@ -387,51 +380,50 @@ auto Watchers::register_watch(const rhino_watch& watch, rhino_watch_callbacks ca
     const auto subject = std::bit_cast<ON_UUID>(watch.subject);
     const auto global = std::ranges::fold_left(watch_sources() | std::views::transform(&Watch_source::kinds), std::uint64_t{}, std::bit_or{});
     const auto allowed = ON_UuidIsNil(subject) ? global : render_window_kinds;
-    return values::all(values::require(watch.kinds != 0U && (watch.kinds & ~allowed) == 0U && (watch.answers || (watch.kinds & bit_for(ballot_kind)) == 0U), values::Rhino_error::invalid),
+    const bool kinds_allowed = watch.kinds != 0U && (watch.kinds & ~allowed) == 0U && (watch.answers || (watch.kinds & bit_for(rhino_event_kind_delete_layer_check)) == 0U);
+    return values::all(values::require(kinds_allowed, values::Rhino_error::invalid),
         values::enumerator_of(watch.delivery),
         values::flag_set_of(watch.headless),
         values::require_main_thread(),
         values::require_callbacks(callbacks),
-        values::require(open_->load(std::memory_order_acquire), values::Rhino_error::missing))
+        values::require(!closing_.stop_requested(), values::Rhino_error::missing))
         .and_then([&] {
-            const auto subscription = std::make_shared<Subscription>(watch, document, open_);
-            Binding binding{subscription};
-            return attach(binding, watch, subject).and_then([&] {
-                auto snapshots = binding.sources | std::views::transform([&](const auto& source) { return std::pair{source, source->including(subscription)}; }) | std::ranges::to<std::vector>();
-                std::shared_ptr<values::Registration<rhino_watch_callbacks>> registration{
-                    new values::Registration<rhino_watch_callbacks>{callbacks}, values::Release_on_main_thread<values::Registration<rhino_watch_callbacks>>{}
-                };
-                return commit_.run([&] {
-                    return values::require(open_->load(std::memory_order_relaxed), values::Rhino_error::missing)
-                        .and_then([&] { return subscriptions_.emplace(std::move(binding)); })
-                        .transform([&](rhino_handle handle) noexcept {
-                            Watcher::publication.run([&] noexcept {
-                                subscription->adopt(std::move(registration));
-                                std::ranges::for_each(snapshots, [](auto& snapshot) static noexcept { snapshot.first->publish(std::move(snapshot.second)); });
-                            });
-                            return handle;
+            const std::shared_ptr<values::Registration<rhino_watch_callbacks>> registration{
+                new values::Registration<rhino_watch_callbacks>{callbacks, closing_}, values::Release_on_main_thread<values::Registration<rhino_watch_callbacks>>{}
+            };
+            Watch_registration watcher{registration};
+            return attach(watcher, watch, subject).and_then([&] {
+                const Subscription subscription{watch, document, registration};
+                auto snapshots = watcher.sources | std::views::transform([&](const auto& source) { return std::pair{source, source->including(subscription)}; }) | std::ranges::to<std::vector>();
+                return values::require(!closing_.stop_requested(), values::Rhino_error::missing)
+                    .and_then([&] { return subscriptions_.emplace(std::move(watcher)); })
+                    .transform([&](rhino_handle handle) noexcept {
+                        Watcher::publication.run([&] noexcept {
+                            registration->adopt();
+                            std::ranges::for_each(snapshots, [](auto& snapshot) static noexcept { snapshot.first->publish(std::move(snapshot.second)); });
                         });
-                });
+                        return handle;
+                    });
             });
         });
 }
 
-auto Watchers::attach(Binding& binding, const rhino_watch& watch, const ON_UUID& subject) -> std::expected<void, values::Rhino_error> {
-    const auto attach_source = [&](std::shared_ptr<Watcher> source) { return binding.sources.emplace_back(std::move(source))->ensure_attached(); };
+auto Watchers::attach(Watch_registration& registration, const rhino_watch& watch, const ON_UUID& subject) -> std::expected<void, values::Rhino_error> {
+    const auto attach_source = [&](std::shared_ptr<Watcher> source) { return registration.sources.emplace_back(std::move(source))->ensure_attached(); };
     const auto sources = watch_sources();
     const bool global = ON_UuidIsNil(subject);
-    binding.sources.reserve(global ? sources.size() : 1UZ);
+    registration.sources.reserve(global ? sources.size() : 1UZ);
     return global ? values::each(sources | std::views::filter([&watch](const Watch_source& source) { return (source.kinds & watch.kinds) != 0U; }),
                         [&](const Watch_source& source) { return attach_source(source.start(product_)); })
-                  : render_window_watcher(subject).transform([&](std::shared_ptr<Watcher> source) { binding.sources.push_back(std::move(source)); });
+                  : render_window_watcher(subject).transform([&](std::shared_ptr<Watcher> source) { registration.sources.push_back(std::move(source)); });
 }
 
-Watchers::Binding::Binding(std::shared_ptr<Subscription> held) noexcept
-    : subscription{std::move(held)} {}
+Watchers::Watch_registration::Watch_registration(std::shared_ptr<values::Registration<rhino_watch_callbacks>> callbacks) noexcept
+    : registration{std::move(callbacks)} {}
 
-Watchers::Binding::~Binding() noexcept {
+Watchers::Watch_registration::~Watch_registration() noexcept {
     const values::Protected_region region;
-    const auto retired = subscription ? subscription->withdraw() : nullptr;
+    std::ranges::for_each(values::borrowed(registration.get()), &values::Registration<rhino_watch_callbacks>::retire);
     std::ranges::for_each(sources, [](auto& source) static noexcept {
         source->discard_inactive();
         values::Protected_region::end(std::move(source));
@@ -439,10 +431,10 @@ Watchers::Binding::~Binding() noexcept {
 }
 
 auto Watchers::continue_main_loop() -> std::expected<rhino_handle, values::Rhino_error> {
-    return values::all(values::require_main_thread(), values::require(open_->load(std::memory_order_acquire), values::Rhino_error::missing))
-        .transform(Continuous_loop::acquire)
-        .and_then([this](std::shared_ptr<Continuous_loop> loop) {
-            return commit_.run([&] { return values::require(open_->load(std::memory_order_relaxed), values::Rhino_error::missing).and_then([&] { return loops_.emplace(std::move(loop)); }); });
+    return values::all(values::require_main_thread(), values::require(!closing_.stop_requested(), values::Rhino_error::missing))
+        .transform(Continuous_main_loop::acquire)
+        .and_then([this](std::shared_ptr<Continuous_main_loop> loop) {
+            return values::require(!closing_.stop_requested(), values::Rhino_error::missing).and_then([&] { return loops_.emplace(std::move(loop)); });
         });
 }
 
@@ -451,10 +443,6 @@ auto Watchers::release(rhino_handle handle) noexcept -> std::expected<void, valu
     return values::all(values::require(looping || handle.pool == subscriptions_.serial(), values::Rhino_error::mismatched), values::require_main_thread()).and_then([&] {
         return looping ? loops_.remove(handle) : subscriptions_.remove(handle);
     });
-}
-
-auto Watchers::close() noexcept -> void {
-    commit_.run([this] noexcept { open_->store(false, std::memory_order_release); });
 }
 
 }

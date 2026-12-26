@@ -17,33 +17,31 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void sampled_albedo_probe(device packed_float4* output [[buffer(0)]],
+[[kernel]] void albedo_probe(device packed_float4* output [[buffer(0)]],
     const device metal_surface_properties* surfaces [[buffer(1)]],
     const device packed_float4* views [[buffer(2)]],
-    constant uint& repeats [[buffer(3)]],
+    constant uint2& runs [[buffer(3)]],
+    const uint count [[threads_per_grid]],
     const uint index [[thread_position_in_grid]]) {
-    const uint item = index / repeats;
+    const uint lanes = count / runs.y;
+    const uint lane = index % lanes;
+    const uint item = lane / runs.x;
+    const bool brute_force = index >= lanes;
     const auto response = seen(surfaces[item], float4(views[item]).xyz);
+    const auto evaluate = [&](const float3 light) __attribute__((noinline)) { return response.evaluate(light); };
+    const auto traced = [&](const float3 random) {
+        const shading::Sampled sampled = response.sample(random, evaluate);
+        return float4(sampled.throughput, float(sampled.density > 0.0F));
+    };
+    const auto brute = [&](const float3 random) {
+        const shading::Scattered scattered = evaluate(shading::cone_offset(metal::float3x3(1.0F), 2.0F * random.y, random.x));
+        return float4(scattered.value, scattered.density);
+    };
     const float4 sum = fold(Steps<paths_per_thread>(), float4(0.0F), [&](const uint path, const float4 held) {
-        const shading::Sampled sampled = response.sample(draws(index, path));
-        return held + float4(sampled.throughput, float(sampled.density > 0.0F));
+        const float3 random = draws(lane, path);
+        return held + (brute_force ? brute(random) : traced(random));
     });
-    output[index] = packed_float4(sum / float(paths_per_thread));
-}
-
-[[kernel]] void uniform_albedo_probe(device packed_float4* output [[buffer(0)]],
-    const device metal_surface_properties* surfaces [[buffer(1)]],
-    const device packed_float4* views [[buffer(2)]],
-    constant uint& repeats [[buffer(3)]],
-    const uint index [[thread_position_in_grid]]) {
-    const uint item = index / repeats;
-    const auto response = seen(surfaces[item], float4(views[item]).xyz);
-    const float4 sum = fold(Steps<paths_per_thread>(), float4(0.0F), [&](const uint path, const float4 held) {
-        const float2 random = draws(index, path).xy;
-        const shading::Scattered scattered = response.evaluate(shading::cone_offset(metal::float3x3(1.0F), 2.0F * random.y, random.x));
-        return held + float4(scattered.value, scattered.density);
-    });
-    output[index] = packed_float4(sum * (4.0F * M_PI_F / float(paths_per_thread)));
+    output[index] = packed_float4(sum * (metal::select(1.0F, 4.0F * M_PI_F, brute_force) / float(paths_per_thread)));
 }
 
 [[kernel]] void fiber_probe(device packed_float2* output [[buffer(0)]],

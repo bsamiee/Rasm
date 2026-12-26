@@ -6,7 +6,6 @@
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
-#include <atomic>
 #include <bit>
 #include <chrono>
 #include <concepts>
@@ -74,7 +73,7 @@ public:
             const auto reserve = [&] {
                 return gate_.run([&] {
                     return mode->gate.run([&] {
-                        return values::require(!pending_ && mode->live.load(std::memory_order_acquire), values::Rhino_error::declined)
+                        return values::require(!pending_ && mode->active(), values::Rhino_error::declined)
                             .and_then([&] { return values::bounded_count<std::uint32_t>(mode->next); })
                             .transform([&](std::uint32_t instance) {
                                 const auto run = std::make_shared<Run>(instance, started);
@@ -113,15 +112,14 @@ public:
                         })
                         .value_or(false);
                 const auto commit = [&] {
-                    const auto prior =
-                        gate_.run([&] { return pending_ == run && mode->live.load(std::memory_order_acquire) ? std::optional{std::exchange(running_, std::move(pending_))} : std::nullopt; });
+                    const auto prior = gate_.run([&] { return pending_ == run && mode->active() ? std::optional{std::exchange(running_, std::move(pending_))} : std::nullopt; });
                     abandon.set_active(!prior);
                     stop(prior.value_or(run));
                     return prior.has_value();
                 };
                 return accepted && commit();
             };
-            return mode && mode->live.load(std::memory_order_acquire) && reserve().transform(start).value_or(false);
+            return mode && reserve().transform(start).value_or(false);
         });
     }
 
@@ -364,7 +362,7 @@ private:
     auto holds(std::predicate<const Realtime_mode&> auto test) const -> bool {
         const values::Protected_region region;
         const auto live = mode_.lock();
-        return live && live->live.load(std::memory_order_acquire) && std::invoke(test, *live);
+        return live && live->active() && std::invoke(test, *live);
     }
 
     auto raise(const Run& run, rhino_realtime_event_kind kind, std::invocable<rhino_realtime_event&> auto fill) const noexcept -> bool {
@@ -375,7 +373,7 @@ private:
                 event.session = std::bit_cast<rhino_uuid>(run.session.get());
                 event.kind = kind;
                 std::invoke(fill, event);
-                return mode.callbacks.ask(event).has_value();
+                return mode.callbacks.ask(event) && mode.active();
             });
         });
     }
@@ -426,7 +424,7 @@ public:
         return values::contain(nullptr, [&] -> std::shared_ptr<RhRdk::Realtime::DisplayMode> {
             const values::Protected_region region;
             auto [live, name] = class_->gate.run([this] { return std::pair{class_->live.lock(), class_->name}; });
-            return live && live->live.load(std::memory_order_acquire) ? std::make_shared<Realtime_engine>(pipeline, id_, std::move(name), live) : nullptr;
+            return live && live->active() ? std::make_shared<Realtime_engine>(pipeline, id_, std::move(name), live) : nullptr;
         });
     }
 
@@ -450,15 +448,13 @@ auto register_mode(Displays& displays, const rhino_realtime_mode& mode, rhino_re
                 .and_then([&named] { return values::require(named->gate.run([&named] { return named->live.expired(); }), values::Rhino_error::declined); })
                 .and_then([&] {
                     return displays.modes.add([&] {
-                        auto held = std::make_shared<Realtime_mode>(values::Registration<rhino_realtime_callbacks>{callbacks}, hud, mode.fast_draw, mode.capture_progress);
+                        auto held = std::make_shared<Realtime_mode>(values::Registration{callbacks, displays.closing}, hud, mode.fast_draw, mode.capture_progress);
                         named->gate.run([&] {
                             named->name = name;
                             named->live = held;
                         });
                         std::call_once(named->registered, [&] { RhRdk::Realtime::DisplayMode::Factory::Register(std::make_unique<Mode_factory>(id, named)); });
-                        held->callbacks.adopt();
-                        held->live.store(true, std::memory_order_release);
-                        return held;
+                        return Display_registration::adopt(std::move(held));
                     });
                 });
         },
@@ -468,7 +464,7 @@ auto register_mode(Displays& displays, const rhino_realtime_mode& mode, rhino_re
         values::flag_set_of(mode.hud));
 }
 
-auto set_mode_state(Displays& displays, rhino_handle mode, std::uint32_t instance, const rhino_realtime_state& stated) -> std::expected<void, values::Rhino_error> {
+auto set_mode_state(const Displays& displays, rhino_handle mode, std::uint32_t instance, const rhino_realtime_state& stated) -> std::expected<void, values::Rhino_error> {
     return values::build_from(
         [&](ON_wString status, const std::shared_ptr<Realtime_mode>& held) {
             const auto engine = held->gate.run([&] {
@@ -478,7 +474,7 @@ auto set_mode_state(Displays& displays, rhino_handle mode, std::uint32_t instanc
             return values::present(engine.get(), values::Rhino_error::missing).and_then([&](Realtime_engine& shown) { return shown.show(instance, stated, std::move(status)); });
         },
         values::terminated_text(stated.status),
-        displays.modes.find(mode));
+        displays.modes.copy(mode));
 }
 
 extern "C" rhino_status rhino_realtime_camera_read(const void* view, const void* _Nullable viewport, rhino_realtime_camera* camera) noexcept {

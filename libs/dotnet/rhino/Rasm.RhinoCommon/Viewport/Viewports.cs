@@ -151,14 +151,15 @@ public sealed record ViewportDrawing {
                 | (Downgrades.IsSome ? rhino_viewport_flags.downgrade : default)
             let serial = doc.RuntimeSerialNumber
             let pinned = found.ToSeq().Flatten().Map(held => new rhino_object { document = serial, id = held.Id }).Strict()
-            from applied in when(flags is not rhino_viewport_flags.none, Applied(row.Id, pinned, flags).Map(unit)).As()
+            from applied in when(flags is not rhino_viewport_flags.none, Applied(serial, row.Id, pinned, flags).Map(unit)).As()
             from value in body
             select value);
 
-    private unsafe IO<rhino_handle> Applied(Guid viewport, Seq<rhino_object> objects, rhino_viewport_flags flags)
+    private unsafe IO<rhino_handle> Applied(uint document, Guid viewport, Seq<rhino_object> objects, rhino_viewport_flags flags)
         => Native.Acquire(viewport, (session, handle) => {
             fixed (rhino_object* pinned = objects.AsSpan()) {
                 rhino_viewport_settings settings = new() {
+                    document = document,
                     viewport = viewport,
                     objects = pinned,
                     object_count = (nuint)objects.Count,
@@ -174,6 +175,12 @@ public sealed record ViewportDrawing {
                 return HostNative.rhino_viewport_settings_add(session, &settings, handle);
             }
         });
+}
+
+internal readonly record struct ViewportIdentity(uint Document, uint View, Guid Id) {
+    internal static Option<ViewportIdentity> Of(RhinoView? view, Guid id)
+        => view is { Document: { IsClosing: false } owner } && id != Guid.Empty
+            ? Some(new ViewportIdentity(owner.RuntimeSerialNumber, view.RuntimeSerialNumber, id)) : None;
 }
 
 public sealed class ViewportRef : IDisposable {
@@ -192,6 +199,8 @@ public sealed class ViewportRef : IDisposable {
     public Option<DetailViewObject> Detail { get; }
 
     internal Option<DetailViewObject> Pending { get; }
+
+    internal Option<ViewportIdentity> Identity => ViewportIdentity.Of(View, Id);
 
     public ViewportFocus Focus => ViewportFocus.Of(View, Detail.Map(static detail => detail.Id));
 
@@ -277,6 +286,19 @@ public static class Viewports {
     public static IO<T> With<T>(RhinoDoc doc, ViewportTarget target, Func<ViewportRef, IO<T>> body)
         => Resolve(doc, target).Bind(row => IO.lift(() => body(row)).Flatten().OnMainThread).Bracket();
 
+    internal static Option<T> With<T>(Option<RhinoDoc> document, Guid id, Func<ViewportRef, Option<T>> read) {
+        Option<RhinoDoc> Owner() {
+            using RhinoViewport? viewport = RhinoViewport.FromId(id);
+            return Optional(viewport?.ParentView?.Document);
+        }
+
+        return id == Guid.Empty ? None : (document || Owner()).Filter(static doc => !doc.IsClosing)
+            .Bind(doc => ByViewport(doc, id)).Bind(row => {
+                using (row)
+                    return read(row);
+            });
+    }
+
     internal static Seq<RhinoPageView> Pages(IEnumerable<RhinoPageView> pages) => toSeq(pages.OrderBy(static page => page.PageNumber)).Strict();
 
     internal static Seq<RhinoView> Views(Seq<ViewportRef> rows) => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Strict();
@@ -286,7 +308,7 @@ public static class Viewports {
 
     private static ViewportRef Main(RhinoView view) => new(view, view.MainViewport);
 
-    private static Seq<ViewportRef> Members(Seq<RhinoPageView> pages, bool details)
+    internal static Seq<ViewportRef> Members(Seq<RhinoPageView> pages, bool details)
         => pages.Bind(page => Main(page).Cons(details ? Conversions.Rows(page.GetDetailViews()).Map(detail => Detailed(page, detail)) : [])).Strict();
 
     private static ViewportRef Detailed(RhinoPageView page, DetailViewObject detail)
@@ -298,9 +320,7 @@ public static class Viewports {
                 view is RhinoPageView { ActiveDetail: { } detail } page ? Detailed(page, detail) : Main(view)),
             ViewportTarget.Named { Name: var name } => Optional(doc.Views.Find(name, compareCase: false)).Map(Main),
             ViewportTarget.Id { ViewportId: var id } when id == Guid.Empty => None,
-            ViewportTarget.Id { ViewportId: var id } => Optional(doc.Views.Find(id)).Map(Main)
-                || DetailByObject(doc, id, default)
-                || DetailByViewport(doc, id),
+            ViewportTarget.Id { ViewportId: var id } => ByViewport(doc, id) || DetailByObject(doc, id, default),
             ViewportTarget.Detail { Object: var id, Layout: var layout } => DetailByObject(doc, id, layout),
             ViewportTarget.Serial { ViewSerial: var serial } => Served(doc, serial).Map(Main),
         };
@@ -310,13 +330,11 @@ public static class Viewports {
            from page in Optional(detail.ParentPageView).Filter(page => layout.ForAll(expected => page.MainViewport.Id == expected))
            select Detailed(page, detail);
 
-    private static Option<ViewportRef> DetailByViewport(RhinoDoc doc, Guid id) {
-        using RhinoViewport? viewport = RhinoViewport.FromId(id);
-        return (viewport?.ParentView is RhinoPageView page && Conversions.Serial(page.Document) == Some(doc.RuntimeSerialNumber)
-                ? Seq(page) : Conversions.Rows(doc.Views.GetPageViews()))
-            .Choose(page => Conversions.Rows(page.GetDetailViews()).Find(detail => detail is { DetailGeometry.Viewport.Id: var port } && port == id)
-                .Map(detail => (Page: page, Detail: detail))).Head.Map(static row => Detailed(row.Page, row.Detail));
-    }
+    private static Option<ViewportRef> ByViewport(RhinoDoc doc, Guid id)
+        => Optional(doc.Views.Find(id)).Map(Main)
+            || Conversions.Rows(doc.Views.GetPageViews())
+                .Choose(page => Conversions.Rows(page.GetDetailViews()).Find(detail => detail is { DetailGeometry.Viewport.Id: var port } && port == id)
+                    .Map(detail => (Page: page, Detail: detail))).Head.Map(static row => Detailed(row.Page, row.Detail));
 
     // --- [FOCUS]
 
@@ -439,7 +457,7 @@ public static class Viewports {
         => area is { Width: > 0, Height: > 0 } && (long)area.X + area.Width <= int.MaxValue && (long)area.Y + area.Height <= int.MaxValue;
 
     public static unsafe IO<uint> FrameRate(RhinoDoc doc, ViewportTarget target)
-        => With(doc, target, row => IO.lift(() => Native.Value<uint>(target, rate => HostNative.rhino_viewport_frame_rate_read(row.Id, rate))));
+        => With(doc, target, row => IO.lift(() => Native.Value<uint>(target, rate => HostNative.rhino_viewport_frame_rate_read(doc.RuntimeSerialNumber, row.Id, rate))));
 
     // --- [VISIBILITY]
 

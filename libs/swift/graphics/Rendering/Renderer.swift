@@ -221,11 +221,10 @@ private enum PreparedPass: Sendable {
         case .vector(let pipeline, let buffers, let target):
             let threads = MTLSize(width: target.width, height: target.height, depth: 1)
             let group = try Renderer.threadgroupSize(for: .threads(threads), pipeline: pipeline)
-            let tables = try buffers.bindResolve(output: target, into: &graph)
-            let usages = buffers.reads + [PassResourceUsage(resource: target, access: .write(stages: .dispatch)), PassResourceUsage(resource: buffers.colors, access: .readWrite(stages: .dispatch))]
-            try graph.computePass(label: label, usages: usages) { scope in
+            let bound = try buffers.bindResolve(output: target, into: &graph)
+            try graph.computePass(label: label, usages: bound.usages) { scope in
                 scope.setComputePipelineState(pipeline)
-                tables.enumerated().forEach { index, table in
+                bound.tables.enumerated().forEach { index, table in
                     switch index {
                     case 0: ()
                     default: scope.encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
@@ -255,7 +254,7 @@ public final class Renderer: Sendable {
     private let ring: Mutex<FrameRing>
     private let pacer = CommandPacer()
     let imageContexts = Mutex<[Bool: ImageResources]>([:])
-    private let libraries = Mutex<[ShaderBundle: PipelineLibrary]>([:])
+    private let libraries = Mutex<[ShaderBundle: (library: PipelineLibrary, archives: PipelineArchives?)]>([:])
     private let pipelineArchive: URL?
 
     public convenience init(device: any MTLDevice, depth: RingDepth = .triple, pipelineArchive: URL? = nil) throws(RenderingError) {
@@ -292,14 +291,7 @@ public final class Renderer: Sendable {
             switch renderers[key] {
             case let renderer?: return renderer
             case nil:
-                let environment = ProcessInfo.processInfo.environment
-                let archive: URL? =
-                    switch (environment["MTL_SHADER_VALIDATION"] == "1", environment["METAL_PIPELINE_ARCHIVE_DIR"]) {
-                    case (true, _): nil
-                    case (false, let explicit?) where !explicit.isEmpty: URL(filePath: explicit, directoryHint: .isDirectory)
-                    case (false, _): FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appending(path: "metal-pipeline-archives", directoryHint: .isDirectory)
-                    }
-                let renderer = try Renderer(device: device, pipelineArchive: archive)
+                let renderer = try Renderer(device: device, pipelineArchive: PipelineArchives.sharedDirectory)
                 renderers[key] = renderer
                 return renderer
             }
@@ -312,12 +304,12 @@ public final class Renderer: Sendable {
         let key = bundle ?? .rendering
         return try libraries.withLock { libraries throws(RenderingError) in
             switch libraries[key] {
-            case let library?: return library
+            case let entry?: return entry.library
             case nil:
                 let archives = pipelineArchive.map { folder in PipelineArchives(of: key, in: folder, device: device) }
                 let library = try PipelineLibrary(
                     device: device, bundle: key, capture: archives == nil ? [] : .captureBinaries, lookupArchives: archives?.load { url in try? device.pipelineArchive(at: url) } ?? [])
-                libraries[key] = library
+                libraries[key] = (library, archives)
                 return library
             }
         }
@@ -340,9 +332,8 @@ public final class Renderer: Sendable {
     }
 
     public func flushPipelineArchive() async throws(RenderingError) {
-        let compiled = libraries.withLock { libraries in libraries.filter { _, library in library.hasUnsavedPipelines } }
-        let flushes = pipelineArchive.map { folder in compiled.map { bundle, library in (library, PipelineArchives(of: bundle, in: folder, device: device)) } } ?? []
-        _ = try await flushes.concurrentMap(maxConcurrent: 1) { library, archives async throws(RenderingError) in try await library.serializeArchive(to: archives.next()) }
+        let flushes = libraries.withLock { libraries in libraries.values.compactMap { entry in entry.archives.map { (entry.library, $0) } } }
+        _ = try await flushes.concurrentMap(maxConcurrent: 1) { library, archives async throws(RenderingError) in try await library.flushArchive(to: archives) }
     }
 
     // --- [SUBMISSION]
@@ -485,7 +476,10 @@ public final class Renderer: Sendable {
 
     // --- [PREPARATION]
 
-    public func prepare(_ passes: [Pass], on ring: FrameRing? = nil, bundle: ShaderBundle? = nil) async throws(RenderingError) { _ = try await prepared(passes, on: ring ?? offscreen, bundle: bundle) }
+    public func prepare(_ passes: [Pass], on ring: FrameRing? = nil, bundle: ShaderBundle? = nil) async throws(RenderingError) {
+        _ = try await prepared(passes, on: ring ?? offscreen, bundle: bundle)
+        try await flushPipelineArchive()
+    }
 
     private func prepared(_ passes: [Pass], on ring: FrameRing, bundle: ShaderBundle?) async throws(RenderingError) -> [PreparedPass] {
         func load(_ source: Pass.Library?) throws(RenderingError) -> PipelineLibrary { try pipelineLibrary(for: source, bundle: bundle) }

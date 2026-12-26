@@ -43,7 +43,7 @@ public sealed record GuidedFilter : IEffect<GuidedFilter>, IDomains<GuidedFilter
                     ImagingReason.Range, (Downsample, EdgeTolerance))
                 from imported in Guide.Traverse(context.Image).As()
                 let guide = imported.Map(frame => PixelPass.Of(frame, context.Encoding)).IfNone(input)
-                let radius = (int)double.Round(double.Min(pixels, int.Max(context.Extent.Width, context.Extent.Height)), MidpointRounding.AwayFromZero)
+                let radius = int.CreateSaturating(double.Round(pixels, MidpointRounding.AwayFromZero))
                 select Some(context.Picture(new Enhancement.Guided(input, guide, radius, Downsample, EdgeTolerance * EdgeTolerance, context.Working.Luminance))),
         };
 }

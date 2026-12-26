@@ -34,13 +34,21 @@
     constant fire_layer& layer [[buffer(0)]]) {
     const uint3 index = grid_index();
     const Fire fire{layer, quantity, reaction, spectrum};
-    output.write(block_mean<fire_most_light_block>(Blocks::between(quantity, output),
-                     index,
-                     [&](const uint3 cell) {
-                         const Burning_gas gas = Burning_gas::of(metal::max(quantity.read(cell), 0.0F));
-                         return float4(fire.emitted(gas, metal::is_null_texture(reaction) ? 0.0F : reaction.read(cell).g), gas.soot);
-                     }),
-        index);
+    const uint3 fine = Grid::extent(quantity);
+    const uint3 coarse = Grid::extent(output);
+    const uint3 first = index * fine;
+    const uint3 end = (index + 1U) * fine;
+    const uint3 start = first / coarse;
+    const uint3 taps = (end + coarse - 1U) / coarse - start;
+    constexpr uint most = fire_most_light_block + 1U;
+    const float4 gathered = fold(Steps<most * most * most>(taps.x * taps.y * taps.z), float4(0.0F), [&](const uint tap, const float4 held) {
+        const uint3 cell = start + cell_of(tap, taps);
+        const float3 share = float3(metal::min(end, (cell + 1U) * coarse) - metal::max(first, cell * coarse)) / float3(fine);
+        const Burning_gas gas = Burning_gas::of(metal::max(quantity.read(cell), 0.0F));
+        const float reacting = metal::is_null_texture(reaction) ? 0.0F : reaction.read(cell).g;
+        return held + (share.x * share.y * share.z) * float4(fire.emitted(gas, reacting), gas.soot);
+    });
+    output.write(gathered, index);
 }
 
 [[kernel]] void fire_illumination(Grid_output fluence [[texture(0)]],
@@ -69,14 +77,16 @@
     };
     const uint count = cells.x * cells.y * cells.z;
     const uint stride = (count + fire_most_emitters - 1U) / fire_most_emitters;
-    const uint first = pcg(index).x % stride;
+    const uint seed = pcg(index).x;
     const float3 gathered = fold(Steps<fire_most_emitters>((count + stride - 1U) / stride), float3(0.0F), [&](const uint at, const float3 held) {
-        const uint3 cell = cell_of(metal::min(at * stride + first, count - 1U), cells);
+        const uint first = at * stride;
+        const uint present = metal::min(stride, count - first);
+        const uint3 cell = cell_of(first + branch(seed, at) % present, cells);
         const float3 light = blocks.read(cell).rgb;
         const auto arriving = [&] {
             const float3 offset = float3(layer.origin) + (float3(cell) + 0.5F) * block - point;
             const float distance = metal::length(offset);
-            return light * metal::exp(-extinction * between(point, safe_normalize(offset), distance)) * (volume * float(stride)) / (distance * distance + softness);
+            return light * metal::exp(-extinction * between(point, safe_normalize(offset), distance)) * (volume * float(present)) / (distance * distance + softness);
         };
         return held + (metal::any(light > 0.0F) ? arriving() : float3(0.0F));
     });

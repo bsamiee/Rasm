@@ -2,22 +2,18 @@
 
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
+#include "../../shading/spectra.h"
+#include "inks.h"
+#include "screens.h"
 #ifdef __METAL_VERSION__
 #include "../../shading/dual.h"
 #include "../../shading/microfacet.h"
 #include "spot_colors.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum Paper_limit { paper_limit_folds = 6U, paper_limit_creases = 48U } Paper_limit;
-
-#ifdef __METAL_VERSION__
-constexpr constant float mark_size_spread = 0.75F;
-constexpr constant float extreme_deviations = 2.3F;
-#endif
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [RELIEF]
 
@@ -90,6 +86,8 @@ typedef struct Paper_punches {
     uint32_t count;
 } Paper_punches;
 
+// --- [SHEET]
+
 typedef struct Sheet_light {
     packed_float3 toward MEANING("Direction to the light over the sheet, z toward the viewer");
     float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that comes from all sides");
@@ -111,11 +109,52 @@ typedef struct Paper_sheet {
     Sheet_light light;
 } Paper_sheet;
 
+// --- [ILLUMINATION]
+
+typedef struct Print_illuminant {
+    metal_sampled_spectrum lamp MEANING("Relative incident spectral power, including ultraviolet when measured");
+    Ink_fluorescence inks MEANING("Fluorescent response of each ink in print order")[print_limit_plates];
+} Print_illuminant;
+
 static_assert(sizeof(Paper_fold) == 24U && sizeof(Paper_crumple) == 20U && sizeof(Paper_waves) == 20U && sizeof(Paper_flutes) == 12U);
 static_assert(sizeof(Paper_tear) == 24U && sizeof(Paper_burn) == 36U && sizeof(Paper_age) == 56U && sizeof(Paper_punches) == 16U);
 static_assert(sizeof(Paper_sheet) == 380U && alignof(Paper_sheet) == 4U && __builtin_offsetof(Paper_sheet, crumple) == 160U);
 
-// --- [SHEETS]
+#ifdef __METAL_VERSION__
+
+// --- [SURFACE_SAMPLING]
+
+struct Creased_sheet {
+    Dual<2> across;
+    Dual<2> down;
+    Dual<2> facing;
+    Dual<2> height;
+    float2 pull;
+    float broken;
+};
+
+struct Sheet_form {
+    float height;
+    float2 slope;
+    float2 picture;
+    float inside;
+    float bare;
+    float browning;
+    float charred;
+};
+
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { print_lamp_table_width = 8U, print_lamp_table_height = print_limit_plates + 1U };
+
+#ifdef __METAL_VERSION__
+constexpr constant float mark_size_spread = 0.75F;
+constexpr constant float extreme_deviations = 2.3F;
+#endif
+
+// --- [SHEET_PRESETS]
 
 PRESET Paper_sheet paper_sheet_flat = {
     .size = {0.21F, 0.297F}, .age = {.color = {0.93F, 0.8F, 0.5F}, .edge_reach = 0.01F, .tide_width = 5.0e-4F}, .light = {.toward = {-0.5F, -0.6F, 1.0F}, .ambient = 0.55F}
@@ -204,25 +243,6 @@ PRESET Paper_sheet paper_sheet_corrugated = {
 };
 
 #ifdef __METAL_VERSION__
-
-struct Creased_sheet {
-    Dual<2> across;
-    Dual<2> down;
-    Dual<2> facing;
-    Dual<2> height;
-    float2 pull;
-    float broken;
-};
-
-struct Sheet_form {
-    float height;
-    float2 slope;
-    float2 picture;
-    float inside;
-    float bare;
-    float browning;
-    float charred;
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

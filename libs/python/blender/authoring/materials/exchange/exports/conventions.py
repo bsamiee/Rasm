@@ -54,17 +54,13 @@ def scale_lengths(network: ShaderNetwork, shader: object, definition: object, me
             port.GetAttr().SetCustomDataByKey("unit", "centimeter")
 
 
-def normal_recorder(export: MaterialExport, /, *, native: bool = True) -> Callable[[object, object, Mapping[str, SocketOccurrence]], None]:
-    """Returns a function recording the Blender nodes behind a shader's linked inputs.
-
-    The function takes a shader, its definition and the node output linked to each input. It completes a normal map or bump
-    two shaders share once, and refuses an input the shader holds no connection for.
-    """
+def normal_recorder(export: MaterialExport, /, *, native: bool) -> Callable[[object, SocketOccurrence], object]:
+    """Carries the UV frame and bump settings onto each normal output once, including normals inside a larger expression."""
     network, sockets, charts = export.network, export.source.sockets, export.meshes.charts
 
     @cache
-    def normal(attr: object, occurrence: SocketOccurrence, /) -> None:
-        shader, definition, _ = shader_output(network.registry, attr)
+    def normal(output: object, occurrence: SocketOccurrence, /) -> object:
+        shader, definition, _ = shader_output(network.registry, shade.Output.GetAttr(output))
         prim, mapped = shade.Shader.GetPrim(shader), sdr.ShaderNode.GetFunction(definition) == "normalmap"
         match occurrence.node:
             case bpy.types.ShaderNodeBump(invert=inverted) if mapped:
@@ -75,7 +71,7 @@ def normal_recorder(export: MaterialExport, /, *, native: bool = True) -> Callab
                 prim.SetCustomDataByKey("blender:bumpInvert", inverted)
                 _, inner = input_value(shader, definition, "normal")
                 for parent in sockets.outputs(ports["Normal"]) if inner is not None and shade.Output(inner) else ():
-                    normal(inner, parent)
+                    normal(shade.Output(inner), parent)
             case bpy.types.ShaderNodeNormalMap(space=space, uv_map=uv_map, base=base, convention=convention):
                 chart = charts.names.get(uv_map, "") if uv_map else charts.primary
                 if not mapped or space != "TANGENT" or not chart:
@@ -89,25 +85,19 @@ def normal_recorder(export: MaterialExport, /, *, native: bool = True) -> Callab
             case _:
                 pass
 
-    def record(shader: object, definition: object, linked: Mapping[str, SocketOccurrence], /) -> None:
-        for name, occurrence in linked.items():
-            _, attr = input_value(shader, definition, name)
-            match occurrence.node:
-                case bpy.types.ShaderNodeBump() | bpy.types.ShaderNodeNormalMap() if attr is not None and shade.Output(attr):
-                    normal(attr, occurrence)
-                case node if (attr is None or not shade.Output(attr)) and not isinstance(node, bpy.types.ShaderNodeRGB | bpy.types.ShaderNodeValue):
-                    raise MaterialXError(shade.Shader.GetPath(shader), name, "native MaterialX omitted a linked value", node.bl_idname)
-                case _:
-                    pass
+        return output
 
-    return record
+    return normal
+
+
+def world_direction(network: ShaderNetwork, name: str, /) -> object:
+    """Reads a direction held in an object-space primvar in the shading frame."""
+    return network.materialx("ND_transformvector_vector3", **{"in": network.materialx("ND_geompropvalue_vector3", geomprop=name), "fromspace": "object", "tospace": "world"})
 
 
 def author_tangent_frame(network: ShaderNetwork, shader: object, names: tuple[str, str], /) -> None:
     """Connects a normal map to the world-space tangent frame held by two primvars, keeping its handedness."""
-    tangent, bitangent = (
-        network.materialx("ND_transformvector_vector3", **{"in": network.materialx("ND_geompropvalue_vector3", geomprop=name), "fromspace": "object", "tospace": "world"}) for name in names
-    )
+    tangent, bitangent = (world_direction(network, name) for name in names)
     unit = network.materialx("ND_normalize_vector3", tangent)
     cross = network.materialx("ND_crossproduct_vector3", network.materialx("ND_normal_vector3", space="world"), unit)
     sign = network.materialx("ND_sign_float", network.materialx("ND_dotproduct_vector3", cross, bitangent))

@@ -2,6 +2,8 @@
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
+
+#include "../shading/primitives.h"
 #else
 #include <simd/vector_types.h>
 #include <stdint.h>
@@ -22,7 +24,8 @@ typedef enum shader_particle_emitter : uint32_t { shader_particle_emitter_box, s
 typedef enum shader_particle_occasion : uint32_t { shader_particle_occasion_death, shader_particle_occasion_flight } shader_particle_occasion;
 
 typedef struct shader_particle_births {
-    uint32_t count;
+    uint64_t count;
+    uint32_t head;
     uint32_t per_burst;
     float newest_age;
     float interval;
@@ -118,8 +121,8 @@ typedef struct shader_ribbon_style {
     float softness;
 } shader_ribbon_style;
 
-static_assert(sizeof(shader_particle_births) == 28U && alignof(shader_particle_births) == 4U);
-static_assert(sizeof(shader_particle_system) == 112U && alignof(shader_particle_system) == 16U);
+static_assert(sizeof(shader_particle_births) == 40U && alignof(shader_particle_births) == 8U);
+static_assert(sizeof(shader_particle_system) == 128U && alignof(shader_particle_system) == 16U);
 static_assert(sizeof(shader_particle_flight) == 96U && alignof(shader_particle_flight) == 8U);
 static_assert(sizeof(shader_particle_state) == 32U && alignof(shader_particle_state) == 16U);
 static_assert(sizeof(shader_particle_flock) == 32U && alignof(shader_particle_flock) == 8U);
@@ -127,3 +130,21 @@ static_assert(sizeof(shader_image_placement) == 32U && alignof(shader_image_plac
 static_assert(sizeof(shader_image_particle_motion) == 28U && alignof(shader_image_particle_motion) == 4U);
 static_assert(sizeof(shader_ribbon_domain) == 48U && alignof(shader_ribbon_domain) == 16U);
 static_assert(sizeof(shader_ribbon_style) == 64U && alignof(shader_ribbon_style) == 16U);
+
+#ifdef __METAL_VERSION__
+template <typename Vector>
+struct Particle_motion {
+    Vector position;
+    Vector velocity;
+
+    auto after(const float interval, const Vector acceleration, const float drag, const Vector air = Vector(0.0F)) const -> Particle_motion {
+        const float depth = drag * interval;
+        const float decay = metal::exp(-depth);
+        const float mean = shading::survival_integral(depth, decay);
+        const float fall = depth < 0.05F ? metal::fma(depth, metal::fma(depth, 1.0F / 24.0F, -1.0F / 6.0F), 0.5F) : (1.0F - mean) / depth;
+        const Vector impulse = acceleration * interval;
+        const Vector drift = velocity * mean + air * (1.0F - mean) + impulse * fall;
+        return {metal::fma(drift, interval, position), velocity * decay + air * shading::removed_share(depth, decay) + impulse * mean};
+    }
+};
+#endif

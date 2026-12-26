@@ -2,19 +2,38 @@
     "material_painted_metal": {
         "peeling_steel": {
             "metal": { "alloy": "carbon_steel", "finish": "rolled" },
-            "paint": { "primer": "red_oxide", "color": "enamel" },
+            "paint": { "primer": { "base": "red_oxide", "loss": { "dose": 0.0 } }, "color": { "base": "enamel", "loss": { "dose": 0.0 } } },
             "corrosion": { "system": "steel", "climate": "urban" },
-            "leaks": "rust",
+            "leaks": { "base": "rust", "age": 0.0 },
             "failure": { "preference": { "edge": 1.0, "seam": 3.2, "runoff": 1.0, "reach": 0.015, "clustering": 1.0, "cluster": 0.3 }, "sites": { "spacing": 0.2, "delay": 12.0, "speed": 0.003, "speed_spread": 1.5, "raggedness": 0.35, "generations": 5 }, "seed": 61, "wander": 0.003 },
             "age": 8.0,
             "primer": 0.9,
             "bare": 0.75
         },
+        "scored_enamel": {
+            "base": "peeling_steel",
+            "paint": {
+                "color": { "film": { "roughness": 0.72, "chalking": 0.085, "unevenness": 0.29, "reach": 0.28 }, "cracks": { "aperture": 0.00014, "curl": 0.00035, "curl_reach": 0.0015 }, "blisters": { "share": 0.035, "rise": 0.00035, "burst": 0.08 }, "loss": { "breakage": 0.06, "scatter": 0.002, "crazing": 0.004 } }
+            },
+            "corrosion": { "system": "underfilm_steel" },
+            "leaks": { "matter": { "fresh": { "color": [0.34, 0.11, 0.024] }, "aged": { "color": [0.21, 0.054, 0.009] }, "turning": 4.0 }, "run": { "length": 0.105, "width": 0.0028, "spreading": 0.018, "filling": 2.0 }, "retention": 0.0018, "thickness": 7e-6 },
+            "failure": {
+                "preference": { "seam": 1.95, "pit": 1.5, "moisture": 1.4, "runoff": 1.7, "reach": 0.007, "clustering": 0.73, "cluster": 0.54 },
+                "sites": { "spacing": 0.235, "delay": 78.0, "speed": 0.00135, "speed_spread": 2.1, "raggedness": 0.21, "generations": 6 },
+                "drift": [0.00155, 0.000125],
+                "scoring": 0.22,
+                "grain": 0.075,
+                "wander": 0.0023
+            },
+            "edge_delay": 23.0,
+            "primer": 0.94,
+            "bare": 0.92
+        },
         "chipped_enamel": {
             "metal": { "alloy": "carbon_steel", "finish": "rolled" },
             "paint": { "primer": "ground_enamel", "color": "white_enamel" },
             "corrosion": { "system": "steel", "climate": "indoor" },
-            "leaks": "rust",
+            "leaks": { "base": "rust", "age": 0.0 },
             "failure": { "preference": { "edge": 3.0, "seam": 2.0, "reach": 0.006, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.25, "delay": 60.0, "speed": 0.0012, "speed_spread": 1.5, "raggedness": 0.5, "generations": 4 }, "grain": 0.012, "seed": 67 },
             "age": 12.0,
             "primer": 0.75,

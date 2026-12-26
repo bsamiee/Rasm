@@ -10,7 +10,7 @@
             { "stage": "pointing", "base": "cement", "mortar": { "color": [0.36, 0.27, 0.17] }, "joint": { "recess": 0.001 } }
         ]
     },
-    { "name": "talavera-blue", "title": "Talavera Ceramic Glossy Tile, Blue_13738_Poliigon", "width": 2.5, "missing": "Its own drawing: a stepped band that interlaces from tile to tile, which no ring of petals makes", "formed": [{ "stage": "glazed_tile", "base": "talavera_azulejo" }] },
+    { "name": "talavera-blue", "title": "Talavera Ceramic Glossy Tile, Blue_13738_Poliigon", "width": 2.5, "formed": [{ "stage": "glazed_tile", "base": "talavera_interlace" }] },
     { "name": "talavera-relief", "title": "Talavera Relief Ceramic Tile_13529_Poliigon", "width": 2.5, "formed": [{ "stage": "glazed_tile", "base": "talavera_marigold" }] },
     {
         "name": "fishscale-gloss",

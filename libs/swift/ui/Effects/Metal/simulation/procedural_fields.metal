@@ -53,15 +53,20 @@ struct Lightning {
         const auto visited = [&] {
             const float2 interval = metal::saturate((along + float2(-support, support)) / length) * float(count);
             const int2 indices = metal::min(int2(interval), count - 1);
-            const auto sweep = [&](const uint step, const float4 held) {
-                const int index = indices.x + int(step);
-                const float2 next = node(index + 1);
-                const Field_sample joined = bolt_nearer({held.z, held.w}, field_sample(capsule(held.xy, next, radius(index), radius(index + 1)), point));
-                return float4(next, joined.distance, joined.width);
+            struct Stroke {
+                float2 endpoint;
+                float width;
+                Field_sample nearest;
             };
-            const Field_sample empty = field_empty();
-            const float4 nearest = fold(Steps<uint(count)>(uint(indices.y - indices.x) + 1U), float4(node(indices.x), empty.distance, empty.width), sweep);
-            return Field_sample{nearest.z, nearest.w};
+            const auto sweep = [&](const uint step, const Stroke held) {
+                const int index = indices.x + int(step) + 1;
+                const float2 next = node(index);
+                const float width = radius(index);
+                const Field_sample sample = field_sample(capsule(held.endpoint, next, held.width, width), point);
+                return Stroke{next, width, bolt_nearer(held.nearest, sample)};
+            };
+            const Stroke first{node(indices.x), radius(indices.x), field_empty()};
+            return fold(Steps<uint(count)>(uint(indices.y - indices.x) + 1U), first, sweep).nearest;
         };
         return length > 0.0F && along >= -support && along <= length + support && metal::abs(wedge(delta, direction)) <= support + sway ? visited() : field_empty();
     }

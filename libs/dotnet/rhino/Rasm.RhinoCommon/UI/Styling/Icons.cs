@@ -3,9 +3,12 @@ using System.Collections.Generic;
 using System.Drawing.Imaging;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 using System.Text;
+using CoreGraphics;
 using Eto.Drawing;
 using Eto.Forms;
+using ObjCRuntime;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
@@ -142,11 +145,26 @@ public static class Icons {
     // --- [PIXELS]
 
     internal static IO<SKImage> Pixels(System.Drawing.Bitmap bitmap)
-        => (from rows in use(IO.lift(() => bitmap.LockBits(new System.Drawing.Rectangle(System.Drawing.Point.Empty, bitmap.Size), ImageLockMode.ReadOnly,
+        => OperatingSystem.IsMacOS() ? PixelsOnMac(bitmap)
+            : (from rows in use(IO.lift(() => bitmap.LockBits(new System.Drawing.Rectangle(System.Drawing.Point.Empty, bitmap.Size), ImageLockMode.ReadOnly,
                     System.Drawing.Imaging.PixelFormat.Format32bppPArgb)), rows => IO.lift(() => bitmap.UnlockBits(rows)))
-            let info = new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Premul)
-            from image in IO.lift(() => Optional(SKImage.FromPixelCopy(info, rows.Scan0, rows.Stride)).ToFin(Fault.Of(RhinoReason.Missing, bitmap.Size)))
-            select image).Bracket();
+               let info = new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Premul)
+               from image in IO.lift(() => Optional(SKImage.FromPixelCopy(info, rows.Scan0, rows.Stride)).ToFin(Fault.Of(RhinoReason.Missing, bitmap.Size)))
+               select image).Bracket();
+
+    [SupportedOSPlatform("macos")]
+    private static IO<SKImage> PixelsOnMac(System.Drawing.Bitmap bitmap)
+        => IO.lift(() => Optional(Runtime.GetINativeObject<CGImage>(bitmap.GetHbitmap(), owns: false)).ToFin(Fault.Of(RhinoReason.Missing, bitmap.Size)).Bind(static image => {
+            using SKBitmap pixels = new(new SKImageInfo((int)image.Width, (int)image.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
+            using CGColorSpace? space = CGColorSpace.CreateSrgb();
+            using (CGBitmapContext context = new(pixels.GetPixels(), pixels.Width, pixels.Height, 8, pixels.RowBytes, space, CGBitmapFlags.PremultipliedFirst | CGBitmapFlags.ByteOrder32Little)) {
+                context.SetBlendMode(CGBlendMode.Copy);
+                context.DrawImage(new CGRect(0, 0, pixels.Width, pixels.Height), image);
+            }
+
+            pixels.SetImmutable();
+            return Optional(SKImage.FromBitmap(pixels)).ToFin(Fault.Of(RhinoReason.Missing, pixels.Info));
+        }));
 
     private static Fin<byte[]> Png((string Svg, bool AdjustForDarkMode) svg, int width, int height, object subject)
         => Optional(DrawingUtilities.PixelsFromSvg(svg.Svg, width, height, premultiplyAlpha: false, System.Drawing.Color.Empty, svg.AdjustForDarkMode))

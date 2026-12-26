@@ -1,6 +1,6 @@
 # [OUTPUTS]
 
-Recorded output states what code did last time. Snapshots, characterization pins, and journeys become oracles through a second check, a label, or a reader.
+Recorded output establishes a baseline. Judge correctness against an independent requirement or an informed review of the input and result.
 
 ## [01]-[SNAPSHOTS]
 
@@ -30,8 +30,8 @@ Snapshots hold output that is itself the product: diagnostics, formatted source,
 |  [05]   | Golden holds one behavior, new fixture over an edited one           | One fixture edit moving goldens of other behaviors    |
 |  [06]   | Nondeterministic values replaced by named placeholders in one place | Temporary paths, versions, or foreign line numbers    |
 |  [07]   | Normalizer leaves a test's subject untouched                        | Golden unchanged when behavior breaks                 |
-|  [08]   | Update switch refuses orphans, overwritten inputs, and stale lists  | Bulk accept, baselines written by a main-branch build |
-|  [09]   | Each accepted difference has a reason                               | Accept commit stating no cause                        |
+|  [08]   | Snapshot updates preserve the inputs and scope of the intended change | Bulk acceptance includes unrelated differences        |
+|  [09]   | Each accepted difference follows from a changed requirement          | Baseline updated solely because the implementation changed |
 |  [10]   | Visual difference removed at its origin (font, animation, pointer)  | Threshold raised in an unrelated change               |
 
 Row 01 second oracles are an annotation at the line under test, idempotence, semantic equivalence, and agreement across implementations.
@@ -48,9 +48,8 @@ Characterization pins code that must change with no tests and no source of truth
 |  [02]   | Classified difference | Old implementation, each difference accepted or fixed |
 
 [METHOD]:
-1. Record current behavior through its widest stable interface before any change, each pin named as characterization
-2. Apply a break under each pin and see red
-3. Replace pins with specification tests as each behavior is decided
+1. Record the observed behavior a change needs to preserve when no source specifies it. Use a stable interface and label it as characterization
+2. Replace pins with specification tests as each behavior is decided
 
 [FORMS]:
 
@@ -64,7 +63,7 @@ Characterization pins code that must change with no tests and no source of truth
 
 Journeys test behavior only an integrated system shows (real binary, protocol, browser, device, remote service):
 - Variants differing in pure logic go to a lower scope
-- Command-line tools take hermetic scripts of a real binary as a main style
+- For command-line behavior, exercise the real binary with controlled input and environment
 
 [KINDS]:
 
@@ -75,7 +74,7 @@ Journeys test behavior only an integrated system shows (real binary, protocol, b
 |  [03]   | Live service    | Dedicated account, unique names, request budget                  |
 
 [METHOD]:
-- Reproduce a flake's cause before fixing it, then repeat that test in parallel
+- Trace intermittent failures to the state, event, or shared resource that changes between runs
 
 [FORMS]:
 
@@ -107,8 +106,8 @@ Components with a model inside (prompt, skill, agent instruction, tool descripti
 |  [03]   | Judge         | Model verdict on criteria, blind to which arm produced an output           |
 
 [METHOD]:
-- Write cases from realistic requests before component text
-- Run arms through the host's own eval runner where it has one, each run starting with no history, memory, or instructions holding the answer
+- Derive cases and scoring criteria from realistic requests. Hold task context constant across variants and keep proposed answers out of the input
+- For a comparison, the execution owner uses the host's eval runner where available
 
 [FORMS]:
 
@@ -117,7 +116,7 @@ Components with a model inside (prompt, skill, agent instruction, tool descripti
 |  [01]   | Each case runs with and without its component                        | Pass rate with no baseline, instruction assumed to help |
 |  [02]   | Revision's baseline is its previous version                          | Revision compared with nothing                          |
 |  [03]   | Each arm repeated, with mean, spread, and difference reported        | Verdict from one run                                    |
-|  [04]   | Assertion fails in a baseline arm                                    | Assertion green with and without a component            |
+|  [04]   | Separate retained behavior from improvements over the baseline      | Existing successes counted as gains                     |
 |  [05]   | Deterministic grader preferred, judge accepted where a signal agrees | Judge alone decides                                     |
 |  [06]   | Judge reads output without its author's claims of correctness        | Judge shown an author's summary                         |
 |  [07]   | Grader detecting component use kept out of both scores               | Difference inflated by a use check                      |

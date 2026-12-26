@@ -92,6 +92,6 @@ template <uint Most = metal_star_budget, typename Sky, typename Read, typename P
     };
     const auto tint = [&](const float draw) __attribute__((always_inline)) { return star_palette(star_colors, draw, palette); };
     const float3 lit = (star_colors > 0U ? star_field<Most>(stars, at, pixel, read, tint) : float3(0.0F)) + (glowing ? emission() : float3(0.0F));
-    return dusty ? lit * passed() : lit;
+    return dusty && metal::any(lit != 0.0F) ? lit * passed() : lit;
 }
 #endif

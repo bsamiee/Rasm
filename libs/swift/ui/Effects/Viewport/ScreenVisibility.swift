@@ -115,7 +115,12 @@ public struct AccumulatedView: Sendable {
         let started = settings.with(halfLife: previous == nil ? 0 : settings.halfLife)
         let record = HistoryRecord(accumulation: started, depth: try camera.view(of: color).depth)
         let textures: [(any MTLTexture)?] = [color, state, surface, picture, motion, depth, normals, previous?.color, previous?.state, previous?.surface]
-        return EffectLibrary.pass(depth.pixelFormat.isDepth ? "history_accumulate_depth" : "history_accumulate", textures: textures, buffers: [.value(record)])
+        let vectors =
+            switch motion?.pixelFormat {
+            case .rg8Snorm, .rg16Snorm, .rg16Float, .rg32Float: true
+            default: false
+            }
+        return EffectLibrary.pass(depth.pixelFormat.isDepth ? "history_accumulate_depth" : "history_accumulate", textures: textures, buffers: [.value(record)], constants: [0: .bool(vectors)])
     }
 }
 

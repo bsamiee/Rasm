@@ -31,7 +31,7 @@ target_sources(
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap MaterialsLayout.apinotes
     PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES ${private_headers}
 )
-target_link_libraries(${PROJECT_NAME} PUBLIC rasm-imaging-shaders rasm-shading PRIVATE rasm-scheduling)
+target_link_libraries(${PROJECT_NAME} PUBLIC rasm-imaging-shaders rasm-pacing rasm-shading PRIVATE rasm-scheduling rasm-viewport-shaders)
 target_link_options(${PROJECT_NAME} PRIVATE "LINKER:-exported_symbol,_material_*")
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)
 

@@ -17,6 +17,7 @@ using graphics::scheduling::contain;
 using graphics::scheduling::each;
 using graphics::scheduling::Failure;
 using graphics::scheduling::failure;
+using graphics::scheduling::filled;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::Schedule;
@@ -36,8 +37,9 @@ using graphics::simulation::dimensions;
 using graphics::simulation::Drive;
 using graphics::simulation::each_axis;
 using graphics::simulation::extent;
+using graphics::simulation::flatten_passes;
+using graphics::simulation::furnished;
 using graphics::simulation::hierarchy;
-using graphics::simulation::joined;
 using graphics::simulation::Level;
 using graphics::simulation::Line;
 using graphics::simulation::Multigrid;
@@ -124,22 +126,20 @@ auto simulation_fluid::entered(Schedule& schedule) -> std::expected<void, Failur
     const auto next = std::prev(scenes.upper_bound(frame))->second;
     const bool fenced = next->obstacles.count > 0U;
     const bool blank = !next->fuel || reaction == nil;
-    const auto furnished = [&](id<MTLTexture> _Nullable __strong& held, bool wanted, MTLPixelFormat format, MTLSize cells) {
-        return wanted && held == nil ? texture(library.device(), volume(format, cells)).transform([&](id<MTLTexture> made) { held = made; }) : std::expected<void, Failure>{};
-    };
+    const auto device = library.device();
     const auto fences = [&] {
-        return joined(std::array{std::vector{walled(domain, next->obstacles, levels.front().faces, walls)}, Multigrid{.domain = domain, .fenced = true, .levels = levels}.coarsened()});
+        return flatten_passes(std::array{std::vector{walled(domain, next->obstacles, levels.front().faces, walls)}, Multigrid{.domain = domain, .fenced = true, .levels = levels}.coarsened()});
     };
-    const auto entering = [&] { return joined(std::array{fenced ? fences() : std::vector<Pass>{}, reaction != nil && blank ? std::vector{cleared(reaction)} : std::vector<Pass>{}}); };
+    const auto entering = [&] { return flatten_passes(std::array{fenced ? fences() : std::vector<Pass>{}, reaction != nil && blank ? std::vector{cleared(reaction)} : std::vector<Pass>{}}); };
     const auto cells = levels.front().cells;
     const auto enter = [&] {
-        return each(levels, [&](Level& level) { return furnished(level.faces, fenced, MTLPixelFormatRGBA16Float, level.cells); })
-            .and_then([&] { return furnished(walls, fenced, MTLPixelFormatRGBA16Float, cells); })
-            .and_then([&] { return furnished(vorticity, next->fluid.confinement > 0.0F, MTLPixelFormatRGBA16Float, cells); })
-            .and_then([&] { return furnished(reaction, next->fuel.has_value(), MTLPixelFormatRG16Float, extent(quantity)); })
+        return each(levels, [&](Level& level) { return furnished(device, level.faces, fenced, volume(MTLPixelFormatRGBA16Float, level.cells)); })
+            .and_then([&] { return furnished(device, walls, fenced, volume(MTLPixelFormatRGBA16Float, cells)); })
+            .and_then([&] { return furnished(device, vorticity, next->fluid.confinement > 0.0F, volume(MTLPixelFormatRGBA16Float, cells)); })
+            .and_then([&] { return furnished(device, reaction, next->fuel.has_value(), volume(MTLPixelFormatRG16Float, extent(quantity))); })
             .and_then([&] { return schedule.run(entering()); });
     };
-    return std::exchange(scene, next) != next ? enter() : std::expected<void, Failure>{};
+    return scene != next ? enter().transform([&] { scene = next; }) : std::expected<void, Failure>{};
 }
 
 // --- [PRESSURE]
@@ -180,7 +180,8 @@ auto simulation_fluid::transformed() const -> std::vector<Pass> {
             .textures = {place(leg + 1U), place(leg)},
             .arguments = {{.slot = 0U, .value = bytes(domain)}},
             .group = MTLSize{.width = lanes, .height = grouped, .depth = 1U},
-            .scratch = 2U * length * grouped * sizeof(simd_float4)
+            .scratch = 2U * length * grouped * sizeof(simd_float4),
+            .partition = graphics::scheduling::Axes::y
         };
     }) | std::ranges::to<std::vector>();
 }
@@ -197,9 +198,9 @@ auto simulation_fluid::stepped(Schedule& schedule, double time, float interval) 
     };
     const auto velocity_draft = drafts.texture(0U);
     const auto projected = drafts.texture(1U);
-    const auto quantity_draft = drafts.texture(2U);
-    const auto pass = [&](const char* kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures) {
-        return Pass{.kernel = {.name = kernel}, .grid = grid, .textures = std::move(textures), .arguments = {placed}};
+    const auto rates = drafts.texture(2U);
+    const auto pass = [&](const char* kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, double weight = 1.0) {
+        return Pass{.kernel = {.name = kernel}, .grid = grid, .textures = std::move(textures), .arguments = {placed}, .weight = weight};
     };
     const auto fed = [&](Pass fields, std::size_t taps) {
         fields.arguments.push_back({.slot = 1U, .value = sources.records});
@@ -209,27 +210,26 @@ auto simulation_fluid::stepped(Schedule& schedule, double time, float interval) 
     };
     const auto burned = [&](const combustion_fuel& burning) {
         const combustion_step step{.fuel = burning, .ambient_temperature = air.temperature, .ambient_density = air.density, .ambient_oxygen = air.oxygen, .interval = interval};
-        return std::vector{Pass{.kernel = {.name = "combustion"}, .grid = fine, .textures = {quantity, reaction, quantity_next}, .arguments = {{.slot = 0U, .value = bytes(step)}}}};
+        return Pass{.kernel = {.name = "combustion"}, .grid = fine, .textures = {quantity, reaction, quantity_next}, .arguments = {{.slot = 0U, .value = bytes(step)}}};
     };
-    const std::vector moved{
-        fed(pass("fluid_forces", coarse, {acceleration, velocity, vorticity, quantity, fuel ? reaction : nil, force}), count_of(fine) / count_of(coarse)),
-        pass("fluid_velocity_predict", coarse, {velocity_draft, velocity, fence}),
-        pass("fluid_velocity", coarse, {projected, velocity, fence, velocity_draft, acceleration}),
-        pass("fluid_divergence", coarse, {divergence, projected, fence, walls, acceleration})
-    };
-    const std::vector settled{
-        pass("fluid_project", coarse, {velocity, projected, pressure, fence, walls}),
-        pass("fluid_quantity_predict", fine, {quantity_draft, quantity, velocity, fence}),
-        fed(pass("fluid_quantity", fine, {quantity_next, quantity, velocity, fence, quantity_draft}), 1U)
-    };
-    const auto turned = fluid.confinement > 0.0F ? std::vector{pass("fluid_vorticity", coarse, {vorticity, velocity})} : std::vector<Pass>{};
-    const auto solved = resolution.solver != simulation_solver_multigrid && direct(obstacles)
-                            ? transformed()
-                            : joined(std::views::indices(resolution.cycles)
-                                     | std::views::transform([&](std::uint32_t) { return Multigrid{.domain = domain, .fenced = obstacles.count > 0U, .levels = levels}.cycled(0U, true); }));
-    return schedule.run(joined(std::array{turned, moved, solved, settled, fuel.transform(burned).value_or(std::vector<Pass>{})})).transform([&] {
-        std::tie(quantity, quantity_next) = fuel ? std::pair{quantity, quantity_next} : std::pair{quantity_next, quantity};
-    });
+    const auto curl = fluid.confinement > 0.0F ? vorticity : nil;
+    auto solved = resolution.solver != simulation_solver_multigrid && direct(obstacles)
+                      ? transformed()
+                      : flatten_passes(std::views::indices(resolution.cycles)
+                                       | std::views::transform([&](std::uint32_t) { return Multigrid{.domain = domain, .fenced = obstacles.count > 0U, .levels = levels}.cycled(0U, true); }));
+    std::vector<Pass> passes{};
+    passes.reserve(solved.size() + 7U + static_cast<std::size_t>(curl != nil) + static_cast<std::size_t>(fuel.has_value()));
+    passes.append_range(filled(curl).transform([&](id<MTLTexture> target) { return pass("fluid_vorticity", coarse, {target, velocity}); }));
+    passes.push_back(fed(pass("fluid_forces", coarse, {acceleration, velocity, curl, quantity, fuel ? reaction : nil, force}), count_of(fine) / count_of(coarse)));
+    passes.push_back(pass("fluid_velocity_predict", coarse, {velocity_draft, velocity, fence}));
+    passes.push_back(pass("fluid_velocity", coarse, {projected, velocity, fence, velocity_draft, acceleration}));
+    passes.push_back(pass("fluid_divergence", coarse, {divergence, projected, fence, walls, acceleration}));
+    passes.append_range(solved | std::views::as_rvalue);
+    passes.push_back(pass("fluid_project", coarse, {velocity, projected, pressure, fence, walls}));
+    passes.push_back(pass("fluid_quantity_rates", fine, {rates, velocity, fence, projected, pressure}, 6.0));
+    passes.push_back(fed(pass("fluid_quantity", fine, {quantity_next, quantity, velocity, fence, rates, projected, pressure}), 6U));
+    passes.append_range(fuel.transform(burned));
+    return schedule.run(passes).transform([&] { std::tie(quantity, quantity_next) = fuel ? std::pair{quantity, quantity_next} : std::pair{quantity_next, quantity}; });
 }
 
 auto simulation_fluid::driven(double start) const -> float {
@@ -246,10 +246,12 @@ auto simulation_fluid::driven(double start) const -> float {
 
 auto simulation_fluid::framed(Schedule& schedule) -> std::expected<void, Failure> {
     const auto start = static_cast<double>(frame) * static_cast<double>(resolution.frame);
-    const auto spare = spared(frame + 1U);
+    std::optional<std::array<id<MTLTexture> _Nullable, 4>> spare;
     return entered(schedule)
         .and_then([&] {
-            const auto steps = static_cast<std::uint32_t>(std::clamp(std::ceil(std::fmax(speed, driven(start)) * resolution.frame / resolution.courant), 1.0F, static_cast<float>(resolution.steps)));
+            spare = spared(frame + 1U);
+            const auto crossed = std::fmax(speed, driven(start)) * static_cast<float>(resolution.refinement) * resolution.frame;
+            const auto steps = static_cast<std::uint32_t>(std::clamp(std::ceil(crossed / resolution.courant), 1.0F, static_cast<float>(resolution.steps)));
             const auto interval = resolution.frame / static_cast<float>(steps);
             return each(std::views::indices(steps), [&](std::uint32_t step) { return stepped(schedule, start + step * static_cast<double>(interval), interval); });
         })
@@ -259,17 +261,19 @@ auto simulation_fluid::framed(Schedule& schedule) -> std::expected<void, Failure
             return schedule.run(Pass{
                 .kernel = {.name = "fluid_speed"},
                 .grid = levels.front().cells,
-                .textures = {velocity, acceleration},
-                .arguments = {{.slot = 0U, .value = bytes(coming)}, {.slot = 1U, .value = Range{.buffer = fastest}}}
+                .textures = {velocity, acceleration, quantity, scene->fuel ? reaction : nil, levels.front().pressure},
+                .arguments = {{.slot = 0U, .value = bytes(coming)}, {.slot = 1U, .value = Range{.buffer = fastest}}},
+                .weight = static_cast<double>(count_of(extent(quantity))) / static_cast<double>(count_of(levels.front().cells))
             });
         })
         .and_then([&] { return spare ? copied(schedule, state(), *spare) : std::expected<void, Failure>{}; })
         .and_then([&] { return schedule.finish(); })
-        .and_then([&] -> std::expected<void, Failure> {
-            speed = *static_cast<const float*>(fastest.contents);
-            return std::isfinite(speed) ? std::expected<void, Failure>{} : failure(Cause::failed, "the flow grew without bound");
+        .and_then([&] {
+            const auto measured = *static_cast<const float*>(fastest.contents);
+            return std::isfinite(measured) ? std::expected<float, Failure>{measured} : failure(Cause::diverged, "the flow grew without bound");
         })
-        .transform([&] {
+        .transform([&](float measured) {
+            speed = measured;
             ++frame;
             std::ranges::for_each(spare, [&](const std::array<id<MTLTexture> _Nullable, 4>& kept) { history.emplace(frame, Checkpoint{.speed = speed, .state = kept}); });
         });
@@ -300,9 +304,11 @@ auto simulation_fluid::recalled(Schedule& schedule, std::uint64_t target) -> std
     const auto nearest = kept ? kept->first : 0U;
     const bool stands = scene != nullptr && nearest <= frame && frame <= target;
     const auto restored = [&] {
-        frame = nearest;
-        speed = kept ? kept->second.speed : 0.0F;
-        return kept ? copied(schedule, kept->second.state, state()) : copied(schedule, {}, state());
+        return (kept ? copied(schedule, kept->second.state, state()) : copied(schedule, {}, state())).and_then([&] { return schedule.finish(); }).transform([&] {
+            frame = nearest;
+            speed = kept ? kept->second.speed : 0.0F;
+            scene.reset();
+        });
     };
     return stands ? std::expected<void, Failure>{} : restored();
 }
@@ -350,8 +356,8 @@ auto simulation_fluid_create(simulation_library* library,
                 return Transients::open(device,
                     std::array{
                         Transient{.content = flow, .alive = {.first = 0U, .last = 1U}},
-                        Transient{.content = flow, .alive = {.first = 1U, .last = 2U}},
-                        Transient{.content = matter, .alive = {.first = 3U, .last = 4U}}
+                        Transient{.content = flow, .alive = {.first = 1U, .last = 4U}},
+                        Transient{.content = volume(MTLPixelFormatR32Float, fine), .alive = {.first = 3U, .last = 4U}}
                     })
                     .and_then([&](Transients drafts) {
                         return buffer(device, sizeof(float), MTLResourceStorageModeShared).and_then([&](id<MTLBuffer> fastest) {
@@ -390,8 +396,7 @@ auto simulation_fluid_change(simulation_fluid* fluid, const simulation_scene* sc
 }
 
 auto simulation_fluid_advance(simulation_fluid* fluid, double time, const simulation_error** error) noexcept -> simulation_status {
-    const auto status = reported(target_of(error), [&] { return fluid->advance(time); });
-    return status == simulation_status_failed && !std::isfinite(fluid->speed) ? simulation_status_diverged : status;
+    return reported(target_of(error), [&] { return fluid->advance(time); });
 }
 
 auto simulation_fluid_time_read(const simulation_fluid* fluid) noexcept -> double { return static_cast<double>(fluid->frame) * static_cast<double>(fluid->resolution.frame); }

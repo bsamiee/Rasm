@@ -14,6 +14,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stop_token>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -25,6 +26,7 @@
 #include "rhino/values/callbacks.hpp"
 #include "rhino/values/events.h"
 #include "rhino/values/host.hpp"
+#include "rhino/values/registrations.hpp"
 
 namespace rhino::events {
 
@@ -88,7 +90,7 @@ struct Event {
 // --- [WATCHES]
 
 class Subscription;
-class Continuous_loop;
+class Continuous_main_loop;
 
 class Watcher : public values::Protected_region::Retire_node, public std::enable_shared_from_this<Watcher> {
 public:
@@ -160,7 +162,7 @@ private:
 
     auto receiving(rhino_event_kind kind) const noexcept -> std::shared_ptr<const Listeners>;
 
-    auto including(const std::shared_ptr<Subscription>& subscription) const -> std::shared_ptr<const Listeners>;
+    auto including(const Subscription& subscription) const -> std::shared_ptr<const Listeners>;
 
     auto publish(std::shared_ptr<const Listeners> listeners) noexcept -> void;
 
@@ -212,9 +214,7 @@ public:
 
     static auto application() -> std::shared_ptr<Sdk_watcher<CRhinoEventWatcher>>;
 
-    Watchers(const ON_UUID& product, std::uint32_t first_pool);
-
-    ~Watchers();
+    Watchers(const ON_UUID& product, std::uint32_t first_pool, std::stop_token closing);
 
     auto watch(const rhino_watch& watch, rhino_watch_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
 
@@ -224,27 +224,24 @@ public:
 
     auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error>;
 
-    auto close() noexcept -> void;
-
 private:
-    struct Binding {
-        std::shared_ptr<Subscription> subscription;
+    struct Watch_registration {
+        std::shared_ptr<values::Registration<rhino_watch_callbacks>> registration;
         std::vector<std::shared_ptr<Watcher>> sources{};
 
-        explicit Binding(std::shared_ptr<Subscription> held) noexcept;
-        Binding(Binding&&) noexcept = default;
-        ~Binding() noexcept;
+        explicit Watch_registration(std::shared_ptr<values::Registration<rhino_watch_callbacks>> callbacks) noexcept;
+        Watch_registration(Watch_registration&&) noexcept = default;
+        ~Watch_registration() noexcept;
     };
 
     auto register_watch(const rhino_watch& watch, rhino_watch_callbacks callbacks, std::optional<std::uint32_t> document) -> std::expected<rhino_handle, values::Rhino_error>;
 
-    auto attach(Binding& binding, const rhino_watch& watch, const ON_UUID& subject) -> std::expected<void, values::Rhino_error>;
+    auto attach(Watch_registration& registration, const rhino_watch& watch, const ON_UUID& subject) -> std::expected<void, values::Rhino_error>;
 
-    const std::shared_ptr<std::atomic<bool>> open_;
+    const std::stop_token closing_;
     const ON_UUID product_;
-    values::Unfair_lock commit_{};
-    data::handles::Slot_map<Binding, rhino_handle, values::Rhino_error> subscriptions_;
-    data::handles::Slot_map<std::shared_ptr<Continuous_loop>, rhino_handle, values::Rhino_error> loops_;
+    data::handles::Slot_map<Watch_registration, rhino_handle, values::Rhino_error> subscriptions_;
+    data::handles::Slot_map<std::shared_ptr<Continuous_main_loop>, rhino_handle, values::Rhino_error> loops_;
 };
 
 class Close_registration;

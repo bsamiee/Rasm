@@ -18,7 +18,6 @@
 #include "bench/deterministic_lcg.hpp"
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
-#include "rhino/session/display.h"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/geometry.h"

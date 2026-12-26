@@ -68,6 +68,8 @@
                 "healing": 0.55
             },
             "crazing": "hairlines",
+            "evaporation": 0.08,
+            "capillary": 0.005,
             "seating": 0.003
         },
         "playa": {
@@ -122,6 +124,7 @@
                 "curl_reach": 0.012,
                 "seed": 7
             },
+            "capillary": 0.004,
             "seating": 0.0016
         },
         "drying_clay": {

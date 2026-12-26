@@ -20,6 +20,7 @@
 #include "rhino/values/host.hpp"
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
+#include "rhino/viewport/views.hpp"
 
 namespace rhino::viewport {
 
@@ -278,7 +279,7 @@ auto capture_snapshot(CRhinoDoc& doc, const CRhinoViewport& source, rhino_uuid v
 
 auto view_snapshot(std::uint32_t document, rhino_uuid viewport, const rhino_depth_view& request, const auto& receive) -> std::expected<void, values::Rhino_error> {
     return values::require_main_thread().and_then([&] { return values::document_of(document); }).and_then([&](CRhinoDoc& doc) {
-        return capture_viewport(doc, viewport).and_then([&](const CRhinoViewport& shown) {
+        return viewport_in(doc, viewport).and_then([&](const CRhinoViewport& shown) {
             const auto live = [&] {
                 return frame_pipeline(shown).and_then([&](CRhinoDisplayPipeline& pipeline) {
                     CRhinoDib color;

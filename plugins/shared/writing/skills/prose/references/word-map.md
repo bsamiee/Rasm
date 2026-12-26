@@ -1,6 +1,6 @@
 # [WORD_MAP]
 
-Deletion rows remove their words, replacement rows substitute the listed word, noun and phrasal rows the listed verb.
+Use the tables to remove filler and replace vague wording. Preserve established technical meanings, grammatical connections, and words that change the scope or certainty of a claim.
 
 ## [01]-[DELETIONS]
 

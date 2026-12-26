@@ -10,8 +10,8 @@
 #include <flat_set>
 #include <functional>
 #include <iterator>
+#include <list>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <ranges>
 #include <tuple>
@@ -29,14 +29,17 @@
 #include "rhino/values/identities.h"
 #include "rhino/values/registrations.hpp"
 #include "rhino/viewport/displays.hpp"
+#include "rhino/viewport/views.hpp"
 
 namespace rhino::interactive::scene {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [COMPARISON]
-
 namespace {
+
+auto host_handles(const Scene& state, rhino_handle list) -> std::vector<rhino_handle> { return hosts_of(state, list) | std::views::keys | std::ranges::to<std::vector>(); }
+
+// --- [COMPARISON]
 
 auto alike(const rhino_motion& left, const rhino_motion& right) -> bool { return left.kind == right.kind && left.axes == right.axes && identical(left.components, right.components); }
 
@@ -274,12 +277,11 @@ auto departure_of(const List& live, const Rows& next, Clock::time_point now) -> 
     return drawn ? departed() : std::nullopt;
 }
 
-auto announce(List& list, Clock::time_point now, bool observed = false) -> void {
+auto notify_redefinition(List& list, Clock::time_point now, bool observed = false) -> void {
     values::contain([&] {
         const auto generation = list.defined;
-        const auto state = list.state.lock();
-        const auto registered = [&] { return state && state->lists.find(list.handle).has_value(); };
-        const auto current = [&] { return list.current(generation) && registered(); };
+        const auto state = lock_scene(list.state);
+        const auto current = [&] { return state && list.current(generation) && list.registration.active() && state->lists.find(list.handle); };
         const bool observing = observed || magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_observe);
         const auto retire = [&](rhino_display_event_kind kind, std::optional<std::uint32_t>& part, unsigned int& serial) -> std::optional<gestures::Event> {
             const auto review = [&] -> std::optional<gestures::Event> {
@@ -288,10 +290,8 @@ auto announce(List& list, Clock::time_point now, bool observed = false) -> void 
                 const auto eligible = [&] {
                     const auto& row = list.rows->parts[*part];
                     const auto shown = [&] {
-                        return list.read(now, [&] {
-                            const auto sample = shown_in(list, *view, now);
-                            return sample && evaluate(Reader{list, *sample, *part}, row.shown) > 0.0;
-                        });
+                        const auto sample = shown_in(list, *view, now);
+                        return sample && evaluate(Reader{list, *sample, *part}, row.shown) > 0.0;
                     };
                     const bool same_view = last == list.evaluations.end() || (last->view.id == view->ViewportId() && last->view.document == view->DocumentRuntimeSerialNumber());
                     return list.rows->facts[*part].responsive && (kind != rhino_display_event_kind_focused || row.input.kind != rhino_input_kind_passive) && !list.marked[*part].hidden
@@ -309,13 +309,13 @@ auto announce(List& list, Clock::time_point now, bool observed = false) -> void 
                 };
                 return part && view && values::contain(false, eligible) ? std::nullopt : release();
             };
-            return part || serial != 0U ? review() : std::nullopt;
+            return part || serial != 0U ? list.read(now, review) : std::nullopt;
         };
         auto& interaction = list.interaction;
         const auto hover = retire(rhino_display_event_kind_hovered, interaction.hovered, interaction.hover_viewport);
         const auto focus = retire(rhino_display_event_kind_focused, interaction.focused, interaction.focus_viewport);
         const auto due = [&](const std::optional<gestures::Event>& event [[clang::lifetimebound]], const std::optional<std::uint32_t>& part) {
-            return event && !part && registered() ? std::optional<const gestures::Event&>{*event} : std::nullopt;
+            return event && !part && current() ? std::optional<const gestures::Event&>{*event} : std::nullopt;
         };
         const auto standing = [&] { return values::require(current(), values::Rhino_error::mismatched); };
         const auto notify = [&list](const gestures::Event& event) { gestures::notify(list, event); };
@@ -326,12 +326,10 @@ auto announce(List& list, Clock::time_point now, bool observed = false) -> void 
                 std::ranges::for_each(due(focus, interaction.focused), notify);
             })
             .and_then(standing)
-            .transform([&] { return hosts_of(*state, list.handle) | std::views::keys | std::ranges::to<std::vector>(); })
+            .transform([&] { return host_handles(*state, list.handle); })
             .and_then([&](const std::vector<rhino_handle>& attached) {
-                std::ranges::for_each(attached | std::views::take_while([&](rhino_handle) { return current(); }), [&](rhino_handle handle) {
-                    const auto retained = state->hosts.find(handle).transform([](const std::shared_ptr<Host>& host) static { return host; }).value_or(nullptr);
-                    std::ranges::for_each(values::borrowed(retained.get()), [now](Host& host) { host.redefined(now); });
-                });
+                std::ranges::for_each(attached | std::views::take_while([&](rhino_handle) { return current(); }),
+                    [&](rhino_handle handle) { return state->hosts.copy(handle).transform([now](const std::shared_ptr<Host>& host) { host->redefined(now); }); });
                 return values::require(!attached.empty() && current(), values::Rhino_error::missing);
             })
             .transform([&list] { redraw(list); });
@@ -434,7 +432,7 @@ auto adopt(List& list, List_snapshot next, Clock::time_point now) -> void {
     edit.reset();
     list.pending.reset();
     static_cast<List_snapshot&>(list) = std::move(next);
-    announce(list, now, observed);
+    notify_redefinition(list, now, observed);
 }
 
 }
@@ -451,15 +449,29 @@ auto define(List& list, Rows rows, Clock::time_point now) -> void {
     keeps(list, *next) ? adopt(list, successor_of(list, next), now) : defer();
 }
 
+// --- [EVALUATION_CACHE]
+
 auto List::evaluation(unsigned int serial, bool full) & [[clang::lifetimebound]] -> std::optional<Evaluation&> {
     const auto found = std::ranges::find_last_if(evaluations,
         [this, serial, full](const Evaluation& held) { return held.viewport == serial && held.complete == full && (serial == 0U || full || (held.published && held.published->defined == defined)); });
     return found.empty() ? std::nullopt : std::optional<Evaluation&>{found.front()};
 }
 
+auto List::discard_pipeline_evaluations(unsigned int serial) -> void {
+    const auto discard = [serial](const Evaluation& evaluation) { return evaluation.frame && evaluation.frame->pipeline == serial; };
+    const auto remove = [&] {
+        std::erase_if(evaluations, discard);
+        std::erase_if(measurements, discard);
+        std::ranges::for_each(departures, [&](Departure& departure) { std::erase_if(departure.evaluations, discard); });
+        std::erase_if(departures, [](const Departure& departure) static { return departure.evaluations.empty(); });
+    };
+    read_depth() == 0U ? remove() : readers.retired_pipelines_.push_back(serial);
+}
+
 auto List::finish_read(Clock::time_point now) noexcept -> void {
     const auto conclude = [&] {
         nested_evaluations.clear();
+        std::ranges::for_each(std::exchange(readers.retired_pipelines_, {}), [this](unsigned int serial) { discard_pipeline_evaluations(serial); });
         const auto adopt_pending = [owner = state, key = handle, now, clock = Clock::now] {
             const auto dispatched = std::invoke(clock);
             const values::Protected_region region;
@@ -531,7 +543,7 @@ auto redraw_hint(const Scene& state, const List& list, const CRhinoViewport& vie
 
 auto redraw(const List& list) -> void {
     const auto state = list.state.lock();
-    const bool hosted = state && !std::ranges::empty(hosts_of(*state, list.handle));
+    const bool hosted = state && std::ranges::contains(state->hosts.entries() | std::views::values, list.handle, &Host::list);
     const auto hint_of = [&](const CRhinoViewport& port) -> std::optional<unsigned int> {
         const auto drawn = std::bind_back(drawn_on, std::cref(port));
         const auto former = [&] {
@@ -552,8 +564,12 @@ auto redraw(const Host& host) -> void {
 
 Host::~Host() = default;
 
-Scene::Scene(std::shared_ptr<viewport::Displays> viewport_state, std::uint32_t list_serial, std::uint32_t host_serial) noexcept
+Scene::Scene(std::shared_ptr<viewport::Displays> viewport_state, std::uint32_t list_serial, std::uint32_t host_serial)
     : viewport{std::move(viewport_state)}, lists{list_serial}, hosts{host_serial} {}
+
+auto Scene::open() const noexcept -> bool { return !viewport->closing.stop_requested(); }
+
+// --- [REGISTRATION]
 
 namespace {
 
@@ -566,8 +582,13 @@ auto decode(const Scene& state, const rhino_display_list& spec, std::optional<co
 
 }
 
+auto lock_scene(const std::weak_ptr<Scene>& display) -> std::shared_ptr<Scene> {
+    auto state = display.lock();
+    return state && state->open() ? std::move(state) : nullptr;
+}
+
 auto access_of(const std::weak_ptr<Scene>& display, rhino_handle list) -> std::optional<List_access> {
-    const std::shared_ptr<Scene> state = display.lock();
+    const auto state = lock_scene(display);
     return values::borrowed(state.get()).and_then([&state, list](const Scene& held) {
         return held.lists.find(list).transform([&state](const std::shared_ptr<List>& found) { return std::optional{List_access{.state = state, .list = found}}; }).value_or(std::nullopt);
     });
@@ -576,32 +597,35 @@ auto access_of(const std::weak_ptr<Scene>& display, rhino_handle list) -> std::o
 auto add_list(Scene& state, const rhino_display_list& spec, rhino_display_callbacks callbacks, Clock::time_point now, std::optional<rhino_refused_row&> detail)
     -> std::expected<rhino_handle, values::Rhino_error> {
     return decode(state, spec, std::nullopt, detail).and_then([&state, callbacks, now](Rows rows) {
-        std::call_once(state.conducted, [&state] { state.conduit = hosts::conduit_of(state); });
-        return state.lists
-            .add([&state, &rows, callbacks, now](rhino_handle added) -> std::expected<std::shared_ptr<List>, values::Rhino_error> {
-                auto made = std::make_shared<List>(values::Registration<rhino_display_callbacks>{callbacks}, state.weak_from_this(), added, std::make_shared<const Rows>());
-                define(*made, std::move(rows), now);
-                return made;
-            })
+        const auto make = [&](rhino_handle added) {
+            auto made = std::make_shared<List>(values::Registration{callbacks, state.viewport->closing}, state.weak_from_this(), added, std::make_shared<const Rows>());
+            define(*made, std::move(rows), now);
+            return made;
+        };
+        return hosts::enable_conduit(state)
+            .and_then([&] { return values::require(state.open(), values::Rhino_error::missing); })
+            .and_then([&] { return state.lists.add(make); })
             .transform([&](rhino_handle added) {
-                const auto list = state.lists.find(added)->get();
+                const auto list = *state.lists.copy(added);
                 list->registration.adopt();
-                announce(*list, now);
+                notify_redefinition(*list, now);
                 return added;
             });
     });
 }
 
 auto define_list(Scene& state, rhino_handle handle, const rhino_display_list& spec, Clock::time_point now, std::optional<rhino_refused_row&> detail) -> std::expected<void, values::Rhino_error> {
-    return state.lists.find(handle).and_then([&](std::shared_ptr<List> found) {
+    return state.lists.copy(handle).and_then([&](const std::shared_ptr<List>& found) {
         const auto base = found->pending ? found->pending : found->rows;
         return decode(state, spec, *base, detail).transform([&](Rows rows) { define(*found, std::move(rows), now); });
     });
 }
 
+// --- [QUERIES]
+
 auto presentation(const List& list, const CRhinoViewport& view) -> rhino_display_presentation {
     const values::Protected_region region;
-    const auto state = list.state.lock();
+    const auto state = lock_scene(list.state);
     const bool attached = state && std::ranges::any_of(hosts_of(*state, list.handle) | std::views::values, [&](const auto& host) { return host->attached(view); });
     const bool present = (list.rows->presence & (rhino_presence_flags_hidden | rhino_presence_flags_disabled)) == 0U;
     const bool authored = std::ranges::any_of(list.rows->parts, [&](const rhino_part& part) { return belongs_to(part, view.ViewportId()); });
@@ -617,32 +641,55 @@ auto presentation(const List& list, const CRhinoViewport& view) -> rhino_display
     };
 }
 
-auto read_list_bounds(Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error> {
-    return state.lists.find(handle).transform([now](const std::shared_ptr<List>& held_list) { return std::bit_cast<rhino_bounding_box>(bounds_of(*held_list, std::nullopt, now)); });
+auto read_list_bounds(const Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error> {
+    return state.lists.copy(handle).transform([now](const std::shared_ptr<List>& list) { return std::bit_cast<rhino_bounding_box>(bounds_of(*list, std::nullopt, now)); });
 }
 
+auto read_view_bounds(Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid id, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error> {
+    return values::build_from(
+        [&](const std::shared_ptr<List>& list, const CRhinoViewport& view) {
+            const auto pipeline = screen_pipeline_of(view).and_then([&](const CRhinoDisplayPipeline& target) {
+                const auto* const source = target.GeometrySource();
+                return values::borrowed(source == nullptr || source->RuntimeSerialNumber() == view.DocumentRuntimeSerialNumber() ? &target : nullptr);
+            });
+            const bool visible = !std::ranges::contains(state.hosts.entries() | std::views::values, handle, &Host::list) || hosted(state, handle, view, &Host::shows);
+            return values::present(visible ? pipeline : std::nullopt, values::Rhino_error::missing).and_then([&](const CRhinoDisplayPipeline& target) {
+                const ON_BoundingBox box = bounds_of(*list, target, now);
+                return values::require(box.IsValid(), values::Rhino_error::missing).transform([&] { return std::bit_cast<rhino_bounding_box>(box); });
+            });
+        },
+        state.lists.copy(handle),
+        viewport::resolve_viewport(document, id));
+}
+
+auto read_view_presentation(const Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid id) -> std::expected<rhino_display_presentation, values::Rhino_error> {
+    return values::build_from(
+        [](const std::shared_ptr<List>& list, const CRhinoViewport& view) static { return presentation(*list, view); }, state.lists.copy(handle), viewport::resolve_viewport(document, id));
+}
+
+// --- [RELEASE]
+
 auto release(Scene& state, rhino_handle handle) -> std::expected<void, values::Rhino_error> {
-    const auto refresh = [](const auto& retired) {
+    const auto retire_and_redraw = [](const auto& retired) {
         values::Protected_region::end(retired);
         values::contain([&] {
             const values::Protected_region region;
             redraw(*retired);
         });
     };
-    const auto release_hosts = [&] {
+    const auto release_list = [&] {
         const values::Protected_region region;
-        return values::each(hosts_of(state, handle) | std::views::keys, [&state](rhino_handle key) { return state.hosts.take(key).transform(values::Protected_region::end); });
-    };
-    return state.lists.take(handle)
-        .and_then([&](const std::shared_ptr<List>& list) {
-            list->pending.reset();
-            const auto retired = release_hosts();
-            refresh(list);
-            return retired;
-        })
-        .or_else([&](values::Rhino_error error) -> std::expected<void, values::Rhino_error> {
-            return error == values::Rhino_error::mismatched ? state.hosts.take(handle).transform(refresh) : std::unexpected{error};
+        return state.lists.find(handle).and_then([&](const auto&) {
+            const auto attached = host_handles(state, handle);
+            return state.lists.take(handle).transform([&](const std::shared_ptr<List>& list) {
+                list->registration.retire();
+                list->pending.reset();
+                std::ranges::for_each(attached, [&state](rhino_handle host) { return state.hosts.take(host).transform(values::Protected_region::end); });
+                retire_and_redraw(list);
+            });
         });
+    };
+    return handle.pool == state.lists.serial() ? release_list() : state.hosts.take(handle).transform(retire_and_redraw);
 }
 
 }

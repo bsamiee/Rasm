@@ -11,12 +11,12 @@ import bpy
 from expression import Ok, option, Some
 import msgspec
 import numpy
+import PyOpenColorIO
 
 from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.sources.tags import Tag
-from rasm.materials.texture_maps.channels import DATA_TAG
 from rasm.nodes.controls.images import Generated, Loaded
 from rasm.nodes.expressions.terms import Expr, Scalar, Term
 from rasm.nodes.graphs.content import NodeSettings
@@ -28,6 +28,7 @@ from rasm.textures.materials.listing import Plane
 # --- [VALUES] ---------------------------------------------------------------------------
 
 FIELDS: Final = Ownership(kind=bpy.types.Image, key="material_fields", saved=Saved.USED)
+DATA_TAG: Final = Tag(space=Some(PyOpenColorIO.ROLE_DATA), alpha=Some("CHANNEL_PACKED"), view_as_render=Some(False))
 ADDRESS_MODES: Final[Mapping[str, tuple[str, str]]] = MappingProxyType({"periodic": ("REPEAT", "repeat"), "clamp": ("EXTEND", "clamp"), "constant": ("CLIP", "black"), "mirror": ("MIRROR", "mirror")})
 MATERIALX_ADDRESS: Final[Mapping[str, str]] = MappingProxyType({blender: mode for mode, (blender, _) in ADDRESS_MODES.items()})
 IMAGE_INTERPOLATION: Final[Mapping[str, str]] = MappingProxyType({mode.lower(): mode for mode in ("Closest", "Linear", "Cubic")})

@@ -59,7 +59,7 @@ public static class Registrations {
 
     // --- [SCANNED]
 
-    public static Registration Content<T>() where T : RenderContent => new Registration.Scan(typeof(T), unitIO, Scanner.Contents);
+    public static Registration Content<T>(Option<IO<Unit>> prepared = default) where T : RenderContent => new Registration.Scan(typeof(T), prepared.IfNone(unitIO), Scanner.Contents);
 
     public static Registration Effect<T>() where T : PostEffect => new Registration.Scan(typeof(T), unitIO, Scanner.Effects);
 

@@ -5,7 +5,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { metal_spectral_most_wavelengths = 256, metal_spectral_most_bundles = 256, metal_film_most_layers = 64 };
+enum { metal_spectral_visible_wavelengths = 16, metal_spectral_most_wavelengths = 256, metal_spectral_most_bundles = 256, metal_film_most_layers = 64 };
 
 #ifdef __METAL_VERSION__
 #define SPECTRUM \
@@ -140,7 +140,7 @@ typedef struct metal_line_spectrum {
     SPECTRAL_SAMPLES
 } metal_line_spectrum;
 
-// --- [MATTER]
+// --- [SPECTRAL_MATERIALS]
 
 typedef struct metal_sampled_spectrum {
     float shortest PARAMETER(parameter_unit_micrometer, 0.1F, 10.0F, "Wavelength of the first value");
@@ -318,7 +318,7 @@ PRESET metal_working_gamut acescg_gamut = {
     .from_xyz = {.c0 = {1.66058533F, -0.659926063F, 0.00900256914F}, .c1 = {-0.315295561F, 1.60839147F, -0.00356687639F}, .c2 = {-0.241509328F, 0.0172985947F, 0.913643313F}}
 };
 
-PRESET metal_spectral_quadrature visible_light = {.shortest = 0.4F, .longest = 0.7F, .count = 16U, .offset = 0.5F, .averaging = 1.0F};
+PRESET metal_spectral_quadrature visible_light = {.shortest = 0.4F, .longest = 0.7F, .count = metal_spectral_visible_wavelengths, .offset = 0.5F, .averaging = 1.0F};
 PRESET metal_spectral_quadrature glowing_light = {.shortest = 0.4F, .longest = 0.76F, .count = 16U, .offset = 0.5F, .averaging = 1.0F};
 PRESET metal_daylight illuminant_d65 = {.temperature = 6504.0F, .luminance = 1.0F};
 
@@ -457,7 +457,7 @@ inline auto metal_sampled_spectrum::operator()(const Wavelengths at) const -> fl
 
 inline auto metal_spectral_observer::operator()(const Wavelengths at) const constant -> metal::float4x3 { return spectral_rows(matching, {shortest, interval}, at); }
 
-// --- [SAMPLES]
+// --- [QUADRATURE]
 
 inline auto metal_spectral_quadrature::bundles() const -> uint { return (count + 3U) / 4U; }
 
@@ -472,7 +472,7 @@ inline auto metal_line_spectrum::operator()(const uint bundle) const -> Spectral
     return {{lengths[bundle], 0.0F}, radiances[bundle] * metal::exp(-float4(energies[bundle]) / (boltzmann_constant * temperature))};
 }
 
-// --- [COLOR]
+// --- [COLOR_CONVERSION]
 
 static inline auto gamut_conversion(const metal_working_gamut from, const metal_working_gamut to) -> metal::float3x3 { return transform(to.from_xyz) * transform(from.to_xyz); }
 
@@ -551,7 +551,7 @@ struct Fitted_color {
 };
 
 static inline auto reflecting(const float3 color, const metal_working_gamut gamut = rec709_gamut) -> metal_color_spectrum {
-    constexpr uint bundles = 4U;
+    constexpr uint bundles = metal_spectral_visible_wavelengths / 4U;
     constexpr uint steps = 13U;
     constexpr uint settling = 4U;
     constexpr float reserve = 0x1p-16F;
@@ -601,7 +601,7 @@ static inline auto weighed(const float4 light) -> metal::float2x4 { return {ligh
 
 static inline auto weighed(const metal::float2x4 light) -> metal::float2x4 { return light; }
 
-template <typename Tap>
+template <uint Most = metal_spectral_most_wavelengths, typename Tap>
 static inline auto dispersed(const uint count, const Tap tap, const metal_working_gamut gamut = rec709_gamut, const metal_spectral_quadrature range = visible_light) -> float4 {
     struct Spread {
         float4 seen;
@@ -612,7 +612,7 @@ static inline auto dispersed(const uint count, const Tap tap, const metal_workin
 
     const metal_spectral_quadrature samples{range.shortest, range.longest, count, range.offset, range.averaging};
     const metal::float3x3 entering = gamut_conversion(gamut, rec709_gamut);
-    const auto [seen, color, whole, weight] = fold(Steps<metal_spectral_most_wavelengths / 4>(samples.bundles()), Spread{}, [&](const uint bundle, const Spread held) {
+    const auto [seen, color, whole, weight] = fold(Steps<(Most + 3U) / 4U>(samples.bundles()), Spread{}, [&](const uint bundle, const Spread held) {
         const Spectral_sample sample = samples(bundle);
         const metal::float4x3 matching = cie_1931_observer(sample.at);
         const metal::float4x3 primaries = spectral_rows(primary_spectra, daylight_grid, sample.at);
@@ -651,11 +651,21 @@ static inline auto refractive_index(const float index, const float inverse_abbe 
     return {.strengths = packed_float4(level * level - 1.0F, 0.0F, 0.0F, 0.0F), .resonances = packed_float4(0.0F), .cauchy = packed_float2(slope, 0.0F)};
 }
 
-static inline auto refracted(const float3 direction, const float3 normal, const float4 index) -> metal::float4x3 {
+static inline auto refraction_cosine(const float cosine, const float index) -> float {
+    const float transmitted = metal::fma(cosine, cosine, (index - 1.0F) * (index + 1.0F));
+    return metal::sqrt(metal::max(transmitted, 0.0F)) / index;
+}
+
+static inline auto refracted(const float3 direction, const float3 normal, const float index) -> float3 {
     const float cosine = metal::dot(direction, normal);
-    const float4 along = metal::copysign(metal::sqrt(1.0F - (1.0F - cosine * cosine) / (index * index)), cosine) - cosine / index;
-    const float4 scale = 1.0F / index;
-    return {direction * scale[0] + normal * along[0], direction * scale[1] + normal * along[1], direction * scale[2] + normal * along[2], direction * scale[3] + normal * along[3]};
+    const float crossed = refraction_cosine(cosine, index);
+    const float3 bent = metal::fma(normal, float3(metal::copysign(crossed, cosine) - cosine / index), direction / index);
+    return metal::select(bent, float3(0.0F), bool3(index < 1.0F && crossed == 0.0F));
+}
+
+static inline auto refracted(const float3 direction, const float3 normal, const float4 index) -> metal::float4x3 {
+    const auto lane = [&](const float at) { return refracted(direction, normal, at); };
+    return {lane(index.x), lane(index.y), lane(index.z), lane(index.w)};
 }
 
 // --- [INTERFERENCE]

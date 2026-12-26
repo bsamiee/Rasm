@@ -33,8 +33,6 @@ public sealed partial class GradientKind {
     public static readonly GradientKind Box = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Box)));
 }
 
-public enum NoiseMaskDomain { Uniform, Triangular, Normal, Disc, Hemisphere, Sphere }
-
 public closed record LightAnchor {
     public sealed record Screen(Vector2 Position) : LightAnchor;
     public sealed record Projected(Camera Camera, Vector4 Target) : LightAnchor;
@@ -50,7 +48,7 @@ public closed record ProceduralField {
 
     public sealed record Spectral(double Exponent, double Scale, double Density, HashSeed Seed) : ProceduralField;
 
-    public sealed record NoiseMask(int Frames = 1, NoiseMaskDomain Domain = NoiseMaskDomain.Uniform, uint Seed = 0u) : ProceduralField {
+    public sealed record NoiseMask(int Frames = 1, Noise_mask_domain_code Domain = Noise_mask_domain_code.uniform, uint Seed = 0u) : ProceduralField {
         public float Deviation { get; init; } = 1.9f;
         public float Persistence { get; init; } = 1.9f;
     }
@@ -103,6 +101,7 @@ public closed record ProceduralField {
 
     public sealed record STMap(CoordinateMap Map, PixelExtent Source) : ProceduralField {
         public bool Open { get; init; }
+        public bool Normalized { get; init; } = true;
     }
 
     // --- [ATMOSPHERE]
@@ -344,7 +343,9 @@ public closed record ProceduralField {
         public float Stops { get; init; }
     }
 
-    public sealed record VideoReception(PixelPass Picture, Video_path Path, int Copies) : ProceduralField;
+    public sealed record VideoReception(PixelPass Picture, Video_path Path, int Copies) : ProceduralField {
+        public Option<PixelPass> Following { get; init; }
+    }
 
     public sealed record DisplayResponse(PixelPass Picture, Display_response Response = default, Option<PixelPass> Prior = default) : ProceduralField;
 

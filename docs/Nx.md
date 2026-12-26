@@ -114,9 +114,11 @@ Workspace configuration and operations for Nx plugins.
 - Dependencies one project adds or drops select tasks by the edit of its `package.json`
 - Edits of `nx.json`, the file it extends or an ignore file select every task, and tasks whose key stays the same hit
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
+- Shared Metal headers can reach shaders in multiple projects. `nx run-many -t check--metal -- <path>` considers every selected project and reports each matching compilation context on its owning task
 - Markdown is outside the default task inputs
 - `pack` hashes the README and license files it publishes, and Claude Code plugins hash all of theirs, as skills are Markdown
 - Task cache hits restore declared outputs when the inputs match
+- CMake build outputs belong to the member's preset output directories. Runtime shader libraries and listings travel with the build of the member that generates them, and a consumer reaches those files through the producer's build dependency
 
 ## [04]-[EXECUTION]
 

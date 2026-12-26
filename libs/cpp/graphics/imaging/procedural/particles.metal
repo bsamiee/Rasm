@@ -97,12 +97,12 @@ inline auto mote_at(constant Particle_layer& particles, const float2 extent, con
             const float duration = emitted ? metal::min(particles.shutter, age) : particles.shutter;
             const float acceleration = particles.gravity * scale;
             const uint field = seeded(particles.elements.seed);
+            const uint2 streams(branch(field, 2U), branch(field, 3U));
             const auto gust = [&](const float delay) {
                 const float elapsed = age + delay;
                 const float2 at = element.site + elapsed * (launched + float2(0.0F, 0.5F * acceleration * elapsed));
                 const float4 point(at / (scale * particles.eddy), particles.evolution * (particles.elements.time + delay), 0.0F);
-                const auto wind = [&](const uint stream) { return noise_sample(particles.wind, point, branch(field, stream)).value; };
-                return particles.turbulence * scale * metal::clamp(2.0F * float2(wind(2U), wind(3U)) - 1.0F, -1.0F, 1.0F);
+                return particles.turbulence * scale * metal::clamp(2.0F * noise_pair(particles.wind, point, streams) - 1.0F, -1.0F, 1.0F);
             };
             const float2 end = gust(0.0F);
             const float2 drift = duration > 0.0F ? (end - gust(-duration)) / duration : float2(0.0F);
@@ -231,7 +231,8 @@ inline auto mote_twinkles(constant Particle_layer& particles, const Mote mote) -
     };
     const bool twinkling = particles.twinkle != 0.0F && particles.radiance > 0.0F;
     const float still = twinkling ? level(0U) : 0.0F;
-    return twinkling && particles.shutter > 0.0F ? float4(still, level(1U), level(2U), level(3U)) : float4(still);
+    const bool animated = particles.glint.dimensions >= 4 && particles.glint.basis != metal_noise_basis_code_magic && particles.twinkle_rate != 0.0F;
+    return twinkling && animated && particles.shutter > 0.0F ? float4(still, level(1U), level(2U), level(3U)) : float4(still);
 }
 
 inline auto mote_twinkle(const float4 levels, const float elapsed) -> float {

@@ -71,14 +71,16 @@ public static class Bokeh {
 
     public static Fin<Option<PixelPass>> Depth(
         PixelPass input, PixelPass depth, BokehShape shape, Camera camera, VaryingNumber radius,
-        Option<UnitsNet.Length> focusDistance = default, Option<LensFocus> lens = default) {
+        Option<UnitsNet.Length> focusDistance = default, Option<LensFocus> lens = default, Option<Vector3> focusNormal = default) {
         double reach = radius.Magnitude;
         return from valid in shape.Valid
                from validFocus in Fault.Unless(focusDistance.ForAll(static d => d > UnitsNet.Length.Zero && double.IsFinite((double)d.Meters)), ImagingReason.Range, focusDistance)
                from optical in lens.Traverse(Optical).As()
                let resolved = optical || (focusDistance || camera.Focus.Map(static held => held.FocusDistance))
                    .Map(focus => new PositionalOperation.BokehDepth((double)focus.Meters, 1.5d * reach, radius))
-               from pass in resolved.Traverse(operation => Gathered(input, shape, new PixelPass.Positional(depth, operation), operation.Cap,
+               from pass in resolved.Traverse(operation => Gathered(input, shape, new PixelPass.Positional(depth, operation with {
+                   FocusPlane = focusNormal.Map(normal => (camera.Lens, normal)),
+               }), operation.Cap,
                    gather => gather with { Smoothing = double.Min(operation.Cap / 6d, 2.5d), Depth = Some(depth) })).As()
                select pass;
 

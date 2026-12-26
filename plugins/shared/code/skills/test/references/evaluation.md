@@ -1,27 +1,20 @@
 # [EVALUATION]
 
-Judging reads what tests detect and what their support, infrastructure, and layout hide, and leaves every file as found. Each finding holds its place (`<path>:<line>`), kind, verdict, and the source or break behind it.
+For a review, identify the assertion or fixture behind each finding and explain which incorrect outcome it would accept or which valid outcome it would reject. Distinguish results observed in a run from conclusions drawn by reading the source.
 
-## [01]-[ORDER]
+## [01]-[VERDICTS]
 
-Existing suites are judged against their code's source, as a suite read first sets its own case list as the standard:
-1. Run: whole suite, then again in shuffled order, each red or varying test settled before any verdict rests on it
-2. Order: modules by worth, so verdicts reach costly behavior first
-3. Support: shared code and infrastructure read whole before any suite, as a faulty helper decides every test standing on it
-4. Cases: list one module's behaviors and partitions from its source and interface before opening its tests
-5. Place: read each test to its assertion and set it beside the behavior, partition, and source of its expected value, or beside none
-6. Break: apply one break per listed partition and record which tests turn red
-7. Verdict: give each test the first verdict below that fits
+Derive the required behavior from the public contract. Follow each relevant case through its setup, shared support, and assertions. Use available results to distinguish assertion failures, setup errors, and cases that never ran.
 
 Verdicts on a test rest on where its expected value comes from, then on what it detects:
-- Delete -> no decision of own code stands behind it
-- Ask -> expected value comes from a run and no source states the behavior, so the user decides it
+- Delete -> the test exercises no required behavior or independent decision
+- Characterize -> a recording documents existing behavior whose intended result is still unspecified
 - Replace -> expected value comes from code, a run, or nowhere, and a source states the behavior
-- Merge -> another test holds its partition and turns red on the same breaks
+- Merge -> another test covers its partition and distinguishes the same failures
 - Rebuild -> expected value is independent, and its assertion, setup, scope, or input is faulty
-- Keep -> expected value is independent, and a break at its partition turns it red
+- Keep -> expected value is independent and the assertion distinguishes faults in its partition
 
-Support, infrastructure, and layout take Delete, Merge, and Rebuild in the same sense, and 3 more:
+For support, infrastructure, and layout, distinguish these changes.
 - Replace -> runner, platform, package, or real peer already gives what was written by hand
 - Move -> content is right and its place or name is wrong
 - Split -> one file or fixture holds unrelated subjects
@@ -29,14 +22,12 @@ Support, infrastructure, and layout take Delete, Merge, and Rebuild in the same 
 Evidence decides between verdicts:
 - Assertions are judged over titles, as a test named for a package or a patch can check own behavior through own interface
 - Tests of one behavior at different scopes stay when each catches a break the other misses (a rule in a unit, its connection in a journey)
-- Tests this machine cannot run are judged by reading, each verdict naming the production change they must turn red for
-- Parser-based lint finds assertion-free bodies, conditional assertions, self-comparisons, focused or skipped tests, and fixed waits before any read
+- When execution is outside scope or unavailable, base the verdict on source inspection and name the failure the assertion distinguishes
+- Parser-based lint can surface assertion-free bodies, conditional assertions, self-comparisons, skipped tests, and fixed waits in a suite review
 
 ## [02]-[CONTENT]
 
-Most junk passes on every run, so it is found by its sign.
-
-Delete:
+Candidates for deletion when they express no independent requirement:
 
 | [INDEX] | [KIND]          | [SIGN]                                                                                                      |
 | :-----: | :-------------- | :---------------------------------------------------------------------------------------------------------- |
@@ -44,14 +35,16 @@ Delete:
 |  [02]   | Self-tested     | Asserts a fact of its own fixture, case list, or helper                                                     |
 |  [03]   | Change detector | Red only when a decision changes on purpose: constant, version pin, configuration text, exact wording       |
 |  [04]   | Dependency      | Fact of a package, or presence of a local patch to it, with no decision of own code on top                  |
-|  [05]   | Type-proven     | Fact a compiler or any running machine guarantees: a type, an export, a removed symbol, a processor present |
+|  [05]   | Type-proven     | Compiler guarantees the whole claim, including any required visibility or access                          |
+
+Publication, dynamic loading, and host registration can depend on conditions outside the compiler's view.
 
 Replace:
 
 | [INDEX] | [KIND]         | [SIGN]                                                                                                       |
 | :-----: | :------------- | :----------------------------------------------------------------------------------------------------------- |
 |  [01]   | Tautological   | Expected side calls production (formula, helper, constant, formatter) or reads a field of the result         |
-|  [02]   | Closed loop    | One library, tool, or engine stands on each side: encoder and decoder, signer and verifier, same vendor call |
+|  [02]   | Closed loop    | Round trip offered as proof of external compatibility even though both directions can share the same mistake |
 |  [03]   | Unlabelled pin | Value, limit, or accepted range recorded from a run and presented as specification                           |
 |  [04]   | Vacuous        | No assertion runs: empty loop, uncalled callback, unawaited promise, swallowed error, expectation left out   |
 
@@ -80,14 +73,14 @@ Values copied from code with no call to it leave traces, read with production op
 - Boundary input equals a private constant, and moves off the limit once that constant changes
 - Bound on work is scaled by the constant it checks, or is loose enough for the algorithm it rules out
 
-Forms with the sign of junk are right under a condition:
+Similar forms can serve distinct requirements:
 
 | [INDEX] | [FORM]                                    | [RIGHT_WHEN]                                                                               |
 | :-----: | :---------------------------------------- | :----------------------------------------------------------------------------------------- |
 |  [01]   | Formula restated in a test                | Taken from its publication, or a naive algorithm, with one hand-worked case beside it      |
 |  [02]   | Subject's own second path as oracle       | Claim is equivalence (cached, parallel), and another test holds the plain path to a source |
 |  [03]   | Wrapped library called as oracle          | Subject is the adapter over it: options, layout, order, or lifetime                        |
-|  [04]   | Expected value taken from measured output | Same test first checks that output's endpoints, symmetry, and order                        |
+|  [04]   | Relation among measured outputs            | The contract specifies the relation and the inputs distinguish a constant result           |
 |  [05]   | Call count or order asserted              | Work avoided, order, or one release is the promise (retry, cache, rollback)                |
 |  [06]   | Hash or bytes pinned                      | Users hold files or keys written in that form                                              |
 |  [07]   | Message read from its catalog by key      | Subject is which message appears, its wording free to change                               |
@@ -101,7 +94,7 @@ Design:
 
 | [INDEX] | [KIND]     | [SIGN]                                                                                                 | [VERDICT] |
 | :-----: | :--------- | :----------------------------------------------------------------------------------------------------- | :-------- |
-|  [01]   | Unread     | No suite reads it, or suites of its own are its sole readers                                           | Delete    |
+|  [01]   | Unread     | No suite, public contract, runner hook, or generated registration needs it                              | Delete    |
 |  [02]   | Wrapper    | Function forwards to a runner or package member and decides nothing of its own                         | Delete    |
 |  [03]   | Empty type | Type or interface refuses no value, and no reader names it, matches on it, or supplies a second form   | Delete    |
 |  [04]   | Gathered   | Functions sharing no state or rule sit in one object, class, or namespace that reads as one export     | Rebuild   |
@@ -132,7 +125,7 @@ Place:
 |  [04]   | Mixed         | Fixtures, benchmarks, and product tooling, or other unrelated subjects, share a file                   | Split     |
 
 - Case sets run against each backend of one contract hold their expected values, as a copy per backend splits the contract
-- Suites of support that gives verdicts (matcher, leak check, case runner) stay when they feed it a fault for each rule it enforces
+- For matchers and case runners, retain examples that distinguish valid input from the failures they must report
 - Process-wide hooks are sound when the runner gives each case its own process, or when that global is the subject and is restored
 
 Domain assertions stay when every condition holds, and are Rebuild otherwise:
@@ -143,7 +136,7 @@ Domain assertions stay when every condition holds, and are Rebuild otherwise:
 
 ## [04]-[INFRASTRUCTURE]
 
-Hand-written infrastructure fails on its own account and hides what it skips. Each row is Replace, its finding naming the owner at its installed version:
+Replace hand-written infrastructure when the runner, platform, or peer supplies the behavior its readers need.
 
 | [INDEX] | [WRITTEN]       | [SIGN]                                                                          | [OWNER]                              |
 | :-----: | :-------------- | :------------------------------------------------------------------------------ | :----------------------------------- |
@@ -197,7 +190,7 @@ Reads of the machine are right under a condition:
 
 ## [06]-[ARCHITECTURE]
 
-Test trees are judged with the source tree beside them, as a reader goes from a module to its suite by path and name:
+Trace suites to the behavior they exercise. A journey can cross several modules and a single module can support distinct contracts.
 
 | [INDEX] | [KIND]          | [SIGN]                                                                                               | [VERDICT] |
 | :-----: | :-------------- | :--------------------------------------------------------------------------------------------------- | :-------- |
@@ -212,13 +205,4 @@ Test trees are judged with the source tree beside them, as a reader goes from a 
 |  [09]   | Repository rule | Suite of a package reads the live checkout's manifests, docs, or workflows                           | Move      |
 |  [10]   | Tooling         | Runs under the test runner, writes an artifact, asserts nothing a user meets                         | Move      |
 
-Modules and suites with no counterpart by name:
-
-```bash
-SOURCE=<source folder> TESTS=<test folder> MARK='<regex of suffixes one side adds to a module name>'
-stems() { jq -Rr --arg mark "$MARK" 'split("/")[-1] | sub("\\.[^.]+$"; "") | gsub($mark; "") | ascii_downcase | gsub("[-_]"; "")' | sort -u; }
-comm -3 <(git ls-files "$SOURCE" | stems) <(git ls-files "$TESTS" | stems)
-```
-
-- Left column names modules with no suite, each a gap once a break in it turns nothing red, as a joined or caller's suite can hold its behavior
-- Indented column names suites matching no module, each joined, misnamed, support, or left behind by a deleted module
+Use names and paths to locate likely gaps. Follow the public operation into caller suites, generated cases, and shared fixtures before concluding a failure would go undetected.

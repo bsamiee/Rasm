@@ -1,10 +1,15 @@
 #pragma once
 
-#include "../shading/parameter.h"
-#include "../shading/primitives.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 #include "texel.h"
 #ifdef __METAL_VERSION__
 #include "bake.h"
+#include "graphics/imaging/relief/domain.h"
+#include "graphics/shading/grid.h"
+#include "graphics/shading/instantiation.h"
+#include "graphics/shading/noise.h"
+#include "stage.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -20,8 +25,11 @@ typedef enum material_field_kind : uint32_t {
     material_field_kind_noise,
     material_field_kind_property,
     material_field_kind_cavity,
-    material_field_kind_curvature
+    material_field_kind_curvature MEANING("At the chosen radius, lanes 0 and 1 give effective convexities from largest to smallest. Lanes 2 and 3 give the relief's principal direction"),
+    material_field_kind_identity
 } material_field_kind;
+
+typedef enum material_field_space : uint32_t { material_field_space_automatic, material_field_space_site, material_field_space_stock, material_field_space_raster } material_field_space;
 
 typedef struct material_knot {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share the field gives");
@@ -43,7 +51,7 @@ typedef struct material_field {
     void* _Nullable image;
 #endif
     material_field_kind kind;
-    material_property property;
+    material_property property MEANING("Property to read, or element, constituent, part, or region for one seeded draw per identity");
     uint32_t lane MEANING("Channel read, 0 to 3. In an image, 4 gives each lane of the control its own channel and 5 reads the Rec.709 luminance of the first 3");
     float radius;
     float scale;
@@ -53,7 +61,7 @@ typedef struct material_field {
     float least;
     float most;
     material_curve curve MEANING("Way the control follows the field between its ends");
-    uint32_t reserved;
+    material_field_space space MEANING("Metric site or stock coordinates, or a raster fitted to the entire domain. Automatic uses the scale to distinguish them");
 } material_field;
 
 typedef struct material_varying {
@@ -68,26 +76,50 @@ typedef struct material_varying {
 
 static_assert(sizeof(material_curve) == 68U && sizeof(material_field) == 128U && sizeof(material_varying) == 176U);
 
+#ifdef __cplusplus
+
+enum { material_reduction_texels = 1024 };
+
+struct Material_area {
+    material_texel mean;
+    float largest;
+};
+
+#endif
+
 #ifdef __METAL_VERSION__
 
-#include "../imaging/relief/domain.h"
-#include "../shading/grid.h"
-#include "../shading/instantiation.h"
-#include "../shading/noise.h"
-#include "stage.h"
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Texel {
+struct Bake_pixel {
     uint2 pixel;
     uint index;
     uint2 stored;
 
-    explicit Texel(const constant Material_region& region)
+    explicit Bake_pixel(const constant Material_region& region)
         : pixel{grid_position()}, index{(pixel.y - region.first.y) * region.stride + pixel.x - region.first.x}, stored{region.whole != 0U ? pixel : pixel - uint2(region.first.x, region.first.y)} {}
 };
 
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SCALARS]
+
+static inline uint32_t material_scalar_size(const material_scalar scalar) {
+    switch (scalar) {
+    case material_scalar_float32:
+        return sizeof(float);
+    case material_scalar_uint32:
+        return sizeof(uint32_t);
+    case material_scalar_int32:
+        return sizeof(int32_t);
+    case material_scalar_uint16:
+        return sizeof(uint16_t);
+    case material_scalar_uint8:
+        return sizeof(uint8_t);
+    }
+}
+
+#ifdef __METAL_VERSION__
 
 // --- [CURVES]
 
@@ -120,19 +152,20 @@ inline auto material_curve::operator()(const float share) const -> float3 {
 // --- [TEXELS]
 
 [[gnu::always_inline]] static inline auto texel_of(const Surface_state held, const float coverage) -> material_texel {
-    const auto around = held.surroundings;
-    const float3 slope = metric_slope(held.site, held.height);
-    const float3 coat_slope = metric_slope(held.site, held.coat);
+    const auto& around = held.surroundings;
+    const auto base = metric_relief(held.site, held.height);
+    const auto coat = metric_relief(held.site, held.coat);
+    const auto directional = [](const metal::float2x2 covariance) { return float2(covariance[0].x - covariance[1].y, covariance[0].y + covariance[1].x); };
     const float3 spread(held.surface.subsurface_radius.rgb);
     const float reach = held.surface.subsurface.a > 0.0F ? metal::max3(spread.x, spread.y, spread.z) : 0.0F;
     return {
         .surface = held.surface,
         .height = held.height.value,
-        .slope = slope.xy,
-        .slope_variance = slope.z,
+        .slope = base.slope,
+        .slope_variance = base.slope_variance(),
         .coat_height = held.coat.value,
-        .coat_slope = coat_slope.xy,
-        .coat_slope_variance = coat_slope.z,
+        .coat_slope = coat.slope,
+        .coat_slope_variance = coat.slope_variance(),
         .pores = held.pores,
         .moisture = held.moisture,
         .oxide = held.oxide,
@@ -142,7 +175,7 @@ inline auto material_curve::operator()(const float share) const -> float3 {
         .worn = around.worn.value,
         .coverage = coverage,
         .sky = around.sky.xyz,
-        .visibility = around.sky.w,
+        .visibility = around.sky.w * held.local_visibility,
         .convexity = around.shapes[0].convexity,
         .loose = around.loose.value,
         .water = around.water.value,
@@ -154,7 +187,9 @@ inline auto material_curve::operator()(const float share) const -> float3 {
         .part = float(held.part),
         .glint_density = held.glint_density,
         .glint_roughness = held.glint_roughness,
-        .spread_slope = reach > 0.0F ? held.shape(reach).slope : slope.xy,
+        .spread_slope = reach > 0.0F ? held.shape(reach).slope : base.slope,
+        .slope_covariance = directional(base.slope_covariance),
+        .coat_slope_covariance = directional(coat.slope_covariance),
     };
 }
 
@@ -173,7 +208,7 @@ static inline auto property_value(const Row row, const uint property) -> float4 
     const auto color = [&] {
         const float4 base = held(material_property_base);
         const float4 conductor = held(material_property_conductor);
-        return float4(metal::mix(base.rgb * base.a, conductor.rgb, conductor.a), held(material_property_opacity).x);
+        return float4(metal::mix(base.rgb * base.a, conductor.rgb * held(material_property_conductor_weight).x, conductor.a), held(material_property_opacity).x);
     };
     const auto direction = [&] {
         const float2 moment = held(material_property_anisotropy).xy;
@@ -207,28 +242,34 @@ template <typename Step>
     return each_row(texel, step, metal::make_integer_sequence<uint, material_texel_rows>{});
 }
 
-// --- [STAGES]
+// --- [STAGE_PARAMETERS]
 
 constant bool material_is_varied [[function_constant(0)]];
 
 template <typename Stage>
-struct Stage_records {
+struct Stage_parameters {
     const device Stage& record;
     const device material_varying* controls;
     const device uint* values;
 
     [[gnu::always_inline]] auto at(const constant Material_region& region, const uint index) const -> Stage {
         Stage own = record;
-        thread uint* const words = reinterpret_cast<thread uint*>(&own);
+        thread uchar* const bytes = reinterpret_cast<thread uchar*>(&own);
         fold(Steps<material_most_controls>(region.controls), index * region.words, [&](const uint control, const uint from) {
-            const uint first = controls[control].offset / sizeof(uint);
+            const uint first = controls[control].offset;
+            const uint size = material_scalar_size(controls[control].scalar);
             const Steps<4U> lanes(controls[control].lanes);
-            each(lanes, [&](const uint lane) { first + lane < sizeof(Stage) / sizeof(uint) ? void(words[first + lane] = values[from + lane]) : void(); });
+            each(lanes, [&](const uint lane) {
+                const auto word = as_type<uchar4>(values[from + lane]);
+                each(Steps<sizeof(uint)>(size), [&](const uint part) { bytes[first + lane * size + part] = word[part]; });
+            });
             return from + lanes.count;
         });
         return own;
     }
 };
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <typename Stage>
 [[kernel]] void material_formed(const device Stage& record [[buffer(0)]],
@@ -237,8 +278,8 @@ template <typename Stage>
     const device Surface_state* before [[buffer(3)]],
     device Surface_state* after [[buffer(4)]],
     const device uint* values [[buffer(7), function_constant(material_is_varied)]]) {
-    const uint index = Texel{region}.index;
-    Stage own = material_is_varied ? Stage_records<Stage>{record, controls, values}.at(region, index) : Stage{};
+    const uint index = Bake_pixel{region}.index;
+    const Stage own = material_is_varied ? Stage_parameters<Stage>{record, controls, values}.at(region, index) : Stage{};
     const Stage* const active = material_is_varied ? static_cast<const Stage*>(&own) : static_cast<const Stage*>(&record);
     after[index] = (*active)(before[index]);
 }
@@ -252,19 +293,17 @@ template <typename Stage, auto Own, uint... Second>
     const device Surface_state* second [[buffer(5)]],
     const device Dual<2>* shares [[buffer(6), function_constant(material_is_varied)]],
     const device uint* values [[buffer(7), function_constant(material_is_varied)]]) {
-    const uint index = Texel{region}.index;
-    Stage own = material_is_varied ? Stage_records<Stage>{record, controls, values}.at(region, index) : Stage{};
+    const uint index = Bake_pixel{region}.index;
+    const Stage own = material_is_varied ? Stage_parameters<Stage>{record, controls, values}.at(region, index) : Stage{};
     const Stage* const active = material_is_varied ? static_cast<const Stage*>(&own) : static_cast<const Stage*>(&record);
     after[index] = (*active)(before[index], second[index + Second]..., material_is_varied && region.led != 0U ? shares[index] : Dual<2>(record.*Own));
 }
 
-#define MATERIAL_FORM(name, form, ...) INSTANTIATE_KERNEL(name, form, __VA_ARGS__)
+#define MATERIAL_STAGE(stage) INSTANTIATE_KERNEL(#stage, material_formed, stage)
 
-#define MATERIAL_STAGE(stage) MATERIAL_FORM(#stage, material_formed, stage)
+#define MATERIAL_FIELD_STAGE(stage) INSTANTIATE_KERNEL(#stage, material_led, stage, &stage::height)
 
-#define MATERIAL_FIELD_STAGE(stage) MATERIAL_FORM(#stage, material_led, stage, &stage::height)
-
-#define MATERIAL_JOIN(stage) MATERIAL_FORM(#stage, material_led, stage, &stage::share, 0U)
+#define MATERIAL_JOIN(stage) INSTANTIATE_KERNEL(#stage, material_led, stage, &stage::share, 0U)
 
 #else
 

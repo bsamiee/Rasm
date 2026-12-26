@@ -50,6 +50,8 @@ struct Ray_segment {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [COVERAGE]
+
 static inline auto with_coverage(const float4 color, const float coverage) -> float4 { return premultiply(color, metal::saturate(coverage)); }
 
 // --- [PROJECTIONS]
@@ -62,7 +64,7 @@ static inline auto ndc_to_pixel(const float2 ndc, const float2 size) -> float2 {
 
 static inline auto on_screen(const float4 clip, const uint2 size) -> float4 { return float4(ndc_to_pixel(clip.xy / clip.w, float2(size)), clip.z / clip.w, clip.w); }
 
-// --- [SURFACES]
+// --- [SURFACE_GEOMETRY]
 
 static inline auto plane_uv(const float3 origin, const float3 across_axis, const float3 up_axis, const float3 point) -> float2 {
     const float3 offset = point - origin;
@@ -75,13 +77,18 @@ static inline auto plane_hit(const float3 origin, const float3 across_axis, cons
     return metal::abs(denominator) > FLT_EPSILON * metal::length(ray.direction) ? metal::dot(normal, origin - ray.origin) / denominator : INFINITY;
 }
 
-static inline auto across(const float3 normal) -> float3 { return safe_normalize(metal::cross(metal::abs(normal.z) < 0.875F ? float3(0.0F, 0.0F, 1.0F) : float3(0.0F, 1.0F, 0.0F), normal)); }
+static inline auto orthogonal_tangent(const float3 normal) -> float3 {
+    const float side = metal::copysign(1.0F, normal.z);
+    const float scale = -normal.x / (side + normal.z);
+    return float3(1.0F + side * normal.x * scale, side * normal.y * scale, -side * normal.x);
+}
 
 static inline auto basis(const float3 direction, const float3 preferred = float3(0.0F)) -> metal::float3x3 {
-    const float3 axis = safe_normalize(direction);
+    const float3 normal = safe_normalize(direction);
+    const float3 axis = metal::select(float3(0.0F, 0.0F, 1.0F), normal, bool3(metal::any(normal != 0.0F)));
     const float3 guide = safe_normalize(preferred);
     const float3 projected = safe_normalize(metal::cross(metal::cross(axis, guide), axis), FLT_EPSILON * FLT_EPSILON);
-    const float3 tangent = metal::any(projected != 0.0F) ? projected : across(axis);
+    const float3 tangent = metal::select(orthogonal_tangent(axis), projected, bool3(metal::any(projected != 0.0F)));
     return metal::float3x3(tangent, metal::cross(axis, tangent), axis);
 }
 
@@ -102,7 +109,7 @@ static inline auto surface_delta(const metal::texture2d<float, metal::access::re
     return metal::isfinite(metal::min(span.x, span.y)) ? (span.x <= span.y ? forward : backward) : float3(0.0F);
 }
 
-// --- [SAMPLES]
+// --- [DIRECTION_SAMPLING]
 
 static inline auto cap_direction(const float2 bearing, const float offset) -> float3 { return float3(bearing * metal::sqrt(metal::max(0.0F, offset * (2.0F - offset))), 1.0F - offset); }
 

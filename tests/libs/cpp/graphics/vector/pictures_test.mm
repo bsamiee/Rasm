@@ -22,7 +22,7 @@
 
 #include "catch2/tolerance.hpp"
 #include "graphics/shading/blend.h"
-#include "graphics/vector/pictures/pictures.h"
+#include "graphics/vector/pictures/picture.h"
 #include "metal/compute_harness.hpp"
 
 namespace {
@@ -173,7 +173,8 @@ struct Bench {
             descriptor.colorAttachments[0].storeAction = samples > 1U ? MTLStoreActionMultisampleResolve : MTLStoreActionStore;
             descriptor.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 1, 1);
             const auto encoder = checked(present([commands renderCommandEncoderWithDescriptor:descriptor], Compute_failure::command, "render pass"));
-            done([&](auto error) { return vector_picture_resolve(&picture, &attachments, (__bridge void*)encoder, error); });
+            const vector_encoder pass{.encoder = (__bridge void*)encoder, .command_buffer = (__bridge void*)commands, .resources = nullptr};
+            done([&](auto error) { return vector_picture_resolve(&picture, &attachments, &pass, error); });
             [encoder endEncoding];
         });
         return pixels(output);
@@ -184,7 +185,8 @@ struct Bench {
         committed([&](id<MTLCommandBuffer> commands) {
             done([&](auto error) { return vector_picture_prepare(&picture, &seen, (__bridge void*)commands, error); });
             const auto encoder = checked(present([commands computeCommandEncoder], Compute_failure::command, "compute pass"));
-            done([&](auto error) { return vector_picture_write(&picture, (__bridge void*)output, (__bridge void*)encoder, error); });
+            const vector_encoder pass{.encoder = (__bridge void*)encoder, .command_buffer = (__bridge void*)commands, .resources = nullptr};
+            done([&](auto error) { return vector_picture_write(&picture, (__bridge void*)output, &pass, error); });
             [encoder endEncoding];
         });
         return pixels(output);
@@ -203,7 +205,10 @@ struct Bench {
         [commands beginCommandBufferWithAllocator:allocator];
         [commands useResidencySet:resident];
         const auto encoder = checked(present([commands computeCommandEncoder], Compute_failure::command, "compute pass"));
-        done([&](auto error) { return vector_picture_write(&picture, (__bridge void*)output, (__bridge void*)encoder, error); });
+        vector_resources* resources{};
+        const vector_encoder pass{.encoder = (__bridge void*)encoder, .command_buffer = nullptr, .resources = &resources};
+        done([&](auto error) { return vector_picture_write(&picture, (__bridge void*)output, &pass, error); });
+        const std::unique_ptr<vector_resources, std::constant_wrapper<vector_resources_destroy>> held{resources};
         [encoder endEncoding];
         [commands endCommandBuffer];
         const std::array sent{commands};
@@ -244,7 +249,7 @@ auto close(Tolerance tolerance) {
     };
 }
 
-// --- [CASES] ---------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("A picture has the exact area of its outline in every pixel by every route into a target", "[gpu][vector][pictures]") {
     @autoreleasepool {
@@ -367,7 +372,6 @@ TEST_CASE("A drawing or view that cannot be drawn is refused with its reason", "
         auto empty = view();
         empty.width = 0U;
         CHECK(status_of([&](auto error) { return vector_picture_prepare(held.get(), &empty, nullptr, error); }).status == vector_status_invalid);
-        CHECK(vector_picture_residency_read(held.get()) == nullptr);
     }
 }
 

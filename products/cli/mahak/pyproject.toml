@@ -17,6 +17,7 @@ dependencies = [
     "msgspec>=0.23.0",      # Kit, answer and grade records with their JSON codecs and the judges' answer schema
     "numpy",                # Planes, crops and pairs
     "openimageio",          # Native codes of each picture read and written without resampling
+    "rasm-datablocks",
     "rasm-materials",       # Shaders of baked and downloaded maps, inside Blender alone
     "rasm-nodes",           # Node trees those shaders lie in
     "rasm-rasters",         # Texture statistics, color transfer and image files

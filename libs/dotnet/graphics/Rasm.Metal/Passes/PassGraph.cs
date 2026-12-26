@@ -112,7 +112,7 @@ internal sealed class PassGraph {
             (Digest: held.Digest.Integer(StructuralHash.s_library(dispatch.Library)).Text(dispatch.Function).Bytes(dispatch.Parameters.Bytes.Span).Bytes(dispatch.Companion.Span)
                 .Sequence(dispatch.Constants, static (written, constant) => written.Integer(constant.Index).Integer(constant.Value))
                 .Integer(dispatch.WorkUnits).Flag(dispatch.SupportsRegions).Flag(dispatch.Vertical).Flag(dispatch.WritesLayers).Integer(dispatch.Block.Width).Integer(dispatch.Block.Height)
-                .Optional(dispatch.GroupLimit, static (digest, limit) => digest.Integer(limit.Width).Integer(limit.Height).Integer(limit.Depth))
+                .Optional(dispatch.Collective, static (digest, group) => digest.Integer(group.Size.Width).Integer(group.Size.Height).Integer(group.Size.Depth).Flag(group.Exact))
                 .Optional(dispatch.ThreadgroupMemory, static (digest, length) => digest.Integer(length))
                 .Integer(dispatch.Parameters.Bindings.Count), held.Edges),
             (written, binding) => binding.Source switch {
@@ -210,7 +210,7 @@ internal sealed class PassGraph {
                     luminance: Jpeg_color_code.luminance, ratio444: Jpeg_color_code.ratio444, ratio422: Jpeg_color_code.ratio422, ratio420: Jpeg_color_code.ratio420,
                     ratio411: Jpeg_color_code.ratio411, ratio410: Jpeg_color_code.ratio410, rgb: Jpeg_color_code.rgb, cmyk: Jpeg_color_code.cmyk, ycck: Jpeg_color_code.ycck),
             }).Called("jpeg_generation", taps: 64L * (long)Jpeg_limit.tile_width * (long)Jpeg_limit.tile_height) with {
-                GroupLimit = Some(new MTLSize((nint)Jpeg_limit.tile_width, (nint)Jpeg_limit.tile_height, 1)),
+                Collective = Some(new ThreadgroupShape(new MTLSize((nint)Jpeg_limit.tile_width, (nint)Jpeg_limit.tile_height, 1))),
                 Block = ((int)Jpeg_limit.tile_width, (int)Jpeg_limit.tile_height),
             },
             [input]);
@@ -291,7 +291,7 @@ internal sealed class PassGraph {
 
     private static Work Uniform(PixelPass input, QuantizationScheme.Uniform uniform) {
         KernelDispatch dispatch = QuantizationKernels.Uniform(uniform);
-        return dispatch.GroupLimit.IsSome ? new Work.Kernel(dispatch, [input]) : new Work.FusedChain(input, Straight(input, [dispatch]));
+        return dispatch.Collective.IsSome ? new Work.Kernel(dispatch, [input]) : new Work.FusedChain(input, Straight(input, [dispatch]));
     }
 
     private Fin<UInt128> Sampled(PixelPass.Generated pass, Func<Matrix3x2, ProceduralField> field, int spacing = 1, double period = 1d) {

@@ -65,8 +65,9 @@ public enum WeatherLayer: Sendable {
         let tintColor = SIMD4<Float>(tint.x * light, tint.y * light, tint.z * light, min(max(0, tint.w), 1))
         let velocity = wind - SIMD3<Float>(0, speed, 0)
         let boundedHaze = max(0, haze)
+        let drops = scatter.record(at: time.truncatingRemainder(dividingBy: 1024))
         let record = WeatherUniforms(
-            scatter: scatter.record(at: time.truncatingRemainder(dividingBy: 1024)), tint: tintColor, camera: camera, wind: velocity, nearest: distance.lowerBound, farthest: distance.upperBound,
+            density: drops.density, size: drops.size, elements: drops.elements, tint: tintColor, camera: camera, wind: velocity, nearest: distance.lowerBound, farthest: distance.upperBound,
             shutter: shutter, gusts: gusts, sway: sway, haze: boundedHaze, layers: UInt32(layers), gustRate: gustFrequency ?? -1, trailCells: appearance.trailLengthInCells,
             tailWidth: appearance.tailWidth, tailOpacity: appearance.tailOpacity, headOpacity: appearance.headOpacity, trailFalloff: appearance.opacityFalloff, edgeSoftness: appearance.edgeSoftness)
         let planes = Int((Double(layers) * Double(distance.upperBound) / (Double(distance.upperBound) - Double(distance.lowerBound))).rounded(.up)) + 1

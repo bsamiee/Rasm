@@ -45,13 +45,11 @@ class MaterialSource(Struct, frozen=True, kw_only=True):
     """Active Blender terminals, exported image assets and unsupported shader inputs."""
 
     sockets: SocketSources
-    surface: SocketOccurrence | None
+    terminals: Mapping[str, SocketOccurrence]
     rebuilt: bool
     assets: Mapping[bpy.types.Image, str]
     spaces: Mapping[PurePosixPath, str]
-    displacement: SocketOccurrence | None
     displacement_method: str
-    volume: bool
     unsupported: tuple[str, ...]
 
 
@@ -87,7 +85,12 @@ def material_source(export_texture: Callable[[bpy.types.Image], str], material: 
     sockets = SocketSources(upstream(feeds(nested((tree,)))))
 
     def terminals(node: bpy.types.Node | None, /) -> dict[str, SocketOccurrence]:
-        return {inlet.identifier: held for inlet in node.inputs for held in sockets.outputs(SocketOccurrence(inlet))} if node is not None else {}
+        return {
+            inlet.identifier: held
+            for inlet in (node.inputs if node is not None else ())
+            for held in sockets.providers(SocketOccurrence(inlet))
+            if sockets.follow(held) is None or (isinstance(held.socket, bpy.types.NodeSocketFloat) and held.socket.default_value)
+        }
 
     def dependencies(state: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
         linked = sockets.follow(state)
@@ -97,7 +100,7 @@ def material_source(export_texture: Callable[[bpy.types.Image], str], material: 
     nodes = tuple(dict.fromkeys(state.node for state in reached(active.values(), dependencies)))
     rebuilt = any(isinstance(node, bpy.types.ShaderNodeBsdfOpenPBR) or (isinstance(node, bpy.types.ShaderNodeBsdfMetallic) and node.fresnel_type == "PHYSICAL_CONDUCTOR") for node in nodes)
     images = dict.fromkeys(node.image for node in nodes if isinstance(node, bpy.types.ShaderNodeTexImage) and node.image is not None)
-    assets = {image: asset for image in images if (asset := export_texture(image))} if rebuilt or "Displacement" in active else {}
+    assets = {image: asset for image in images if (asset := export_texture(image))} if rebuilt or active.keys() & {"Displacement", "Thickness"} else {}
     changed = (name for name, state in active.items() if common.get(name) != state)
     omitted = (
         node.bl_idname
@@ -106,15 +109,13 @@ def material_source(export_texture: Callable[[bpy.types.Image], str], material: 
     )
     return MaterialSource(
         sockets=sockets,
-        surface=active.get("Surface"),
+        terminals=active,
         rebuilt=rebuilt,
         assets=assets,
         spaces={
             PurePosixPath(asset): PyOpenColorIO.ROLE_DATA if tag.ok.is_data else tag.ok.interop_id or tag.ok.colorspace for image, asset in assets.items() if isinstance(tag := ImageTag.of(image), Ok)
         },
-        displacement=active.get("Displacement"),
         displacement_method=material.displacement_method,
-        volume="Volume" in active,
         unsupported=tuple(dict.fromkeys((*changed, *omitted))),
     )
 

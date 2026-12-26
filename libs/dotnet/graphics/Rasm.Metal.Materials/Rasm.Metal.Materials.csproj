@@ -24,6 +24,7 @@
         <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" />
+        <PackageReference Include="System.IO.Hashing" />
         <PackageReference Include="UnitsNet" />
         <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
@@ -40,8 +41,7 @@
         <NativeLibrary Include="$(_NativeLibrary)" />
         <InterfaceHeader Include="$(NativeIncludeRoot)graphics/materials/**/*.h" />
         <BindingHeader Include="$(NativeIncludeRoot)graphics/materials/materials.h;$(NativeIncludeRoot)graphics/materials/lighting.h;$(NativeIncludeRoot)graphics/materials/preview.h" Access="Public" Presets="false" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)"
-            Using="Rasm.Imaging.Materials;Rasm.Imaging.Shading" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/scheduling/pace.h" MethodClassName="PaceTypes" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" />
+            Using="Rasm.Imaging.Materials;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
         <EmbeddedResource Include="$(NativeOutputRoot)xcode/$(_NativeLibrary)/$(_NativeLibrary).metallib" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
     </ItemGroup>
 </Project>

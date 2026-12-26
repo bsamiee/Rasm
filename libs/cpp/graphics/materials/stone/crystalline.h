@@ -76,13 +76,16 @@ struct Rock_section {
     metal_surface_properties surface;
     Stone_grain grain;
     Dual<2> buried;
+    float2 glints = 0.0F;
     uint phase;
     uint key;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto parted(const material_crystal_planes planes, const Crystallite crystal, const float3 axis, const Dual<3> mottle, const Surface_location at) -> Parting {
+// --- [PARTING]
+
+static inline auto sample_parting(const material_crystal_planes planes, const Crystallite crystal, const float3 axis, const Dual<3> mottle, const Surface_location at) -> Parting {
     const float opening = 0.5F * planes.width;
     const float mean = metal::min(safe_div(opening, planes.pitch), 0.5F);
     const auto split = [&] {
@@ -93,8 +96,11 @@ static inline auto parted(const material_crystal_planes planes, const Crystallit
     return planes.pitch > 0.0F && crystal.population == 1.0F ? split() : Parting{mean, 0.0F};
 }
 
-static inline auto sectioned(const material_rock_mineral mineral, const Crystallite crystal, const Surface_location at, const metal_surface_properties blank) -> Rock_section {
+// --- [CRYSTAL_SECTIONS]
+
+static inline auto sample_crystal_section(const material_rock_phase phase, const Crystallite crystal, const Surface_location at, const metal_surface_properties blank) -> Rock_section {
     constexpr uint tone_octaves = 4U;
+    const auto mineral = phase.mineral;
     const float pixel = at.footprint();
     const bool distinct = crystal.population == 1.0F;
     const float2 cores = 0.5F + (crystal.draw.zw - 0.5F) * metal::rsqrt(crystal.population);
@@ -106,8 +112,8 @@ static inline auto sectioned(const material_rock_mineral mineral, const Crystall
     const float band = metal::max(metal::max(pixel * metal::length(mottle.slope), grain.width), FLT_MIN);
     const float strung =
         metal::mix(grain.width, metal::smoothstep(-0.5F, 0.5F, (0.5F * grain.width - metal::abs(mottle.value)) / band), distinct ? noise_visibility(pixel / metal::max(grain.pitch, FLT_MIN)) : 0.0F);
-    const Parting broad = parted(mineral.cleavage, crystal, float3(0.0F, 0.0F, 1.0F), mottle, at);
-    const Parting cross = parted(mineral.crossing, crystal, float3(0.0F, 1.0F, 0.0F), mottle, at);
+    const Parting broad = sample_parting(mineral.cleavage, crystal, float3(0.0F, 0.0F, 1.0F), mottle, at);
+    const Parting cross = sample_parting(mineral.crossing, crystal, float3(0.0F, 1.0F, 0.0F), mottle, at);
     const float inside = 1.0F - metal::min(safe_div(mineral.rim_width, -crystal.edge.value, 1.0F), 1.0F);
     const float rim = mineral.rim_width <= 0.0F ? 0.0F : distinct ? coverage(-along(crystal.edge, at) - mineral.rim_width).value : 1.0F - inside * inside;
 
@@ -133,7 +139,7 @@ static inline auto sectioned(const material_rock_mineral mineral, const Crystall
     const auto lustrous = [&] {
         const float escape = ior - metal::sqrt(ior * ior - 1.0F) + mineral.luster_roughness * mineral.luster_roughness;
         const Facet planes = crystal.facet(metal::normalize(float3(broad.turn, cross.turn, 1.0F)), escape, at);
-        const float steep = metal::length(planes.plane.slope) / metal::length(at.dx);
+        const float steep = metal::length(metric_slope(at, planes.plane).xy);
         const float sine = metal::min(1.0F, 2.0F * ior * steep / (1.0F + steep * steep));
         const float mirrored = safe_div(sine / (1.0F + metal::sqrt(1.0F - sine * sine)), steep, ior);
         const float returned = mineral.glance * planes.seen * metal::saturate(1.0F + 2.0F * grain.mottle * mottle.value) * (1.0F - metal::max(broad.opened, cross.opened)) * (1.0F - rim);
@@ -146,15 +152,20 @@ static inline auto sectioned(const material_rock_mineral mineral, const Crystall
             &metal_surface_properties::conductor,
             &metal_surface_properties::edge,
             &metal_surface_properties::roughness>(rock, float4(1.0F), ior, mineral.gloss, 0.0F, float4(rock.specular.rgb, 0.0F), float4(luster, returned), luster, mineral.luster_roughness);
-        return with<&Rock_section::surface, &Rock_section::buried>(plain, inner, returned > 0.0F ? planes.plane * mirrored : Dual<2>(0.0F));
+        const float area = phase.habit.size * phase.habit.size;
+        const float density = distinct ? 0.0F : safe_div(returned, area);
+        return with<&Rock_section::surface, &Rock_section::buried, &Rock_section::glints>(
+            plain, inner, returned > 0.0F ? planes.plane * mirrored : Dual<2>(0.0F), density * float2(1.0F, mineral.luster_roughness * mineral.luster_roughness));
     };
     return mineral.glance > 0.0F ? lustrous() : plain;
 }
 
+// --- [MINERAL_PHASES]
+
 inline auto material_crystalline::operator()(const Surface_state held) const -> Surface_state {
     const Surface_location at = held.stock;
     const auto banded = [&] {
-        const Layer lamina = layering(restored(layering, at), Gradings::of(), Gradings::of(foliation)).lamina;
+        const Layer lamina = layering(restored(layering, at), Layer_grading::of(), Layer_grading::of(foliation)).lamina;
         return Crystal_setting{lamina.normal, Dual<3>(banding * metal::log(metal::max(lamina.grade.x, FLT_EPSILON))), fabric_pole(layering.inclination, layering.azimuth)};
     };
     const Rock_section bare{.surface = held.surface, .grain = {.softness = 0.0F, .edge = -INFINITY, .plane = 0.0F}, .buried = 0.0F, .phase = held.constituent, .key = 0U};
@@ -165,13 +176,18 @@ inline auto material_crystalline::operator()(const Surface_state held) const -> 
         banding > 0.0F ? banded() : fabric_setting(growth),
         bare,
         [&](const Rock_section before, const Crystallite crystal, const Dual<2> share) {
-            const Rock_section next = sectioned(phases[crystal.phase].mineral, crystal, at, held.surface);
+            const Rock_section next = sample_crystal_section(phases[crystal.phase], crystal, at, held.surface);
             const Rock_section most = share.value > 0.5F ? next : before;
-            return share.value < 1.0F ? with<&Rock_section::surface, &Rock_section::buried>(most, phase_mixed(before.surface, next.surface, share.value), mix(before.buried, next.buried, share.value))
-                                      : next;
+            return share.value < 1.0F
+                       ? with<&Rock_section::surface, &Rock_section::buried, &Rock_section::glints>(
+                             most, phase_mixed(before.surface, next.surface, share.value), mix(before.buried, next.buried, share.value), metal::mix(before.glints, next.glints, share.value))
+                       : next;
         });
     const Surface_state faced = finish.dressed(held.with<&Surface_state::surface, &Surface_state::constituent>(rock.surface, rock.phase), rock.grain);
-    return faced.with<&Surface_state::height, &Surface_state::element>(faced.height + rock.buried, held.element ^ rock.key);
+    const float density = faced.glint_density + rock.glints.x;
+    const float power = faced.glint_density * faced.glint_roughness * faced.glint_roughness + rock.glints.y;
+    return faced.with<&Surface_state::height, &Surface_state::element, &Surface_state::glint_density, &Surface_state::glint_roughness>(
+        faced.height + rock.buried, held.element ^ rock.key, density, metal::sqrt(safe_div(power, density)));
 }
 
 #endif

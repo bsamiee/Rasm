@@ -18,7 +18,6 @@
 #include <functional>
 #include <list>
 #include <memory>
-#include <mutex>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -333,6 +332,7 @@ struct Drag_base {
 class List_readers {
     friend struct List;
 
+    std::vector<unsigned int> retired_pipelines_{};
     std::size_t depth_{};
     bool adoption_queued_{};
 };
@@ -378,6 +378,8 @@ struct List : values::Protected_region::Retire_node, List_snapshot {
 
     auto evaluation(unsigned int serial, bool full = false) & [[clang::lifetimebound]] -> std::optional<Evaluation&>;
 
+    auto discard_pipeline_evaluations(unsigned int serial) -> void;
+
 private:
     auto finish_read(Clock::time_point now) noexcept -> void;
 };
@@ -409,7 +411,7 @@ public:
 
     virtual auto overlaid() const noexcept -> bool { return false; }
 
-    virtual auto rebind(const CRhinoViewport&, const CRhinoViewport&) -> std::expected<void, values::Rhino_error> { return std::unexpected{values::Rhino_error::mismatched}; }
+    virtual auto rebind(const rhino_uuid&, const rhino_uuid&) -> std::expected<void, values::Rhino_error> { return std::unexpected{values::Rhino_error::mismatched}; }
 
     virtual auto redefined(Clock::time_point) -> void {}
 
@@ -426,14 +428,15 @@ struct Animation_request {
 };
 
 struct Scene : std::enable_shared_from_this<Scene> {
-    Scene(std::shared_ptr<viewport::Displays> viewport_state, std::uint32_t list_serial, std::uint32_t host_serial) noexcept;
+    Scene(std::shared_ptr<viewport::Displays> viewport_state, std::uint32_t list_serial, std::uint32_t host_serial);
+
+    auto open() const noexcept -> bool;
 
     std::shared_ptr<Shaders> shaders{};
     std::shared_ptr<viewport::Displays> viewport;
     data::handles::Slot_map<std::shared_ptr<List>, rhino_handle, values::Rhino_error> lists;
     data::handles::Slot_map<std::shared_ptr<Host>, rhino_handle, values::Rhino_error> hosts;
     std::unique_ptr<CRhinoDisplayConduit> conduit{};
-    std::once_flag conducted{};
     std::flat_map<ON_Arrowhead::arrow_type, std::optional<double>> arrowhead_bases{};
     std::optional<Animation_request> animated{};
 };
@@ -452,11 +455,10 @@ namespace rhino::interactive {
 struct State {
     static constexpr std::uint32_t pool_count{3U};
 
-    State(const ON_UUID& product, std::shared_ptr<viewport::Displays> viewport, std::uint32_t first_pool);
+    State(const ON_UUID& product, const std::shared_ptr<viewport::Displays>& viewport, std::uint32_t first_pool);
     ~State();
 
-    auto release(rhino_handle handle) const noexcept -> std::expected<void, values::Rhino_error>;
-    auto close() const noexcept -> void;
+    auto release(rhino_handle handle) const -> std::expected<void, values::Rhino_error>;
 
     std::shared_ptr<hosts::Widgets> widgets;
     std::shared_ptr<hosts::Grips> grips;
@@ -737,7 +739,7 @@ auto settle(List& list, Clock::time_point now) -> void;
 auto transition_of(const rhino_transition& transition) -> std::expected<rhino_transition, values::Rhino_error>;
 
 auto set_list_values(
-    Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now, std::optional<const rhino_value_samples&> sampled)
+    const Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now, std::optional<const rhino_value_samples&> sampled)
     -> std::expected<void, values::Rhino_error>;
 
 auto ease(List& list, std::uint32_t first, std::span<const double> values, const rhino_transition& transition, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
@@ -767,7 +769,11 @@ auto set_apertures(Scene& state,
     std::span<const rhino_display_aperture_vertex> vertices,
     Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
-auto read_list_bounds(Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;
+auto read_list_bounds(const Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;
+
+auto read_view_bounds(Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid id, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;
+
+auto read_view_presentation(const Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid id) -> std::expected<rhino_display_presentation, values::Rhino_error>;
 
 auto draw_list(Scene& state, rhino_handle handle, CRhinoDisplayPipeline& target, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
@@ -800,15 +806,29 @@ auto redraw(const Host& host) -> void;
 auto redraw_hint(const Scene& state, const List& list, const CRhinoViewport& view) -> std::optional<unsigned int>;
 
 auto add_host(Scene& state, std::invocable<rhino_handle> auto make) -> std::expected<rhino_handle, values::Rhino_error> {
-    return state.hosts.add(std::move(make)).transform([&state](rhino_handle handle) {
-        const std::shared_ptr<Host> host = state.hosts.find(handle)->get();
+    const auto attach = [&](rhino_handle handle) {
+        return std::invoke_r<std::expected<std::shared_ptr<Host>, values::Rhino_error>>(std::move(make), handle).and_then([&state](std::shared_ptr<Host> host) {
+            const auto list = host->list();
+            const bool attached = state.open() && (list == rhino_handle{} || state.lists.find(list));
+            return values::require(attached, values::Rhino_error::missing)
+                .transform_error([&host](values::Rhino_error error) noexcept {
+                    values::Protected_region::end(std::move(host));
+                    return error;
+                })
+                .transform([&host] { return std::move(host); });
+        });
+    };
+    return state.hosts.add(attach).and_then([&state](rhino_handle handle) {
+        const auto host = *state.hosts.copy(handle);
         values::contain([&] {
             const values::Protected_region region;
             redraw(*host);
         });
-        return handle;
+        return values::require(state.open() && state.hosts.find(handle), values::Rhino_error::missing).transform([handle] { return handle; });
     });
 }
+
+auto lock_scene(const std::weak_ptr<Scene>& display) -> std::shared_ptr<Scene>;
 
 auto access_of(const std::weak_ptr<Scene>& display, rhino_handle list) -> std::optional<List_access>;
 

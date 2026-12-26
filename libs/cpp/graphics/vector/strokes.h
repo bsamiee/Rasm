@@ -341,8 +341,8 @@ template <typename Emit>
 // --- [CORNERS]
 
 template <typename Emit>
-[[gnu::always_inline]] static inline auto round_outline(
-    const float2 center, const float2 first, const float2 last, const float sweep, const Projection projection, const float tolerance, const Emit emit) -> void {
+[[gnu::noinline]] static inline auto round_outline(
+    const float2 center, const float2 first, const float2 last, const float sweep, const thread Projection& projection, const float tolerance, const thread Emit& emit) -> void {
     const auto rim = [&](const float share) {
         const float2 spoke = rotation(share * sweep) * (first - center);
         return Boundary{share <= 0.0F ? first : share >= 1.0F ? last : center + spoke, metal::copysign(1.0F, sweep) * float2(-spoke.y, spoke.x)};
@@ -351,8 +351,9 @@ template <typename Emit>
 }
 
 template <typename Emit>
-[[gnu::always_inline]] static inline auto cap_outline(
-    const vector_stroke stroke, const vector_cap cap, const float2 from, const float2 to, const uint seed, const Projection projection, const float tolerance, const Emit emit) -> void {
+[[gnu::noinline]] static inline auto cap_outline(
+    const thread vector_stroke& stroke, const vector_cap cap, const float2 from, const float2 to, const uint seed, const thread Projection& projection, const float tolerance, const thread Emit& emit)
+    -> void {
     const float2 across = to - from;
     const float2 outward = 0.5F * float2(across.y, -across.x);
     const auto line = [&](const float2 a, const float2 b) { emit_line(projection.point(a), projection.point(b), emit); };
@@ -379,8 +380,8 @@ template <typename Emit>
 }
 
 template <typename Emit>
-[[gnu::always_inline]] static inline auto join_outline(
-    const vector_stroke stroke, const Corner corner, const Band band, const bool continuous, const Projection projection, const float tolerance, const Emit emit) -> void {
+[[gnu::noinline]] static inline auto join_outline(
+    const thread vector_stroke& stroke, const Corner corner, const Band band, const bool continuous, const thread Projection& projection, const float tolerance, const thread Emit& emit) -> void {
     const float cosine = metal::dot(corner.arriving, corner.leaving);
     const float turn = metal::precise::atan2(wedge(corner.arriving, corner.leaving), cosine);
     const bool to_left = turn >= 0.0F;
@@ -443,8 +444,14 @@ template <typename Emit>
 // --- [BODIES]
 
 template <typename Banding, typename Emit>
-[[gnu::always_inline]] static inline auto run_outline(
-    const vector_stroke stroke, const Cubic_curve curve, const Stroke_run run, const Banding banding, const uint seed, const Projection projection, const float tolerance, const Emit emit) -> void {
+[[gnu::noinline]] static inline auto run_outline(const thread vector_stroke& stroke,
+    const thread Cubic_curve& curve,
+    const Stroke_run run,
+    const thread Banding& banding,
+    const uint seed,
+    const thread Projection& projection,
+    const float tolerance,
+    const thread Emit& emit) -> void {
     const auto cut = [&](const float t) {
         const Band band = banding(t);
         return Section{
@@ -571,8 +578,12 @@ template <typename Emit>
         const uint entries = metal::min(stroke.dash_count, uint(vector_dash_limit));
         const uint pairs = (entries & 1U) != 0U ? entries : entries / 2U;
         const auto entry = [&](const uint at) { return metal::max(source.dashes[stroke.first_dash + at % entries], 0.0F); };
-        const auto until = [&](const uint limit) { return fold(Steps<2U * vector_dash_limit>(limit), 0.0F, [&](const uint at, const float sum) { return sum + entry(at); }); };
-        const float period = until(2U * pairs);
+        metal::array<float2, vector_dash_limit> pattern;
+        const float period = fold(Steps<vector_dash_limit>(pairs), 0.0F, [&](const uint pair, const float start) {
+            const float end = start + entry(2U * pair);
+            pattern[pair] = float2(start, end);
+            return end + entry(2U * pair + 1U);
+        });
         const bool dashed = period > 0.0F;
         const float2 tapers = metal::max(float2(stroke.start_taper, stroke.end_taper), 0.0F);
         const bool varying = metal::any(tapers > 0.0F) || stroke.width_count != 0U;
@@ -605,37 +616,33 @@ template <typename Emit>
         const auto cycle_at = [&](const float2 at) { return metal::floor(safe_div(at + phase, float2(period))); };
         const float2 cycles = cycle_at(float2(traveled(shown_range.x), traveled(shown_range.y)) + reach * float2(-1.0F, 1.0F)) + float2(-1.0F, 0.0F);
         const float count = float(pairs) * metal::max(cycles.y - cycles.x + 1.0F, 0.0F);
-        const bool broken = dashed && count <= float(vector_curve_dash_limit);
-        const auto dash = [&](const float cycle, const uint pair) {
-            const float start = metal::fma(cycle, period, until(2U * pair) - phase);
-            return float2(start, start + entry(2U * pair));
-        };
+        const auto dash = [&](const float cycle, const uint pair) { return metal::fma(float2(cycle), float2(period), pattern[pair] - phase); };
         const auto covered = [&](const float at, const auto within) {
             const float cycle = cycle_at(float2(at)).x;
             return fold(Steps<2U * vector_dash_limit>(2U * pairs), false, [&](const uint slot, const bool held) { return held || within(dash(cycle - float(slot / pairs), slot % pairs)); });
         };
-        const bool wraps = broken && contour.closed != 0U && covered(0.0F, [](const float2 span) { return span.x <= 0.0F && span.y > 0.0F; })
+        const bool wraps = dashed && contour.closed != 0U && covered(0.0F, [](const float2 span) { return span.x <= 0.0F && span.y > 0.0F; })
                            && covered(whole, [&](const float2 span) { return span.x < whole && span.y >= whole; });
         const auto seen = [&](const uint at) { return at != vector_none && region.meets(moved(at), reach, shown); };
         const bool continuous = !dashed && !varying && stroke.offset == 0.0F;
         const bool2 joined = continuous ? bool2(seen(previous), seen(next)) : bool2(false);
         const uint seed = pcg(uint3(shape, index, 0U)).x;
-        const metal::array<float, 9> lengths = broken && !curve.straight() ? curve.lengths(length) : metal::array<float, 9>{};
+        const metal::array<float, 9> lengths = dashed && !curve.straight() ? curve.lengths(length) : metal::array<float, 9>{};
         const auto parameter_at = [&](const float distance) { return distance <= before ? 0.0F : distance >= after ? 1.0F : curve.parameter((distance - before) / (after - before), lengths); };
         const uint first = slice * uint(vector_slice_dashes);
-        const uint dashes = broken ? uint(count) : 1U;
+        const uint dashes = dashed ? uint(count) : 1U;
         const bool joining = fold(Steps<uint(vector_slice_dashes)>(metal::subsat(dashes, first)), false, [&](const uint step, const bool held) {
             const uint slot = first + step;
-            const float2 span = broken ? dash(cycles.x + float(slot / pairs), slot % pairs) : float2(-INFINITY, INFINITY);
+            const float2 span = dashed ? dash(cycles.x + float(slot / pairs), slot % pairs) : float2(-INFINITY, INFINITY);
             const float2 kept(metal::max(span.x, 0.0F), metal::min(span.y, whole));
             const float2 own(metal::max(kept.x, before), metal::min(kept.y, after));
             const bool dotted = dot || span.x == span.y;
-            const bool starts = broken ? kept.x >= before && (kept.x < after || last) && !(wraps && kept.x <= 0.0F) : previous == vector_none;
-            const bool ends = dotted ? starts : broken ? kept.y > before && kept.y <= after && !(wraps && span.y >= whole) : next == vector_none;
-            const bool through = !broken || (span.x < after && (last ? wraps && span.y >= after : span.y > after));
+            const bool starts = dashed ? kept.x >= before && (kept.x < after || last) && !(wraps && kept.x <= 0.0F) : previous == vector_none;
+            const bool ends = dotted ? starts : dashed ? kept.y > before && kept.y <= after && !(wraps && span.y >= whole) : next == vector_none;
+            const bool through = !dashed || (span.x < after && (last ? wraps && span.y >= after : span.y > after));
             const auto body = [&] {
                 const Stroke_run run{
-                    broken ? float2(parameter_at(own.x), parameter_at(own.y)) : float2(0.0F, float(extended)),
+                    dashed ? float2(parameter_at(own.x), parameter_at(own.y)) : float2(0.0F, float(extended)),
                     ordered(start_trims.x, end_trims.x),
                     ordered(start_trims.y, end_trims.y),
                     starts ? stroke.start_cap : vector_cap_butt,
@@ -643,10 +650,10 @@ template <typename Emit>
                     joined.x,
                     joined.y
                 };
-                const uint key = broken ? as_type<uint>(int(cycles.x)) * pairs + slot : 0U;
+                const uint key = dashed ? as_type<uint>(int(cycles.x)) * pairs + slot : 0U;
                 run_outline(stroke, curve, run, banding, branch(seed, key), shown, tolerance, emit);
             };
-            !broken || own.x < own.y || (dotted && starts && kept.x <= kept.y) ? body() : void();
+            !dashed || own.x < own.y || (dotted && starts && kept.x <= kept.y) ? body() : void();
             return held || through;
         });
         const auto join = [&] {

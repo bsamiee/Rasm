@@ -203,31 +203,6 @@ internal static class AnalysisMesh {
         }).Run().MapFail(error => Dispose(copies).Return(error));
     }
 
-    internal static Fin<Mesh[]> Tessellate(GeometryBase geometry, Option<MeshingParameters> meshing)
-        => Try.lift(Fin<Mesh[]> () => {
-            using MeshingParameters? fallback = meshing.IsNone && geometry is Brep or Surface ? MeshingParameters.DefaultAnalysisMesh : null;
-            MeshingParameters? parameters = meshing.ValueUnsafe() ?? fallback;
-            return geometry switch {
-                Mesh mesh => One(mesh.DuplicateMesh()),
-                Brep brep => Optional(Mesh.CreateFromBrep(brep, parameters)).Filter(static parts => parts.Length > 0)
-                    .ToFin(Fault.Of(RhinoReason.Declined, brep.ObjectType)),
-                SubD subd => One(meshing.Match(
-                    Some: active => {
-                        using SubDDisplayParameters display = active.SubDDisplayParameters();
-                        return display.MeshLocation is SubDComponentLocation.ControlNet
-                            ? Mesh.CreateFromSubDControlNetWithTextureCoordinates(subd)
-                            : Mesh.CreateFromSubD(subd, checked((int)display.DisplayDensity(subd)));
-                    },
-                    None: () => Mesh.CreateFromSubD(subd))),
-                Extrusion extrusion => One(meshing.IsNone && extrusion.GetMesh(MeshType.Analysis) is { } existing
-                    ? existing.DuplicateMesh() : Mesh.CreateFromExtrusion(extrusion, parameters)),
-                Surface surface => One(Mesh.CreateFromSurface(surface, parameters)),
-                _ => Fault.Of(RhinoReason.Unsupported, geometry.GetType()),
-            };
-
-            Fin<Mesh[]> One(Mesh? mesh) => mesh is null ? Fault.Of(RhinoReason.Declined, geometry.ObjectType) : Fin.Succ<Mesh[]>([mesh]);
-        }).Run();
-
     internal static Fin<Unit> Paint(Mesh mesh, double[] values, ColorLookup lookup, int part)
         => values.Length is 0 ? unit : Try.lift(Fin<Unit> () => {
             Color[] colors = GC.AllocateUninitializedArray<Color>(values.Length);

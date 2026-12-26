@@ -278,7 +278,7 @@ extension MTLPixelFormat {
 extension CGRect {
     var hasFinitePixels: Bool { !isEmpty && !isInfinite && minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite }
 
-    func finitePixelExtent() throws(RenderingError) -> (integral: CGRect, width: Int, height: Int) {
+    package func finitePixelExtent() throws(RenderingError) -> (integral: CGRect, width: Int, height: Int) {
         switch hasFinitePixels {
         case true: ()
         case false: throw .unmet(.region)

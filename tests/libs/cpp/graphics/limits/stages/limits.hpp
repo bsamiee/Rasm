@@ -54,10 +54,8 @@ auto outliers(std::span<const float> lanes, std::span<const Property> properties
 
 // --- [LAWS]
 
-auto expect_bounded_at_limits(const Subject& subject) -> void;
+auto expect_bounded_at_limits(std::string_view name) -> void;
 
-auto expect_return_past_limits(const Subject& subject) -> void;
-
-auto subject(std::string_view name) -> const Subject&;
+auto expect_return_past_limits(std::string_view name) -> void;
 
 }

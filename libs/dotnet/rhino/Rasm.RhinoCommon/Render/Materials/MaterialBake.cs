@@ -1,27 +1,28 @@
-using System.Drawing;
 using System.Globalization;
+using System.IO.Hashing;
 using System.Numerics;
-using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Quantization;
 using Rasm.Metal.Materials;
-using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.PlugIns;
-using Rasm.Storage.Digests;
+using Rasm.RhinoCommon.Render.Content;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Materials;
 
@@ -36,155 +37,239 @@ public sealed partial class MaterialDetail {
     internal int Kept { get; }
 }
 
-public sealed record MaterialSlot(TextureType Role, ImmutableArray<float> Level, bool Varies);
+public sealed record MaterialSlot(TextureType Role, ImmutableArray<float> Level, bool Textured);
 
-public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Width, double Relief) {
+public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Relief) {
     private const string Manifest = "slots.json";
-    private const double BumpDepth = 0.2d;
 
-    private static readonly Seq<TextureType> s_roles = [
-        TextureType.PBR_BaseColor, TextureType.PBR_Metallic, TextureType.PBR_Roughness, TextureType.PBR_Specular,
-        TextureType.PBR_Anisotropic, TextureType.PBR_Anisotropic_Rotation, TextureType.PBR_Sheen,
-        TextureType.PBR_Clearcoat, TextureType.PBR_ClearcoatRoughness, TextureType.PBR_ClearcoatBump,
-        TextureType.PBR_Subsurface, TextureType.PBR_SubsurfaceScattering, TextureType.PBR_Emission,
-        TextureType.PBR_Alpha, TextureType.Opacity, TextureType.PBR_OpacityIor, TextureType.PBR_OpacityRoughness, TextureType.Bump,
-    ];
+    private static readonly FrozenDictionary<MaterialDetail, IAsyncCache<UInt128, MaterialBake>> s_bakes = MaterialDetail.Items.ToFrozenDictionary(
+        static detail => detail, static detail => new ConcurrentLruBuilder<UInt128, MaterialBake>().WithCapacity(detail.Kept).WithAtomicGetOrAdd().AsAsyncCache().Build());
 
-    private static readonly FrozenDictionary<MaterialDetail, ICache<string, Task<Fin<MaterialBake>>>> s_bakes = MaterialDetail.Items.ToFrozenDictionary(static detail => detail, Cache);
+    public double Emission { get; init; } = 1d;
+    public double ScatteringRadius { get; init; }
 
     [JsonIgnore] public string Folder { get; init; } = "";
 
+    [JsonIgnore] internal uint Revision { get; init; }
+
     // --- [BAKES]
 
-    public static UnitsNet.Length Span(MaterialDesign design)
-        => UnitsNet.Length.FromMeters(Quantities.Exact(design.Steps.Map(static step => step.Stage.Width).Fold(0f, float.Max) switch { > 0f and var width => width, _ => 1d }));
+    public static IO<T> InBackground<T>(IO<T> work)
+        => IO.liftVAsync(env => RhinoApp.IsOnMainThread switch {
+            true => new ValueTask<T>(Task.Run(() => work.RunAsync(env).AsTask(), env.Token)),
+            false => work.RunAsync(env),
+        });
 
-    public static IO<MaterialBake> Of(MaterialDesign design, MaterialDetail detail)
-        => IO.lift(() => StartAsync(design, detail)).Bind(static baking => Session.Waited(token => baking.WaitAsync(token))).Bind(static baked => IO.lift(baked));
+    private static XxHash128 Digest() => new XxHash128()
+        .Id(typeof(MaterialBake).Assembly.ManifestModule.ModuleVersionId)
+        .Id(typeof(MaterialMaps).Assembly.ManifestModule.ModuleVersionId)
+        .Text(MaterialListing.Current.Digest);
 
-    internal static Task<Fin<MaterialBake>> StartAsync(MaterialDesign design, MaterialDetail detail)
-        => s_bakes[detail].GetOrAdd(design.To(), static (_, held) => Session.StartAsync(Kept(held.design, held.detail)), (design, detail));
+    public static IO<UInt128> Identity(MaterialDesign design, int texels)
+        => design.AssetDigest.Map(assets => Digest().Id(typeof(MaterialLibrary).Assembly.ManifestModule.ModuleVersionId)
+            .Text(design.To()).Digest(assets).Integer(texels).GetCurrentHashAsUInt128());
 
-    internal static Option<MaterialBake> Finished(MaterialDesign design, MaterialDetail detail)
-        => s_bakes[detail].TryGet(design.To(), out Task<Fin<MaterialBake>>? baking) && baking is { IsCompletedSuccessfully: true, Result: var baked } ? baked.ToOption() : None;
+    public static IO<MaterialBake> Of(MaterialDesign design, MaterialDetail detail, Option<RhinoDoc> document = default)
+        => document.Match(Some: doc => MetalMaterial.Resolve(design, doc), None: () => IO.pure(design))
+            .Bind(resolved => InBackground(Identity(resolved, detail.Texels).Bind(key => Kept(key, detail,
+                MaterialLibrary.Default.Bind(library => library.Baked(resolved, Some(resolved.Width), detail.Texels, MaterialTexture.Properties))))));
 
-    private static ICache<string, Task<Fin<MaterialBake>>> Cache(MaterialDetail detail) {
-        ICache<string, Task<Fin<MaterialBake>>> cache = new ConcurrentLruBuilder<string, Task<Fin<MaterialBake>>>().WithCapacity(detail.Kept).WithAtomicGetOrAdd().Build();
-        _ = Optional(cache.Events.Value).Iter(static events => events.ItemRemoved += static (_, removed) =>
-            ignore(removed.Value?.ContinueWith(static ended => ended.Result.Iter(static bake => ignore(Session.Run(bake.Unshadowed))), CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default)));
-        return cache;
+    public static IO<PhysicalMaterial> Import(MaterialMaps maps)
+        => InBackground(from key in IO.lift(() => Digest().Text(nameof(MaterialMaps)).ExtentValue(maps.Extent)
+                .Integer(maps.Window.X).Integer(maps.Window.Y).Integer(maps.Window.Width).Integer(maps.Window.Height)
+                .Bytes(MemoryMarshal.AsBytes([maps.Uniform]))
+                .Sequence(toSeq(maps.Planes), static (held, plane) => held.Integer((int)plane.Channel.Property).Bytes(MemoryMarshal.AsBytes(plane.Pixels.Block)))
+                .GetCurrentHashAsUInt128())
+                        from bake in Kept(key, MaterialDetail.Resting, IO.pure(maps))
+                        from material in IO.lift(() => bake.Editable(TextureProjection.From(maps))).OnMainThread
+                        select material);
+
+    private static IO<MaterialBake> Kept(UInt128 key, MaterialDetail detail, IO<MaterialMaps> maps) {
+        IAsyncCache<UInt128, MaterialBake> cache = s_bakes[detail];
+        IO<MaterialBake> source = Stored(key, detail, maps);
+        IO<MaterialBake> read = IO.liftAsync(env => cache.GetOrAddAsync(key, static (_, producer) =>
+            producer.Source.RunAsync(producer.Token).AsTask(), (Source: source, env.Token)).AsTask().WaitAsync(env.Token));
+        return read.Bind(bake => bake.Available switch {
+            true => IO.pure(bake),
+            false => IO.lift(() => ignore(cache.TryRemove(key))) >> read,
+        });
     }
 
-    private static IO<MaterialBake> Kept(MaterialDesign design, MaterialDetail detail)
+    private static IO<MaterialBake> Stored(UInt128 key, MaterialDetail detail, IO<MaterialMaps> maps)
         => from root in IO.lift(HostLifecycle.SettingsDirectory)
-           let folder = Path.Join(root.To(), nameof(MetalMaterial), ContentKeys.Of(nameof(MaterialBake), stream =>
-               stream.Text(design.To()).Text(MaterialListing.Current.Digest)).ToString("x32", CultureInfo.InvariantCulture))
-           from held in IO.lift(() => Path.Join(folder, Manifest) is var manifest && File.Exists(manifest)
-               ? Optional(JsonSerializer.Deserialize<MaterialBake>(File.ReadAllBytes(manifest))) : None)
-           from bake in held.Map(IO.pure).IfNone(() => Formed(design, detail, folder))
-           select bake with { Folder = folder };
+           let folder = Path.Join(root.To(), nameof(MetalMaterial), key.ToString("x32", CultureInfo.InvariantCulture))
+           from manifest in IO.lift(FilePath.From(Path.Join(folder, Manifest)))
+           from held in IO.lift(() => File.Exists(manifest.To()) switch {
+               true => Optional(JsonSerializer.Deserialize<MaterialBake>(File.ReadAllBytes(manifest.To())))
+                   .Map(bake => bake with { Folder = folder }).Filter(static bake => bake.Available),
+               false => Option<MaterialBake>.None,
+           })
+           from bake in held.Map(IO.pure).IfNone(() => maps.Bind(source => Formed(source, detail, folder, manifest)))
+           select bake with { Folder = folder, Revision = uint.CreateTruncating(key) };
 
-    private static IO<MaterialBake> Formed(MaterialDesign design, MaterialDetail detail, string folder)
-        => from library in MaterialLibrary.Default
-           let span = Span(design)
-           from maps in library.Baked(design, Some(span), detail.Texels)
-           let relief = Relieved(maps)
-           from slots in s_roles.MapM(role => Slotted(maps, role, relief, Path.Join(folder, Named(role)), detail))
-           let bake = new MaterialBake([.. slots], span.Meters.ToDouble(), relief.Meters.ToDouble()) { Folder = folder }
-           from stored in when(detail == MaterialDetail.Resting,
-               IO.lift(FilePath.From(Path.Join(folder, Manifest)))
-                   .Bind(file => FilePublication.Write(file, stream => IO.lift(() => JsonSerializer.Serialize(stream, bake)), durability: Durability.Atomic))
-               >> bake.Unshadowed).As()
+    private static IO<MaterialBake> Formed(MaterialMaps maps, MaterialDetail detail, string folder, FilePath manifest)
+        => from measurements in IO.lift(() => Measured(maps))
+           from slots in MaterialTexture.Roles.MapM(role => measurements.Slotted(maps, role, Path.Join(folder, Named(role)), detail))
+           let bake = measurements with { Slots = [.. slots] }
+           from stored in FilePublication.Write(manifest, stream => IO.lift(() => JsonSerializer.Serialize(stream, bake)), durability: Durability.Atomic)
            select bake;
 
-    private static IO<MaterialSlot> Slotted(MaterialMaps maps, TextureType role, UnitsNet.Length relief, string path, MaterialDetail detail)
-        => from pixels in IO.lift(() => MaterialTexture.Evaluated(maps, role, relief, whiteLuminance: Brightest(maps)))
-           let slot = new MaterialSlot(role, Mean(pixels), Varied(pixels))
-           from published in when(slot.Varies, detail.Switch(
-               (pixels, path),
-               moving: static held => (
-                   from stream in use(static () => new MemoryStream())
-                   from written in new ImageFile.Raster(held.pixels, Alpha: false, new RasterCodec.Png(Wide: false)).Write(FileMetadata.Empty, stream)
-                   from bitmap in use(() => new Bitmap(stream))
-                   from shadowed in Calls.Accepted(() => TextureCache.Set(held.path, bitmap)).OnMainThread
-                   select unit).Bracket(),
-               resting: static held => IO.lift(FilePath.From(held.path)).Bind(file => FilePublication.Write(file, stream =>
-                   new ImageFile.Raster(held.pixels, Alpha: false, new RasterCodec.Png(Wide: true)).Write(FileMetadata.Empty, stream), durability: Durability.Atomic)))).As()
-           select slot;
+    private IO<MaterialSlot> Slotted(MaterialMaps maps, TextureType role, string path, MaterialDetail detail) {
+        return from pixels in IO.lift(() => MaterialTexture.Evaluated(maps, role,
+               UnitsNet.Length.FromMeters(Quantities.Exact(Relief)), whiteLuminance: UnitsNet.Luminance.FromCandelasPerSquareMeter(Quantities.Exact(Emission)),
+               scatteringRadius: UnitsNet.Length.FromMeters(Quantities.Exact(ScatteringRadius)), compact: true))
+               let slot = new MaterialSlot(role, Mean(pixels), Textured(role, pixels))
+               from published in when(slot.Textured, IO.lift(FilePath.From(path)).Bind(file => FilePublication.Write(file, stream =>
+                   Encoded(pixels).Write(FileMetadata.Empty, stream), durability: Durability.Atomic))).As()
+               select slot;
 
-    private IO<Unit> Unshadowed => MainLoop.Post(IO.lift(() => Files.Iter(static file => ignore(TextureCache.Remove(file.To())))));
+        Imaging.Files.ImageFile Encoded(PixelFrame frame)
+            => MaterialTexture.Floating(role) switch {
+                true => new Imaging.Files.ImageFile.Exr([new ExrLayer<PixelFrame>(None, frame, ExrChannels.Rgb)], OutputDepth.Float32, ExrCompression.Zip, Multipart: false),
+                false => new Imaging.Files.ImageFile.Raster(MaterialTexture.Displayed(frame), Alpha: false, new RasterCodec.Png(Wide: detail == MaterialDetail.Resting)),
+            };
+    }
 
-    private static string Named(TextureType role) => $"{role}{RasterCodec.Png.Suffix}";
+    private static string Named(TextureType role) => MaterialTexture.Floating(role) switch {
+        true => $"{role}{Imaging.Files.ImageFile.Exr.Suffix}",
+        false => $"{role}{RasterCodec.Png.Suffix}",
+    };
+
+    private bool Available => Slots.All(slot => !slot.Textured || File.Exists(Path.Join(Folder, Named(slot.Role))));
 
     // --- [MEASURES]
 
-    private static UnitsNet.Length Relieved(MaterialMaps maps)
-        => UnitsNet.Length.FromMeters(Quantities.Exact(2d * maps.Plane(material_property.height).Map(static height =>
-            (double)float.Abs(TensorPrimitives.MaxMagnitude(height.Map(new PixelContent.Values(), static texel => new Vector4(texel.X)).Block))).IfNone(0d) switch {
-                > 0d and var reach => reach,
-                _ => 1d,
-            }));
+    private static MaterialBake Measured(MaterialMaps maps) {
+        double relief = 2d * Peak(material_property.coat_height).X;
+        Vector4 radius = Peak(material_property.subsurface_radius);
+        return new MaterialBake([], relief) {
+            Emission = double.Max(Peak(material_property.emission).W, 1d),
+            ScatteringRadius = double.Max(radius.X, double.Max(radius.Y, radius.Z)),
+        };
 
-    private static UnitsNet.Luminance Brightest(MaterialMaps maps)
-        => UnitsNet.Luminance.FromCandelasPerSquareMeter(Quantities.Exact(float.Max(maps.Uniform.surface.emission[3], 1f)));
+        Vector4 Peak(material_property property) => maps.Plane(property).Map(static pixels => pixels.Bounds)
+            .Map(static bounds => Vector4.Max(Vector4.Abs(bounds.Low), Vector4.Abs(bounds.High)))
+            .IfNone(() => Vector4.Abs(maps.Uniform.Values(property)));
+    }
 
-    private static bool Varied(PixelFrame pixels) {
+    private static bool Textured(TextureType role, PixelFrame pixels) {
         ReadOnlySpan<Vector4> texels = MemoryMarshal.Cast<float, Vector4>(pixels.Block);
-        return texels.ContainsAnyExcept(texels[0]);
+        Vector4 first = texels[0];
+        return role switch {
+            TextureType.Bump or TextureType.PBR_ClearcoatBump when first.AsVector3() != new Vector3(0.5f, 0.5f, 1f) => true,
+            TextureType.PBR_AmbientOcclusion when first.X is not 1f => true,
+            TextureType.PBR_Displacement when first.X is not 0.5f => true,
+            _ => texels.ContainsAnyExcept(first),
+        };
     }
 
     private static ImmutableArray<float> Mean(PixelFrame pixels) {
-        ReadOnlySpan<Vector4> texels = MemoryMarshal.Cast<float, Vector4>(pixels.Block);
-        Vector256<double> sum = Vector256<double>.Zero;
-        foreach (ref readonly Vector4 texel in texels)
-            sum += Vector256.WidenLower(texel.AsVector128().ToVector256Unsafe());
-        Vector256<double> mean = sum / texels.Length;
-        return [(float)mean[0], (float)mean[1], (float)mean[2]];
+        Vector4 average = pixels.Mean;
+        Vector4 level = pixels.Content.Encoding.Map(encoding => encoding.Transform(ColorEncoding.Srgb)(average)).IfNone(average);
+        return [level.X, level.Y, level.Z];
     }
 
     // --- [MATERIALS]
 
-    public Seq<FilePath> Files => toSeq(Slots).Filter(static slot => slot.Varies).Choose(slot => FilePath.From(Path.Join(Folder, Named(slot.Role))).ToOption()).Strict();
-
-    public Unit Written(Material target, LengthUnit units, bool pictures = true) {
+    private Fin<PhysicalMaterial> Editable(TextureProjection projection, Option<MaterialFinish> original = default) {
+        using Material target = new();
         target.ToPhysicallyBased();
-        PhysicallyBasedMaterial surface = target.PhysicallyBased;
-        _ = toSeq(Slots).Iter(slot => Leveled(surface, slot.Role, slot.Level));
-        _ = toSeq(Slots).Filter(slot => slot.Varies && pictures).Iter(slot => ignore(surface.SetTexture(Pictured(slot, LengthUnit.Scale(in units, in LengthUnit.Meters)), slot.Role)));
+        Rhino.DocObjects.PhysicallyBasedMaterial surface = target.PhysicallyBased;
+        surface.UseBaseColorTextureAlphaForObjectAlphaTransparencyTexture = false;
+        Seq<MaterialSlot> slots = original.Map(SlotsFor).IfNone(() => toSeq(Slots));
+        _ = slots.Iter(slot => Leveled(surface, slot.Role, slot.Level, 1d, 1d));
+        return slots.Filter(static slot => slot.Textured).Traverse(slot =>
+            FilePath.From(Path.Join(Folder, Named(slot.Role))).Map(file => MaterialTexture.Sampled(slot.Role, file, projection,
+                UnitsNet.Length.FromMeters(Quantities.Exact(Relief)), UnitsNet.Length.FromMeters(Quantities.Exact(ScatteringRadius)))))
+            .As().Map(textures => PhysicalMaterial.Surface(surface, LengthUnit.Meters, Emission, textures, original));
+    }
+
+    [JsonIgnore] public Seq<FilePath> Files => toSeq(Slots).Filter(static slot => slot.Textured).Choose(slot => FilePath.From(Path.Join(Folder, Named(slot.Role))).ToOption()).Strict();
+
+    [JsonIgnore] public bool HasRelief => Slots.Any(static slot => slot is { Role: TextureType.PBR_Displacement, Textured: true });
+
+    public Seq<MaterialSlot> SlotsFor(MaterialFinish finish) => toSeq(Slots).Filter(slot => slot.Role switch {
+        TextureType.PBR_Displacement => finish.Displacement,
+        TextureType.Bump => !finish.Displacement || !HasRelief,
+        _ => true,
+    }).Strict();
+
+    public IO<Unit> Displace(RhinoDoc doc, MaterialFinish finish, Seq<ObjRef> targets)
+        => (from relief in IO.lift(() => Fault.Unless(HasRelief, RhinoReason.Missing, TextureType.PBR_Displacement))
+            from file in IO.lift(FilePath.From(Path.Join(Folder, Named(TextureType.PBR_Displacement))))
+            let image = MaterialTexture.Image(TextureType.PBR_Displacement, file) with { Projection = Some(finish.Projection) }
+            from content in Contents.Pending(Contents.Create(doc, image.Source, Some(MetalMaterial.Titled(finish.Design))))
+            from texture in IO.lift(() => Conversions.Cast<RenderTexture>(content, image))
+            from edited in Contents.Edit(texture, image.Settings())
+            let held = toSeq(doc.RenderTextures).Find(row => row.TypeId == texture.TypeId && row.RenderHash == texture.RenderHash
+                && string.Equals(row.Filename, texture.Filename, StringComparison.Ordinal)).IfNone(texture)
+            let half = UnitsNet.Length.FromMeters(Quantities.Exact(Relief / 2d))
+            let settings = new TextureDisplacement(texture.GetMappingChannel(), -half, half)
+            from assigned in Contents.Assign(doc, held, new ContentTarget.Displacement(targets, settings))
+            select unit).Bracket().OnMainThread;
+
+    public IO<RenderMaterial> Physical(RhinoDoc doc, MaterialFinish finish, Option<string> name = default)
+        => IO.lift(() => Editable(finish.Projection, Some(finish))).Bind(state =>
+            Scopes.Transfer(state.Create(doc, name || Some(MetalMaterial.Titled(finish.Design))), material => IO.lift(() => {
+                material.DefaultPreviewSize = Quantities.As(finish.Width, doc.ModelUnits);
+                return material;
+            }))).OnMainThread;
+
+    public Unit Written(Material target, RhinoDoc? doc, MaterialFinish finish, bool pictures = true) {
+        target.ToPhysicallyBased();
+        Rhino.DocObjects.PhysicallyBasedMaterial surface = target.PhysicallyBased;
+        LengthUnit units = doc?.ModelUnits ?? LengthUnit.Meters;
+        double metersPerUnit = LengthUnit.Scale(in units, in LengthUnit.Meters);
+        surface.UseBaseColorTextureAlphaForObjectAlphaTransparencyTexture = false;
+        Seq<MaterialSlot> slots = SlotsFor(finish);
+        TextureProjection projection = finish.Projection;
+        _ = slots.Iter(slot => Leveled(surface, slot.Role, slot.Level, metersPerUnit, Emission));
+        _ = slots.Filter(slot => pictures && slot.Textured).Traverse(Picture).As().ThrowIfFail();
         surface.SynchronizeLegacyMaterial();
         return unit;
+
+        Fin<Unit> Picture(MaterialSlot slot) {
+            TextureType role = slot.Role;
+            using SimulatedTexture placement = new(doc) { Filename = Path.Join(Folder, Named(slot.Role)) };
+            projection.Place(placement, metersPerUnit);
+            using Texture picture = placement.Texture();
+            picture.Enabled = true;
+            picture.TextureType = role;
+            picture.TreatAsLinear = !MaterialTexture.Colored(role);
+            picture.ApplyUvwTransform = true;
+            double amount = role switch {
+                TextureType.PBR_Displacement => Relief / metersPerUnit,
+                TextureType.PBR_SubsurfaceScatteringRadius => ScatteringRadius / metersPerUnit,
+                TextureType.PBR_Emission => Emission,
+                _ => 1d,
+            };
+            picture.SetAlphaBlendValues(amount, 1d, 0d, 0d, 0d);
+            return Fault.Unless(surface.SetTexture(picture, role), RhinoReason.Declined, role);
+        }
     }
 
-    private Texture Pictured(MaterialSlot slot, double metersPerUnit) {
-        Texture picture = new() {
-            FileReference = Rhino.FileIO.FileReference.CreateFromFullPath(Path.Join(Folder, Named(slot.Role))),
-            TextureType = slot.Role, ProjectionMode = TextureProjectionModes.WcsBox, TreatAsLinear = !slot.Role.Colored,
-            WrapU = TextureUvwWrapping.Repeat, WrapV = TextureUvwWrapping.Repeat,
-            ApplyUvwTransform = true, UvwTransform = Transform.Scale(Point3d.Origin, metersPerUnit / Width),
-        };
-        picture.SetAlphaBlendValues(slot.Role is TextureType.Bump or TextureType.PBR_ClearcoatBump ? Relief / metersPerUnit / BumpDepth : 1d, 1d, 0d, 0d, 0d);
-        return picture;
-    }
-
-    private static Unit Leveled(PhysicallyBasedMaterial surface, TextureType role, ImmutableArray<float> level) {
+    private Unit Leveled(Rhino.DocObjects.PhysicallyBasedMaterial surface, TextureType role, ImmutableArray<float> level, double metersPerUnit, double emission) {
         Color4f color = new(level[0], level[1], level[2], 1f);
         double value = level[0];
         return role switch {
             TextureType.PBR_BaseColor => ignore(surface.BaseColor = color),
             TextureType.PBR_SubsurfaceScattering => ignore(surface.SubsurfaceScatteringColor = color),
-            TextureType.PBR_Emission => ignore(surface.Emission = color),
+            TextureType.PBR_SubsurfaceScatteringRadius => ignore(surface.SubsurfaceScatteringRadius = value * ScatteringRadius / metersPerUnit),
+            TextureType.PBR_Emission => ignore(surface.Emission = new Color4f((float)(color.R * emission), (float)(color.G * emission), (float)(color.B * emission), 1f)),
             TextureType.PBR_Metallic => ignore(surface.Metallic = value),
             TextureType.PBR_Roughness => ignore(surface.Roughness = value),
             TextureType.PBR_Specular => ignore(surface.Specular = value),
+            TextureType.PBR_SpecularTint => ignore(surface.SpecularTint = value),
             TextureType.PBR_Anisotropic => ignore(surface.Anisotropic = value),
             TextureType.PBR_Anisotropic_Rotation => ignore(surface.AnisotropicRotation = value),
             TextureType.PBR_Sheen => ignore(surface.Sheen = value),
+            TextureType.PBR_SheenTint => ignore(surface.SheenTint = value),
             TextureType.PBR_Clearcoat => ignore(surface.Clearcoat = value),
             TextureType.PBR_ClearcoatRoughness => ignore(surface.ClearcoatRoughness = value),
             TextureType.PBR_Subsurface => ignore(surface.Subsurface = value),
             TextureType.PBR_Alpha => ignore(surface.Alpha = value),
             TextureType.Opacity => ignore(surface.Opacity = value),
-            TextureType.PBR_OpacityIor => ignore(surface.OpacityIOR = 1d + value),
+            TextureType.PBR_OpacityIor => ignore(surface.OpacityIOR = value),
             TextureType.PBR_OpacityRoughness => ignore(surface.OpacityRoughness = value),
             _ => unit,
         };

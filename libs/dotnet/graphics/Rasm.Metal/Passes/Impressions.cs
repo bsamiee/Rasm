@@ -18,7 +18,8 @@ internal static class Impressions {
     private const MPSImageFeatureChannelFormat Coverage = MPSImageFeatureChannelFormat.Float16;
 
     private sealed record Impression(
-        Printing.Sheet Sheet, Parameters Process, ReadOnlyMemory<float> Paper, PixelPass Inks, PixelPass Table, Option<PixelPass> Thresholds, PixelExtent Extent);
+        Printing.Sheet Sheet, Parameters Process, ReadOnlyMemory<float> Paper, PixelPass Inks, PixelPass Table, Option<PixelPass> Thresholds,
+        Option<PixelPass> Lamp, PixelExtent Extent, bool Material);
 
     internal static Fin<Work> Encode(Printing field, PixelExtent extent)
         => field switch {
@@ -31,11 +32,22 @@ internal static class Impressions {
                 (Process: Parameters.Of(table.Process), Inks: inks, Plates: (long)table.Process.count), new TensorImage(extent, Channels(table.Process)), Separated)),
             Printing.SheetRelief relief => Work.Draw((Process: Parameters.Of(relief.Process), Paper: Words(relief.Paper), Folds: Folds(relief.Paper)), new TensorImage(extent),
                 static (scope, state, destination) => scope.DispatchSlots(state.Process.Called("sheet_relief", 16L + state.Folds), destination, [Option<MPSImage>.None], state.Paper)),
-            Printing.Sheet sheet =>
-                from solved in Solved(sheet.Process)
-                from thresholds in sheet.Raster.IsSome ? Option<PixelPass>.None : Screens(sheet.Process, sheet.Rounds, sheet.ScreenPicture).Map(Some)
-                select Work.Draw(new Impression(sheet, Parameters.Of(sheet.Process), Words(sheet.Paper), solved.Inks, solved.Table, thresholds, extent), new TensorImage(extent), Printed),
+            Printing.LampTable lamp => new Work.Kernel(Parameters.Of(lamp.Illumination).Called("print_lamp_table", 256L)),
+            Printing.Sheet sheet => Sheet(sheet, extent, material: false),
+            Printing.SheetMaterial material => Sheet(material.Print, extent, material: true),
         };
+
+    private static Fin<Work> Sheet(Printing.Sheet sheet, PixelExtent extent, bool material)
+        => from solved in Solved(sheet.Process)
+           from thresholds in sheet.Raster.IsSome ? Option<PixelPass>.None : Screens(sheet.Process, sheet.Rounds, sheet.ScreenPicture).Map(Some)
+           from lamp in Lamp(sheet, material)
+           select Work.Draw(new Impression(sheet, Parameters.Of(sheet.Process), Words(sheet.Paper), solved.Inks, solved.Table, thresholds, lamp, extent, material),
+               new TensorImage(extent, material ? 12 : 4), Printed);
+
+    private static Fin<Option<PixelPass>> Lamp(Printing.Sheet sheet, bool material)
+        => (material ? None : sheet.Illumination).Traverse(illumination =>
+            PixelExtent.Validated((int)MediaTypes.print_lamp_table_width, (int)MediaTypes.print_lamp_table_height)
+                .Map<PixelPass>(size => new PixelPass.Generated(size, new Printing.LampTable(illumination)))).As();
 
     // --- [PLATES]
 
@@ -115,7 +127,7 @@ internal static class Impressions {
             => scope.Dispatch(
                    Parameters.Of(raster.Diffusion with { seed = unchecked(raster.Diffusion.seed + half.Index) })
                        .Called(PixelKernel.DefaultEntry<Plate_diffusion>(), (long)Diffusion_tile.span * (long)Diffusion_tile.rows) with {
-                       GroupLimit = Some(new MTLSize((nint)Diffusion_tile.rows, 1, 1)),
+                       Collective = Some(new ThreadgroupShape(new MTLSize((nint)Diffusion_tile.rows, 1, 1))),
                        Block = ((int)Diffusion_tile.width, (int)Diffusion_tile.height),
                    }, half.Dots, [half.Tones])
                    .Bind(_ => scope.Dispatch(Parameters.Of(raster.Marks with { texel_size = texel }).Called("raster_marks", 25L), half.Plate, [half.Dots]));
@@ -154,15 +166,22 @@ internal static class Impressions {
                 from films in Fourier.Slices(scope, impressions)
                 from inked in scope.DispatchSlots(state.Process.Called("ink_impressions", 10L * count), films[0], [films.At(1), Some(plates[0]), plates.At(1), relief, Some(inks)])
                 from released in IO.lift(exposures.Free)
-                from finished in sheet.Scan.Match(
+                from lamp in state.Lamp.Traverse(scope.Image).As()
+                from finished in state.Material ? Material(films, inks, relief) : sheet.Scan.Match(
                     Some: scan => from page in scope.Scratch(extent)
-                                  from lit in Lit(films, inks, relief, page)
+                                  from lit in Lit(films, inks, relief, lamp, page)
                                   from scanned in scope.Dispatch(Parameters.Of(scan).Called(PixelKernel.DefaultEntry<Scanned_sheet>(), 64L), destination, [page])
                                   select scanned,
-                    None: () => Lit(films, inks, relief, destination))
+                    None: () => Lit(films, inks, relief, lamp, destination))
                 select finished).Bracket();
 
-        IO<Unit> Lit(Seq<MPSImage> films, MPSImage inks, Option<MPSImage> relief, MPSImage output)
-            => scope.DispatchSlots(state.Process.Called("printed_sheet", 32L + Folds(sheet.Paper)), output, [Some(films[0]), films.At(1), Some(inks), relief], state.Paper);
+        IO<Unit> Lit(Seq<MPSImage> films, MPSImage inks, Option<MPSImage> relief, Option<MPSImage> lamp, MPSImage output)
+            => scope.DispatchSlots(state.Process.Called(lamp.IsSome ? "printed_sheet_illuminated" : "printed_sheet", 32L + Folds(sheet.Paper)), output,
+                Seq(Some(films[0]), films.At(1), Some(inks), relief) + lamp.Map(Some).ToSeq(), state.Paper);
+
+        IO<Unit> Material(Seq<MPSImage> films, MPSImage inks, Option<MPSImage> relief)
+            => Fourier.Slices(scope, destination).Bind(planes =>
+                scope.DispatchSlots(state.Process.Called("printed_sheet_material", 32L + Folds(sheet.Paper)), planes[0],
+                    [Some(planes[1]), Some(planes[2]), Some(films[0]), films.At(1), Some(inks), relief], state.Paper));
     }
 }

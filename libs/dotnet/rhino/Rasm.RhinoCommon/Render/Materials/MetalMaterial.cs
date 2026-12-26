@@ -1,144 +1,288 @@
+using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
-using System.Text.Json.Nodes;
+using BitFaster.Caching;
+using BitFaster.Caching.Lru;
 using Rasm.Imaging;
 using Rasm.Imaging.Materials;
 using Rasm.Metal.Materials;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
+using Rasm.Skia.Interfaces;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
-using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Guid("5f0b9c52-7a0e-4a36-9d0c-3f6d1b8a24e7")]
-public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialDesign>, IDefined<ContentDefinition<MaterialDesign>> {
+public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialFinish>, IDefined<ContentDefinition<MaterialFinish>> {
     private const string Design = "design";
 
+    private sealed class Request(MaterialDesign design, MetalMaterial content, bool preview) {
+        public MaterialDesign Design { get; } = design;
+        public Option<uint> Document { get; } = Conversions.Serial(content.DocumentAssoc);
+        public Option<Guid> Owner { get; } = Optional(content.DocumentOwner).Map(_ => content.Id);
+        public bool Preview { get; } = preview;
+    }
+
+    private sealed record Frame(MaterialDesign Design, MaterialDetail Detail, MaterialBake Bake);
+
+    private static readonly ICache<string, Fin<MaterialDesign>> s_designs = new ConcurrentLruBuilder<string, Fin<MaterialDesign>>()
+        .WithCapacity(256).WithAtomicGetOrAdd().Build();
     private static readonly Atom<Option<TimeProvider>> s_clock = Atom(Option<TimeProvider>.None);
 
-    private readonly Atom<Option<MaterialBake>> _shown = Atom(Option<MaterialBake>.None);
+    private readonly Atom<Option<Request>> _requested = Atom(Option<Request>.None);
+    private readonly Atom<Option<Frame>> _shown = Atom(Option<Frame>.None);
+    private volatile bool _disposed;
 
     public MetalMaterial() => DefaultPreviewGeometryType = PreviewGeometryType.Plane;
 
-    public static ContentDefinition<MaterialDesign> Definition { get; } = new(
-        "Formed Material", "A surface made in the order it is built and weathered, to scale in every unit",
+    public static Field<MaterialFinish, double> RepeatWidth { get; } = Row.Of<MaterialFinish, double>(
+        "Repeat width", static finish => Some(finish.Width.Meters.ToDouble()),
+        static (finish, meters) => finish with { Scale = meters / finish.Design.Width.Meters.ToDouble() },
+        static _ => new Domain<double>.Measured(Scale.Length.Above(double.Epsilon))) with { Shown = static finish => !finish.IsMapped };
+
+    public static Field<MaterialFinish, double> Rotation { get; } = Row.Of<MaterialFinish, double>(
+        "Rotation", static finish => Some(finish.Rotation), static (finish, value) => finish with { Rotation = value },
+        static _ => new Domain<double>.Measured(Scale.Angle));
+
+    public static Group<MaterialFinish> Mapping { get; } = new(
+        Row.Of<MaterialFinish, int>("Mapping channel", static finish => Some(finish.MappingChannel),
+            static (finish, value) => finish with { MappingChannel = value }, static _ => new Domain<int>.Measured(Scale.Count.Above(0d))) with {
+            Help = "Channel zero follows the world or object frame. Positive values use the object's UV channels.",
+            Presets = [("World or object", 0), ("UV", 1)],
+        },
+        RepeatWidth,
+        Row.Of<MaterialFinish, double>("UV scale", static finish => Some(finish.Scale), static (finish, value) => finish with { Scale = value },
+            static _ => new Domain<double>.Measured(Scale.Free.Above(double.Epsilon))) with { Shown = static finish => finish.IsMapped },
+        Row.Of<MaterialFinish, double>("Offset U", static finish => Some(finish.Across), static (finish, value) => finish with { Across = value }),
+        Row.Of<MaterialFinish, double>("Offset V", static finish => Some(finish.Up), static (finish, value) => finish with { Up = value }),
+        Rotation,
+        Row.Of<MaterialFinish, bool>("PBR displacement", static finish => Some(finish.Displacement),
+            static (finish, value) => finish with { Displacement = value }) with {
+            Help = "Use the height map for adaptive displacement in Rendered and Raytraced views. Turn off to use bump.",
+        }) { Name = "Texture coordinates and height" };
+
+    public static ContentDefinition<MaterialFinish> Definition { get; } = new(
+        "Formed Material", "A surface built and weathered at physical scale",
         new IconResource.Embedded(typeof(MetalMaterial).Assembly, "material.svg"),
-        toSeq(MaterialListing.Current.Stages).Find(static stage => stage.Role is material_role.substance && !stage.Presets.IsEmpty)
-            .ToFin(Fault.Of(ImagingReason.Missing, material_role.substance)).Bind(static stage => Varied(stage, stage.Presets[0])).ThrowIfFail()) {
-        Fields = [ContentField.Whole<MaterialDesign, string>(Design)],
+        new MaterialFinish(toSeq(MaterialListing.Current.Stages).Find(static stage => stage.Role is material_role.substance && !stage.Presets.IsEmpty)
+            .ToFin(Fault.Of(ImagingReason.Missing, material_role.substance)).Bind(static stage => MaterialDesign.From(stage, stage.Presets[0])).ThrowIfFail())) {
+        Fields = [
+            ContentField.Of<MaterialFinish, string>(Design, static finish => finish.Design.To(),
+                static (finish, text) => s_designs.GetOrAdd(text, MaterialDesign.From).Map(design => finish with { Design = design })),
+            ContentField.Of<MaterialFinish, string>("origin", static finish => Conversions.Unset(finish.Design.Origin),
+                static (finish, directory) => Conversions.Present(directory).Map(path => finish with { Design = finish.Design.At(path) }).IfNone(finish)),
+            ContentField.Of<MaterialFinish, double>("scale", static finish => finish.Scale, static (finish, value) => finish with { Scale = value }),
+            ContentField.Of<MaterialFinish, double>("across", static finish => finish.Across, static (finish, value) => finish with { Across = value }),
+            ContentField.Of<MaterialFinish, double>("up", static finish => finish.Up, static (finish, value) => finish with { Up = value }),
+            ContentField.Of<MaterialFinish, double>("rotation", static finish => finish.Rotation, static (finish, value) => finish with { Rotation = value }),
+            ContentField.Of<MaterialFinish, int>("mapping-channel", static finish => finish.MappingChannel, static (finish, value) => finish with { MappingChannel = value }),
+            ContentField.Of<MaterialFinish, bool>("displacement", static finish => finish.Displacement, static (finish, value) => finish with { Displacement = value }),
+        ],
         Form = [static scope => IO.lift(static () => s_clock.Value.ToFin(Fault.Of(RhinoReason.Missing, typeof(TimeProvider))))
-            .Bind(clock => Seq(MaterialForm.Steps).In(clock, ContentDefinition.Selected<MaterialDesign>)(scope))],
-        Embedded = Some<Func<MaterialDesign, IO<Seq<string>>>>(static design => MaterialBake.Of(design, MaterialDetail.Resting).Map(static bake => bake.Files.Map(static file => file.To()).Strict())),
+            .Bind(clock => Seq(Mapping, MaterialForm.Steps.Under<MaterialFinish>(static finish => Some(finish.Design),
+                static (finish, design) => finish with { Design = design })).In(clock, ContentDefinition.Selected<MaterialFinish>)(scope))],
+        Embedded = Some<Func<RenderContent, MaterialFinish, IO<Seq<string>>>>(static (content, finish) =>
+            Optional(content.DocumentAssoc).Match(
+                Some: doc => Resolve(finish.Design, doc),
+                None: () => IO.pure(finish.Design)).Map(static design => design.ImageBindings.Map(static image => image.Path).Distinct().Strict())),
     };
 
-    public static Registration Registered(TimeProvider clock) => new Registration.Scan(typeof(MetalMaterial), s_clock.SwapIO(_ => Some(clock)).Map(unit), Scanner.Contents);
+    public static Registration Registered(TimeProvider clock) {
+        HostEvent<(uint Document, Guid Content)> changes = ContentEvent.Family.Of<ContentEvent.Added>().Choose(static change => Owner(change.Content))
+            + ContentEvent.Family.Of<ContentEvent.Replaced>().Choose(static change => Owner(change.Content))
+            + ContentEvent.Family.Of<ContentEvent.Changed>().Choose(static change => Owner(change.Content));
+        return Registrations.Content<MetalMaterial>(s_clock.SwapIO(_ => Some(clock)).Map(unit)
+            >> Contents.BeforeRender<MetalMaterial>(static material => material.Prepare().Map(unit))
+            >> changes.PerTurn().Within(static rows => rows.Distinct().IterM(static row =>
+                Optional(RhinoDoc.FromRuntimeSerialNumber(row.Document)).Filter(static doc => !doc.IsClosing)
+                    .Bind(doc => Optional(FromId(doc, row.Content) as MetalMaterial))
+                    .Filter(static material => material.UseCount() > 0)
+                    .Match(Some: static material => IO.lift(material.Binding.Read).Bind(finish => material.Follow(finish.Design)), None: static () => unitIO))).Scoped());
+
+        static Option<(uint Document, Guid Content)> Owner(RenderContent content)
+            => content is MetalMaterial { DocumentOwner: { } owner } material ? Some((owner.RuntimeSerialNumber, material.Id)) : None;
+    }
 
     // --- [DESIGNS]
-
-    public static Fin<MaterialDesign> Varied(MaterialStage stage, MaterialPreset preset)
-        => MaterialDesign.From(new JsonObject {
-            ["formed"] = new JsonArray(new JsonObject { ["stage"] = stage.Name["material_".Length..], ["base"] = preset.Name }),
-        }.ToJsonString());
 
     public static string Titled(MaterialDesign design)
         => design.Steps.Head.Map(static step => string.Join(", ", MaterialForm.Titled(step.Stage.Name).Cons(step.Base.Map(MaterialForm.Titled).ToSeq())))
             .IfNone(static () => LocalText.Of(Definition.Caption).Local);
 
-    public static IO<RenderMaterial> Create(RhinoDoc doc, MaterialDesign design, Option<string> name = default)
-        => (from content in Contents.Create(doc, new ContentSource.Type(typeof(MetalMaterial).GUID), name || Some(Titled(design)))
-            from material in IO.lift(() => Conversions.Cast<MetalMaterial>(content, design))
-            from sized in IO.lift(() => ignore(material.DefaultPreviewSize = Quantities.As(MaterialBake.Span(design), doc.ModelUnits)))
-            from tagged in IO.lift(() => ignore(material.Tags = string.Join(';', design.Steps.Map(static step => MaterialForm.Titled(step.Stage.Name)).Distinct())))
-            from stated in material.Binding.Change(_ => design)
+    public static string FindAsset(RhinoDoc doc, string original)
+        => Conversions.Present(Utilities.FindFile(doc, original, unpackFromBitmapTableIfNecessary: true)).IfNone(original);
+
+    public static IO<MaterialDesign> Resolve(MaterialDesign design, RhinoDoc doc)
+        => IO.lift(() => design.ImageBindings.Map(static image => image.Path).Distinct().Filter(static path => !File.Exists(path)).Strict())
+            .Bind(missing => missing switch {
+                [] => IO.pure(design),
+                _ => IO.lift(() => {
+                    FrozenDictionary<string, string> assets = missing.ToFrozenDictionary(identity, path => FindAsset(doc, path), StringComparer.Ordinal);
+                    return design.Relocated(design.Origin.IfNone(() => Path.GetDirectoryName(missing[0]) ?? Directory.GetCurrentDirectory()),
+                        path => assets.GetValueOrDefault(path, path));
+                }).OnMainThread,
+            });
+
+    public static IO<RenderMaterial> Create(RhinoDoc doc, MaterialFinish finish, Option<string> name = default)
+        => Scopes.Transfer(Contents.Create(doc, new ContentSource.Type(typeof(MetalMaterial).GUID), name || Some(Titled(finish.Design))), content =>
+            from material in IO.lift(() => Conversions.Cast<MetalMaterial>(content, finish))
+            from preview in IO.lift(() => {
+                material.DefaultPreviewSize = Quantities.As(finish.Width, doc.ModelUnits);
+                material.Tags = string.Join(';', finish.Design.Steps.Map(static step => MaterialForm.Titled(step.Stage.Name)).Distinct());
+            })
+            from stated in material.Binding.Change(_ => finish)
             select (RenderMaterial)material).OnMainThread;
 
-    public static IO<RenderMaterial> Shared(RhinoDoc doc, MaterialDesign design, Option<string> name = default)
-        => IO.lift(() => toSeq(doc.RenderMaterials.OfType<MetalMaterial>()).Find(held => held.Binding.State.Equals(design)))
-            .Bind(found => found.Map(static held => IO.pure<RenderMaterial>(held)).IfNone(() => Create(doc, design, name))).OnMainThread;
+    private static string FieldName(string key) => $"{nameof(MaterialFinish)}-{key}";
 
-    public static IO<Unit> Ready(RhinoDoc doc)
-        => IO.lift(() => toSeq(doc.RenderMaterials.OfType<MetalMaterial>()).Map(static held => held.Binding.State).Strict()).OnMainThread
-            .Bind(static designs => designs.IterM(static design => MaterialBake.Of(design, MaterialDetail.Resting).Map(unit)));
+    internal static Fin<Option<MaterialFinish>> Original(RenderContent content)
+        => content.Fields.ContainsField(FieldName(Design))
+            ? Definition.Fields.FoldM(Definition.Default, (finish, row) =>
+                Conversions.Required(content.Fields.GetField(FieldName(row.Key)), subject: row.Key).Bind(field => row.Read(field, finish))).As().Map(Some)
+            : Option<MaterialFinish>.None;
+
+    internal static Step<RenderContent> Remember(MaterialFinish finish)
+        => Step.Write<RenderContent>(content =>
+            (Scopes.Acquired(IO.lift(() => content.BeginCreateDynamicFields(automatic: true)), _ => IO.lift(content.EndCreateDynamicFields))
+                >> Definition.Fields.IterM(row => Calls.Accepted(() => {
+                    string name = FieldName(row.Key);
+                    object value = row.Value(finish);
+                    return content.Fields.ContainsField(name)
+                        ? content.SetParameter(name, value)
+                        : content.CreateDynamicField(name, localName: "", englishName: "", value, minValue: null, maxValue: null, sectionId: 0);
+                }))).Bracket());
+
+    internal static Step<RenderContent> Forget => Step.Write<RenderContent>(content =>
+        IO.lift(() => Definition.Fields.Iter(row => content.Fields.RemoveField(FieldName(row.Key)))));
+
+    public IO<MaterialBake> Prepare()
+        => IO.lift(() => Binding.Read().Map(finish => new Request(finish.Design, this, preview: false))).OnMainThread
+            .Bind(request => Resolved(request).Bind(static design => MaterialBake.Of(design, MaterialDetail.Resting))
+                .Bind(bake => Shown(request, bake, MaterialDetail.Resting).Map(_ => bake)));
 
     // --- [SIMULATION]
 
-    protected override uint Revision => _shown.Value.Map(static bake => uint.CreateTruncating(bake.GetHashCode())).IfNone(0u);
+    protected override uint Revision => _shown.Value.Map(static frame => frame.Bake.Revision).IfNone(0u);
 
-    protected override IO<Unit> Simulated(MaterialDesign state, Material simulation, RenderTexture.TextureGeneration generation)
-        => from bake in generation is RenderTexture.TextureGeneration.Allow && !RhinoApp.IsOnMainThread
-               ? MaterialBake.Of(state, MaterialDetail.Resting).Map(Some)
-               : IO.lift(() => MaterialBake.Finished(state, MaterialDetail.Resting) || MaterialBake.Finished(state, MaterialDetail.Moving) || _shown.Value)
-           from written in IO.lift(() => bake.Iter(held =>
-               held.Written(simulation, DocumentAssoc?.ModelUnits ?? LengthUnit.Meters, generation is not RenderTexture.TextureGeneration.Skip)))
-           from followed in when(MaterialBake.Finished(state, MaterialDetail.Resting).IsNone, IO.lift(() => ignore(Session.StartAsync(Followed(state))))).As()
-           select unit;
+    protected override IO<Unit> Simulated(MaterialFinish state, Material simulation, RenderTexture.TextureGeneration generation) {
+        Option<Frame> shown = _shown.Value.Filter(frame => frame.Design == state.Design);
+        bool cold = generation is RenderTexture.TextureGeneration.Allow && !shown.Exists(static frame => frame.Detail == MaterialDetail.Resting);
+        return cold && !RhinoApp.IsOnMainThread
+            ? MaterialBake.Of(state.Design, MaterialDetail.Resting, Optional(DocumentAssoc)).Map(bake => bake.Written(simulation, DocumentAssoc, state))
+            : shown.Match(
+                Some: frame => IO.lift(() => frame.Bake.Written(simulation, DocumentAssoc, state, generation is not RenderTexture.TextureGeneration.Skip)),
+                None: () => IO.lift(simulation.ToPhysicallyBased))
+                >> when(cold, Follow(state.Design)).As();
+    }
 
-    private IO<Unit> Followed(MaterialDesign design)
-        => Seq(MaterialDetail.Moving, MaterialDetail.Resting).IterM(detail =>
-            from current in IO.lift(() => Binding.State.Equals(design)).OnMainThread
-            from shown in when(current && MaterialBake.Finished(design, detail).IsNone, MaterialBake.Of(design, detail).Bind(bake => MainLoop.Post(Shown(design, bake)))).As()
-            select unit);
+    protected override void OnMakeCopy(ref RenderContent newContent) {
+        base.OnMakeCopy(ref newContent);
+        _ = Optional(newContent as MetalMaterial).Iter(copy => ignore(copy._shown.Swap(_ => _shown.Value)));
+    }
 
-    private IO<Unit> Shown(MaterialDesign design, MaterialBake bake)
-        => when(Binding.State.Equals(design), IO.lift(() => {
-            _ = _shown.Swap(_ => Some(bake));
-            BeginChange(ChangeContexts.Program);
-            EndChange();
-            DocumentAssoc?.Views.Redraw(deferred: true);
-        })).As();
+    private IO<Unit> Follow(MaterialDesign design)
+        => IO.lift(() => {
+            Request request = new(design, this, preview: true);
+            Option<Request> active = _requested.Swap(previous => previous.Filter(held => held.Design == design)
+                || Conversions.Present(!_shown.Value.Exists(frame => frame.Detail == MaterialDetail.Resting && frame.Design == design), request));
+            return active.Filter(held => ReferenceEquals(held, request))
+                .Iter(held => ignore(Session.StartAsync(Followed(held).Ensuring(Completed(held)))));
+        }).OnMainThread;
+
+    private IO<MaterialDesign> Resolved(Request request)
+        => Live(request).Bind(document => document.Match(
+            Some: doc => Resolve(request.Design, doc),
+            None: () => IO.pure(request.Design))).OnMainThread;
+
+    private IO<Unit> Followed(Request request)
+        => Resolved(request).Bind(design => Seq(MaterialDetail.Moving, MaterialDetail.Resting).IterM(detail =>
+            when(IO.lift(() => Current(request)), MaterialBake.Of(design, detail).Bind(bake => Shown(request, bake, detail))).As()));
+
+    private IO<Unit> Completed(Request request)
+        => _requested.SwapIO(active => active.Filter(held => !ReferenceEquals(held, request))).Map(unit);
+
+    private bool Current(Request request) => !_disposed && (!request.Preview || _requested.Value.Exists(held => ReferenceEquals(held, request)));
+
+    private IO<Option<RhinoDoc>> Live(Request request)
+        => (from document in IO.lift(() => request.Document.Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).Filter(static doc => !doc.IsClosing))
+            let live = Current(request) && document.IsSome == request.Document.IsSome
+                && request.Owner.ForAll(id => document.Exists(doc => ReferenceEquals(FromId(doc, id), this)))
+            from finish in live switch {
+                true => IO.lift(Binding.Read),
+                false => IO.fail<MaterialFinish>(Errors.Cancelled),
+            }
+            from current in unless(finish.Design == request.Design, IO.fail<Unit>(Errors.Cancelled)).As()
+            select document).OnMainThread;
+
+    private IO<Unit> Shown(Request request, MaterialBake bake, MaterialDetail detail)
+        => Live(request).Bind(document => unless(_shown.Value.Exists(frame => frame.Design == request.Design
+                && (frame.Bake.Revision == bake.Revision || (frame.Detail == MaterialDetail.Resting && detail == MaterialDetail.Moving))),
+            _shown.SwapIO(_ => Some(new Frame(request.Design, detail, bake))).Map(unit)
+            >> Contents.Refresh(this)
+            >> IO.lift(() => document.Iter(static doc => doc.Views.Redraw(deferred: true)))).As()).OnMainThread;
+
+    protected override void Dispose(bool disposing) {
+        _disposed = true;
+        _ = _requested.Swap(static _ => None);
+        base.Dispose(disposing);
+    }
 
     // --- [PARAMETERS]
 
     public override object? GetParameter(string parameterName)
-        => (from held in Binding.State.Control(parameterName)
+        => (from held in Binding.State.Design.Control(parameterName)
             from lanes in held.Step.Lanes(held.Parameter)
             from shown in Read(held.Parameter, lanes)
             select shown).IfNone(() => base.GetParameter(parameterName));
 
-    public override bool SetParameter(string parameterName, object value)
-        => Binding.State.Control(parameterName).Match(
-            Some: held => Lanes(held.Parameter, value is Variant variant ? variant.AsObject() : value)
-                .Bind(lanes => Binding.State.Edit(parameterName, MaterialForm.Stated(held.Parameter, lanes)))
+    public override bool SetParameter(string parameterName, object value) {
+        MaterialDesign design = Binding.State.Design;
+        return design.Control(parameterName).Match(
+            Some: held => Lanes(held.Parameter, value switch { Variant variant => variant.AsObject(), _ => value })
+                .Bind(held.Parameter.Encode).Bind(node => design.Edit(parameterName, node))
                 .Match(Succ: next => base.SetParameter(Design, next.To()), Fail: static _ => false),
             None: () => base.SetParameter(parameterName, value));
+    }
 
     private static Option<object> Read(MaterialParameter parameter, Arr<double> lanes)
         => (parameter, lanes) switch {
-            ( { Color: true }, _) => new Unicolour(ColourSpace.RgbLinear, lanes[0], lanes[1], lanes[2]).Rgb is var color
-                ? new Color4f((float)color.R, (float)color.G, (float)color.B, lanes.Count > 3 ? (float)lanes[3] : 1f) : default,
+            ( { Color: true }, { Count: 3 or 4 }) => ValueKind.Unicolour.Read(MaterialParameter.ReadColor(lanes)),
             ( { Cases.IsEmpty: false }, _) => toSeq(parameter.Cases).Find(held => held.Value == lanes[0]).Map<object>(parameter.Named),
             (_, { Count: 1 }) => lanes[0],
             (_, { Count: 2 }) => new Vector2d(lanes[0], lanes[1]),
             (_, { Count: 3 }) => new Vector3d(lanes[0], lanes[1], lanes[2]),
-            _ => new Point4d(lanes[0], lanes[1], lanes[2], lanes[3]),
+            (_, { Count: 4 }) => new Point4d(lanes[0], lanes[1], lanes[2], lanes[3]),
+            _ => None,
         };
 
-    private static Fin<Arr<double>> Lanes(MaterialParameter parameter, object? value) {
-        Fin<Arr<double>> lanes = value switch {
-            string name => toSeq(parameter.Cases).Find(held => string.Equals(parameter.Named(held), name, StringComparison.Ordinal))
+    private static Fin<Arr<double>> Lanes(MaterialParameter parameter, object? value)
+        => value switch {
+            string name => parameter.Case(name)
                 .Map(static held => Array<double>(held.Value)).ToFin(Fault.Of(ImagingReason.Missing, name)),
-            Color color => Lanes(parameter, new Color4f(color)),
-            Color4f color => new Unicolour(ColourSpace.Rgb, color.R, color.G, color.B).RgbLinear is var linear
-                ? toArray([linear.R, linear.G, linear.B, .. parameter.Lanes > 3 ? Seq((double)color.A) : []]) : default,
+            Color color when parameter.Color => parameter.ColorLanes(ValueKind.Unicolour.Made(new Color4f(color))),
+            Color4f color when parameter.Color => parameter.ColorLanes(ValueKind.Unicolour.Made(color)),
             Vector2d vector => Array(vector.X, vector.Y),
             Vector3d vector => Array(vector.X, vector.Y, vector.Z),
             Point4d point => Array(point.X, point.Y, point.Z, point.W),
+            int number => Array((double)number),
+            float number => Array((double)number),
             _ => Conversions.Cast<double>(value, parameter.Path).Map(static number => Array(number)),
         };
-        return lanes.Bind(held => Fault.Unless(held.Count == parameter.Lanes && held.ForAll(lane => parameter.Least.ForAll(least => lane >= least) && parameter.Most.ForAll(most => lane <= most)),
-            ImagingReason.Range, (parameter.Path, held)).Map(_ => held));
-    }
 }

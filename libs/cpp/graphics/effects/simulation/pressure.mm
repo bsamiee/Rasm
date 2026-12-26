@@ -53,14 +53,15 @@ auto Multigrid::cycled(std::size_t level, bool guessed) const -> std::vector<Pas
             .arguments = {{.slot = 0U, .value = bytes(solve)}},
             .group = lanes,
             .weight = static_cast<double>(solve.sweeps * count_of(cells)) / static_cast<double>(lanes.width),
-            .whole = true
+            .partition = scheduling::Collective{}
         }};
     };
     const auto descend = [&] {
         const Pass restriction{
             .kernel = kernel("pressure_restrict"), .grid = levels[below].cells, .textures = {levels[below].source, held, wanted, open, drains}, .arguments = {{.slot = 0U, .value = bytes(domain)}}
         };
-        return joined(std::array{std::vector{sweep(0U, !guessed, false), sweep(1U, false, false), restriction}, cycled(below, false), std::vector{sweep(0U, false, true), sweep(1U, false, false)}});
+        return flatten_passes(
+            std::array{std::vector{sweep(0U, !guessed, false), sweep(1U, false, false), restriction}, cycled(below, false), std::vector{sweep(0U, false, true), sweep(1U, false, false)}});
     };
     return below == levels.size() ? bottom() : descend();
 }

@@ -108,6 +108,14 @@ public indirect enum Coverage: DrawnEffect {
 
     internal var readsPicture: Bool { pictured != nil }
 
+    fileprivate var pictureFit: ImageFit? {
+        switch pictured {
+        case .image(_, let fit)?: fit
+        case .drawing?: .stretch
+        default: nil
+        }
+    }
+
     internal func picture(in size: CGSize) -> (image: Image, fit: ImageFit)? {
         switch pictured {
         case .image(let image, let fit)?: (image, fit)
@@ -167,11 +175,16 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         let held = least.isFinite ? min(max(least, -1), 1) : 0
         let projected = Float(value * scale)
         let magnitude = projected.isFinite ? projected : 0
-        return switch follows {
+        let white = Coverage.whole.record(at: time)
+        return switch follows?.record(at: time) {
         case nil where textured: VaryingUniforms(coverage: .init(shape: .zero, kind: .stretched, inverted: 0, radius: 0, feather: 0, seed: 0), value: magnitude, least: Float(held))
-        case .constant(let share)?:
-            VaryingUniforms(coverage: Coverage.whole.record(at: time), value: Float(Double(magnitude) * (held + (1 - held) * Double(min(max(share, 0), 1)))), least: Float(held))
-        case nil, .some: VaryingUniforms(coverage: (follows ?? .whole).record(at: time), value: magnitude, least: Float(held))
+        case let shape? where shape.kind == .constant:
+            {
+                let level = min(max(shape.shape.x, 0), 1)
+                let share = Double(shape.inverted == 0 ? level : 1 - level)
+                return VaryingUniforms(coverage: white, value: Float(Double(magnitude) * (held + (1 - held) * share)), least: 1)
+            }()
+        case let shape: VaryingUniforms(coverage: shape ?? white, value: magnitude, least: Float(held))
         }
     }
 }
@@ -349,6 +362,11 @@ extension BlendingSpace {
 }
 
 public struct EffectLimit: Equatable, Sendable {
+    internal struct Prepared: Sendable {
+        let record: LimitUniforms
+        let texture: (any MTLTexture)?
+    }
+
     public let coverage: Coverage
     public let least: Double
     public let mix: Double
@@ -367,6 +385,30 @@ public struct EffectLimit: Equatable, Sendable {
         var shape = coverage.record(at: time)
         shape.kind = fit.map(\.kind) ?? shape.kind
         return LimitUniforms(coverage: shape, mix: Float(mix), blending: space.blending(blend), least: Float(least))
+    }
+
+    internal func prepare(
+        _ raster: Coverage.Raster?, over destination: any MTLTexture, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) -> Prepared {
+        try RenderingError.require(!coverage.readsPicture || raster != nil, .requiredInput)
+        let mask = try raster.map { raster throws(RenderingError) in try raster.mask(fit: coverage.pictureFit, over: destination, session: session, into: &graph) }
+        return Prepared(record: record(at: context.time, fit: mask?.fit), texture: mask?.texture)
+    }
+
+    internal func composite(
+        source: any MTLTexture, coverage: Coverage.Raster?, into destination: any MTLTexture, context: EffectContext, session: ComputeEffectSession, graph: inout PassGraph,
+        _ draw: (any MTLTexture, EffectContext, inout PassGraph) throws(RenderingError) -> Void
+    ) throws(RenderingError) {
+        let mask = try prepare(coverage, over: destination, context: context, session: session, into: &graph)
+        let format: MTLPixelFormat = destination.pixelFormat == .rgba32Float ? .rgba32Float : .rgba16Float
+        let picture = try graph.effectTexture(like: destination, format: format, label: "Effects.Limited", usage: [.shaderRead, .shaderWrite, .renderTarget])
+        let working = context.withTime(context.time, destination: context.destination.stored(in: source.pixelFormat))
+        try draw(picture, working, &graph)
+        let frame = EffectFrame(context, in: source.pixelFormat, size: 0)
+        let presented = context.destination.stored(in: destination.pixelFormat).displayEncoding
+        let pass = EffectLibrary.pass(
+            "limited_image", textures: [destination, source, mask.texture, picture], buffers: [.value(frame), .value(mask.record), .value(working.destination.displayEncoding), .value(presented)])
+        try EffectLibrary.encode([pass], into: &graph, label: "Effects.Limited")
     }
 }
 
@@ -392,6 +434,8 @@ extension Effect {
 extension Limited: Equatable where Base: Equatable {}
 
 extension Limited: SurfaceEffect where Base: DrawnEffect {
+    public var resolvesOverTime: Bool { base.resolvesOverTime }
+
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let passes = base.passes(context: context, budget: budget)
         let surfaces = passes.compactMap { pass -> EffectPass? in
@@ -429,33 +473,24 @@ extension Limited: ComputeEffect where Base: ComputeEffect {
         source: any MTLTexture, image: (any MTLTexture)?, coverage: Coverage.Raster?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
         into graph: inout PassGraph
     ) throws(RenderingError) {
-        try RenderingError.require(!limit.coverage.readsPicture || coverage != nil, .requiredInput)
         try destination.requireExtent(of: [source])
-        let size = context.size(of: destination)
-        let mask = try coverage.map { raster throws(RenderingError) in try raster.mask(fit: limit.coverage.picture(in: size)?.fit, over: destination, session: session, into: &graph) }
-        let drawn = base as? any DrawnEffect
-        let draw = drawn?.draw(in: size, context: context, budget: budget)
-        switch draw {
-        case let draw? where draw.function.moves:
-            try draw.limited(by: limit, at: context.time, in: size, fit: mask?.fit).encode(
-                source: source, destination: destination, context: context, into: &graph, image: image, coverage: mask?.texture)
-        default:
-            let format: MTLPixelFormat = destination.pixelFormat == .rgba32Float ? .rgba32Float : .rgba16Float
-            let picture = try session.resources(of: Self.self, for: (destination.width, destination.height, format), in: graph) { allocator throws(RenderingError) in
-                try allocator.texture(width: destination.width, height: destination.height, pixelFormat: format, label: "Effects.Limited", usage: [.shaderRead, .shaderWrite, .renderTarget])
-            }
-            let working = context.withTime(context.time, destination: context.destination.stored(in: destination.pixelFormat))
-            switch drawn {
-            case let drawn?: try drawn.encode(source: source, image: image, destination: picture, context: working, budget: budget, session: session, into: &graph)
+        let reads = [source, image, coverage?.texture].compactMap(\.self)
+        try RenderingError.require(([destination] + reads).allSatisfy { $0.device === session.device } && session.device === graph.commandQueue.device, .sameDevice)
+        func rendered() throws(RenderingError) -> any MTLTexture {
+            let overlaps = reads.contains { StorageIdentity.overlaps($0, destination) }
+            let target = try overlaps ? graph.effectTexture(like: destination, label: "Effects.Limited.Destination") : destination
+            switch base as? any DrawnEffect {
+            case let drawn?: try drawn.encode(source: source, image: image, destination: target, limitedBy: limit, coverage: coverage, context: context, budget: budget, session: session, into: &graph)
             case nil:
                 try RenderingError.require(image == nil, .parameters)
-                try base.encode(source: source, destination: picture, context: working, budget: budget, session: session, into: &graph)
+                try limit.composite(source: source, coverage: coverage, into: target, context: context, session: session, graph: &graph) { picture, working, graph throws(RenderingError) in
+                    try base.encode(source: source, destination: picture, context: working, budget: budget, session: session, into: &graph)
+                }
             }
-            let pass = EffectLibrary.pass(
-                "limited_image", textures: [destination, source, mask?.texture, picture],
-                buffers: [.value(EffectFrame(context, in: destination.pixelFormat, size: 0)), .value(limit.record(at: context.time, fit: mask?.fit))])
-            try EffectLibrary.encode([pass], into: &graph, label: "Effects.Limited")
+            return target
         }
+        let result = try isEnabled(context: context, budget: budget) && limit.mix > 0 ? rendered() : source
+        try graph.transferEffect(result, into: destination, context: context)
     }
 }
 

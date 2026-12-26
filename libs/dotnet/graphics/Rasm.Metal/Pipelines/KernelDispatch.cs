@@ -22,6 +22,10 @@ internal sealed record ArgumentSlots(Action<nint, nuint, nuint> Bytes, Action<IM
     }
 }
 
+internal readonly record struct ThreadgroupShape(MTLSize Size, bool Exact = true) {
+    internal static ThreadgroupShape AtMost(nint width) => new(new MTLSize(width, 1, 1), Exact: false);
+}
+
 internal sealed record KernelDispatch(Assembly Library, string Function, Parameters Parameters) {
     internal Seq<string> Steps { get; init; }
     internal Seq<(int Index, uint Value)> Constants { get; init; }
@@ -29,7 +33,7 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
     internal ReadOnlyMemory<byte> Companion { get; init; }
     internal long WorkUnits { get; init => field = long.Max(1, value); } = 1L;
     internal bool SupportsRegions { get; init; } = Library == typeof(KernelDispatch).Assembly;
-    internal Option<MTLSize> GroupLimit { get; init; }
+    internal Option<ThreadgroupShape> Collective { get; init; }
     internal Option<nuint> ThreadgroupMemory { get; init; }
     internal (int Width, int Height) Block { get; init; } = (1, 1);
     internal bool Vertical { get; init; }
@@ -47,13 +51,19 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
             from companion in Companion.IsEmpty ? IO.pure<Action<ArgumentSlots>>(static _ => { }) : Argument(pipeline.Device, () => Companion.Span, 1)
             from weights in inlineWeights.IsEmpty ? IO.pure<Action<ArgumentSlots>>(slots => inputBuffer.Iter(input => slots.Buffer(input, 0, 2)))
                 : Argument(pipeline.Device, () => inlineWeights.Span, 2)
-            let slots = Some(destination).Cons(textures).Map(static (texture, index) => texture.Map(image => (Index: (nuint)index, Texture: image)))
-                .Choose(identity).Strict()
+            let images = Some(destination).Cons(textures).Strict()
+            let slots = images.Map(static (texture, index) => texture.Map(image => (Index: (nuint)index, Texture: image))).Choose(identity).Strict()
+            let unbound = owner.Value.Bindings.Keys.Any(binding => binding switch {
+                (MTLBindingType.Texture, var index) => images.At((int)index).Flatten().IsNone,
+                (MTLBindingType.Buffer, 1) => Companion.IsEmpty,
+                (MTLBindingType.Buffer, 2) => inputBuffer.IsNone && inlineWeights.IsEmpty,
+                _ => false,
+            })
             let tables = handles.Map(static handle => handle.Texture).Distinct().Strict()
-            let touched = (slots.Map(slot => ((IMTLResource)slot.Texture, owner.Value.Writes.Contains((MTLBindingType.Texture, slot.Index))))
-                + inputBuffer.ToSeq().Map(buffer => ((IMTLResource)buffer, owner.Value.Writes.Contains((MTLBindingType.Buffer, 2))))
+            let touched = (slots.Map(slot => ((IMTLResource)slot.Texture, owner.Value.Writes(MTLBindingType.Texture, slot.Index)))
+                + inputBuffer.ToSeq().Map(buffer => ((IMTLResource)buffer, owner.Value.Writes(MTLBindingType.Buffer, 2)))
                 + tables.Map(static table => ((IMTLResource)table, false))).ToArray()
-            from issued in IO.lift(() => Issued(slots.Count == textures.Count + 1 ? stream : stream.Settled(), pipeline, pieces, slots, tables, touched, arguments + companion + weights))
+            from issued in IO.lift(() => Issued(unbound ? stream.Settled() : stream, pipeline, pieces, slots, tables, touched, arguments + companion + weights))
             select issued).Bracket();
 
     internal static IO<Unit> Draw(
@@ -90,23 +100,33 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
     }
 
     internal Fin<Seq<(metal_grid_origin Origin, MTLSize Grid, MTLSize Group, long WorkUnits)>> Pieces(CommandStream stream, ComputeProgram program, MTLRegion coverage) {
+        if (coverage.Size is not { Width: > 0, Height: > 0, Depth: > 0 })
+            return Seq<(metal_grid_origin, MTLSize, MTLSize, long)>();
+
         nuint width = (nuint)((coverage.Size.Width - 1) / Block.Width + 1);
         nuint height = (nuint)((coverage.Size.Height - 1) / Block.Height + 1);
         nint depth = WritesLayers ? 1 : coverage.Size.Depth;
-        nint lanes = (nint)program.State.ThreadExecutionWidth;
-        MTLSize threads = Group(program.State, Some(GroupLimit.IfNone(() =>
-            new MTLSize(lanes, (nint)long.Max(1L, CommandStream.GroupBudget / long.CreateSaturating((Int128)lanes * WorkUnits)), 1))), Vertical);
-        MTLSize step = GroupLimit.IsSome ? new MTLSize(1, 1, 1) : threads;
-        MTLSize scale = GroupLimit.IsSome ? threads : new MTLSize(1, 1, 1);
         long work = long.CreateSaturating((Int128)depth * WorkUnits);
-        return (SupportsRegions && program.ReadsOrigin ? stream.Regions(Name, width, height, work, step) : CommandStream.Whole(width, height, work))
-            .Map(regions => regions.Map(region => (
-                Origin: new metal_grid_origin {
-                    x = (uint)(coverage.Origin.X + region.Origin.X * scale.Width), y = (uint)(coverage.Origin.Y + region.Origin.Y * scale.Height),
-                },
-                Grid: new MTLSize(region.Size.Width, region.Size.Height, depth),
-                Group: threads,
-                WorkUnits: long.CreateSaturating((Int128)region.Size.Width * region.Size.Height * work))));
+        MTLSize threads = Group(program.State, Some(Collective.Map(static shape => shape.Size).IfNone(() => {
+            nint budget = (nint)long.Max(1L, CommandStream.GroupBudget / work);
+            nint lanes = nint.Min((nint)program.State.ThreadExecutionWidth, budget);
+            return new MTLSize(lanes, budget / lanes, 1);
+        })), Vertical);
+        MTLSize step = Collective.IsSome ? new MTLSize(1, 1, 1) : threads;
+        MTLSize scale = Collective.IsSome ? threads : new MTLSize(1, 1, 1);
+        bool split = SupportsRegions && program.ReadsOrigin;
+        return from supported in Fault.Unless(!Collective.Exists(shape => shape.Exact && (shape.Size.Width, shape.Size.Height, shape.Size.Depth) != (threads.Width, threads.Height, threads.Depth)),
+                    MetalReason.Unsupported, (Name, Collective))
+               from origin in Fault.Unless(coverage.Origin.Z is 0 && (program.ReadsOrigin || (coverage.Origin.X, coverage.Origin.Y) == (0, 0)),
+                       MetalReason.Unsupported, (Name, coverage.Origin))
+               from regions in split ? stream.Regions(Name, width, height, work, step) : CommandStream.Whole(width, height, work)
+               select regions.Map(region => (
+                   Origin: new metal_grid_origin {
+                       x = (uint)(coverage.Origin.X + region.Origin.X * scale.Width), y = (uint)(coverage.Origin.Y + region.Origin.Y * scale.Height),
+                   },
+                   Grid: new MTLSize(region.Size.Width, region.Size.Height, depth),
+                   Group: threads,
+                   WorkUnits: long.CreateSaturating((Int128)region.Size.Width * region.Size.Height * work)));
     }
 
     internal static MTLSize Group(IMTLComputePipelineState pipeline, Option<MTLSize> limit = default, bool vertical = false) {
@@ -158,7 +178,7 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
             ThreadgroupMemory.IfSome(length => pass.SetThreadgroupMemoryLength(length, 0));
             slots.Iter(slot => pass.SetTexture(slot.Texture, slot.Index));
             handles.Iter(resource => pass.UseResource(resource, MTLResourceUsage.Read));
-            (GroupLimit.IsSome ? pass.DispatchThreadgroups : (Action<MTLSize, MTLSize>)pass.DispatchThreads)(piece.Grid, piece.Group);
+            (Collective.IsSome ? pass.DispatchThreadgroups : (Action<MTLSize, MTLSize>)pass.DispatchThreads)(piece.Grid, piece.Group);
             return unit;
         })).As();
     }

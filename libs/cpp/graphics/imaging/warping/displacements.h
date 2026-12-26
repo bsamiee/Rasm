@@ -23,11 +23,11 @@ typedef enum Displacement_code : uint32_t {
     displacement_code_twirl,
     displacement_code_bulge,
     displacement_code_wave,
-    displacement_code_turbulence,
     displacement_code_kaleidoscope,
     displacement_code_poles,
     displacement_code_brush,
-    displacement_code_edge_curl
+    displacement_code_edge_curl,
+    displacement_code_turbulence
 } Displacement_code;
 
 typedef struct Pose_shake_parameters {
@@ -245,7 +245,4 @@ static inline auto posed_point(const float2 at, const float2 extent, const float
     return rotation(pose.zw) * (at - metal::min(extent.x, extent.y) * pose.xy - pivot) + pivot;
 }
 
-static inline auto shaken_point(const float2 at, const float2 extent, const Pose_shake_parameters shake, const float time) -> float2 {
-    return posed_point(at, extent, metal::simd_broadcast_first(metal::simd_is_first() ? shake_pose(shake, time) : float4(0.0F)));
-}
 #endif

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../shading/primitives.h"
+#include "graphics/shading/primitives.h"
 #include "stage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,58 +25,76 @@ static_assert(sizeof(material_mixture) == 16U && sizeof(material_layer) == 16U);
 
 #ifdef __METAL_VERSION__
 
-static inline auto blended(const Surface_state first, const Surface_state second, const Dual<2> share) -> Surface_state {
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::always_inline]] static inline auto blended(const Surface_state first, const Surface_state second, const Dual<2> share, const float carried = 0.0F) -> Surface_state {
     const auto mean = [t = share.value](const float a, const float b) { return metal::mix(a, b, t); };
-    const auto level = [&](const Dual<2> a, const Dual<2> b) { return a * (1.0F - share) + b * share; };
-    const Surface_state seen = share.value > 0.5F ? second : first;
-    return first.with<&Surface_state::surface,
-        &Surface_state::stock,
+    const thread Surface_state& seen = share.value > 0.5F ? second : first;
+    const float density = mean(first.glint_density, second.glint_density);
+    const float width = safe_div(mean(first.glint_density * first.glint_roughness * first.glint_roughness, second.glint_density * second.glint_roughness * second.glint_roughness), density);
+    const auto& a = first.surroundings;
+    const auto& b = second.surroundings;
+    const auto around =
+        with<&Surface_surroundings::sky, &Surface_surroundings::runoff, &Surface_surroundings::loose, &Surface_surroundings::water, &Surface_surroundings::worn, &Surface_surroundings::washed>(
+            seen.surroundings,
+            metal::mix(a.sky, b.sky, share.value),
+            metal::mix(a.runoff, b.runoff, share.value),
+            mix(a.loose, b.loose, share),
+            mix(a.water, b.water, share),
+            mix(a.worn, b.worn, share),
+            mean(a.washed, b.washed));
+    return seen.with<&Surface_state::surface,
+        &Surface_state::surroundings,
         &Surface_state::height,
         &Surface_state::coat,
-        &Surface_state::edge,
-        &Surface_state::bed,
-        &Surface_state::gap,
-        &Surface_state::gap_depth,
         &Surface_state::pores,
         &Surface_state::moisture,
         &Surface_state::oxide,
         &Surface_state::deposit,
         &Surface_state::wear,
+        &Surface_state::local_visibility,
         &Surface_state::glint_density,
-        &Surface_state::glint_roughness,
-        &Surface_state::element,
-        &Surface_state::part,
-        &Surface_state::constituent>(phase_mixed(first.surface, second.surface, share.value),
-        seen.stock,
-        level(first.height, second.height),
-        level(first.coat, second.coat),
-        seen.edge,
-        seen.bed,
-        seen.gap,
-        seen.gap_depth,
+        &Surface_state::glint_roughness>(phase_mixed(first.surface, second.surface, share.value),
+        around,
+        mix(first.height, second.height, share),
+        mix(first.coat, second.coat, share, carried),
         mean(first.pores, second.pores),
         mean(first.moisture, second.moisture),
         mean(first.oxide, second.oxide),
         mean(first.deposit, second.deposit),
         mean(first.wear, second.wear),
-        mean(first.glint_density, second.glint_density),
-        seen.glint_roughness,
-        seen.element,
-        seen.part,
-        seen.constituent);
+        mean(first.local_visibility, second.local_visibility),
+        density,
+        metal::sqrt(width));
+}
+
+[[gnu::always_inline]] static inline auto covered(const Surface_state first, const Surface_state second, const Dual<2> area, const float carried = 0.0F) -> Surface_state {
+    return blended(first, second, with<&Dual<2>::variance>(area, area.value * (1.0F - area.value)), carried);
 }
 
 inline auto material_mixture::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
-    const Dual<2> centered = area - 0.5F + (second.coat - held.coat) * (area * (1.0F - area) * (4.0F * relief));
-    const float width = metal::max(metal::length(float2(1.0F - contrast, metal::length(centered.slope))), FLT_MIN);
+    const Dual<2> offset = area - 0.5F;
+    const auto raised = [&] {
+        const Dual<2> rise = (second.coat - held.coat) * (4.0F * relief);
+        const Dual<2> shifted = offset + rise * (0.25F - squared(offset));
+        const float shared = 4.0F * rise.value * offset.value;
+        const auto crossing = Dual<2>::outer(offset.slope, rise.slope * offset.variance);
+        return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(
+            shifted, metal::fdim(shifted.variance, shared * offset.variance), shifted.slope_covariance + shared * (crossing + metal::transpose(crossing) - offset.slope_covariance));
+    };
+    const Dual<2> centered = relief > 0.0F ? raised() : offset;
+    const float width = metal::max(metal::length(float2(1.0F - contrast, metal::length(centered.slope))), metal::sqrt(FLT_MIN));
     const Dual<2> taken = saturate(centered * (1.0F / width) + 0.5F);
-    return blended(held, second, taken);
+    const float occupancy = taken.value * (1.0F - taken.value);
+    return blended(held, second, with<&Dual<2>::variance>(taken, metal::mix(taken.variance, occupancy, contrast)));
 }
 
 inline auto material_layer::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
-    const Surface_state laid = second.raised(held.coat * (1.0F - leveling) + thickness);
+    const float carried = 1.0F - leveling;
+    const Dual<2> distance = held.coat * leveling - second.coat - thickness;
+    const Surface_state laid = second.raised(held.coat * carried + thickness);
     const auto closed = with<&metal_surface_properties::opacity>(laid.surface, 1.0F);
-    return blended(held, laid.with<&Surface_state::surface>(closed), area * coverage(held.coat - laid.coat, blend) * laid.surface.opacity);
+    return covered(held, laid.with<&Surface_state::surface>(closed), area * coverage(distance, blend) * laid.surface.opacity, carried);
 }
 
 #endif

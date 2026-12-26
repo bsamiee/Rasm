@@ -224,7 +224,7 @@ TEST_CASE_METHOD(shading::Probes, "A white surface under uniform light returns t
     constexpr std::uint32_t repeats = 256;
     const auto all = items(std::array{0.05F, 0.3F, 0.6F, 1.0F}, std::array{0.2, 0.5, 0.95});
     const auto views = all | std::views::transform(&Item::view) | std::ranges::to<std::vector>();
-    const auto result = averaged(probe<std::array<float, 4>>("sampled_albedo_probe", all.size() * repeats, surfaces_of(all), views, std::array{repeats}), repeats);
+    const auto result = averaged(probe<std::array<float, 4>>("albedo_probe", all.size() * repeats, surfaces_of(all), views, std::array{repeats, 1U}), repeats);
     std::ranges::for_each(std::views::zip(all, result), [](const auto& entry) static {
         const auto& [item, albedo] = entry;
         CAPTURE(item.finish.name, item.finish.surface.roughness, item.view.z);
@@ -239,8 +239,10 @@ TEST_CASE_METHOD(shading::Probes, "Sampling and brute force integrate the same l
     std::erase_if(all, narrow);
     std::ranges::for_each(all, [](Item& item) static { item.finish.surface.coat_roughness = item.finish.surface.roughness; });
     const auto views = all | std::views::transform(&Item::view) | std::ranges::to<std::vector>();
-    const auto sampled = averaged(probe<std::array<float, 4>>("sampled_albedo_probe", all.size() * repeats, surfaces_of(all), views, std::array{repeats}), repeats);
-    const auto uniform = averaged(probe<std::array<float, 4>>("uniform_albedo_probe", all.size() * repeats, surfaces_of(all), views, std::array{repeats}), repeats);
+    constexpr std::uint32_t methods = 2;
+    const auto result = averaged(probe<std::array<float, 4>>("albedo_probe", methods * all.size() * repeats, surfaces_of(all), views, std::array{repeats, methods}), repeats);
+    const auto sampled = std::span{result}.first(all.size());
+    const auto uniform = std::span{result}.last(all.size());
     std::ranges::for_each(std::views::zip(all, sampled, uniform), [](const auto& entry) static {
         const auto& [item, traced, brute] = entry;
         CAPTURE(item.finish.name, item.finish.surface.roughness, item.view.z);
@@ -266,7 +268,7 @@ TEST_CASE_METHOD(shading::Probes, "Random stacks reflect the same light with vie
         CHECK(std::ranges::min(exchanged[2U * item]) >= 0);
         CHECK_THAT(exchanged[2U * item], Catch::Matchers::RangeEquals(exchanged[(2U * item) + 1U], test::Tolerance{0, 2e-3}));
     });
-    const auto albedo = averaged(probe<std::array<float, 4>>("sampled_albedo_probe", count * repeats, surfaces, views, std::array{repeats}), repeats);
+    const auto albedo = averaged(probe<std::array<float, 4>>("albedo_probe", count * repeats, surfaces, views, std::array{repeats, 1U}), repeats);
     std::ranges::for_each(albedo, [](const auto& sum) static { CHECK(std::ranges::max(sum | std::views::take(3)) <= 1.05); });
 }
 

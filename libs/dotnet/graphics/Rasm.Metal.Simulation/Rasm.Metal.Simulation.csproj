@@ -12,12 +12,6 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Platform">
-        <SupportedPlatform Remove="@(SupportedPlatform)" />
-        <SupportedPlatform Include="macOS" />
-        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute"><_Parameter1>macos$(MacOSDeploymentTarget)</_Parameter1></AssemblyAttribute>
-    </ItemGroup>
-
     <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="Meziantou.Polyfill" />
@@ -31,12 +25,18 @@
         <ProjectReference Include="../Rasm.Metal/Rasm.Metal.csproj" />
     </ItemGroup>
 
+    <ItemGroup Label="Platform">
+        <SupportedPlatform Remove="@(SupportedPlatform)" />
+        <SupportedPlatform Include="macOS" />
+        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute"><_Parameter1>macos$(MacOSDeploymentTarget)</_Parameter1></AssemblyAttribute>
+    </ItemGroup>
+
     <ItemGroup Label="Native Library">
         <NativeLibrary Include="$(_NativeLibrary)" />
-        <InterfaceHeader Include="$(NativeIncludeRoot)graphics/effects/simulation/*.h" />
+        <InterfaceHeader Include="$(NativeIncludeRoot)graphics/effects/simulation/simulation.h" />
         <BindingHeader
-            Include="$(NativeIncludeRoot)graphics/scheduling/pace.h;$(NativeIncludeRoot)graphics/effects/environment/fire.h;$(NativeIncludeRoot)graphics/effects/simulation/*.h"
-            LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="Rasm.Imaging.Effects.Atmosphere;Rasm.Imaging.Shading" />
+            Include="$(NativeIncludeRoot)graphics/effects/environment/fire.h;$(NativeIncludeRoot)graphics/effects/simulation/*.h"
+            LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="Rasm.Imaging.Effects.Atmosphere;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
         <EmbeddedResource Include="$(NativeOutputRoot)xcode/$(_NativeLibrary)/$(_NativeLibrary).metallib" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
     </ItemGroup>
 </Project>

@@ -109,9 +109,9 @@ TEST_CASE("Unequal tiles retain exact extremes or the nearest ranked display lev
     const auto [low, high] = GENERATE(table<float, float>({{0, 1}, {0.25F, 0.75F}, {0, 0.5F}}));
     CAPTURE(low, high);
     constexpr std::size_t width = 53;
-    constexpr std::size_t height = 35;
     constexpr std::size_t columns = 3;
     constexpr std::size_t rows = 2;
+    constexpr std::size_t height = rows * (tile_tone_threads / (width / columns)) - 1;
     const auto tile = [](std::size_t pixel) static { return ((pixel % width + 1) * columns - 1) / width + columns * (((pixel / width + 1) * rows - 1) / height); };
     const auto level = [&](std::size_t pixel) { return (static_cast<float>(tile(pixel)) * 32.0F + static_cast<float>(pixel % 113) - 8.0F) / 192.0F; };
     const auto covered = [&](std::size_t pixel) { return tile(pixel) != 2 && pixel % 17 != 0; };
@@ -129,7 +129,7 @@ TEST_CASE("Unequal tiles retain exact extremes or the nearest ranked display lev
             {.entry = "tile_tones",
                 .buffers = {{.index = 0, .buffer = image.uniform(settings)}},
                 .textures = {{.index = 1, .texture = input}},
-                .threadgroup = MTLSizeMake(16, 16, 1),
+                .threadgroup = MTLSizeMake(tile_tone_threads, 1, 1),
                 .threadgroups = image.extent});
         image.each_pixel(actual, [&](NSUInteger column, NSUInteger row, const auto& tones) {
             CAPTURE(column, row);

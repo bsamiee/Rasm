@@ -8,7 +8,35 @@
 #include "../../shading/pigment.h"
 #endif
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct Print_ink {
+    metal_sampled_spectrum printed MEANING("Reflectance of one full film as measured, or of the opaque ink where no sheet is given");
+    metal_sampled_spectrum sheet MEANING("Reflectance of the bare sheet under that film, left out for an opaque ink");
+    packed_float3 density MEANING("Optical density added to the measured film in red, green and blue light, below 0 for a paler print");
+    float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e+6F, "Light turned back per meter of dry ink, low for clear inks and high for covering ones") USUAL(5.0e+3F, 1.5e+5F);
+} Print_ink;
+
+typedef struct Ink_fluorescence {
+    metal_sampled_spectrum excitation MEANING("Share of incident energy absorbed by the fluorescent pigment at each wavelength");
+    metal_sampled_spectrum emission MEANING("Relative energy emitted at each wavelength after excitation");
+    float efficiency PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the absorbed energy emitted toward the viewing side by a full film");
+} Ink_fluorescence;
+
+static_assert(sizeof(Print_ink) == 160U && alignof(Print_ink) == 4U && __builtin_offsetof(Print_ink, density) == 144U);
+
+#ifdef __METAL_VERSION__
+
+struct Ink_layer {
+    Band_spectrum passed;
+    Band_spectrum reflected;
+};
+
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
+
+// --- [PAPER_SPECTRA]
 
 PRESET metal_sampled_spectrum reflectance_coated_paper SOURCE("color.org/chardata/FOGRA51_Spectral.txt patch 1: premium coated paper, 115 g/m2") = {
     .shortest = 0.38F, .interval = 0.025F, .values = {0.276F, 0.541F, 1.026F, 0.97F, 0.932F, 0.9098F, 0.8805F, 0.8628F, 0.8565F, 0.8645F, 0.887F, 0.9118F, 0.919F, 0.9258F, 0.936F, 0.936F}
@@ -30,6 +58,8 @@ PRESET metal_sampled_spectrum reflectance_white_board SOURCE("zenodo.org/records
     .shortest = 0.38F, .interval = 0.025F, .values = {0.6712F, 0.7114F, 0.8409F, 0.8628F, 0.8729F, 0.8826F, 0.8888F, 0.8968F, 0.9033F, 0.911F, 0.917F, 0.9225F, 0.9255F, 0.9286F, 0.9286F, 0.9286F}
 };
 
+// --- [INK_SPECTRA]
+
 PRESET metal_sampled_spectrum reflectance_offset_black SOURCE("color.org/chardata/FOGRA51_Spectral.txt patch 1260: solid on premium coated paper") = {
     .shortest = 0.38F, .interval = 0.025F, .values = {0.0185F, 0.0206F, 0.0214F, 0.0213F, 0.0215F, 0.0214F, 0.0212F, 0.0208F, 0.0205F, 0.0207F, 0.0213F, 0.0226F, 0.0236F, 0.0237F, 0.0257F, 0.0257F}
 };
@@ -43,23 +73,14 @@ PRESET metal_sampled_spectrum reflectance_offset_yellow SOURCE("color.org/charda
     .shortest = 0.38F, .interval = 0.025F, .values = {0.0715F, 0.0566F, 0.0526F, 0.0506F, 0.0693F, 0.4312F, 0.7662F, 0.7997F, 0.8048F, 0.8344F, 0.8596F, 0.8864F, 0.8947F, 0.9011F, 0.9141F, 0.9141F}
 };
 
+// --- [BAND_CENTERS]
+
 #ifdef __METAL_VERSION__
 constexpr constant float4 shorter_band_centers(0.428F, 0.454F, 0.482F, 0.516F);
 constexpr constant float4 longer_band_centers(0.545F, 0.575F, 0.604F, 0.639F);
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct Print_ink {
-    metal_sampled_spectrum printed MEANING("Reflectance of one full film as measured, or of the opaque ink where no sheet is given");
-    metal_sampled_spectrum sheet MEANING("Reflectance of the bare sheet under that film, left out for an opaque ink");
-    packed_float3 density MEANING("Optical density added to the measured film in red, green and blue light, below 0 for a paler print");
-    float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e+6F, "Light turned back per meter of dry ink, low for clear inks and high for covering ones") USUAL(5.0e+3F, 1.5e+5F);
-} Print_ink;
-
-static_assert(sizeof(Print_ink) == 160U && alignof(Print_ink) == 4U && __builtin_offsetof(Print_ink, density) == 144U);
-
-// --- [INKS]
+// --- [INK_PRESETS]
 
 PRESET Print_ink ink_offset_black = {.printed = reflectance_offset_black, .sheet = reflectance_coated_paper, .scattering = 2.0e+4F};
 PRESET Print_ink ink_offset_cyan = {.printed = reflectance_offset_cyan, .sheet = reflectance_coated_paper, .scattering = 2.0e+4F};
@@ -195,11 +216,6 @@ PRESET Print_ink ink_ribbon_black SOURCE(
 
 #ifdef __METAL_VERSION__
 
-struct Ink_layer {
-    Band_spectrum passed;
-    Band_spectrum reflected;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto product(const Band_spectrum a, const Band_spectrum b) -> Band_spectrum {
@@ -208,31 +224,34 @@ static inline auto product(const Band_spectrum a, const Band_spectrum b) -> Band
 
 template <typename Curve>
 static inline auto sampled_bands(const Curve& curve) -> Band_spectrum {
-    const auto seen = [&](const float4 length) { return curve({length, 0.0F}); };
-    return {seen(shorter_band_centers), seen(longer_band_centers)};
+    const auto sample = [&](const float4 wavelengths) { return curve({wavelengths, 0.0F}); };
+    return {sample(shorter_band_centers), sample(longer_band_centers)};
 }
 
 static inline auto ink_layer(const constant Print_ink& ink, const float thickness) -> Ink_layer {
     const bool opaque = ink.sheet.interval <= 0.0F;
-    const float4 scattering = ink.scattering * thickness;
+    const float4 scattering = metal::max(ink.scattering * thickness, 0.0F);
     const auto layered = [&](const float4 printed, const float4 sheet) {
-        const float4 share = opaque ? printed : printed / sheet;
-        const float4 absorption = opaque ? absorption_ratio(share) * scattering : metal::max(-0.5F * metal::log(share), 0.0F);
-        const float4 solid = opaque ? layer_reflectance(absorption, scattering, float4(1.0F)) : share;
-        const float4 own = layer_reflectance(absorption, scattering, float4(0.0F));
-        const float4 returned = metal::saturate((solid - own) * (1.0F - own));
-        const float4 lost = 1.0F - solid;
-        return metal::float2x4(metal::sqrt(returned), 2.0F * metal::max(solid - returned, 0.0F) / (1.0F + solid + metal::sqrt(lost * lost + 4.0F * returned)));
+        const float4 measured = metal::clamp(printed, FLT_MIN, 1.0F);
+        const float4 stock = metal::clamp(sheet, FLT_MIN, 1.0F);
+        const float4 absorption = opaque ? absorption_ratio(measured) * scattering : metal::max(-0.5F * metal::log(measured / stock), 0.0F);
+        const float4 solid = opaque ? layer_reflectance(absorption, scattering, stock) : measured;
+        const float4 scattered = layer_reflectance(absorption, scattering, float4(0.0F));
+        const float4 brighter = metal::max(solid - stock, 0.0F);
+        const float4 minimum = safe_div(brighter, (1.0F - stock) * (1.0F - stock) + stock * brighter);
+        const float4 front = metal::clamp(scattered, metal::min(minimum, solid), solid);
+        const float4 through = metal::min(metal::sqrt((solid - front) * (1.0F - front * stock) / stock), 1.0F - front);
+        return metal::float2x4(through, front);
     };
     const Band_spectrum printed = product(sampled_bands(ink.printed), Band_spectrum::reflecting(metal::exp10(-float3(ink.density))));
     const Band_spectrum sheet = opaque ? Band_spectrum(1.0F) : sampled_bands(ink.sheet);
     const metal::float2x4 shorter = layered(printed.shorter, sheet.shorter);
     const metal::float2x4 longer = layered(printed.longer, sheet.longer);
-    return {{shorter[0], longer[0]}, {shorter[1], longer[1]}};
+    return thickness > 0.0F ? Ink_layer{{shorter[0], longer[0]}, {shorter[1], longer[1]}} : Ink_layer{1.0F, 0.0F};
 }
 
 static inline auto filmed(const Ink_layer ink, const float film) -> Ink_layer {
-    const float share = metal::min(film, 1.0F);
+    const float share = metal::saturate(film);
     const float depth = metal::max(film, 1.0F);
     const auto deeper = [&](const float4 passed) { return depth > 1.0F ? metal::powr(passed, depth) : passed; };
     return {ink.passed.mapped([&](const float4 passed) { return metal::mix(float4(1.0F), deeper(passed), share); }), ink.reflected.mapped([&](const float4 turned) {

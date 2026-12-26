@@ -5,7 +5,7 @@ description: "Use when naming or renaming a repository, product, app, package, c
 
 # [WRITING_NAMES]
 
-Kind is decided before a word is chosen: identity names belong to what people install, launch, search for, or cite, structural names belong to places inside one. Each kind fails in the other's form.
+Identity names belong to things people install, launch, search for, or cite independently. Structural names tell readers where a part belongs and what it does inside a larger work.
 
 ## [01]-[IDENTITY]
 
@@ -51,7 +51,7 @@ Each row names one subject with a failing and a passing name:
 
 Folders, categories, modules, and packages inside a product take plain terms their field and spec use:
 - Packages with a registry id are `<product>` then field terms broad to narrow, in ecosystem case and separator (`<product>-<language>-parser`)
-- Closing words name a part's role to its consumer (`cli`, `client`, `worker`, `types`), status words (`impl`, `internal`, `misc`) fail
+- Closing words name a role consumers recognize (`cli`, `client`, `worker`). Labels such as `impl`, `types`, and `misc` leave the subject unnamed
 - Mechanism words (`runtime`) close a name only where the field uses them as that part's term
 - One word names one concept across languages, and one axis orders one directory level
 - Children omit their parent's word, except a folder spelled as its registry id (`crates/<product>-cli`)
@@ -66,18 +66,12 @@ Each row names one place with a failing and a passing name:
 |  [03]   | `apps/web`, `apps/partners` | `apps/web`, `apps/mobile` | Form and audience on one level        |
 |  [04]   | `<product>/workshop`        | `<product>/build`         | Figurative word inside structure      |
 
-## [03]-[PROCESS]
+## [03]-[CHOOSING_AN_IDENTITY]
 
-1. State subject and defining act in one sentence
-2. Collect candidates from every source past its obvious first answers, then run tests from lookups, never memory
-3. Present survivors with meaning, source, and flags, and state one pick
-4. Rename only where a test fails on fact, with every reference updated and its old id kept as a redirect
+For a new public identity, establish what distinguishes the subject from its neighbors. Look up candidate meanings and check availability where the name will be published. Explain the connection and any relevant collision for each viable choice. Recommend the strongest fit when the choice is open. Use an identity the user supplied directly.
 
 ## [04]-[RENAMES]
 
-Rename and reorganization requests for a folder cover everything under it, and structural names keep no old form:
-1. List and read every file under the folder, with the field docs, package terms, or standard of what it holds
-2. Question the folder name first, then each file, then each member, against [02]
-3. Rename, move, split, or merge each name or place a test fails
-4. Update every reference (imports, package export rows, configuration rows, tests, consumers, docs), and leave no old name, alias, or forwarder
-5. Report a table of old name, new name, and the field term behind each
+Read the named operation or folder with the declarations and readers that give it meaning. Use the field's noun for a value or concept and its verb for an operation. When a name joins unrelated responsibilities, separate them at their owners. When several names describe one concept, unify the declaration and its uses.
+
+Use language tooling for symbol renames. Follow imports, exports, generated bindings, registrations, paths, configuration, and docs. Preserve spellings external systems resolve unless their contract changes too. Remove obsolete paths and names as their readers move. Retain a redirect only when the public compatibility contract requires it.

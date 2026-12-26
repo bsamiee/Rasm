@@ -4,6 +4,10 @@
 #include "../stage.h"
 #include "films.h"
 
+#ifdef __METAL_VERSION__
+#include "../../shading/cells.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.01F) material_flakes {
@@ -19,6 +23,9 @@ typedef struct ROLE(finish, 0.01F) material_flakes {
     float shell_ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Index of refraction of the shell");
     uint32_t seed MEANING("Draw of the flakes");
     STAGE
+#ifdef __METAL_VERSION__
+    auto over(const Surface_state held, const float carrier) const -> Surface_state;
+#endif
 } material_flakes;
 
 typedef struct ROLE(finish, 0.3F) material_paint {
@@ -28,34 +35,26 @@ typedef struct ROLE(finish, 0.3F) material_paint {
     material_coating clear MEANING("Lacquer over them");
     STAGE
 #ifdef __METAL_VERSION__
-    template <typename Ground>
-    auto over(const struct Surface_state held, const struct Surface_state bare, const Ground ground, const struct Surface_state attacked) const -> struct Surface_state;
+    auto over(const struct Surface_state bare, const struct Surface_state attacked, const Coating_exposure weather, const float primer_age) const -> struct Surface_state;
 #endif
 } material_paint;
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/cells.h"
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_flakes::operator()(const Surface_state held) const -> Surface_state {
-    struct Flake {
-        float share;
-        float2 slope;
-        float shell;
-        float hidden_slope;
-        float density;
-    };
+// --- [PIGMENT_FLAKES]
 
-    const float pixel = metal::max(metal::length(held.site.dx), metal::length(held.site.dy));
-    const auto alone = [&] {
-        const auto nearest = Cells<>{{}, 1.0F, 0.0F}(placed(held.site.point.xy / size).branched(seed)).first;
-        const float4 lean = normal_quantile(unit_draws(nearest.cell, branch(seed, 2U)));
-        return Flake{float(unit_draws(nearest.cell, branch(seed, 1U)).x < cover), tilt * lean.xy, metal::max(1.0F + shell_spread * lean.w, 0.0F), 0.0F, 0.0F};
-    };
-    const auto scattered = [&] {
-        const Flake seen = pixel > size ? Flake{cover, float2(0.0F), 1.0F, tilt * tilt, cover / (size * size)} : alone();
+inline auto material_flakes::over(const Surface_state held, const float carrier) const -> Surface_state {
+    const auto apply_flakes = [&] {
+        const float seen = noise_visibility(held.site.footprint() / size);
+        const auto sample_flake = [&] {
+            const auto nearest = Cells<>{{}, 1.0F, 0.0F}(placed(held.site.point.xy / size).branched(seed)).first;
+            const float4 lean = normal_quantile(unit_draws(nearest.cell, branch(seed, 2U)));
+            return float4(tilt * lean.xy, metal::max(1.0F + shell_spread * lean.w, 0.0F), float(unit_draws(nearest.cell, branch(seed, 1U)).x < cover));
+        };
+        const float4 mean(0.0F, 0.0F, 1.0F, cover);
+        const float4 sample = seen > 0.0F ? metal::mix(mean, sample_flake(), seen) : mean;
         const auto flake = with<&metal_surface_properties::conductor,
             &metal_surface_properties::edge,
             &metal_surface_properties::conductor_weight,
@@ -63,29 +62,33 @@ inline auto material_flakes::operator()(const Surface_state held) const -> Surfa
             &metal_surface_properties::film_weight,
             &metal_surface_properties::film_thickness,
             &metal_surface_properties::film_ior>(
-            held.surface, float4(color, 1.0F), edge, 1.0F, roughness, float(shell > 0.0F), shell * seen.shell, metal::select(held.surface.film_ior, shell_ior, shell > 0.0F));
-        const float shown = seen.share * opacity;
-        const Dual<2> facing(0.0F,
-            shown * float2(metal::dot(held.site.dx.xy, seen.slope), metal::dot(held.site.dy.xy, seen.slope)),
-            metal::float2x2(0.0F),
-            0.0F,
-            shown * seen.hidden_slope * (metal::length_squared(held.site.dx) + metal::length_squared(held.site.dy)));
-        return held.replaced(flake, shown, held.constituent + 1U)
-            .with<&Surface_state::height, &Surface_state::glint_density, &Surface_state::glint_roughness>(held.height + facing, metal::mix(held.glint_density, seen.density, seen.share), roughness);
+            held.surface, float4(color, 1.0F), edge, 1.0F, roughness, float(shell > 0.0F), shell * sample.z, metal::select(held.surface.film_ior, shell_ior, shell > 0.0F));
+        const float shown = sample.w * opacity * carrier;
+        const Dual<2> facing = Dual<2>(0.0F, held.site.differential(float3(sample.xy * shown, 0.0F))) + held.site.hidden(2.0F * shown * tilt * tilt, seen);
+        const float inherited = held.glint_density * (1.0F - shown);
+        const float added = (1.0F - seen) * cover * opacity * carrier / (size * size);
+        const float density = inherited + added;
+        const float width = metal::sqrt(safe_div(inherited * held.glint_roughness * held.glint_roughness + added * roughness * roughness, density));
+        return held.replaced(flake, shown, held.constituent + 1U).with<&Surface_state::height, &Surface_state::glint_density, &Surface_state::glint_roughness>(held.height + facing, density, width);
     };
-    return cover > 0.0F ? scattered() : held;
+    return cover * size * carrier > 0.0F ? apply_flakes() : held;
 }
 
-template <typename Ground>
-inline auto material_paint::over(const Surface_state held, const Surface_state bare, const Ground ground, const Surface_state attacked) const -> Surface_state {
-    const auto widest = [](const material_film film) { return film.thickness > 0.0F ? film.leveling : 0.0F; };
-    const Leveled_ground under = leveled(held, metal::max3(widest(primer.film), widest(color.film), widest(clear.film)), bare, ground);
-    const auto coated = [&](const Surface_state below, const material_coating coat, const float laid) {
-        return coat.film.thickness > 0.0F ? coat.over(below, mix(below.coat, under.broad + laid, under.share(coat.film.leveling)), attacked) : below;
+inline auto material_flakes::operator()(const Surface_state held) const -> Surface_state { return over(held, 1.0F); }
+
+// --- [COATING_LAYERS]
+
+inline auto material_paint::over(const Surface_state bare, const Surface_state attacked, const Coating_exposure weather, const float primer_age) const -> Surface_state {
+    const auto coat = [&](const Surface_state below, const material_coating layer, const float above, const Coating_exposure damage) {
+        const auto exposure = with<&Surface_surroundings::worn>(bare.surroundings, max(bare.surroundings.worn - above, 0.0F));
+        const Surface_state ground = below.with<&Surface_state::surroundings>(exposure);
+        return layer.film.thickness > 0.0F ? layer.applied(ground, damage.dose > 0.0F ? attacked : ground, damage) : Coating_sample{below, 0.0F};
     };
-    return coated(coated(coated(under.bare, primer, 0.0F), color, primer.film.thickness) >> flakes, clear, primer.film.thickness + color.film.thickness);
+    const auto primed = coat(bare, primer, color.film.thickness + clear.film.thickness, with<&Coating_exposure::dose>(weather, primer_age));
+    const auto pigmented = coat(primed.surface, color, clear.film.thickness, weather);
+    return coat(flakes.over(pigmented.surface, pigmented.coverage), clear, 0.0F, weather).surface;
 }
 
-inline auto material_paint::operator()(const Surface_state held) const -> Surface_state { return held >> primer >> color >> flakes >> clear; }
+inline auto material_paint::operator()(const Surface_state held) const -> Surface_state { return over(held, held, {}, 0.0F); }
 
 #endif

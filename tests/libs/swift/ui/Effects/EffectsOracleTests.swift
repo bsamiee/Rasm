@@ -111,7 +111,7 @@ struct EffectsOracleTests {
         let system: CGFloat? =
             switch blur.inlinePass(in: size, context: .idle, budget: budget) {
             case .gaussianBlur(let radius): radius
-            case .color, .distortion, .layer: nil
+            case .color, .distortion, .layer, .unsupported: nil
             }
         let deviation = CGFloat(drawn.deviation * drawn.radius.value)
         expectNoDifference(system == nil, CGFloat(drawn.radius.value) < 2 * deviation)
@@ -125,7 +125,7 @@ struct EffectsOracleTests {
                 case .inline(let make):
                     switch make(CGSize(width: 100, height: 100)) {
                     case .layer(_, let reach): reach
-                    case .color, .distortion, .gaussianBlur: nil
+                    case .color, .distortion, .gaussianBlur, .unsupported: nil
                     }
                 case .surface: nil
                 }

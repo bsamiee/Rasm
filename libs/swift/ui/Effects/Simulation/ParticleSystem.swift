@@ -8,10 +8,18 @@ internal import MemberwiseInit
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct ParticleSystem: DrawnEffect, FiniteSurfaceEffect {
+    private final class Population: Sendable {
+        let particles: any MTLBuffer
+        let submitted = Mutex<Double?>(nil)
+
+        init(_ particles: any MTLBuffer) { self.particles = particles }
+    }
+
     internal static let mostParticles = 1 << 18
     private static let mostPictures = 64
     private static let functions = (step: "particle_step", points: "particle_points", neighbors: "particle_neighbors", vertex: "particle_vertex")
@@ -404,27 +412,38 @@ extension ParticleSystem {
         try RenderingError.require(destination.textureType == .type2D, .textureType(destination.textureType))
         try RenderingError.require(stages.count <= Int(shader_particle_most_stages), .capacity(stages.count, limit: Int(shader_particle_most_stages)))
         try RenderingError.require(slots <= Self.mostParticles, .capacity(slots, limit: Self.mostParticles))
-        let particles = try session.resources(of: Self.self, for: (primaries, stages.map(\.count), seed), in: graph) { allocator throws(RenderingError) in
-            let empty = ParticleState(positionVelocity: .zero, life: 0, size: 0, number: .max, strain: 0)
-            let buffer = try allocator.buffer(of: ParticleState.self, count: slots, options: .storageModeShared, label: "Effects.Particles")
-            unsafe buffer.contents().bindMemory(to: ParticleState.self, capacity: slots).initialize(repeating: empty, count: slots)
-            return buffer
+        let population = try session.resources(of: Self.self, for: (primaries, stages.map(\.count), seed), in: graph) { allocator throws(RenderingError) in
+            try Population(allocator.buffer(of: ParticleState.self, count: slots, label: "Effects.Particles"))
         }
+        let particles = population.particles
         let extent = SIMD2(Float(destination.width), Float(destination.height))
-        let births = emission.births(at: context.time, longest: longest.primary)
+        let time = context.time
         let looks = appearance(primaries: primaries, in: context)
-        let company = try flocks.map { flock throws(RenderingError) in try neighbors(of: particles, count: slots, extent: extent, flock: flock, session: session, into: &graph) } ?? []
-        let shared: [Pass.Argument] = [
-            .buffer(particles), .value(record(births, primaries: primaries, extent: extent, context: context, budget: budget)), .array(looks.flights),
-            .array(births.burstAges.isEmpty ? [Float.zero] : births.burstAges.map(Float.init))
-        ]
-        func step(_ count: Int, _ constants: FunctionConstants) -> Pass {
-            Pass(
-                Self.functions.step, bindings: Pass.bindings(buffers: shared + company), library: .bundle(EffectLibrary.bundle), constants: constants,
-                grid: .threads(MTLSize(width: count, height: 1, depth: 1)))
-        }
-        let steps = [step(primaries, constants)] + (stages.isEmpty ? [] : [step(slots - primaries, childConstants)])
-        try EffectLibrary.encode(steps, into: &graph, label: "Effects.ParticleStep")
+        try graph.prepare(
+            particles, onSubmission: { population.submitted.withLock { $0 = time } },
+            { graph throws(RenderingError) in
+                let elapsed = population.submitted.withLock { $0.map { time - $0 } }
+                let interval: Float
+                switch elapsed {
+                case let seconds? where seconds >= 0: interval = budget.isPaused ? 0 : Float(seconds)
+                default:
+                    try EffectLibrary.encode([Pass.fill(particles, range: 0..<particles.length, value: 0)], into: &graph)
+                    interval = 0
+                }
+                let births = emission.births(at: time, longest: longest.primary)
+                let company = try flocks.map { flock throws(RenderingError) in try neighbors(of: particles, count: slots, extent: extent, flock: flock, session: session, into: &graph) } ?? []
+                let shared: [Pass.Argument] = [
+                    .buffer(particles), .value(record(births, primaries: primaries, extent: extent, context: context, interval: interval)), .array(looks.flights),
+                    .array(births.burstAges.isEmpty ? [Float.zero] : births.burstAges.map(Float.init))
+                ]
+                func step(_ count: Int, _ constants: FunctionConstants) -> Pass {
+                    Pass(
+                        Self.functions.step, bindings: Pass.bindings(buffers: shared + company), library: .bundle(EffectLibrary.bundle), constants: constants,
+                        grid: .threads(MTLSize(width: count, height: 1, depth: 1)))
+                }
+                let steps = [step(primaries, constants)] + (stages.isEmpty ? [] : [step(slots - primaries, childConstants)])
+                try EffectLibrary.encode(steps, into: &graph, label: "Effects.ParticleStep")
+            })
         let isAttachment = destination.usage.contains(.renderTarget)
         let target =
             try isAttachment
@@ -451,7 +470,7 @@ extension ParticleSystem {
         try EffectLibrary.encode((ground ?? []) + [paint] + (isAttachment ? [] : [Pass.copy(from: target, to: destination)]), into: &graph, label: "Effects.Particles")
     }
 
-    private func record(_ births: ParticleSystem.Births, primaries: Int, extent: SIMD2<Float>, context: EffectContext, budget: EffectBudget) -> ParticleSystemRecord {
+    private func record(_ births: ParticleSystem.Births, primaries: Int, extent: SIMD2<Float>, context: EffectContext, interval: Float) -> ParticleSystemRecord {
         let bounds = extent / extent.min()
         let source = region.standardized
         let middle = SIMD2(Float(source.midX), Float(source.midY)) * bounds
@@ -465,11 +484,10 @@ extension ParticleSystem {
         return ParticleSystemRecord(
             emitter: SIMD4(lowHalf: middle, highHalf: half), reflection: boundary.reflection, bounds: bounds, center: SIMD2(Float(center.x), Float(center.y)) * bounds,
             pull: (attractor?.pull ?? 0) * strength, swirl: (attractor?.swirl ?? 0) * strength, core: max(attractor?.core ?? 1, 1e-4), curlStrength: curl?.strength ?? 0,
-            curlScale: max(curl?.scale ?? 1, .leastNormalMagnitude), deltaTime: budget.isPaused ? 0 : min(Float(context.frameTiming?.elapsed ?? 1.0 / 60), 0.1), primaries: UInt32(primaries),
-            seed: seed, shape: emitter.record,
+            curlScale: max(curl?.scale ?? 1, .leastNormalMagnitude), deltaTime: interval, primaries: UInt32(primaries), seed: seed, shape: emitter.record,
             births: ParticleBirthsRecord(
-                count: UInt32(truncatingIfNeeded: births.count), perBurst: UInt32(births.perBurst), newestAge: Float(births.newestAge), interval: Float(births.interval), on: Float(births.pulse.on),
-                off: Float(births.pulse.off), rest: Float(births.rest)))
+                count: UInt64(births.count), head: UInt32(births.count % primaries), perBurst: UInt32(births.perBurst), newestAge: Float(births.newestAge), interval: Float(births.interval),
+                on: Float(births.pulse.on), off: Float(births.pulse.off), rest: Float(births.rest)))
     }
 
     private func appearance(primaries: Int, in context: EffectContext) -> (flights: [ParticleFlightRecord], stops: [SIMD4<Float>], ramps: [SIMD2<UInt32>]) {

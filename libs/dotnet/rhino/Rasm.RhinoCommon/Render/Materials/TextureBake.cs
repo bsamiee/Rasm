@@ -18,6 +18,17 @@ public sealed record BakeSurface(RhinoObject Owner) {
     public Seq<InstanceObject> Ancestry { get; init; }
     public Option<RenderMaterial> Material { get; init; }
 
+    public static IO<RenderMaterial> Assigned(RhinoObject owner, ComponentIndex part, BakeSide side = BakeSide.Front)
+        => Calls.Maybe(() => side switch {
+            BakeSide.Front => owner.GetRenderMaterial(part),
+            BakeSide.Back => owner.GetRenderMaterial(frontMaterial: false),
+        }).Bind(material => material.Match(
+            Some: IO.pure,
+            None: () => Calls.Of(() => side switch {
+                BakeSide.Front => owner.GetMaterial(part),
+                BakeSide.Back => owner.GetMaterial(frontMaterial: false),
+            }).Bind(basic => Scopes.Acquired(Calls.Of(() => RenderMaterial.FromMaterial(basic, owner.Document)))))).OnMainThread;
+
     public unsafe IO<BakeNeed> Need(ChangeQueue.BakingFunctions functions, Guid renderer)
         => IO.lift(() => Native.Value<rhino_bake_need>(this, need => Pinned(surface => HostNative.rhino_texture_bake_need_read(&surface, (uint)functions, renderer, need)), this))
             .Map(static need => (need.needed, need.double_sided) switch {

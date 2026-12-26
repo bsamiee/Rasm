@@ -33,7 +33,7 @@ private:
 
 auto hierarchy(MTLSize finest) -> std::vector<MTLSize>;
 
-auto joined(std::ranges::input_range auto&& parts) -> std::vector<scheduling::Pass> { return std::forward<decltype(parts)>(parts) | std::views::join | std::ranges::to<std::vector>(); }
+auto flatten_passes(std::ranges::input_range auto parts) -> std::vector<scheduling::Pass> { return parts | std::views::join | std::views::as_rvalue | std::ranges::to<std::vector>(); }
 
 }
 

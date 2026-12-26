@@ -15,7 +15,9 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Materials;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Tone;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
@@ -328,6 +330,16 @@ public sealed class PassEncoder : IDisposable {
             from completed in Completed(stream).Uninterrupted
             select completed).Bracket();
 
+    public IO<Unit> Capture(FilmProcess process, IMTLTexture radiantExposure, IMTLTexture layers)
+        => from film in IO.lift(process.Admitted())
+           from supported in IO.lift(() => Fault.Unless(radiantExposure.Supports(Device, MTLTextureUsage.ShaderRead, MTLTextureType.k2DArray)
+               && layers.Supports(Device, MTLTextureUsage.ShaderWrite) && !radiantExposure.SharesStorage(layers), ImagingReason.Unsupported, radiantExposure))
+           from aligned in IO.lift(() => Fault.Unless((radiantExposure.Width, radiantExposure.Height, radiantExposure.ArrayLength)
+               == (layers.Width, layers.Height, MediaTypes.film_illuminant_samples), MetalReason.Mismatch, radiantExposure))
+           let parameters = Parameters.Of(film.Parameters(Gamut.StandardRgb.Parameters()))
+           from captured in Dispatch(parameters.Called("film_spectral_capture", MediaTypes.film_illuminant_samples), [layers], [Some(radiantExposure)])
+           select captured;
+
     public IO<Unit> HeightNormals(IMTLTexture heights, Vector2 texelSizeInMeters, IMTLTexture destination, Option<(WrapMode Across, WrapMode Down)> edges = default)
         => from metric in IO.lift(() => Fault.Unless(float.IsNormal(texelSizeInMeters.X) && texelSizeInMeters.X > 0f
                && float.IsNormal(texelSizeInMeters.Y) && texelSizeInMeters.Y > 0f, ImagingReason.Unsupported, texelSizeInMeters))
@@ -440,7 +452,7 @@ public sealed class PassEncoder : IDisposable {
 
     private Unit DisposeResources() {
         using NSAutoreleasePool pool = new();
-        return Seq<IDisposable>(Oidn, Scalers, Graphs, MpsKernels, Pipelines, Textures, Context, Paced, Queue)
+        return Seq<IDisposable>(Oidn, Scalers, Graphs, MpsKernels, Pipelines, Textures, Context, Queue)
             .Map(static resource => Try.lift(resource.Dispose).Run()).Strict().Traverse(identity).As().Map(static _ => unit).ThrowIfFail();
     }
 
@@ -466,7 +478,7 @@ public static class Baking {
 
     extension(PixelFrame picture) {
         public IO<PixelFrame> With(params Seq<IEffect> effects)
-            => picture.With(new EffectContext(picture.Extent, picture.Content.Encoding.IfNone(ColorEncoding.Srgb).Gamut, Imaging.Tone.DisplayDevice.Srgb), effects);
+            => picture.With(new EffectContext(picture.Extent, picture.Content.Encoding.IfNone(ColorEncoding.Srgb).Gamut, DisplayDevice.Srgb), effects);
 
         public IO<PixelFrame> With(EffectContext context, params Seq<IEffect> effects)
             => from placed in IO.lift(effects.Map(static (effect, index) => (Effect: effect, Id: new Guid(index + 1, 0, 0, new byte[8]))).Traverse(static row

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <stop_token>
 
 #include "rhino/values/callbacks.hpp"
 
@@ -9,7 +10,7 @@
 
 namespace rhino::document {
 
-class Holds;
+class Leases;
 
 }
 
@@ -21,7 +22,7 @@ class Watchers;
 
 namespace rhino::render {
 
-class Holds;
+class Display_updates;
 
 }
 
@@ -40,9 +41,10 @@ struct State;
 namespace rhino::session {
 
 struct Session final : values::Protected_region::Retire_node {
-    const std::unique_ptr<rhino::document::Holds> document;
+    std::stop_source closing{};
+    const std::unique_ptr<rhino::document::Leases> document;
     const std::unique_ptr<rhino::events::Watchers> events;
-    const std::unique_ptr<rhino::render::Holds> render;
+    const std::unique_ptr<rhino::render::Display_updates> render;
     const std::shared_ptr<rhino::viewport::Displays> viewport;
     const std::unique_ptr<rhino::interactive::State> interactive;
     const std::uint32_t first_pool;

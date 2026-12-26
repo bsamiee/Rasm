@@ -8,8 +8,7 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant uint exposure_parts = 8U;
-constexpr constant uint search_steps = 1U << 13U;
+constexpr constant uint exposure_parts = sizeof(vector_exposure::first);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -104,11 +103,12 @@ struct Outline_distance {
         return exposed(own) && span(own).x <= nearest && span(own).y >= nearest ? candidate(nearest, held) : around.y <= 1.0F ? candidate(around.y, before) : before;
     }
 
-    auto within(const float reach) const -> Nearest_edge {
+    auto within(const vector_distance_cursor start) const -> vector_distance_cursor {
         const vector_placement placement = outlines.placements[shape];
         const float side = float(outlines.view.tile_size);
         const float2 origin = float2(placement.outline.first) * side;
         const float2 place = (point - origin) / side;
+        const uint2 local = uint2(point) / outlines.view.tile_size - placement.outline.first;
         const Occupancy occupancy{occupied, placement.outline.extent};
         const uint longest = metal::max(placement.outline.extent.x, placement.outline.extent.y);
         const uint top = longest > 1U ? metal::numeric_limits<uint>::digits - metal::clz(longest - 1U) : 0U;
@@ -116,41 +116,43 @@ struct Outline_distance {
         struct Search {
             Nearest_edge edge;
             Tile_node node;
-            vector_tile tile;
             uint visited;
+            int winding;
         };
 
         const auto measured = [&](const Search held) {
-            const uint index = held.tile.first + held.visited;
-            const Tile_arc part = Tile_arc::of(outlines.segments[index], point, origin + float2(held.node.at) * side, side);
+            const vector_tile tile = outlines.tiles[placement.first_tile + held.node.at.y * placement.outline.extent.x + held.node.at.x];
+            const uint index = tile.first + held.visited;
+            const vector_segment segment = outlines.segments[index];
+            const Tile_arc part = Tile_arc::of(segment, point, origin + float2(held.node.at) * side, side);
+            const Quadratic_arc arc = part.arc();
+            const float2 low = metal::min(arc.control, metal::min(arc.start, arc.end));
+            const float2 high = metal::max(arc.control, metal::max(arc.start, arc.end));
+            const float2 apart = metal::max(metal::max(low, -high), 0.0F);
             const auto nearer = [&] {
-                const Quadratic_arc arc = part.arc();
                 const Quadratic_nearest nearest = arc.closest(float2(0.0F));
                 return metal::length(nearest.offset) < held.edge.distance ? shown(index, arc, nearest.parameter, held.edge) : held.edge;
             };
-            const float2 apart = metal::max(metal::max(metal::min(part.whole.start, part.whole.end), -metal::max(part.whole.start, part.whole.end)), 0.0F);
-            return Search{metal::length(apart) < held.edge.distance && part.held() ? nearer() : held.edge, held.node, held.tile, held.visited + 1U};
+            const Nearest_edge edge = part.held() && metal::length(apart) < held.edge.distance ? nearer() : held.edge;
+            const int winding = held.winding + (metal::all(local == held.node.at) ? Pixel_segment(segment, metal::floor(point)).winding(metal::fract(point)) : 0);
+            return held.visited + 1U < tile.count ? Search{edge, held.node, held.visited + 1U, winding} : Search{edge, held.node.passed(place, top), 0U, winding};
         };
         const auto moved = [&](const Search held) {
             const Tile_node node = held.node;
             const uint size = 1U << (top - node.level);
             const uint2 low = node.at * size;
             const float2 gap = metal::max(metal::max(float2(low) - place, place - float2(low + size)), 0.0F) * side;
-            const bool near = metal::length(gap) < held.edge.distance && occupancy.any(low, low + size);
-            const vector_tile none{0, 0U, 0U, vector_none};
-            const auto opened = [&] {
-                const vector_tile tile = outlines.tiles[placement.first_tile + node.at.y * placement.outline.extent.x + node.at.x];
-                return Search{held.edge, node, tile, 0U};
-            };
-            return near && node.level == top ? opened() : Search{held.edge, near ? node.entered(place, top) : node.passed(place, top), none, 0U};
+            const bool near = (metal::all(local - low < size) || metal::length(gap) < held.edge.distance) && occupancy.any(low, low + size);
+            return near && node.level == top ? measured(held) : Search{held.edge, near ? node.entered(place, top) : node.passed(place, top), 0U, held.winding};
         };
-        const auto step = [&](const uint, const Search held) {
-            const auto finished = [&] { return Search{held.edge, held.node.passed(place, top), {0, 0U, 0U, vector_none}, 0U}; };
-            return held.visited < held.tile.count ? measured(held) : held.tile.count > 0U ? finished() : moved(held);
-        };
-        const Search start{{float2(0.0F), reach}, {uint2(0U), 0U, 0U}, {0, 0U, 0U, vector_none}, 0U};
+        const Search cursor{{float2(start.offset), start.distance}, {uint2(start.column, start.row), start.path, start.level}, start.visited, start.winding};
         const bool drawn = metal::all(placement.outline.extent > 0U);
-        return fold(Steps<search_steps>(drawn ? search_steps : 0U), start, step, [](const Search held) { return held.node.pending(); }).edge;
+        const Search found = fold(
+            Steps<vector_distance_window>(),
+            cursor,
+            [&](const uint, const Search held) { return held.visited > 0U ? measured(held) : moved(held); },
+            [&](const Search held) { return drawn && held.node.pending(); });
+        return {packed_float2(found.edge.offset), found.edge.distance, found.visited, ushort(found.node.at.x), ushort(found.node.at.y), found.node.path, found.node.level, found.winding};
     }
 };
 
@@ -162,8 +164,8 @@ struct Outline_distance {
     const device vector_tile* const tiles [[buffer(3)]],
     constant vector_distance_request& request [[buffer(5)]],
     device uint* const occupied [[buffer(6)]],
-    constant uint& down [[buffer(7)]],
-    const uint line [[thread_position_in_grid]]) {
+    constant uint& down [[buffer(7)]]) {
+    const uint line = grid_index().x;
     const vector_placement placement = placements[request.shape];
     const uint2 extent = placement.outline.extent;
     const auto summed = [&](const uint at, const uint sum) {
@@ -181,54 +183,66 @@ struct Outline_distance {
     const device vector_tile* const tiles [[buffer(3)]],
     const device vector_segment* const segments [[buffer(4)]],
     constant vector_distance_request& request [[buffer(5)]],
-    device vector_exposure* const exposures [[buffer(6)]]) {
-    constexpr uint probed = 1U << 11U;
-    constexpr uint narrowed = 1U << 8U;
-    constexpr uint halvings = 8U;
+    device vector_exposure* const exposures [[buffer(6)]],
+    device vector_exposure_cursor* const cursors [[buffer(7)]]) {
+    constexpr uint halvings = metal::numeric_limits<uchar>::digits;
+    constexpr uint probes = 1U + exposure_parts * (1U + halvings);
+    constexpr uint scale = 1U << halvings;
     constexpr float clearance = 0x1p-7F;
-    constexpr float finest = 255.0F;
-    const uint index = grid_index().x;
+    const uint2 work = grid_position();
+    const uint index = work.x;
     const vector_segment segment = segments[index];
     const vector_placement placement = placements[request.shape];
     const uint within = segment.tile - placement.first_tile;
-    const uint2 tile = placement.outline.first + uint2(within % metal::max(placement.outline.extent.x, 1U), within / metal::max(placement.outline.extent.x, 1U));
-    const float side = float(view.tile_size);
-    const uint count = tiles[segment.tile].count;
-    const Shape_outlines outlines{view, shapes, placements, tiles, segments, nullptr};
+    const bool belongs = within < placement.outline.extent.x * placement.outline.extent.y;
+    const vector_exposure_cursor start = belongs && work.y > 1U ? cursors[index] : vector_exposure_cursor{};
     const auto probe = [&] {
+        const uint2 tile = placement.outline.first + uint2(within % placement.outline.extent.x, within / placement.outline.extent.x);
+        const float side = float(view.tile_size);
+        const Shape_outlines outlines{view, shapes, placements, tiles, segments, nullptr};
         const Tile_arc part = Tile_arc::of(segment, float2(0.0F), float2(tile) * side, side);
         const Quadratic_arc arc = part.arc();
-        const auto divides = [&](const auto most, const float t) {
+        const vector_fill_rule rule = shapes[request.shape].fill_rule;
+        const auto measured = [&](const uint, const vector_exposure_cursor held) {
+            const bool turning = held.stage > 1U;
+            const uint step = turning ? scale >> (uint(held.stage) - 1U) : 0U;
+            const float t = (float(held.part) + (turning ? float(held.lower + step) / float(scale) : float(held.stage))) / float(exposure_parts);
             const float2 along = arc.velocity(t);
             const float2 normal = clearance * safe_normalize(float2(-along.y, along.x));
-            return outlines.filled<decltype(most)::value>(request.shape, arc.at(t) + normal) != outlines.filled<decltype(most)::value>(request.shape, arc.at(t) - normal);
-        };
-
-        struct Edges {
-            vector_exposure exposure;
-            bool before;
-        };
-
-        const auto edge = [&](const uint at) { return part.held() && (count > probed || divides(metal::integral_constant<uint, probed>{}, float(at) / float(exposure_parts))); };
-        const Edges found = fold(Steps<exposure_parts>(), Edges{{}, edge(0U)}, [&](const uint at, const Edges held) {
-            const bool after = edge(at + 1U);
-            const auto turning = [&] {
-                return fold(Steps<halvings>(), float2(0.0F, 1.0F), [&](const uint, const float2 span) {
-                    const float middle = 0.5F * (span.x + span.y);
-                    const bool same = divides(metal::integral_constant<uint, narrowed>{}, (float(at) + middle) / float(exposure_parts)) == held.before;
-                    return same ? float2(middle, span.y) : float2(span.x, middle);
-                });
+            const float2 point = arc.at(t);
+            struct Winding {
+                int value;
+                bool more;
             };
-            const float2 turn = held.before != after && count <= narrowed ? turning() : float2(1.0F, 0.0F);
-            const float2 kept = held.before && after ? float2(0.0F, 1.0F) : held.before ? float2(0.0F, turn.x) : after ? float2(turn.y, 1.0F) : float2(1.0F, 0.0F);
-            Edges next{held.exposure, after};
-            next.exposure.first[at] = uchar(metal::ceil(kept.x * finest));
-            next.exposure.last[at] = uchar(metal::floor(kept.y * finest));
-            return next;
-        });
-        exposures[index] = found.exposure;
+            const auto winding = [&](const float2 at, const int prior) {
+                const float2 pixel = metal::floor(metal::clamp(at, 0.0F, float2(view.width, view.height) - 1.0F));
+                const vector_tile entered = tiles[outlines.reference(request.shape, uint2(pixel)).tile];
+                const int value = outlines.over_segments<vector_dense_window>(
+                    entered, held.first == 0U ? entered.backdrop : prior, [&](const vector_segment piece, const int sum) { return sum + Pixel_segment(piece, pixel).winding(at - pixel); }, held.first);
+                return Winding{value, metal::subsat(entered.count, held.first) > vector_dense_window};
+            };
+            const Winding positive = part.held() ? winding(point + normal, held.positive) : Winding{};
+            const Winding negative = part.held() ? winding(point - normal, held.negative) : Winding{};
+            const bool edge = winding_filled(positive.value, rule) != winding_filled(negative.value, rule);
+            const bool before = held.before != 0U;
+            const uint lower = held.lower + (turning && edge == before ? step : 0U);
+            const auto finished = [&] {
+                const bool after = turning ? !before : edge;
+                const float2 turn = float2(lower, lower + 1U) / float(scale);
+                const float2 kept = before && after ? float2(0.0F, 1.0F) : before ? float2(0.0F, turn.x) : after ? float2(turn.y, 1.0F) : float2(1.0F, 0.0F);
+                exposures[index].first[held.part] = uchar(metal::ceil(kept.x * float(scale - 1U)));
+                exposures[index].last[held.part] = uchar(metal::floor(kept.y * float(scale - 1U)));
+                return vector_exposure_cursor{0U, 0, 0, uchar(held.part + 1U), 1U, uchar(after), 0U};
+            };
+            return positive.more || negative.more           ? vector_exposure_cursor{held.first + vector_dense_window, positive.value, negative.value, held.part, held.stage, held.before, held.lower}
+                   : held.stage == 0U                       ? vector_exposure_cursor{0U, 0, 0, 0U, 1U, uchar(edge), 0U}
+                   : (turning ? step > 1U : edge != before) ? vector_exposure_cursor{0U, 0, 0, held.part, uchar(held.stage + 1U), held.before, uchar(lower)}
+                                                            : finished();
+        };
+        const vector_exposure_cursor found = fold(Steps<probes>(), start, measured, [](const vector_exposure_cursor held) { return held.part < exposure_parts; });
+        work.y > 0U ? void(cursors[index] = found) : void();
     };
-    index < view.segment_capacity&& within < placement.outline.extent.x* placement.outline.extent.y ? probe() : void();
+    belongs&& start.part < exposure_parts ? probe() : void();
 }
 
 [[kernel]] void vector_distance(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -239,12 +253,27 @@ struct Outline_distance {
     const device vector_segment* const segments [[buffer(4)]],
     constant vector_distance_request& request [[buffer(5)]],
     const device vector_exposure* const exposures [[buffer(6)]],
-    const device uint* const occupied [[buffer(7)]],
-    const device float* const areas [[buffer(8)]]) {
-    const uint2 pixel = grid_position();
+    device uint* const occupied [[buffer(7)]],
+    const device uint* const areas [[buffer(8)]]) {
+    const uint3 at = grid_index();
+    const uint2 pixel = at.xy;
     const Shape_outlines outlines{view, shapes, placements, tiles, segments, areas};
     const float2 point = shading::sample_position(pixel);
-    const Nearest_edge edge = Outline_distance{outlines, exposures, occupied, request.shape, point}.within(request.reach);
-    const float coverage = outlines.area(outlines.reference(request.shape, pixel), pixel);
-    output.write(float4(outlines.filled<vector_dense_segments>(request.shape, point) ? -edge.distance : edge.distance, edge.offset, coverage), pixel);
+    const uint2 extent = placements[request.shape].outline.extent;
+    const auto cursor = [&]() -> device vector_distance_cursor& {
+        const size_t row = pixel.y % vector_tile_grid(view).y;
+        return reinterpret_cast<device vector_distance_cursor*>(occupied + extent.x * extent.y)[row * metal::min(output.get_width(), view.width) + pixel.x];
+    };
+    const vector_tile_reference own = outlines.reference(request.shape, pixel);
+    const vector_distance_cursor start = at.z > 1U ? cursor() : vector_distance_cursor{packed_float2(0.0F), request.reach, 0U, 0U, 0U, 0U, 0U, tiles[own.tile].backdrop};
+    const auto searched = [&] {
+        const vector_distance_cursor edge = Outline_distance{outlines, exposures, occupied, request.shape, point}.within(start);
+        const auto written = [&] {
+            const bool inside = winding_filled(edge.winding, shapes[request.shape].fill_rule);
+            output.write(float4(inside ? -edge.distance : edge.distance, float2(edge.offset), outlines.area(own, pixel)), pixel);
+        };
+        at.z > 0U ? void(cursor() = edge) : void();
+        at.z == 0U || (edge.path >> (2U * edge.level)) != 0U ? written() : void();
+    };
+    (start.path >> (2U * start.level)) == 0U ? searched() : void();
 }

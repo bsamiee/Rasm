@@ -78,7 +78,16 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
 
     @cache
     def operands(expr: Expr) -> tuple[tuple[str | int, Term], ...]:
-        return tuple((address, fitted(settled(term), input_shape(expr, address)) if isinstance(term, Expr) else term) for address, term in stated(expr))
+        """Keep a literal thickness as the socket default and supply the link the material output reads."""
+        values = tuple((address, fitted(settled(term), input_shape(expr, address)) if isinstance(term, Expr) else term) for address, term in stated(expr))
+        if expr.kind is bpy.types.ShaderNodeOutputMaterial:
+            thickness = (
+                (address, Expr(kind=bpy.types.ShaderNodeValue, members={("outputs", 0, "default_value"): float(value)}))
+                for address, value in values
+                if address in {"Thickness", 3} and isinstance(value, int | float)
+            )
+            return (*values, *thickness)
+        return values
 
     def arranged(seeds: Iterable[Expr], inputs: Inputs) -> tuple[tuple[Expr, ...], tuple[Expr, ...]]:
         def sources(expr: Expr) -> tuple[Expr, ...]:

@@ -29,6 +29,7 @@
 #include "rhino/values/pixels.h"
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
+#include "rhino/viewport/views.hpp"
 
 namespace rhino::viewport {
 
@@ -62,7 +63,56 @@ private:
     std::expected<void, values::Rhino_error> outcome_{std::unexpected{values::Rhino_error::missing}};
 };
 
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [LOOKUPS]
+
+auto resolve_viewport(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> {
+    const auto find_by_id = [&] {
+        const auto wanted = std::bit_cast<ON_UUID>(id);
+        return values::require_main_thread()
+            .and_then([&] { return values::require(!ON_UuidIsNil(wanted), values::Rhino_error::invalid); })
+            .and_then([&] { return values::present(CRhinoViewport::FromViewportId(wanted), values::Rhino_error::missing); })
+            .and_then([&](const CRhinoViewport& view) {
+                return viewport_at(view.DocumentRuntimeSerialNumber(), id).and_then([&](const CRhinoViewport& live) {
+                    return values::present(&live == &view ? &live : nullptr, values::Rhino_error::missing);
+                });
+            });
+    };
+    return document == CRhinoDoc::NullRuntimeSerialNumber ? find_by_id() : viewport_at(document, id);
+}
+
+auto viewport_in(const CRhinoDoc& document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> {
+    const auto wanted = std::bit_cast<ON_UUID>(id);
+    const auto find_detail_viewport = [&] {
+        CRhinoObjectIterator objects{document, CRhinoObjectIterator::undeleted_objects, CRhinoObjectIterator::active_and_reference_objects};
+        objects.SetObjectFilter(ON::detail_object);
+        auto views = values::objects_in(objects) | std::views::transform([](const CRhinoObject& object) static {
+            return values::borrowed(CRhinoDetailViewObject::Cast(&object)).transform([](const CRhinoDetailViewObject& detail) static -> const CRhinoViewport& { return detail.Viewport(); });
+        }) | std::views::join;
+        const auto found = std::ranges::find(views, wanted, &CRhinoViewport::ViewportId);
+        return found == views.end() ? std::nullopt : std::optional<const CRhinoViewport&>{*found};
+    };
+    return values::require(!ON_UuidIsNil(wanted), values::Rhino_error::invalid).and_then([&] { return values::require(!document.IsClosing(), values::Rhino_error::missing); }).and_then([&] {
+        const auto viewport = values::borrowed(document.ViewportFromId(wanted));
+        const bool matches = viewport && viewport->ViewportId() == wanted && viewport->DocumentRuntimeSerialNumber() == document.RuntimeSerialNumber();
+        return values::present(matches ? viewport : find_detail_viewport(), values::Rhino_error::missing);
+    });
+}
+
+auto viewport_at(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> {
+    return values::require_main_thread().and_then([document] { return values::document_of(document); }).and_then(std::bind_back(viewport_in, std::cref(id)));
+}
+
+auto writable_viewport_at(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error> {
+    return viewport_at(document, id).and_then([](const CRhinoViewport& view) static { return values::present(viewport_of(view.RuntimeSerialNumber()), values::Rhino_error::missing); });
+}
+
+// --- [VISIBILITY]
+
+namespace {
 
 auto rectangle(const rhino_region& area) -> std::expected<ON_4iRect, values::Rhino_error> {
     return values::filled(ON_4iRect{area.x, area.y, 0, 0}, values::Rhino_error::invalid, [&](ON_4iRect& rect) {
@@ -70,9 +120,7 @@ auto rectangle(const rhino_region& area) -> std::expected<ON_4iRect, values::Rhi
     });
 }
 
-// --- [VISIBILITY]
-
-auto visible(CRhinoView& view, std::optional<const rhino_region&> region) -> std::expected<std::vector<rhino_uuid>, values::Rhino_error> {
+auto visible_objects(CRhinoView& view, std::optional<const rhino_region&> region) -> std::expected<std::vector<rhino_uuid>, values::Rhino_error> {
     ON_4iRect client = ON_4iRect::Zero;
     view.GetClientRect(client);
     return values::decode_optional(region, rectangle).transform([&](const std::optional<ON_4iRect>& requested) {
@@ -129,7 +177,7 @@ extern "C" rhino_status rhino_visible_objects_read(uint32_t view, const rhino_re
         [view, region](const rhino_rows& receiver) {
             return values::require_main_thread()
                 .and_then([view] { return values::view_of(view); })
-                .and_then([region](CRhinoView& found) { return visible(found, values::borrowed(region)); })
+                .and_then([region](CRhinoView& found) { return visible_objects(found, values::borrowed(region)); })
                 .transform([&receiver](const std::vector<rhino_uuid>& found) { values::deliver(receiver, found); });
         },
         values::receiver_of(ids));
@@ -181,10 +229,10 @@ extern "C" rhino_status rhino_perspective_match(uint32_t view, const rhino_point
 extern "C" rhino_status rhino_viewport_camera_set(uint32_t document, rhino_uuid viewport, const void* projection, bool record) noexcept {
     return values::boundary(
         [=](const ON_Viewport& camera) {
-            return values::require_main_thread().and_then([&viewport] { return viewport_of(viewport); }).and_then([&](CRhinoViewport& target) {
-                return values::require(target.DocumentRuntimeSerialNumber() == document, values::Rhino_error::mismatched)
-                    .and_then([&] { return values::require(camera.IsValid() && camera.TargetPoint().IsValid(), values::Rhino_error::invalid); })
-                    .and_then([&] { return set_camera(target, camera, target.ViewportId(), camera.TargetPoint(), record); });
+            return writable_viewport_at(document, viewport).and_then([&](CRhinoViewport& target) {
+                return values::require(camera.IsValid() && camera.TargetPoint().IsValid(), values::Rhino_error::invalid).and_then([&] {
+                    return set_camera(target, camera, target.ViewportId(), camera.TargetPoint(), record);
+                });
             });
         },
         values::borrowed(static_cast<const ON_Viewport*>(projection)));
@@ -321,14 +369,6 @@ auto Offscreen::draw(CRhinoDoc& document,
     return values::require(drawable(size), values::Rhino_error::out_of_range).and_then([&] { return values::present(attributes.Pipeline(), values::Rhino_error::unsupported); }).and_then(render);
 }
 
-auto capture_viewport(const CRhinoDoc& doc, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> {
-    return values::present(doc.ViewportFromId(std::bit_cast<ON_UUID>(id)), values::Rhino_error::missing).or_else([&](values::Rhino_error) {
-        return viewport_of(id).and_then([&](const CRhinoViewport& found) {
-            return values::present(found.DocumentRuntimeSerialNumber() == doc.RuntimeSerialNumber() && found.ParentView() != nullptr ? &found : nullptr, values::Rhino_error::mismatched);
-        });
-    });
-}
-
 extern "C" rhino_status rhino_viewport_capture_image(
     uint32_t document, rhino_uuid viewport, const void* projection, rhino_uuid mode, const void* _Nullable draft, const rhino_frame_mask* _Nullable mask, rhino_rows pixels) noexcept {
     return values::boundary(
@@ -342,7 +382,7 @@ extern "C" rhino_status rhino_viewport_capture_image(
                         .and_then([&](CRhinoDib& image) { return deliver_image(image, receiver, size); });
                 };
                 return values::build_from(capture,
-                    capture_viewport(doc, viewport),
+                    viewport_in(doc, viewport),
                     draft == nullptr ? values::display_attributes_of(mode)
                                      : values::present<const CDisplayPipelineAttributes>(static_cast<const DisplayAttrsMgrListDesc*>(draft)->m_pAttrs, values::Rhino_error::missing));
             });

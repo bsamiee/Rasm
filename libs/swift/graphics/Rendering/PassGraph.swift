@@ -100,6 +100,8 @@ public struct PassGraph: ~Copyable, ~Sendable {
         try argumentTables.acquire(residency: &residency, buffers: buffers, textures: textures, samplers: samplers)
     }
 
+    package func isPrepared(_ resource: any MTLAllocation) -> Bool { submittedHistory[ObjectIdentifier(resource)] != nil }
+
     package mutating func prepare(_ resource: any MTLAllocation, onSubmission: @escaping @Sendable () -> Void, _ encode: (inout Self) throws(RenderingError) -> Void) throws(RenderingError) {
         let identity = ObjectIdentifier(resource)
         switch submittedHistory[identity] {

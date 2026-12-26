@@ -101,8 +101,8 @@ public enum OpticsEffect: Sendable {
                 let encoding = context.destination.stored(in: source.pixelFormat).displayEncoding
                 let frame = EffectFrame(pixel: Float(context.pixelLength), encoding: encoding, size: Int32(MemoryLayout<VaryingUniforms>.size))
                 let radii = EffectLibrary.pass("bokeh_radius", textures: [coverage, source, image], buffers: [.value(frame), .value(record)])
-                let levels = try DefocusLevels(settings, width: input.width, height: input.height, isUniform: record.coverage.kind == .constant) { descriptor throws(RenderingError) in
-                    try graph.texture(descriptor, label: "Bokeh.Level")
+                let levels = try DefocusLevels(settings, width: input.width, height: input.height, isUniform: record.coverage.kind == .constant, signedRadii: false) {
+                    descriptor throws(RenderingError) in try graph.texture(descriptor, label: "Bokeh.Level")
                 }
                 return try [radii] + ImageOptics.defocus(input, radius: coverage, settings: settings, into: output, signedRadii: false, levels: levels)
             }

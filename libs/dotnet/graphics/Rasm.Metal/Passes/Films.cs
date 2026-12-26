@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
@@ -15,13 +16,34 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Films {
-    private const int MostMarks = 12;
-    private const long MarksPerCell = 128L;
-
     // --- [RECORDS]
 
-    internal static Work Table(ProceduralField.FilmTable table)
-        => KernelPrograms.Dispatch(table.Process.Parameters(table.Working.Parameters()), [], taps: 1L << 14);
+    internal static Fin<Work> Table(ProceduralField.FilmTable table) {
+        Parameters process = Parameters.Of(table.Process.Parameters(table.Working.Parameters()));
+        return table.Process.Laboratory.Match(
+            Some: lab => from scene in Spectrum(lab.SceneSpectrum)
+                         from printer in Spectrum(lab.PrinterSpectrum)
+                         from projector in Spectrum(lab.ProjectorSpectrum)
+                         let settings = new Film_lab { scene = scene, printer = printer, projector = projector, camera = Stage(lab.Camera), print = Stage(lab.Print) }
+                         select (Work)new Work.Kernel(process.Called("film_lab_tables", 1L << 14) with { Companion = Parameters.Of(settings).Bytes }),
+            None: () => new Work.Kernel(process.Called("film_tables", 1L << 14)));
+    }
+
+    private static Fin<Film_illuminant> Spectrum(Seq<float> samples)
+        => samples.IsEmpty ? default(Film_illuminant) :
+            Fault.Unless(samples.Count == (int)MediaTypes.film_illuminant_samples && samples.ForAll(static sample => float.IsFinite(sample) && sample >= 0f)
+                && samples.Exists(static sample => sample > 0f), ImagingReason.Range, samples.Count).Map(_ => {
+                    Film_illuminant spectrum = new() { measured = 1u };
+                    samples.AsSpan().CopyTo(spectrum.power);
+                    return spectrum;
+                });
+
+    private static Film_lab_stage Stage(FilmLabStage stage) => new() {
+        exposure_seconds = (float)stage.Exposure.TotalSeconds, exposure_reference = (float)stage.ReferenceExposure.TotalSeconds, reciprocity = stage.Reciprocity,
+        development_seconds = (float)stage.Development.TotalSeconds, development_reference = (float)stage.ReferenceDevelopment.TotalSeconds,
+        temperature = (float)stage.Temperature.Kelvins, temperature_reference = (float)stage.ReferenceTemperature.Kelvins,
+        activation_over_gas_constant = stage.ActivationOverGasConstant, agitation = stage.Agitation,
+    };
 
     internal static Parameters Grained(PositionalOperation.PictureGrain grain)
         => Parameters.Of(bind => new Picture_grain {
@@ -32,8 +54,10 @@ internal static class Films {
         });
 
     internal static Fin<long> Worn(FilmWear wear)
-        => Fault.Unless(wear.Marks.Count <= MostMarks, ImagingReason.Range, wear.Marks.Count)
-            .Map(_ => long.Max(1L, 2L * 3L * 3L * MarksPerCell * wear.Marks.Count));
+        => from limit in Fault.Unless(wear.Marks.Count <= (int)Film_damage_limit.populations, ImagingReason.Range, wear.Marks.Count)
+           let neighbors = (long)Film_damage_limit.neighbors
+           let candidates = neighbors * neighbors * (long)Film_damage_limit.crowd
+           select 2L * wear.Marks.Count * (candidates + 1L) + (long)Film_damage_limit.overlap;
 
     internal static Parameters Damaged(PositionalOperation.PictureDamage damage)
         => Marked(new Picture_damage {
@@ -77,7 +101,7 @@ internal static class Films {
         internal IO<Unit> Projected()
             => (from stops in IO.pure(Film.Frame.Flicker * HashSeed.Of<FilmFrame>(Film.Frame.Seed, (uint)Film.Frame.Index).Swing)
                 from light in Plane(stops > 0f ? MPSImageFeatureChannelFormat.Float32 : MPSImageFeatureChannelFormat.Float16)
-                from exposed in Run(new Film_exposure { flicker = stops }, light, Target.Source)
+                from exposed in Exposed(stops, light)
                 from projected in (Stage(film_stage_code.camera, Film.Frame.CameraGrain, Film.Frame.CameraWear)
                         + (Film.Printed
                             ? Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, paper) => Run(Parameters.NoArguments.Called("film_printing"), paper, dyes))
@@ -85,8 +109,20 @@ internal static class Films {
                             : [])
                         + Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, screen) => Run(Formatted("film_projection", Shown), screen, dyes)))
                     .FoldM(light, (held, step) => Target.Scope.Chain(Target.Extent, held, (prior, next) => step(prior, next), MPSImageFeatureChannelFormat.Float16))
-                from focused in Spread(projected, Target.Destination, film_spread_code.lens, Shown)
-                select focused).Bracket();
+                from focus in Plane()
+                from focused in Spread(projected, focus, film_spread_code.lens, Shown)
+                from covered in Target.Scope.Dispatch("film_coverage", Target.Destination, [focus, Target.Source])
+                select covered).Bracket();
+
+        private IO<Unit> Exposed(float stops, MPSImage output) {
+            Parameters exposure = Parameters.Of(new Film_exposure { flicker = stops });
+            return Film.Exposure switch {
+                FilmExposureSource.Scene => Run(exposure.Called("film_exposure"), output, Target.Source),
+                FilmExposureSource.IntegratedLayers => Run(exposure.Called("film_layer_exposure"), output, Target.Source),
+                FilmExposureSource.SceneWithLeak leak => Target.Read(leak.IntegratedLayerLeak)
+                    .Bind(image => Run(exposure.Called("film_exposure_with_leak"), output, Target.Source, image)),
+            };
+        }
 
         // --- [STAGES]
 

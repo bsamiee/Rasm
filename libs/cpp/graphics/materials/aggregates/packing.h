@@ -4,9 +4,36 @@
 #include "../../shading/primitives.h"
 #include "../structure/fractures.h"
 
+#ifdef __METAL_VERSION__
+#include "../../shading/gradient_noise.h"
+#include "../../shading/numerics/iteration.h"
+#include "matrix.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { material_packing_grades = 4, material_particle_kinds = 5 };
+
+#ifdef __METAL_VERSION__
+constexpr constant uint particle_faces = 12U;
+constexpr constant float particle_minor = 0.525731112F;
+constexpr constant float particle_major = 0.850650808F;
+constexpr constant metal::float3x3 particle_rising(float3(particle_minor, 0.0F, particle_major), float3(particle_major, particle_minor, 0.0F), float3(0.0F, particle_major, particle_minor));
+constexpr constant metal::float3x3 particle_falling(float3(-particle_minor, 0.0F, particle_major), float3(particle_major, -particle_minor, 0.0F), float3(0.0F, particle_major, -particle_minor));
+constexpr constant uint particle_span = 16U;
+constexpr constant uint particle_halvings = 7U;
+constexpr constant uint particle_refinements = 6U;
+constexpr constant float particle_seating = 0.15F;
+constexpr constant float particle_crowding = 0.9F;
+constexpr constant float particle_blocking = 0.98F;
+constexpr constant float particle_parting = 5.0F;
+constexpr constant float particle_coating = 6.0F;
+constexpr constant float particle_displaced = 1.2F;
+constexpr constant float particle_squeezed = 2.3F;
+constexpr constant float particle_least = 0.01F;
+constexpr constant float particle_slenderest = 0.2F;
+constexpr constant float particle_thinnest = 0.05F;
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -30,6 +57,18 @@ typedef struct material_grading {
         const float4 passing(sieves[0].passing, sieves[1].passing, sieves[2].passing, sieves[3].passing);
         const bool4 held = openings() > float4(openings().yzw, finest);
         return float4(held) * metal::max(passing - float4(passing.yzw, 0.0F), 0.0F);
+    }
+
+    auto diameters() const -> float4 {
+        const float4 fine = lower();
+        const float4 coarse = openings();
+        const float4 ratio = metal::max(safe_div(coarse, fine, float4(1.0F)), 1.0F);
+        return fine * safe_div(metal::log(ratio), 1.0F - 1.0F / ratio, float4(1.0F));
+    }
+
+    auto diameter() const -> float {
+        const float4 held = shares();
+        return safe_div(metal::dot(held, float4(1.0F)), metal::dot(safe_div(held, diameters()), float4(1.0F)));
     }
 #endif
 } material_grading;
@@ -67,18 +106,10 @@ typedef struct material_packing {
     float segregation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Swing of the particle count between rich and poor places, 0 mixing them evenly");
     uint32_t seed MEANING("Draw of the stock");
 #ifdef __METAL_VERSION__
-    template <typename Recess, typename Obstacle>
-    [[gnu::noinline]] auto evaluate(thread struct Packed& out,
-        const thread Surface_location& at,
-        const thread material_exposure& exposure,
-        const thread Recess& recess,
-        const thread Obstacle& obstacle,
-        const thread Dual<2>& level) const thread -> void;
+    template <bool Pores = false, typename Recess, typename Obstacle>
+    auto operator()(const Surface_location at, const material_exposure exposure, const Recess recess, const Obstacle obstacle, const Dual<2> level = Dual<2>()) const -> struct Aggregate_sample;
 
-    template <typename Recess, typename Obstacle>
-    auto operator()(const Surface_location at, const material_exposure exposure, const Recess recess, const Obstacle obstacle, const Dual<2> level = Dual<2>()) const -> struct Packed;
-
-    auto pores(const Surface_location at) const -> struct Packed;
+    auto pores(const Surface_location at) const -> struct Aggregate_sample;
 
     auto coat() const -> float;
 #endif
@@ -96,7 +127,7 @@ typedef struct material_particle_kind {
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between clouds and between veins, 0 for a particle of one tone") USUAL(0.002F, 0.05F);
     float stretch PARAMETER(parameter_unit_one, 1.0F, 40.0F, "Length of the figure along the particle over its width") USUAL(1.0F, 6.0F);
     float nacre PARAMETER(parameter_unit_micrometer, 0.0F, 2.0F, "Mean thickness of the plates that color its reflection, 0 for none") USUAL(0.3F, 0.6F);
-    uint32_t reserved;
+    float abrasion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the binder's wear depth removed from this mineral under the same traffic") USUAL(0.05F, 0.75F);
 } material_particle_kind;
 
 typedef struct material_aggregate_part {
@@ -111,89 +142,78 @@ typedef struct material_aggregate {
     material_aggregate_part parts MEANING("Rocks, minerals or glasses the particles are made of")[material_particle_kinds];
 #ifdef __METAL_VERSION__
     template <typename Recess, typename Obstacle, typename Finish>
-    auto operator()(
-        const Surface_state binder, const Surface_location at, const material_exposure exposure, const Recess recess, const Obstacle obstacle, const Finish finish, const Dual<2> level = Dual<2>())
-        const -> Surface_state;
+    auto operator()(const struct Particle_bed bed, const material_exposure exposure, const Recess recess, const Obstacle obstacle, const Finish finish, const Dual<2> level = Dual<2>()) const
+        -> Surface_state;
 
-    auto surface(const struct Packed found) const -> metal_surface_properties;
+    auto surface(const struct Aggregate_sample found, const material_particle_kind stone) const -> metal_surface_properties;
 
-    auto mean(const float4 share) const -> material_particle_kind;
+    auto mean(const float4 share, const float4 weights) const -> material_particle_kind;
 
     auto weight(const uint index) const -> float4;
 
     auto weight() const -> float4;
 
-    auto kind(const struct Packed found) const -> material_particle_kind;
+    auto mineral(const struct Aggregate_sample found, const float4 weights) const -> uint;
 #endif
 } material_aggregate;
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/gradient_noise.h"
+struct Particle_site {
+    uint4 depths;
+    float3 center;
+    float breadth;
+    uint grade;
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant uint particle_faces = 12U;
-constexpr constant uint particle_span = 8U;
-constexpr constant uint particle_batch = 16U;
-constexpr constant uint particle_contacts = 4U;
-constexpr constant uint particle_visits = 160U;
-constexpr constant uint particle_clearances = 224U;
-constexpr constant uint particle_halvings = 5U;
-constexpr constant uint particle_refinements = 6U;
-constexpr constant float particle_swing = 4.0F;
-constexpr constant float particle_seating = 0.15F;
-constexpr constant float particle_crowding = 0.9F;
-constexpr constant float particle_travel = 0.25F;
-constexpr constant float particle_blocking = 0.98F;
-constexpr constant float particle_parting = 5.0F;
-constexpr constant float particle_coating = 6.0F;
-constexpr constant float particle_displaced = 1.2F;
-constexpr constant float particle_squeezed = 2.3F;
-constexpr constant float particle_least = 0.01F;
-constexpr constant float particle_slenderest = 0.2F;
-constexpr constant float particle_thinnest = 0.05F;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Gauge {
-    float value;
-    float3 slope;
-
-    auto field() const -> float { return (value - 1.0F) * metal::rsqrt(metal::length_squared(slope) + FLT_MIN); }
+    auto mass() const -> float { return breadth * breadth * breadth; }
 };
 
-struct Particle;
+struct Particle_level {
+    float3 slope;
+    float value;
 
-[[gnu::noinline]] static auto particle_gauge_value(const thread Particle& body, const float3 at) -> Gauge;
+    auto distance() const -> float { return (value - 1.0F) * metal::rsqrt(metal::length_squared(slope) + FLT_MIN); }
+};
 
-[[gnu::noinline]] static auto particle_gauge_bent(const thread Particle& body, const float3 at) -> Dual<3>;
+struct Particle_profile {
+    metal::float3x3 slope;
+    float radial;
+    float sum;
+    float peak;
+};
 
 struct Particle {
     metal::float3x3 shape;
     float3 center;
-    uint3 faces;
+    metal::float4x3 facets;
     float exponent;
-    float radius;
-    float height;
-    float film;
-    float max_grad;
-    uint key;
-    uint grade;
+    float extent;
+    float steepest;
 
-    auto gauge_value(const float3 at) const thread -> Gauge { return particle_gauge_value(*this, at); }
+    auto profile(const metal::float3x3 along) const -> Particle_profile;
+
+    auto section(const float3 normal) const;
 
     template <bool Bent = false>
-    auto gauge(const float3 at) const thread -> Dual<3>;
+    auto gauge(const float3 at) const;
 
-    template <bool Bent = false>
-    auto field(const float3 at) const thread -> Dual<3> {
-        const Dual<3> level = gauge<Bent>(at);
-        return (level - 1.0F) * metal::rsqrt(metal::length_squared(level.slope) + FLT_MIN);
-    }
+    auto field(const float3 at) const -> Dual<3>;
 };
 
-struct Packed {
+struct Particle_shape {
+    metal::float3x3 frame;
+    float3 radii;
+    float exponent;
+    float swell;
+    float extent;
+    float height;
+    float3 turn;
+    uint3 chances;
+
+    auto formed(const Particle_site site, const material_particle_shape shape) const -> Particle;
+};
+
+struct Aggregate_sample {
     Dual<2> edge;
     Dual<2> share;
     Dual<2> relief;
@@ -202,34 +222,116 @@ struct Packed {
     float loosened;
     uint grade;
     uint element;
+    Dual<2> crown;
 
     auto lost() const -> bool { return loosened == 1.0F; }
 
-    auto fine() const -> float { return metal::dot(unresolved, float4(1.0F)); }
+    auto fine() const -> float { return metal::saturate(metal::dot(unresolved, float4(1.0F))); }
 
-    auto taken() const -> float { return metal::saturate(share.value + fine()); }
+    auto occupied_share() const -> float { return metal::mix(fine(), 1.0F, share.value); }
 };
 
-struct Level_obstacle {
-    float value;
-    float3 slope;
+struct Particle_bed {
+    Surface_state state;
+    Dual<2> grains;
 
-    auto operator()(const float3) const -> Dual<3> { return Dual<3>(value, slope); }
+    auto surface() const -> Surface_state { return state.raised(grains); }
 };
 
-struct Level_recess {
+struct Particle_finish {
+    metal_surface_properties surface;
+    Dual<2> relief;
+    float wear = 0.0F;
+};
+
+struct Unobstructed {
+    auto operator()(const float3) const -> Dual<3> { return Dual<3>(FLT_MAX); }
+};
+
+struct Symmetric_variation {
+    float mean;
+    float departure;
+
+    auto operator()(const float draw) const -> float { return mean + departure * (2.0F * draw - 1.0F); }
+
+    auto within(const float least, const float draw) const -> float { return metal::clamp((*this)(draw), least, 1.0F); }
+};
+
+struct Particle_section {
+    float seat;
+    float distance;
+};
+
+struct Surface_column {
+    float3 normal;
     float depth;
 
-    auto operator()(const float3) const -> Dual<3> { return Dual<3>(depth); }
+    auto below(const float level) const -> float3 { return -normal * level; }
+
+    auto offset(const float3 center, const float lift = 0.0F) const -> float3 {
+        const float along = metal::clamp(-metal::dot(center, normal), -lift, depth);
+        return center - below(along);
+    }
+
+    auto closest(const Particle& body, const float margin) const -> Particle_section;
+
+    auto crossing(const Particle& body, const float from) const -> float;
 };
 
-constexpr constant Level_obstacle unobstructed{FLT_MAX, float3(0.0F)};
+struct Particle_grade {
+    float2 inverse_cubes;
+    float opening;
+    float pitch;
+    float occupancy;
+    float girth;
+    float longest;
+    float film;
+    uint index;
+    uint field;
+
+    auto half_length(const float size) const -> float { return 0.5F * size * longest; }
+
+    auto resolved(const float depth, const float margin) const -> float {
+        const float across = 3.0F * (half_length(opening) + margin) + depth + film;
+        return noise_visibility(across / (float(particle_span - 1U) * pitch));
+    }
+
+    auto inverse_volume(const float draw, const float limit) const -> float { return draw < limit ? metal::mix(inverse_cubes.x, inverse_cubes.y, draw / limit) : INFINITY; }
+};
+
+struct Particle_window {
+    Particle_grade grade;
+    Surface_column column;
+    Lattice<3> origin;
+    float3 lookup;
+    float behind;
+    float margin;
+
+    auto words(const int3 cell, const uint field) const -> uint4 { return pcg(uint4(as_type<uint3>(origin.neighbor(cell)), field)); }
+
+    auto relative(const float3 place) const -> float3 { return (place - origin.local) * grade.pitch; }
+
+    auto inverse_volume(const material_packing& stock, const float3 center, const float draw) const -> float {
+        const auto richness = [&] { return stock.segregation * stock.patch > 0.0F ? 1.0F + stock.segregation * gradient_noise((lookup + center) / stock.patch, stock.seed) : 1.0F; };
+        return metal::dot(center, column.normal) < behind ? grade.inverse_volume(draw, grade.occupancy * richness()) : INFINITY;
+    }
+
+    template <typename State, typename Step>
+    auto placed(const material_packing& stock, const int3 cell, const float3 point, const float size, const State& held, const Step step) const -> State;
+
+    template <typename State, typename Step>
+    auto through(const material_packing& stock, const State initial, const Step step) const -> State;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto level_recess(const float depth) -> Level_recess { return {depth}; }
+// --- [SURFACE_FIELDS]
 
-static inline auto face_normal(const Surface_location at) -> float3 { return safe_normalize(metal::cross(at.dx, at.dy)); }
+static inline auto level_recess(const float depth) {
+    return [depth](const float3) { return Dual<3>(depth); };
+}
+
+static inline auto surface_gradient(const Surface_location at, const Dual<2> field) -> float3 { return surface_axes(at) * float3(metric_slope(at, field).xy, 0.0F); }
 
 static inline auto recolored(const metal_surface_properties surface, const float3 color) -> metal_surface_properties {
     const float3 kept = metal::saturate(color);
@@ -242,16 +344,7 @@ static inline auto retoned(const metal_surface_properties surface, const float t
 
 // --- [SHAPE]
 
-struct Spread {
-    float mean;
-    float departure;
-
-    auto operator()(const float draw) const -> float { return mean + departure * (2.0F * draw - 1.0F); }
-
-    auto within(const float least, const float draw) const -> float { return metal::max((*this)(draw), least); }
-};
-
-static inline auto turned_frame(const float3 draw, const float alignment) -> metal::float3x3 {
+static inline auto sample_orientation(const float3 draw, const float alignment) -> metal::float3x3 {
     const float cosine = metal::mix(2.0F * draw.x - 1.0F, 1.0F, alignment);
     const float3 pole(metal::sqrt(1.0F - cosine * cosine) * bearing(math_tau * draw.y), cosine);
     const float3 aside = metal::normalize(metal::cross(metal::abs(pole.z) < M_SQRT1_2_F ? float3(0.0F, 0.0F, 1.0F) : float3(1.0F, 0.0F, 0.0F), pole));
@@ -260,701 +353,293 @@ static inline auto turned_frame(const float3 draw, const float alignment) -> met
     return metal::float3x3(aside * turn.x + across * turn.y, across * turn.x - aside * turn.y, pole);
 }
 
-static inline auto particle_frame(const uint key, const float alignment) -> metal::float3x3 { return turned_frame(unit_draws(pcg(uint3(key, 3U, 0U))), alignment); }
+static inline auto particle_frame(const uint key, const float alignment) -> metal::float3x3 { return sample_orientation(unit_draws(pcg(uint3(key, 3U, 0U))), alignment); }
 
-[[gnu::noinline]] static auto particle_gauge_value(const thread Particle& particle, const float3 at) -> Gauge {
-#pragma METAL fp math_mode(fast)
-    constexpr float golden = 1.618033989F;
-    constexpr float unit = 0.525731112F;
-    constexpr metal::float3x3 rising(float3(1.0F, 0.0F, golden) * unit, float3(golden, 1.0F, 0.0F) * unit, float3(0.0F, golden, 1.0F) * unit);
-    constexpr metal::float3x3 falling(float3(-1.0F, 0.0F, golden) * unit, float3(golden, -1.0F, 0.0F) * unit, float3(0.0F, golden, -1.0F) * unit);
-    const float3 local = particle.shape * (at - particle.center);
-    const metal::float2x3 along(rising * local, falling * local);
-    const auto cut_rise = [&] {
-        const metal::float4x3 cuts =
-            metal::transpose(metal::float3x4(metal::unpack_unorm4x8_to_float(particle.faces.x), metal::unpack_unorm4x8_to_float(particle.faces.y), metal::unpack_unorm4x8_to_float(particle.faces.z)));
-        const auto risen = [&](const float3 height_along, const float3 below, const float3 above) {
-            return metal::abs(height_along) / metal::max(1.0F - metal::select(below, above, height_along > 0.0F), particle_least);
-        };
-        return metal::float2x3(risen(along[0], cuts[0], cuts[1]), risen(along[1], cuts[2], cuts[3]));
-    };
-    const metal::float2x3 rise = (particle.faces.x | particle.faces.y | particle.faces.z) != 0U ? cut_rise() : metal::float2x3(metal::abs(along[0]), metal::abs(along[1]));
-    const float round = metal::length(local) + FLT_EPSILON;
-    const float peak = metal::max3(round, metal::max3(rise[0].x, rise[0].y, rise[0].z), metal::max3(rise[1].x, rise[1].y, rise[1].z));
-    const float inverse = 1.0F / peak;
-    const metal::float2x3 weights(metal::fast::powr(rise[0] * inverse, particle.exponent), metal::fast::powr(rise[1] * inverse, particle.exponent));
-    const float body = metal::fast::powr(round * inverse, particle.exponent);
-    const float total = body + metal::dot(weights[0] + weights[1], float3(1.0F));
-    const float level = peak * metal::fast::powr(total, 1.0F / particle.exponent);
-    const metal::float2x3 rates(safe_div(weights[0], along[0]), safe_div(weights[1], along[1]));
-    const float3 slope = (rates[0] * rising + rates[1] * falling + local * (body / (round * round))) / total;
-    return {level, level * (slope * particle.shape)};
+static inline auto particle_exponent(const float roundness) -> float { return 1.0F + metal::mix(M_SQRT2_F, 1.0F, roundness) / roundness; }
+
+static inline auto particle_radius_scale(const float exponent) -> float { return metal::powr(1.0F + 0.5F * float(particle_faces) / (exponent + 1.0F), 1.0F / exponent); }
+
+static inline auto particle_extent(const float exponent) -> float { return metal::powr(1.0F + 0.5F * float(particle_faces) * metal::powr(1.0F / 3.0F, 0.5F * exponent), -1.0F / exponent); }
+
+static inline auto particle_shape(const material_packing& stock, const Particle_site site, const float3 normal) -> Particle_shape {
+    const material_particle_shape shape = stock.shape;
+    const uint4 chances = pcg(site.depths + 1U);
+    const float4 form = unit_draws(pcg(site.depths));
+    const float length = Symmetric_variation{shape.elongation, shape.elongation_spread}.within(particle_slenderest, form.x);
+    const float thickness = Symmetric_variation{shape.flatness, shape.flatness_spread}.within(particle_thinnest, form.y);
+    const float round = Symmetric_variation{shape.roundness, shape.roundness_spread}.within(particle_thinnest, unit_draws(chances).w);
+    const float3 radii = site.breadth * float3(1.0F / length, 1.0F, thickness);
+    const metal::float3x3 frame = particle_frame(site.depths.w, stock.alignment);
+    const float exponent = particle_exponent(round);
+    const float swell = particle_radius_scale(exponent);
+    const float extent = swell * particle_extent(exponent);
+    return {frame, radii, exponent, swell, extent, extent * metal::length(radii * (normal * frame)), form.zwx, chances.xyz};
 }
 
-[[gnu::noinline]] static auto particle_gauge_bent(const thread Particle& particle, const float3 at) -> Dual<3> {
-#pragma METAL fp math_mode(fast)
-    constexpr float golden = 1.618033989F;
-    constexpr float unit = 0.525731112F;
-    constexpr metal::float3x3 rising(float3(1.0F, 0.0F, golden) * unit, float3(golden, 1.0F, 0.0F) * unit, float3(0.0F, golden, 1.0F) * unit);
-    constexpr metal::float3x3 falling(float3(-1.0F, 0.0F, golden) * unit, float3(golden, -1.0F, 0.0F) * unit, float3(0.0F, golden, -1.0F) * unit);
-    const float3 local = particle.shape * (at - particle.center);
-    const metal::float2x3 along(rising * local, falling * local);
-    const metal::float4x3 cuts =
-        metal::transpose(metal::float3x4(metal::unpack_unorm4x8_to_float(particle.faces.x), metal::unpack_unorm4x8_to_float(particle.faces.y), metal::unpack_unorm4x8_to_float(particle.faces.z)));
-    const auto risen = [&](const float3 height_along, const float3 below, const float3 above) {
-        return metal::abs(height_along) / metal::max(1.0F - metal::select(below, above, height_along > 0.0F), particle_least);
+inline auto Particle_shape::formed(const Particle_site site, const material_particle_shape shape) const -> Particle {
+    const auto span = [&](const uint depths, const uint draws) {
+        const float4 cut = shape.facets + shape.facets_spread * (2.0F * metal::unpack_unorm4x8_to_float(depths) - 1.0F);
+        const float4 chosen = metal::select(float4(0.0F), cut, metal::unpack_unorm4x8_to_float(draws) < shape.breakage);
+        return 1.0F / metal::clamp(1.0F - chosen, particle_least, 1.0F);
     };
-    const metal::float2x3 rise(risen(along[0], cuts[0], cuts[1]), risen(along[1], cuts[2], cuts[3]));
-    const float round = metal::length(local) + FLT_EPSILON;
-    const float peak = metal::max3(round, metal::max3(rise[0].x, rise[0].y, rise[0].z), metal::max3(rise[1].x, rise[1].y, rise[1].z));
+    const auto cuts = [&] { return metal::float3x4(span(site.depths.x, chances.x), span(site.depths.y, chances.y), span(site.depths.z, chances.z)); };
+    const metal::float3x4 facets = shape.breakage > 0.0F ? cuts() : metal::float3x4(float4(1.0F), float4(1.0F), float4(1.0F));
+    const float3 scale = 1.0F / (radii * swell);
+    const metal::float3x3 axes(frame[0] * scale.x, frame[1] * scale.y, frame[2] * scale.z);
+    const float4 high = metal::max3(facets[0], facets[1], facets[2]);
+    const float steepest = scale.z * metal::powr(3.0F, 1.0F / exponent) * metal::max(metal::max(high.x, high.y), metal::max(high.z, high.w));
+    return {metal::transpose(axes * sample_orientation(turn, 0.0F)), site.center, metal::transpose(facets), exponent, extent / swell, steepest};
+}
+
+static inline auto particle_components(const float3 local) -> metal::float3x3 { return metal::float3x3(local, particle_rising * local, particle_falling * local); }
+
+inline auto Particle::profile(const metal::float3x3 along) const -> Particle_profile {
+#pragma METAL fp math_mode(fast)
+    const float3 up = metal::select(-facets[0], facets[1], along[1] > 0.0F);
+    const float3 down = metal::select(-facets[2], facets[3], along[2] > 0.0F);
+    const float round = metal::length(along[0]) + FLT_EPSILON;
+    const float4 rise(up * along[1], round);
+    const float3 fall = down * along[2];
+    const float peak = metal::max3(round, metal::max3(rise.x, rise.y, rise.z), metal::max3(fall.x, fall.y, fall.z));
     const float inverse = 1.0F / peak;
-    const metal::float2x3 weights(metal::fast::powr(rise[0] * inverse, particle.exponent), metal::fast::powr(rise[1] * inverse, particle.exponent));
-    const float body = metal::fast::powr(round * inverse, particle.exponent);
-    const float total = body + metal::dot(weights[0] + weights[1], float3(1.0F));
-    const float level = peak * metal::fast::powr(total, 1.0F / particle.exponent);
-    const metal::float2x3 rates(safe_div(weights[0], along[0]), safe_div(weights[1], along[1]));
-    const float3 radial = local / round;
-    const float3 slope = (rates[0] * rising + rates[1] * falling + radial * (body / round)) / total;
-    const auto squared = [](const metal::float3x3 axes, const float3 weight) { return metal::transpose(axes) * metal::float3x3(axes[0] * weight, axes[1] * weight, axes[2] * weight); };
-    const metal::float3x3 flats = squared(rising, safe_div(rates[0], along[0])) + squared(falling, safe_div(rates[1], along[1]));
-    const float swell = body / (round * round);
-    const metal::float3x3 bulge = metal::float3x3(1.0F) * swell + Dual<3>::outer(radial, radial * (swell * (particle.exponent - 2.0F)));
-    const metal::float3x3 bend = (flats * (particle.exponent - 1.0F) + bulge) * (1.0F / total) + Dual<3>::outer(slope, slope * (1.0F - particle.exponent));
-    return {level, level * (slope * particle.shape), metal::transpose(particle.shape) * bend * particle.shape * level};
+    const float4 high = metal::fast::powr(rise * inverse, exponent - 1.0F);
+    const float3 low = metal::fast::powr(fall * inverse, exponent - 1.0F);
+    const float sum = (metal::dot(high, rise) + metal::dot(low, fall)) * inverse;
+    const float radial = high.w / round;
+    return {metal::float3x3(along[0] * radial, up * high.xyz, down * low), radial, sum, peak};
+}
+
+inline auto Particle::section(const float3 normal) const {
+    const metal::float3x3 start = particle_components(shape * -center);
+    const metal::float3x3 axis = particle_components(shape * normal);
+    return [this, start, axis](const float depth) {
+        const Particle_profile point = profile(start - axis * depth);
+        const float rate = metal::dot(point.slope[0], axis[0]) + metal::dot(point.slope[1], axis[1]) + metal::dot(point.slope[2], axis[2]);
+        return float2(point.sum * (point.peak - metal::fast::powr(point.sum, -1.0F / exponent)), rate);
+    };
 }
 
 template <bool Bent>
-inline auto Particle::gauge(const float3 at) const thread -> Dual<3> {
-    const auto plain = [&]() -> Dual<3> {
-        const Gauge value = gauge_value(at);
-        return {value.value, value.slope, metal::float3x3(0.0F)};
-    };
-    return Bent ? particle_gauge_bent(*this, at) : plain();
+inline auto Particle::gauge(const float3 at) const {
+#pragma METAL fp math_mode(fast)
+    const metal::float3x3 along = particle_components(shape * (at - center));
+    const Particle_profile point = profile(along);
+    const float scale = metal::fast::powr(point.sum, 1.0F / exponent);
+    const float level = point.peak * scale;
+    const float3 slope = point.slope[0] + point.slope[1] * particle_rising + point.slope[2] * particle_falling;
+    const float gain = scale / point.sum;
+    const float3 gradient = (slope * shape) * gain;
+    if constexpr (Bent) {
+        const auto squared = [](const metal::float3x3 axes, const float3 weight) { return metal::transpose(axes) * metal::float3x3(axes[0] * weight, axes[1] * weight, axes[2] * weight); };
+        const metal::float3x3 flats = squared(particle_rising, safe_div(point.slope[1], along[1])) + squared(particle_falling, safe_div(point.slope[2], along[2]));
+        const float3 radial = along[0] / (metal::length(along[0]) + FLT_EPSILON);
+        const metal::float3x3 bulge = metal::float3x3(1.0F) * point.radial + Dual<3>::outer(radial, radial * (point.radial * (exponent - 2.0F)));
+        const auto bend = flats * (exponent - 1.0F) + bulge + Dual<3>::outer(slope, slope * ((1.0F - exponent) / (point.peak * point.sum)));
+        return Dual<3>{level, gradient, metal::transpose(shape) * bend * shape * gain};
+    } else {
+        return Particle_level{gradient, level};
+    }
 }
 
-struct Closest {
-    float at;
-    Gauge gauge;
-};
+inline auto Particle::field(const float3 at) const -> Dual<3> {
+    const Dual<3> level = gauge<true>(at);
+    return (level - 1.0F) * metal::rsqrt(metal::length_squared(level.slope) + FLT_MIN);
+}
 
-struct Surface_column {
-    float3 top;
-    float3 normal;
-    float depth;
-
-    auto below(const float level) const -> float3 { return top - normal * level; }
-
-    auto offset_squared(const float3 center) const -> float { return metal::length_squared(center - below(metal::clamp(metal::dot(top - center, normal), 0.0F, depth))); }
-
-    auto offset(const float3 center) const -> float { return metal::sqrt(offset_squared(center)); }
-
-    auto ellipsoid_seed(const thread Particle& body, const float limit_depth) const -> float2 {
-        const float3 start = body.shape * (top - body.center);
-        const float3 step = body.shape * normal;
-        const float seed = limit_depth > 0.0F ? metal::clamp(safe_div(metal::dot(start, step), metal::dot(step, step)), 0.0F, limit_depth) : 0.0F;
-        return {seed, metal::length(start - seed * step)};
-    }
-
-    auto ellipsoid_seed(const thread Particle& body) const -> float2 { return ellipsoid_seed(body, depth); }
-
-    auto definitely_clears(const thread Particle& body, const float needed, const float min_local) const -> bool {
-        const float gauge_scale = body.exponent >= 2.0F ? 0.999F * metal::fast::powr(1.0F + 6.0F * metal::fast::powr(3.0F, -0.5F * body.exponent), 1.0F / body.exponent) : 1.0F;
-        return gauge_scale * min_local - 1.0F >= needed * body.max_grad;
-    }
-
-    auto closest_gauge_with(const thread Particle& body, const float seed, const Gauge initial) const -> Closest {
-        const float slope = -metal::dot(initial.slope, normal);
-        const bool fixed = depth <= 0.0F || (seed <= 0.0F && slope >= 0.0F) || (seed >= depth && slope <= 0.0F);
-        const auto refined = [&]() -> Closest {
-            struct Bracket {
-                float low;
-                float high;
-                float low_slope;
-                float high_slope;
-                float best;
-                Gauge held;
-                bool done;
-            };
-
-            const float tolerance = depth * (1.0F / 128.0F);
-            const Bracket first{
-                slope < 0.0F ? seed : 0.0F,
-                slope > 0.0F ? seed : depth,
-                slope < 0.0F ? slope : -INFINITY,
-                slope > 0.0F ? slope : INFINITY,
-                seed,
-                initial,
-                metal::abs(slope) <= 1.0e-4F * metal::length(initial.slope)
-            };
-            const Bracket end = fold(
+inline auto Surface_column::closest(const Particle& body, const float margin) const -> Particle_section {
+    const float3 start = body.shape * -body.center;
+    const float3 axis = body.shape * normal;
+    const float seed = depth > 0.0F ? metal::clamp(safe_div(metal::dot(start, axis), metal::length_squared(axis)), 0.0F, depth) : 0.0F;
+    const float threshold = 1.0F + margin * body.steepest;
+    const float reach = threshold * body.extent;
+    const Particle_section clear{seed, INFINITY};
+    const auto projected = [&] {
+        const Particle_level initial = body.gauge(below(seed));
+        const float rate = metal::dot(initial.slope, normal);
+        const float lower = -metal::dot(initial.slope, body.center) - metal::max(rate * depth, 0.0F);
+        const auto narrowed = [](const float2 span, const float point, const float slope) { return slope > 0.0F ? float2(point, span.y) : slope < 0.0F ? float2(span.x, point) : float2(point); };
+        const float2 interval = narrowed(float2(0.0F, depth), seed, rate);
+        const auto refined = [&] {
+            const auto section = body.section(normal);
+            const float2 span = fold(
                 Steps<particle_halvings>(),
-                first,
-                [&](const uint, const Bracket so) -> Bracket {
-                    const float span = so.high - so.low;
-                    const bool secant = metal::isfinite(so.low_slope) && metal::isfinite(so.high_slope) && so.high_slope > so.low_slope;
-                    const float next = secant ? metal::clamp((so.low * so.high_slope - so.high * so.low_slope) / (so.high_slope - so.low_slope), so.low + 0.15F * span, so.high - 0.15F * span)
-                                              : 0.5F * (so.low + so.high);
-                    const Gauge at = body.gauge_value(below(next));
-                    const float rate = -metal::dot(at.slope, normal);
-                    const bool rises = rate > 0.0F;
-                    const bool better = at.value < so.held.value;
-                    const float next_low = rises ? so.low : next;
-                    const float next_high = rises ? next : so.high;
-                    return {
-                        next_low,
-                        next_high,
-                        rises ? so.low_slope : rate,
-                        rises ? rate : so.high_slope,
-                        better ? next : so.best,
-                        better ? at : so.held,
-                        next_high - next_low <= tolerance || metal::abs(rate) <= 1.0e-4F * metal::length(at.slope)
-                    };
+                interval,
+                [&](const uint, const float2 held) {
+                    const float middle = 0.5F * (held.x + held.y);
+                    return narrowed(held, middle, section(middle).y);
                 },
-                [](const Bracket so) { return !so.done; });
-            return {end.best, end.held};
+                [](const float2 held) { return held.x < held.y; });
+            const float seat = 0.5F * (span.x + span.y);
+            return Particle_section{seat, body.gauge(below(seat)).distance()};
         };
-        return fixed ? Closest{seed, initial} : refined();
-    }
+        return interval.x == interval.y ? Particle_section{seed, initial.distance()} : lower > threshold ? clear : refined();
+    };
+    return metal::length_squared(start - seed * axis) > reach * reach ? clear : projected();
+}
 
-    auto closest_gauge(const thread Particle& body, const float seed) const -> Closest {
-        const float start = depth > 0.0F ? seed : 0.0F;
-        return closest_gauge_with(body, start, body.gauge_value(below(start)));
-    }
-
-    auto crossing(const thread Particle& body, const float from) const -> float {
-        struct Root {
-            float at;
-            bool done;
-        };
-
-        return fold(
-            Steps<particle_refinements>(),
-            Root{from, false},
-            [&](const uint, const Root so) -> Root {
-                const Gauge level = body.gauge_value(below(so.at));
-                const float next = so.at + safe_div(level.value - 1.0F, metal::dot(level.slope, normal));
-                return {next, metal::abs(level.value - 1.0F) < 1.0e-5F};
-            },
-            [](const Root so) { return !so.done; })
-            .at;
-    }
-
-    auto clears_with(const thread Particle& body, const float needed, const float start, const Gauge initial) const -> bool {
-        const float slope = -metal::dot(initial.slope, normal);
-        const float lower = initial.value - (slope > 0.0F ? slope * start : -slope * (depth - start));
-        const float threshold = needed * body.max_grad;
-        const bool fixed = depth <= 0.0F || (start <= 0.0F && slope >= 0.0F) || (start >= depth && slope <= 0.0F);
-        const auto refined = [&]() __attribute__((always_inline)) -> bool {
-            struct Bracket {
-                float low;
-                float high;
-                float low_val;
-                float high_val;
-                float low_slope;
-                float high_slope;
-                bool hit;
-                bool done;
-            };
-
-            const float tolerance = depth * (1.0F / 128.0F);
-            const Bracket first{
-                slope < 0.0F ? start : 0.0F,
-                slope > 0.0F ? start : depth,
-                slope < 0.0F ? initial.value : INFINITY,
-                slope > 0.0F ? initial.value : INFINITY,
-                slope < 0.0F ? slope : -INFINITY,
-                slope > 0.0F ? slope : INFINITY,
-                false,
-                metal::abs(slope) <= 1.0e-4F * metal::length(initial.slope)
-            };
-            const Bracket end = fold(
-                Steps<particle_halvings>(),
-                first,
-                [&](const uint, const Bracket so) __attribute__((always_inline)) -> Bracket {
-                    const float span = so.high - so.low;
-                    const bool secant = metal::isfinite(so.low_slope) && metal::isfinite(so.high_slope) && so.high_slope > so.low_slope;
-                    const float next = secant ? metal::clamp((so.low * so.high_slope - so.high * so.low_slope) / (so.high_slope - so.low_slope), so.low + 0.15F * span, so.high - 0.15F * span)
-                                              : 0.5F * (so.low + so.high);
-                    const Gauge at = body.gauge_value(below(next));
-                    const bool hit = needed == 0.0F ? at.value < 1.0F : at.field() < needed;
-                    const float rate = -metal::dot(at.slope, normal);
-                    const bool rises = rate > 0.0F;
-                    const float next_low = rises ? so.low : next;
-                    const float next_high = rises ? next : so.high;
-                    const float next_low_val = rises ? so.low_val : at.value;
-                    const float next_high_val = rises ? at.value : so.high_val;
-                    const float next_low_slope = rises ? so.low_slope : rate;
-                    const float next_high_slope = rises ? rate : so.high_slope;
-                    const bool both = metal::isfinite(next_low_slope) && metal::isfinite(next_high_slope) && next_high_slope > next_low_slope;
-                    const float cut_min =
-                        both ? (next_low_val * next_high_slope - next_high_val * next_low_slope + next_low_slope * next_high_slope * (next_high - next_low)) / (next_high_slope - next_low_slope)
-                             : at.value - (rises ? rate * (next - next_low) : -rate * (next_high - next));
-                    const bool cleared = cut_min - 1.0F >= threshold;
-                    return {
-                        next_low,
-                        next_high,
-                        next_low_val,
-                        next_high_val,
-                        next_low_slope,
-                        next_high_slope,
-                        hit,
-                        hit || cleared || next_high - next_low <= tolerance || metal::abs(rate) <= 1.0e-4F * metal::length(at.slope)
-                    };
-                },
-                [](const Bracket so) { return !so.done; });
-            return !end.hit;
-        };
-        const bool initial_hit = needed == 0.0F ? initial.value < 1.0F : initial.field() < needed;
-        return initial_hit ? false : lower - 1.0F >= threshold || fixed ? true : refined();
-    }
-
-    auto clears(const thread Particle& body, const float needed) const -> bool {
-        const float2 hint = ellipsoid_seed(body);
-        const auto checked = [&]() __attribute__((always_inline)) {
-            const float start = depth > 0.0F ? hint.x : 0.0F;
-            return clears_with(body, needed, start, body.gauge_value(below(start)));
-        };
-        return definitely_clears(body, needed, hint.y) || checked();
-    }
-};
+inline auto Surface_column::crossing(const Particle& body, const float from) const -> float {
+    const auto section = body.section(normal);
+    const auto refined = [&](const uint, const float2 held) {
+        const float2 level = section(held.x);
+        const float next = held.x + safe_div(level.x, level.y);
+        return float2(held.x == 0.0F && level.x <= 0.0F ? 0.0F : next, held.x);
+    };
+    return fold(Steps<particle_refinements>(), float2(from, INFINITY), refined, [](const float2 held) { return held.x != held.y; }).x;
+}
 
 // --- [GRADES]
 
-struct Particle_grade {
-    float2 sizes;
-    float2 inverse_cubes;
-    float pitch;
-    float occupancy;
-    float girth;
-    float longest;
-    float film;
-    uint index;
-    uint field;
-
-    auto half_length(const float size) const -> float { return 0.5F * size * longest; }
-
-    auto reach(const float size) const -> float { return half_length(size) + particle_travel * pitch; }
-
-    auto drawn_size(const float draw, const float limit) const -> float { return draw < limit ? metal::fast::powr(metal::mix(inverse_cubes.x, inverse_cubes.y, draw / limit), -1.0F / 3.0F) : 0.0F; }
-};
-
 inline auto material_packing::coat() const -> float { return metal::min(safe_div(film, grading.sieves[0].opening), 1.0F); }
 
-static inline auto particle_loads(const material_packing stock) -> float4 {
+static inline auto particle_grades(const material_packing& stock, const float4 shares) {
     struct Filled {
         float4 loads;
-        float4 displaced;
+        float displaced;
     };
 
-    const float4 shares = stock.volume * stock.grading.shares();
+    const material_particle_shape form = stock.shape;
     const float4 openings = stock.grading.openings();
+    const float4 lower = stock.grading.lower();
     const float coat = stock.coat();
-    const float slenderness = stock.shape.flatness / stock.shape.elongation;
+    const float slenderness = metal::max(form.flatness, particle_thinnest) / metal::max(form.elongation, particle_slenderest);
     const float shell = particle_blocking * (1.0F + particle_coating * coat) / (slenderness * slenderness);
-    return fold(Steps<material_packing_grades>(), Filled{float4(0.0F), float4(0.0F)}, [&](const uint index, const Filled held) {
+    const float parted = particle_parting * coat;
+    const float thinned = metal::log(1.0F + safe_div(1.0F, 2.0F * parted, FLT_MAX));
+    const float fullest = thinned * (1.0F - metal::log(1.0F + thinned) / (2.0F + thinned));
+    const float4 loads = fold(Steps<material_packing_grades>(), Filled{}, [&](const uint index, const Filled held) {
         const float4 own = float4(uint4(0U, 1U, 2U, 3U) == index);
         const float4 coarser = shares * float4(uint4(0U, 1U, 2U, 3U) < index);
         const float4 across = safe_div(float4(openings[index]), openings);
         const float open = metal::max(1.0F - metal::dot(coarser, 1.0F + 2.0F * coat * across), 1.0F - particle_crowding);
         const float wanted = shares[index] / open;
-        const float parted = particle_parting * coat;
-        const float thinned = metal::log(1.0F + safe_div(1.0F, 2.0F * parted, FLT_MAX));
-        const float fullest = thinned * (1.0F - metal::log(1.0F + thinned) / (2.0F + thinned));
         const float crowded = fold(Steps<3U>(), 0.0F, [&](const uint, const float load) {
             const float filled = metal::min(wanted + parted * load * load, particle_crowding);
             return metal::min(safe_div(-metal::log(1.0F - filled * filled), filled), fullest);
         });
-        const float blocked = metal::exp(metal::min((shell * metal::dot(coarser, across) + particle_displaced * metal::dot(held.displaced, float4(1.0F))) / open, particle_squeezed));
-        return Filled{held.loads + own * crowded * blocked, held.displaced + own * shares[index] * (blocked - 1.0F)};
+        const float blocked = metal::exp(metal::min((shell * metal::dot(coarser, across) + particle_displaced * held.displaced) / open, particle_squeezed));
+        return Filled{held.loads + own * crowded * blocked, held.displaced + shares[index] * (blocked - 1.0F)};
     }).loads;
-}
-
-static inline auto particle_grade(const material_packing stock, const float load, const uint index) -> Particle_grade {
-    const material_particle_shape form = stock.shape;
-    const float2 sizes(stock.grading.lower()[index], stock.grading.openings()[index]);
     const float cap = (form.facets * form.facets + form.facets_spread * form.facets_spread / 3.0F) * (3.0F - form.facets) / 4.0F;
-    const float slenderness = form.flatness / form.elongation;
-    const float2 cubes = sizes * sizes * sizes;
-    const float mean = 3.0F * metal::log(sizes.y / sizes.x) / (1.0F / cubes.x - 1.0F / cubes.y);
-    const float solid = M_PI_F / 6.0F * mean * slenderness * metal::exp(-float(particle_faces) * form.breakage * cap);
-    const float occupancy = 1.0F / (1.0F + stock.segregation);
-    const float pitch = metal::powr(solid * occupancy / metal::max(load, FLT_EPSILON), 1.0F / 3.0F);
-    const float longest = 1.0F / Spread{.mean = form.elongation, .departure = form.elongation_spread}.within(particle_slenderest, 0.0F);
-    return {sizes, 1.0F / cubes, pitch, occupancy, metal::powr(slenderness, 1.0F / 3.0F), longest, stock.coat() * sizes.y, index, branch(stock.seed, index)};
+    const float4 fine = safe_div(float4(1.0F), lower * lower * lower);
+    const float4 coarse = safe_div(float4(1.0F), openings * openings * openings);
+    const float4 ratio = metal::max(safe_div(openings, lower, float4(1.0F)), 1.0F);
+    const float4 mean = safe_div(3.0F * metal::log(ratio), fine - coarse, openings * openings * openings);
+    const float4 solid = M_PI_F / 6.0F * mean * slenderness * metal::exp(-float(particle_faces) * form.breakage * cap);
+    const float occupancy = 1.0F / (1.0F + (stock.patch > 0.0F ? stock.segregation : 0.0F));
+    const float4 pitches = metal::powr(solid * occupancy / metal::max(loads, FLT_EPSILON), 1.0F / 3.0F);
+    const float girth = metal::powr(slenderness, 1.0F / 3.0F);
+    const Symmetric_variation round{form.roundness, form.roundness_spread};
+    const float outer = particle_radius_scale(particle_exponent(round.within(particle_thinnest, 1.0F))) * particle_extent(particle_exponent(round.within(particle_thinnest, 0.0F)));
+    const float longest = outer / Symmetric_variation{form.elongation, form.elongation_spread}.within(particle_slenderest, 0.0F);
+    return [=, seed = stock.seed](const uint index) {
+        return Particle_grade{float2(fine[index], coarse[index]), openings[index], pitches[index], occupancy, girth, longest, coat * openings[index], index, branch(seed, index)};
+    };
 }
 
 // --- [PLACEMENT]
 
-struct Particle_site {
-    float3 cell;
-    float3 place;
-    float size;
-    float limit;
-};
-
-struct Shaped {
-    metal::float3x3 frame;
-    float3 radii;
-    uint4 depths;
-    float4 form;
-    float breadth;
-    float height;
-};
-
-struct Positioned {
-    metal::float3x3 frame;
-    float3 center;
-    float3 radii;
-    uint4 depths;
-    float4 form;
-    float breadth;
-    float height;
-};
-
-struct Particle_window;
-
-[[gnu::noinline]] static auto particle_separated(const thread Particle_window& window, const float3 cell, const float3 place, const float size, const float limit) -> float3;
-
-[[gnu::noinline]] static void particle_finish(thread Particle& out, const thread Particle_window& window, const thread material_packing& stock, const thread Positioned& at);
-
-static inline auto center_out(const uint k, const uint n, const uint c) -> uint {
-    const uint left = c;
-    const uint right = n - 1U - c;
-    const uint span = metal::min(left, right);
-    const uint step = (k + 1U) >> 1U;
-    return k <= 2U * span ? ((k & 1U) != 0U ? c - step : c + step) : (left > right ? c - (k - span) : c + (k - span));
+template <typename State, typename Step>
+inline auto Particle_window::placed(const material_packing& stock, const int3 cell, const float3 point, const float size, const State& held, const Step step) const -> State {
+    const Particle_site drawn{words(cell, ~grade.field), point, 0.5F * size, grade.index};
+    const Particle_shape shape = particle_shape(stock, drawn, column.normal);
+    const float cover = metal::dot(point, column.normal) - behind + shape.height + grade.film;
+    const float3 center = point - column.normal * metal::max(0.0F, cover);
+    const float3 delta = column.offset(center);
+    const float distance = metal::length_squared(delta);
+    const float reach = shape.radii.x * shape.extent + margin;
+    const auto touches = [&] {
+        const float support = shape.extent * metal::length(shape.radii * (delta * shape.frame));
+        return distance <= support + metal::sqrt(distance) * margin;
+    };
+    const Particle_site site{drawn.depths, center, drawn.breadth, drawn.grade};
+    return distance <= reach * reach && touches() ? step(held, site, shape) : held;
 }
 
-struct Particle_window {
-    Particle_grade grade;
-    Surface_column column;
-    Surface_column sought;
-    Lattice<3> origin;
-    float3 face;
-    float3 first;
-    uint3 count;
-    uint3 anchor;
-    float margin;
-    float2 richness;
+template <typename State, typename Step>
+inline auto Particle_window::through(const material_packing& stock, const State initial, const Step step) const -> State {
+    struct Row {
+        int3 first;
+        uint count;
+    };
 
-    auto words(const float3 cell, const uint field) const -> uint4 { return pcg(uint4(as_type<uint3>(origin.neighbor(int3(cell))), field)); }
-
-    auto site(const float3 cell) const -> float4 { return float4(cell, 0.0F) + unit_draws(words(cell, grade.field)); }
-
-    auto world(const float3 place) const -> float3 { return (origin.origin + place) * grade.pitch; }
-
-    auto occupied(const thread material_packing& stock, const float3 place) const -> float {
-        return grade.occupancy * (stock.segregation > 0.0F ? 1.0F + stock.segregation * gradient_noise(world(place) / stock.patch, stock.seed) : 1.0F);
-    }
-
-    auto near(const float3 center, const float size) const -> bool {
-        const float limit = grade.reach(size) + margin;
-        return metal::dot(center - face, column.normal) < 0.0F && sought.offset_squared(center) < limit * limit;
-    }
-
-    auto separated(const float3 cell, const float3 place, const float size, const float limit) const thread -> float3 { return particle_separated(*this, cell, place, size, limit); }
-
-    auto shape_of(const thread material_packing& stock, const Particle_site found) const thread -> Shaped {
-        const uint4 depths = words(found.cell, ~grade.field);
-        const float4 form = unit_draws(pcg(depths));
-        const material_particle_shape shape = stock.shape;
-        const float breadth = 0.5F * found.size;
-        const float3 radii = breadth
-                             * float3(1.0F / Spread{.mean = shape.elongation, .departure = shape.elongation_spread}.within(particle_slenderest, form.x),
-                                 1.0F,
-                                 Spread{.mean = shape.flatness, .departure = shape.flatness_spread}.within(particle_thinnest, form.y));
-        const metal::float3x3 frame = particle_frame(depths.w, stock.alignment);
-        const float height = metal::length(radii * (column.normal * frame));
-        return {frame, radii, depths, form, breadth, height};
-    }
-
-    auto position(const Particle_site found, const thread Shaped& at) const thread -> Positioned {
-        const float3 relaxed = separated(found.cell, found.place, found.size, found.limit);
-        const float3 center = relaxed - column.normal * metal::max(0.0F, metal::dot(relaxed - face, column.normal) + at.height + grade.film);
-        return {at.frame, center, at.radii, at.depths, at.form, at.breadth, at.height};
-    }
-
-    auto finish(thread Particle& out, const thread material_packing& stock, const thread Positioned& at) const thread -> void { particle_finish(out, *this, stock, at); }
-
-    auto body_of(thread Particle& out, const thread material_packing& stock, const uint visit) const thread -> void {
-        const Particle_site found = sited(stock, visit);
-        const Positioned positioned = position(found, shape_of(stock, found));
-        finish(out, stock, positioned);
-    }
-
-    auto mapped_cell(const uint3 pos) const -> float3 { return first + float3(center_out(pos.x, count.x, anchor.x), center_out(pos.y, count.y, anchor.y), center_out(pos.z, count.z, anchor.z)); }
-
-    auto cell(const uint visit) const -> float3 {
-        const uint xy = count.x * count.y;
-        return mapped_cell(uint3(visit % count.x, visit / count.x % count.y, visit / xy));
-    }
-
-    auto hopeful(const float3 at_cell, const Surface_column target, const float max_below, const float active_margin, const float half_diagonal, const float limit_sq) const -> bool {
-        const float3 middle = world(at_cell + 0.5F);
+    constexpr float critical = (7.0F + 4.123105626F) / 16.0F;
+    constexpr float visible = 4.0F * (1.0F - critical) * (1.0F - critical) * (4.0F * critical - 1.0F);
+    constexpr float tangent = (2.0F + visible) / 3.0F;
+    constexpr float span = float(particle_span - 1U) * critical * (2.0F * tangent + visible / (tangent * tangent)) / 3.0F;
+    constexpr float radius_limit = span / 3.0F;
+    constexpr float length_limit = span - 2.0F * radius_limit;
+    constexpr float band = radius_limit + M_SQRT1_2_F;
+    constexpr float volume = 2.0F + band * (10.0F + 4.0F * M_PI_F * band * (1.0F + band / 3.0F));
+    constexpr float section = 3.0F + band * (4.0F * 1.732050808F + M_PI_F * band);
+    constexpr uint axes = uint(4.0F * (radius_limit + 1.0F) + M_SQRT2_F * length_limit);
+    constexpr uint visits = (axes / 2U) * ((axes + 1U) / 2U) + uint(volume + section * length_limit) + 1U;
+    const float reach = grade.half_length(grade.opening) + margin;
+    const float lift = behind < reach + grade.half_length(grade.opening) + grade.film ? metal::clamp(behind, 0.0F, reach + grade.film) : 0.0F;
+    const bool sideways = metal::abs(column.normal.x) > metal::abs(column.normal.y);
+    const float3 normal = sideways ? column.normal.yxz : column.normal;
+    const float3 local = sideways ? origin.local.yxz : origin.local;
+    const float3 top = local + normal * (lift / grade.pitch);
+    const float3 bottom = local - normal * (column.depth / grade.pitch);
+    const float radius = reach / grade.pitch;
+    const float3 rim = radius * metal::sqrt(normal.yzx * normal.yzx + normal.zxy * normal.zxy);
+    const float3 cap = local + normal * (behind / grade.pitch);
+    const float3 low = metal::max(metal::min(top, bottom) - radius, metal::select(float3(-INFINITY), cap - rim, normal < 0.0F));
+    const float3 high = metal::min(metal::max(top, bottom) + radius, metal::select(float3(INFINITY), cap + rim, normal > 0.0F));
+    const Cell_window<2> rows = Cell_window<2>::between(int2(metal::floor(low.yz)), int2(metal::floor(high.yz)), particle_span);
+    const float travel = (column.depth + lift) / grade.pitch;
+    const float extent = radius + M_SQRT1_2_F;
+    const float squared = extent * extent;
+    const float transverse = metal::length_squared(normal.yz);
+    const float across_rate = safe_div(normal.x, metal::length(normal));
+    const float inverse = safe_div(1.0F, transverse);
+    const auto opened = [&](const uint index) {
+        const int2 row = rows[index];
+        const float2 offset = float2(row) + 0.5F - top.yz;
+        const float along = -metal::dot(offset, normal.yz);
+        const float nearest = metal::clamp(along * inverse, 0.0F, travel);
+        const auto crossed = [&] {
+            constexpr float2 side(-1.0F, 1.0F);
+            const float across = offset.x * normal.z - offset.y * normal.y;
+            const float root = metal::sqrt(metal::max(0.0F, transverse * squared - across * across));
+            const float2 depths = metal::clamp((along - side * (across_rate * root)) * inverse, 0.0F, travel);
+            const float2 y = offset.x + normal.y * depths;
+            const float2 z = offset.y + normal.z * depths;
+            const float2 ends = top.x - normal.x * depths + side * metal::sqrt(metal::max(0.0F, squared - y * y - z * z));
+            const int first = int(metal::floor(metal::max(low.x, ends.x)));
+            const int last = int(metal::floor(metal::min(high.x, ends.y)));
+            return Row{int3(first, row), uint(metal::max(last - first + 1, 0))};
+        };
+        return metal::length_squared(offset + normal.yz * nearest) <= squared ? crossed() : Row{};
+    };
+    const float diagonal = 0.5F * metal::length(float3(grade.pitch));
+    const float outer = reach + diagonal;
+    const auto visit = [&](const Row row, const uint index, const State& held) {
+        const int3 place = row.first + int3(int(index), 0, 0);
+        const int3 cell = sideways ? place.yxz : place;
+        const float3 middle = relative(float3(cell) + 0.5F);
         const auto sampled = [&] {
-            const float4 found = site(at_cell);
-            const float3 center = world(found.xyz);
-            const float max_reach = grade.reach(grade.sizes.y) + active_margin;
-            const auto sized = [&](const float dist_sq) {
-                const float need_r = metal::sqrt(dist_sq) - (particle_travel * grade.pitch + active_margin);
-                const float need_size = 2.0F * need_r / grade.longest;
-                return need_r <= 0.0F || metal::mix(grade.inverse_cubes.x, grade.inverse_cubes.y, found.w / richness.x) * (need_size * need_size * need_size) < 1.0F;
+            const float4 draw = unit_draws(words(cell, grade.field));
+            const float3 center = relative(float3(cell) + draw.xyz);
+            const float distance = metal::length_squared(column.offset(center, lift));
+            const auto sized = [&] {
+                const float density = inverse_volume(stock, center, draw.w);
+                const float size = density < INFINITY ? metal::powr(density, -1.0F / 3.0F) : 0.0F;
+                const float limit = grade.half_length(size) + margin;
+                return size > 0.0F && distance < limit * limit ? placed(stock, cell, center, size, held, step) : held;
             };
-            const auto near_center = [&] {
-                const float dist_sq = target.offset_squared(center);
-                return dist_sq < max_reach * max_reach && (found.w >= richness.x || sized(dist_sq));
-            };
-            return found.w < richness.y && metal::dot(center - face, column.normal) < 0.0F && metal::dot(column.top - center, column.normal) < max_below && near_center();
+            return distance < reach * reach ? sized() : held;
         };
-        return metal::dot(middle - face, column.normal) < half_diagonal && metal::dot(column.top - middle, column.normal) < max_below + half_diagonal && target.offset_squared(middle) < limit_sq
-               && sampled();
-    }
-
-    auto sited_at(const thread material_packing& stock, const float3 at_cell, const float4 found) const -> Particle_site {
-        const float3 center = world(found.xyz);
-        const float limit = near(center, grade.sizes.y) ? occupied(stock, found.xyz) : 0.0F;
-        const float size = grade.drawn_size(found.w, limit);
-        return {at_cell, found.xyz, near(center, size) ? size : 0.0F, limit};
-    }
-
-    auto sited(const thread material_packing& stock, const uint visit) const -> Particle_site {
-        const float3 at_cell = cell(visit);
-        return sited_at(stock, at_cell, site(at_cell));
-    }
-
-    auto batches() const -> uint { return metal::min((count.x * count.y * count.z + particle_batch - 1U) / particle_batch, particle_span * particle_span * particle_span / particle_batch); }
-
-    auto past_z(const uint batch, const float max_below) const -> bool {
-        const uint start = batch * particle_batch;
-        const uint xy = count.x * count.y;
-        const uint z_layer = xy > 0U ? start / xy : 0U;
-        const float z_top = (origin.origin.z + first.z + float(metal::subsat(count.z, z_layer))) * grade.pitch;
-        return anchor.z + 1U == count.z && column.normal.x == 0.0F && column.normal.y == 0.0F && column.normal.z > 0.0F && column.top.z - z_top >= max_below;
-    }
-
-    auto held(const uint batch, const float3 cap = float3(INFINITY, INFINITY, INFINITY)) const -> uint {
-        struct Cursor {
-            uint3 pos;
-            uint mask;
-        };
-
-        const uint start = batch * particle_batch;
-        const uint total = count.x * count.y * count.z;
-        const uint length = metal::subsat(total, start);
-        const uint xy = count.x * count.y;
-        const uint3 origin_pos = length > 0U ? uint3(start % count.x, start / count.x % count.y, start / xy) : uint3(0U);
-        const float active_margin = metal::min(margin, cap.z);
-        const float active_depth = metal::min(sought.depth, cap.y + (sought.depth - column.depth));
-        const Surface_column target{sought.top, sought.normal, active_depth};
-        const float half_diagonal = 0.8660254F * grade.pitch;
-        const float limit = grade.reach(grade.sizes.y) + active_margin + half_diagonal;
-        const float limit_sq = limit * limit;
-        return fold(Steps<particle_batch>(length), Cursor{origin_pos, 0U}, [&](const uint index, const Cursor so) {
-            const uint mask = so.mask | uint(hopeful(mapped_cell(so.pos), target, cap.x, active_margin, half_diagonal, limit_sq)) << index;
-            const bool wrap_x = so.pos.x + 1U >= count.x;
-            const bool wrap_y = wrap_x && so.pos.y + 1U >= count.y;
-            const uint3 next(wrap_x ? 0U : so.pos.x + 1U, wrap_y ? 0U : wrap_x ? so.pos.y + 1U : so.pos.y, wrap_y ? so.pos.z + 1U : so.pos.z);
-            return Cursor{next, mask};
-        }).mask;
-    }
-};
-
-[[gnu::noinline]] static auto particle_separated(const thread Particle_window& window, const float3 cell, const float3 place, const float size, const float limit) -> float3 {
-    const float max_gap = 0.5F * window.grade.girth * (size + window.grade.sizes.y) + window.grade.film;
-    const float max_gap_cell = max_gap / window.grade.pitch;
-    const float max_gap_cell_sq = max_gap_cell * max_gap_cell;
-    const float inv_half_girth = 2.0F / window.grade.girth;
-    const float3 rel = place - cell;
-    const float size_cube = size * size * size;
-    const float3 shift = fold(Steps<6U>(), float3(0.0F), [&](const uint index, const float3 sum) {
-        const uint axis = index / 2U;
-        const bool plus = (index % 2U) != 0U;
-        const float min_axis = plus ? 1.0F - rel[axis] : rel[axis];
-        const auto checked = [&] {
-            const float3 step = float3(uint3(0U, 1U, 2U) == axis) * (plus ? 1.0F : -1.0F);
-            const float4 beside = window.site(cell + step);
-            const float3 delta = place - beside.xyz;
-            const float gap_cell_sq = metal::length_squared(delta);
-            const auto pushed = [&] {
-                const float inv_cube = metal::mix(window.grade.inverse_cubes.x, window.grade.inverse_cubes.y, beside.w / limit);
-                const float inv_gap_cell = metal::rsqrt(gap_cell_sq + FLT_MIN);
-                const float gap = gap_cell_sq * inv_gap_cell * window.grade.pitch;
-                const float need_other = (gap - window.grade.film) * inv_half_girth - size;
-                const bool overlaps = need_other <= 0.0F || inv_cube * (need_other * need_other * need_other) < 1.0F;
-                const auto nudged = [&] {
-                    const float other = metal::fast::powr(inv_cube, -1.0F / 3.0F);
-                    const float overlap = metal::max(0.5F * window.grade.girth * (size + other) + window.grade.film - gap, 0.0F);
-                    const float other_cube = 1.0F / inv_cube;
-                    return sum + delta * (overlap * other_cube * inv_gap_cell / (size_cube + other_cube));
-                };
-                return overlaps ? nudged() : sum;
-            };
-            return beside.w < limit && gap_cell_sq < max_gap_cell_sq ? pushed() : sum;
-        };
-        return min_axis < max_gap_cell ? checked() : sum;
-    });
-    return window.world(place) + shift * metal::min(1.0F, particle_travel * window.grade.pitch * metal::rsqrt(metal::length_squared(shift) + FLT_MIN));
-}
-
-[[gnu::noinline]] static void particle_finish(thread Particle& out, const thread Particle_window& window, const thread material_packing& stock, const thread Positioned& at) {
-    const uint4 chances = pcg(at.depths + 1U);
-    const material_particle_shape shape = stock.shape;
-    const auto broken = [&](const uint depth, const uint chance) -> float4 {
-        const float4 cut = shape.facets + shape.facets_spread * (2.0F * metal::unpack_unorm4x8_to_float(depth) - 1.0F);
-        return metal::select(float4(0.0F), metal::saturate(cut), metal::unpack_unorm4x8_to_float(chance) < shape.breakage);
+        return metal::dot(middle, column.normal) < behind + diagonal && metal::length_squared(column.offset(middle, lift)) <= outer * outer ? sampled() : held;
     };
-    const float4 cut_x = broken(at.depths.x, chances.x);
-    const float4 cut_y = broken(at.depths.y, chances.y);
-    const float4 cut_z = broken(at.depths.z, chances.z);
-    const float4 highest = metal::max3(cut_x, cut_y, cut_z);
-    const float max_cut = metal::max(metal::max(highest.x, highest.y), metal::max(highest.z, highest.w));
-    const float round = Spread{.mean = shape.roundness, .departure = shape.roundness_spread}.within(particle_thinnest, unit_draws(chances).w);
-    const float exponent = 1.0F + metal::mix(M_SQRT2_F, 1.0F, round) / round;
-    const float3 swollen = 1.0F / (at.radii * metal::fast::powr(1.0F + 0.5F * float(particle_faces) / (exponent + 1.0F), 1.0F / exponent));
-    const float max_grad = metal::max3(swollen.x, swollen.y, swollen.z) * metal::fast::powr(exponent >= 2.0F ? 3.0F : 7.0F, 1.0F / exponent) / metal::max(1.0F - max_cut, particle_least);
-    out = {
-        .shape = metal::transpose(metal::float3x3(at.frame[0] * swollen.x, at.frame[1] * swollen.y, at.frame[2] * swollen.z) * turned_frame(at.form.zwx, 0.0F)),
-        .center = at.center,
-        .faces = uint3(metal::pack_float_to_unorm4x8(cut_x), metal::pack_float_to_unorm4x8(cut_y), metal::pack_float_to_unorm4x8(cut_z)),
-        .exponent = exponent,
-        .radius = at.breadth * window.grade.girth,
-        .height = at.height,
-        .film = window.grade.film,
-        .max_grad = max_grad,
-        .key = at.depths.w,
-        .grade = window.grade.index
-    };
-}
-
-template <uint Most, uint Hits, uint Windows, typename State, typename Open, typename DepthCap, typename Precheck, typename ShapeCheck, typename Reached, typename Step, typename Continue>
-static inline auto searched(const thread material_packing& stock,
-    const uint windows,
-    const State initial,
-    const Open open,
-    const DepthCap depth_cap,
-    const Precheck precheck,
-    const ShapeCheck shape_check,
-    const Reached reached,
-    const Step step,
-    const Continue keep_going) -> State {
-    struct Outer {
-        State state;
-        uint remaining;
-    };
-
-    const auto run_window = [&](const uint window_index, const Outer outer) __attribute__((always_inline)) -> Outer {
-        struct Sweep {
-            State state;
-            uint remaining;
-            bool done;
-        };
-
-        decltype(auto) window = open(window_index);
-        const uint total_batches = window.batches();
-        const Sweep swept = fold(
-            Steps<particle_span * particle_span * particle_span / particle_batch>(total_batches),
-            Sweep{outer.state, outer.remaining, false},
-            [&](const uint batch, const Sweep so) __attribute__((always_inline)) -> Sweep {
-                struct Drain {
-                    uint bits;
-                    State state;
-                    uint remaining;
-                };
-
-                const float3 cap = depth_cap(so.state, window);
-                const auto run_batch = [&]() __attribute__((always_inline)) -> Sweep {
-                    const uint mask = window.held(batch, cap);
-                    const uint after_batch = metal::subsat(so.remaining, 1U);
-                    const Drain drained = fold(
-                        Steps<particle_batch>(),
-                        Drain{mask, so.state, after_batch},
-                        [&](const uint, const Drain cur) __attribute__((always_inline)) -> Drain {
-                            const uint visit = batch * particle_batch + metal::ctz(cur.bits);
-                            const uint next_bits = cur.bits & (cur.bits - 1U);
-                            const uint next_rem = metal::subsat(cur.remaining, 1U);
-                            const float3 at_cell = window.cell(visit);
-                            const float4 raw = window.site(at_cell);
-                            const Particle_site upper{at_cell, raw.xyz, window.grade.sizes.y, 0.0F};
-                            const auto resolved_site = [&]() __attribute__((always_inline)) -> State {
-                                const Particle_site found = window.sited_at(stock, at_cell, raw);
-                                const auto built = [&]() __attribute__((always_inline)) -> State {
-                                    const Shaped shaped = window.shape_of(stock, found);
-                                    const auto separated_check = [&]() __attribute__((always_inline)) -> State {
-                                        const Positioned positioned = window.position(found, shaped);
-                                        const uint hit_mask = reached(cur.state, positioned);
-                                        const auto applied = [&]() __attribute__((always_inline)) -> State {
-                                            Particle body{};
-                                            window.finish(body, stock, positioned);
-                                            struct Folded {
-                                                uint bits;
-                                                State state;
-                                            };
-
-                                            return fold(
-                                                Steps<Hits>(),
-                                                Folded{hit_mask, cur.state},
-                                                [&](const uint, const Folded at)
-                                                    __attribute__((always_inline)) { return Folded{at.bits & (at.bits - 1U), step(at.state, body, visit, metal::ctz(at.bits))}; },
-                                                [](const Folded at) { return at.bits != 0U; })
-                                                .state;
-                                        };
-                                        return hit_mask != 0U ? applied() : cur.state;
-                                    };
-                                    return shape_check(cur.state, window, found, shaped) ? separated_check() : cur.state;
-                                };
-                                return found.size > 0.0F && precheck(cur.state, window, found) ? built() : cur.state;
-                            };
-                            const State next = precheck(cur.state, window, upper) ? resolved_site() : cur.state;
-                            return {next_bits, next, next_rem};
-                        },
-                        [&](const Drain cur) { return cur.bits != 0U && cur.remaining > 0U && keep_going(cur.state); });
-                    return {drained.state, drained.remaining, false};
-                };
-                return window.past_z(batch, cap.x) ? Sweep{so.state, so.remaining, true} : run_batch();
-            },
-            [&](const Sweep so) { return !so.done && so.remaining > 0U && keep_going(so.state); });
-        return {swept.state, swept.remaining};
-    };
-    return fold(Steps<Windows>(windows), Outer{initial, Most}, run_window, [&](const Outer so) { return so.remaining > 0U && keep_going(so.state); }).state;
-}
-
-static inline auto particle_window(const thread material_packing& stock, const float load, const uint index, const Surface_column column, const float3 face, const float margin) -> Particle_window {
-    const Particle_grade grade = particle_grade(stock, load, index);
-    const float span = float(particle_span - 1U) * grade.pitch;
-    const float reach = metal::min(grade.reach(grade.sizes.y) + margin, 0.5F * span);
-    const float behind = metal::dot(face - column.top, column.normal);
-    const float lift =
-        behind < 2.0F * grade.half_length(grade.sizes.y) + grade.film + margin ? metal::clamp(behind, 0.0F, metal::min(grade.reach(grade.sizes.y) + grade.film, span - 2.0F * reach)) : 0.0F;
-    const Surface_column sought{column.below(-lift), column.normal, metal::min(column.depth + lift, span - 2.0F * reach)};
-    const Lattice<3> origin = lattice_at(column.top / grade.pitch);
-    const float3 bottom = sought.below(sought.depth);
-    const float head = metal::dot(face - sought.top, column.normal);
-    const float3 perp_n = metal::sqrt(metal::max(1.0F - column.normal * column.normal, 0.0F));
-    const float3 face_ref = sought.top + metal::min(head, reach) * column.normal;
-    const float3 lo = metal::max(metal::min(sought.top, bottom) - reach, metal::select(float3(-INFINITY), face_ref - reach * perp_n, column.normal < 0.0F));
-    const float3 hi = metal::min(metal::max(sought.top, bottom) + reach, metal::select(float3(INFINITY), face_ref + reach * perp_n, column.normal > 0.0F));
-    const float3 first = metal::floor(lo / grade.pitch) - origin.origin;
-    const float3 last = metal::floor(hi / grade.pitch) - origin.origin;
-    const float3 middle = sought.below(0.5F * sought.depth);
-    const float rich = stock.segregation > 0.0F ? gradient_noise(middle / stock.patch, stock.seed) : 0.0F;
-    const float swing = particle_swing * safe_div(reach + 0.5F * sought.depth, stock.patch);
-    const float2 richness = grade.occupancy * (1.0F + stock.segregation * (rich + float2(-swing, swing)));
-    const uint3 count = load > 0.0F ? 1U + metal::min(uint3(metal::max(last - first, 0.0F)), particle_span - 1U) : uint3(0U);
-    const uint3 anchor = metal::select(uint3(0U), uint3(metal::clamp(-first, float3(0.0F), float3(metal::subsat(count, 1U)))), count > 0U);
-    return {grade, column, sought, origin, face, first, count, anchor, margin, richness};
+    return fold_groups(Steps<visits>(), rows.count(), initial, opened, visit);
 }
 
 // --- [EXPOSURE]
 
-template <typename Recess, typename Obstacle>
-[[gnu::noinline]] inline auto material_packing::evaluate(thread Packed& out,
-    const thread Surface_location& at,
-    const thread material_exposure& exposure,
-    const thread Recess& recess,
-    const thread Obstacle& obstacle,
-    const thread Dual<2>& level) const thread -> void {
+template <bool Pores, typename Recess, typename Obstacle>
+inline auto material_packing::operator()(const Surface_location at, const material_exposure exposure, const Recess recess, const Obstacle obstacle, const Dual<2> level) const -> Aggregate_sample {
     struct Hit {
-        Particle body;
+        Particle_site site;
         float distance = INFINITY;
         float order = INFINITY;
         float seat = 0.0F;
@@ -964,418 +649,172 @@ template <typename Recess, typename Obstacle>
 
     struct Seen {
         Hit first;
-        Hit beside;
+        Hit runner_up;
         Hit coarser;
     };
 
-    const float3 normal = face_normal(at);
+    const float3 normal = at.normal();
     const float pixel = at.footprint();
     const Surface_location cut{at.point + normal * level.value, at.dx + normal * level.slope.x, at.dy + normal * level.slope.y};
-    const Dual<2> depth = along(recess(cut.point), at);
+    const Dual<2> depth = along(recess(cut.point), cut);
     const float opened = metal::max(depth.value, 0.0F);
-    const Surface_column column{cut.point, normal, opened > coat() * grading.sieves[0].opening ? opened : 0.0F};
-    const float3 face = at.point + normal * exposure.cut;
+    const Surface_column column{normal, !Pores && opened > coat() * grading.sieves[0].opening ? opened : 0.0F};
     const float removed = exposure.cut - level.value;
     const float4 fillets = metal::min(exposure.fillet, 0.5F * grading.openings());
     const float4 margins = metal::max(coat() * grading.openings(), fillets) + pixel;
     const float4 lower = grading.lower();
     const float4 shares = volume * grading.shares();
-    const float4 loads = particle_loads(*this);
-    const float4 span = pixel / lower;
-    const float4 resolved = float4(shares > 0.0F) * float4(noise_visibility(span.x), noise_visibility(span.y), noise_visibility(span.z), noise_visibility(span.w));
-    const float4 size = metal::max(0.5F * (grading.openings() + lower), FLT_MIN);
-    const float4 behind = shares * metal::saturate((removed + opened) / size);
+    const auto grade = particle_grades(*this, shares);
+    const float4 span = safe_div(float4(pixel), lower, float4(INFINITY));
+    const float4 contrast = lanes_of<material_packing_grades, float>([&](const int lane) { return noise_visibility(span[lane]); });
+    const float4 discrete = lanes_of<material_packing_grades, float>([&](const int lane) {
+        const uint index = uint(lane);
+        return shares[index] > 0.0F && contrast[index] > 0.0F ? grade(index).resolved(column.depth, margins[index]) : 0.0F;
+    });
+    const float4 resolved = contrast * discrete;
+    const float4 size = grading.diameters();
+    const float4 exposed_depth = safe_div(float4(opened), size);
+    const float4 behind = shares * metal::saturate(safe_div(float4(removed + opened), size));
     constexpr float projected = 1.5F;
-    const float4 shown = 1.0F - (1.0F - behind) * metal::exp(-projected * behind * opened / size);
-    const float4 unresolved = shown * (1.0F - resolved);
+    const float4 projected_area = projected * behind * exposed_depth;
+    const float paths = metal::dot(projected_area, float4(1.0F));
+    const float remaining = metal::saturate(1.0F - metal::dot(behind, float4(1.0F)));
+    const float transmission = metal::exp(-paths);
+    const float4 shown = behind + projected_area * (remaining * safe_div(1.0F - transmission, paths, 1.0F));
+    const float4 fines = shown * (1.0F - resolved);
+    const float4 unresolved = safe_div(fines, float4(remaining * transmission + metal::dot(fines, float4(1.0F))));
     const auto domed = [](const float4 rise) {
         const float4 left = metal::max(1.0F - rise, particle_least);
         return metal::max(-2.0F * metal::log(left) / (1.0F - metal::min(left * left, 1.0F - FLT_EPSILON)) - 1.0F, 0.0F);
     };
-    const float power = metal::dot(shown * (1.0F - resolved * resolved), domed(opened / size) + exposure.hold * domed(float4(exposure.hold)));
-    const Dual<2> hidden(0.0F, float2(0.0F), metal::float2x2(0.0F), 0.0F, 0.5F * power * (metal::length_squared(at.dx) + metal::length_squared(at.dy)));
+    const float power = metal::dot(shown * (1.0F - resolved * resolved), domed(exposed_depth) + exposure.hold * domed(float4(exposure.hold)));
+    const float4 relief = metal::mix(metal::min(0.5F * size, opened), -size / 3.0F, exposure.hold);
+    const Dual<2> hidden = at.hidden(power) + metal::dot(unresolved, relief);
     const bool loosening = exposure.hold + exposure.hold_spread + exposure.loosening > 0.0F;
 
-    const auto seating = [&](const thread Particle& body) { return particle_seating * body.radius + body.film; };
-    const auto loosened = [&](const thread Particle& body, const float beneath) {
-        const float buried = metal::saturate(0.5F - beneath / (2.0F * body.height));
-        const float needed = Spread{.mean = exposure.hold, .departure = exposure.hold_spread}(unit_draws(pcg(uint3(body.key, 1U, 0U))).x);
+    const auto formed = [&](const Particle_site site) { return particle_shape(*this, site, normal).formed(site, shape); };
+    const auto seating = [&](const Particle_site site) { return particle_seating * site.breadth * grade(site.grade).girth + grade(site.grade).film; };
+    const auto loosened = [&](const uint key, const float height, const float beneath) {
+        const float buried = metal::saturate(0.5F - safe_div(beneath, 2.0F * height));
+        const float needed = Symmetric_variation{exposure.hold, exposure.hold_spread}(unit_draws(pcg(uint3(key, 1U, 0U))).x);
         return buried < needed ? 1.0F : (1.0F - FLT_EPSILON) * (1.0F - metal::saturate(safe_div(buried - needed, exposure.loosening, 1.0F)));
     };
-
-    struct Contact {
-        uint visit = 0U;
-        float distance = INFINITY;
-        float order = INFINITY;
-        float seat = 0.0F;
-        float top = 0.0F;
-        float loosened = 0.0F;
-    };
-
-    const auto hit = [&](const thread Particle& body, const uint visit, const float nearest, const float nearest_outline, const float loose, const thread Hit& coarser)
-                         __attribute__((always_inline)) -> Contact {
-        const float seat = loose == 1.0F ? column.depth : nearest;
-        const float outline = loose == 1.0F && column.depth != nearest ? body.gauge_value(column.below(column.depth)).field() : nearest_outline;
-        const bool standing = loose < 1.0F && outline < 0.0F && column.depth > 0.0F;
-        const auto surface_top = [&] {
-            const Gauge top_gauge = body.gauge_value(cut.point);
-            return top_gauge.value > 1.0F ? metal::clamp(column.crossing(body, safe_div(top_gauge.value - 1.0F, metal::dot(top_gauge.slope, normal))), 0.0F, column.depth) : 0.0F;
-        };
-        const float top = !standing ? seat : surface_top();
-        const float distance = coarser.distance < INFINITY && outline < margins[body.grade] ? metal::max(outline, body.film - coarser.body.gauge_value(column.below(top)).field()) : outline;
-        const float order = column.depth == 0.0F ? distance : standing && distance < 0.0F ? top - column.depth : metal::max(distance, -FLT_MIN);
-        return {visit, distance, order, seat, top, loose};
-    };
-    const auto graded = [&](const uint index, const thread Seen& held) __attribute__((always_inline)) {
-        struct Falling {
-            Surface_column path;
-            float margin = -INFINITY;
+    const float3 bed_slope = surface_gradient(at, depth - level);
+    const auto graded = [&](const uint index, const Seen& held) __attribute__((always_inline)) {
+        struct Pair {
+            Hit first;
+            Hit runner_up;
         };
 
-        struct Best {
-            float4 orders = float4(INFINITY);
-            float ceiling = INFINITY;
-
-            auto worst(const bool coarsest) const -> uint {
-                const uint low = orders.y > orders.x ? 1U : 0U;
-                const uint high = orders.w > orders.z ? 3U : 2U;
-                return coarsest ? low : orders[high] > orders[low] ? high : low;
-            }
-        };
-
-        metal::array<Contact, particle_contacts> hits;
-        metal::array<Falling, particle_contacts> falling;
-        const bool coarsest = index == 0U;
-        const bool tighter = held.first.order < -FLT_MIN && column.depth > 0.0F;
-        const Surface_column search_column = tighter ? Surface_column{column.top, column.normal, metal::max(column.depth + held.first.order, 0.0F)} : column;
-        const float window_margin = held.first.order < -FLT_MIN ? 0.0F : margins[index];
-        const Particle_window window = particle_window(*this, loads[index], index, search_column, face, window_margin);
-        const float max_round = metal::max(shape.roundness + shape.roundness_spread, particle_thinnest);
-        const float min_round = metal::max(shape.roundness - shape.roundness_spread, particle_thinnest);
-        const float min_exp = 1.0F + metal::mix(M_SQRT2_F, 1.0F, max_round) / max_round;
-        const float max_exp = 1.0F + metal::mix(M_SQRT2_F, 1.0F, min_round) / min_round;
-        const float ratio_at_max = metal::powr((1.0F + 0.5F * float(particle_faces) / (max_exp + 1.0F)) / (1.0F + 6.0F * metal::powr(3.0F, -0.5F * max_exp)), 1.0F / max_exp) * 1.002F;
-        const float swell_bound = min_exp >= 2.0F ? (max_exp <= 4.95F ? ratio_at_max : 1.08F) : metal::powr(1.0F + 0.5F * float(particle_faces) / (min_exp + 1.0F), 1.0F / min_exp);
-        const float min_cos = metal::max(2.0F * alignment - 1.0F, 0.0F);
-        const float nz = metal::abs(normal.z);
-        const float min_dot = metal::max(nz * min_cos - metal::sqrt(metal::max(1.0F - nz * nz, 0.0F) * metal::max(1.0F - min_cos * min_cos, 0.0F)), 0.0F);
-        const float max_flat = shape.flatness + shape.flatness_spread;
-        const float max_vert =
-            max_flat >= window.grade.longest ? max_flat : metal::sqrt(window.grade.longest * window.grade.longest * (1.0F - min_dot * min_dot) + max_flat * max_flat * min_dot * min_dot);
-        const auto standing = [&](const Contact found) { return found.distance < margins[index] && found.order < held.first.order ? found.order : INFINITY; };
-        const Best gathered = searched<particle_visits, 1U, 1U>(
-            *this,
-            1U,
-            Best{},
-            [&](const uint) -> const thread Particle_window& { return window; },
-            [&](const thread Best& so, const thread Particle_window& near) -> float3 {
-                const float target_order = metal::min(held.first.order, so.ceiling);
-                const bool must_intersect = target_order < -FLT_MIN;
-                const float active = must_intersect && column.depth > 0.0F ? metal::max(column.depth + target_order, 0.0F) : column.depth;
-                const float needed = must_intersect ? 0.0F : near.margin;
-                const float max_below = active + swell_bound * (0.5F * near.grade.sizes.y * max_vert) + particle_travel * near.grade.pitch + needed;
-                return {max_below, active, needed};
-            },
-            [&](const thread Best& so, const thread Particle_window& near, const thread Particle_site& found) {
-                const float target_order = metal::min(held.first.order, so.ceiling);
-                const bool must_intersect = target_order < -FLT_MIN;
-                const float needed = must_intersect ? 0.0F : near.margin;
-                const float active_depth = must_intersect && column.depth > 0.0F ? metal::max(column.depth + target_order, 0.0F) : column.depth;
-                const float travel = particle_travel * near.grade.pitch;
-                const float3 approx = near.world(found.place);
-                const float3 delta = approx - column.top;
-                const float along = metal::dot(delta, normal);
-                const float below_approx = -along;
-                const float max_h = 0.5F * found.size * max_vert;
-                const bool too_deep = below_approx - travel >= active_depth + swell_bound * max_h + needed;
-                const float max_push = metal::max(0.0F, metal::dot(approx - face, normal) + travel + max_h + near.grade.film);
-                const bool too_high = along - travel - max_push >= swell_bound * max_h + needed;
-                const float past = metal::max(below_approx - active_depth, 0.0F);
-                const float limit = near.grade.reach(found.size) + needed;
-                return !too_deep && !too_high && metal::length_squared(delta - normal * along) + past * past < limit * limit;
-            },
-            [&](const thread Best& so, const thread Particle_window& near, const thread Particle_site& found, const thread Shaped& shaped) {
-                const float3 approx = near.world(found.place);
-                const float travel = particle_travel * near.grade.pitch;
-                const float target_order = metal::min(held.first.order, so.ceiling);
-                const bool must_intersect = target_order < -FLT_MIN;
-                const float needed = must_intersect ? 0.0F : near.margin;
-                const float active_depth = must_intersect && column.depth > 0.0F ? metal::max(column.depth + target_order, 0.0F) : column.depth;
-                const float3 delta = approx - column.top;
-                const float along = metal::dot(delta, normal);
-                const float below_approx = -along;
-                const bool too_deep = below_approx - travel >= active_depth + swell_bound * shaped.height + needed;
-                const float max_push = metal::max(0.0F, metal::dot(approx - face, normal) + travel + shaped.height + near.grade.film);
-                const bool too_high = along - travel - max_push >= swell_bound * shaped.height + needed;
-                const float3 perp = delta - normal * along;
-                const float perp_sq = metal::length_squared(perp);
-                const float3 u = perp * metal::rsqrt(perp_sq + FLT_MIN);
-                const float horiz_reach = swell_bound * metal::length(shaped.radii * (u * shaped.frame)) + travel + needed;
-                const float past = metal::max(below_approx - active_depth, 0.0F);
-                const float sphere_limit = shaped.radii.x + travel + needed;
-                return !too_deep && !too_high && perp_sq < horiz_reach * horiz_reach && perp_sq + past * past < sphere_limit * sphere_limit;
-            },
-            [&](const thread Best& so, const thread Positioned& positioned) {
-                const float target_order = metal::min(held.first.order, so.ceiling);
-                const bool must_intersect = target_order < -FLT_MIN;
-                const float needed = must_intersect ? 0.0F : window.margin;
-                const float limit = positioned.radii.x + needed;
-                const float active_depth = must_intersect && column.depth > 0.0F ? metal::max(column.depth + target_order, 0.0F) : column.depth;
-                const float z_rel = metal::dot(column.top - positioned.center, normal);
-                const float dz = metal::max(-z_rel, z_rel - active_depth);
-                const bool missed_slab = dz >= swell_bound * positioned.height + needed;
-                const auto ellipsoid_ok = [&]() __attribute__((always_inline)) {
-                    const float3 inv_radii = 1.0F / (swell_bound * positioned.radii);
-                    const float3 start = ((column.top - positioned.center) * positioned.frame) * inv_radii;
-                    const float3 step = (normal * positioned.frame) * inv_radii;
-                    const float t = active_depth > 0.0F ? metal::clamp(safe_div(metal::dot(start, step), metal::dot(step, step)), 0.0F, active_depth) : 0.0F;
-                    const float min_scale = swell_bound * metal::min3(positioned.radii.x, positioned.radii.y, positioned.radii.z);
-                    return (metal::length(start - t * step) - 1.0F) * min_scale < needed;
-                };
-                return uint(!missed_slab && column.offset_squared(positioned.center) < limit * limit && ellipsoid_ok());
-            },
-            [&](Best so, const thread Particle& body, const uint visit, const uint) __attribute__((always_inline)) -> Best {
-                const float target_order = metal::min(held.first.order, so.ceiling);
-                const bool must_intersect = target_order < -FLT_MIN;
-                const float active_depth = must_intersect && column.depth > 0.0F ? metal::max(column.depth + target_order, 0.0F) : column.depth;
-                const float2 cap_hint = column.ellipsoid_seed(body, active_depth);
-                const float needed_margin = metal::max(must_intersect ? 0.0F : column.depth == 0.0F ? metal::min(margins[index], target_order) : margins[index], 0.0F);
-                const auto evaluated = [&]() __attribute__((always_inline)) -> Best {
-                    const auto resolve = [&](const Closest near_pt) __attribute__((always_inline)) -> Best {
-                        const float outline = near_pt.gauge.field();
-                        const auto weighed = [&]() __attribute__((always_inline)) -> Best {
-                            const float below = metal::dot(cut.point - body.center, normal);
-                            const float beneath = loosening ? recess(body.center).value - below : 0.0F;
-                            const float loose = loosening ? loosened(body, beneath) : 0.0F;
-                            const Contact candidate = hit(body, visit, near_pt.at, outline, loose, held.first);
-                            const float order = standing(candidate);
-                            const auto kept = [&]() __attribute__((always_inline)) -> Best {
-                                const uint slot = so.worst(coarsest);
-                                const float drop = loosening ? beneath : index > 0U ? recess(body.center).value - below : 0.0F;
-                                hits[slot] = candidate;
-                                falling[slot] = {{body.center, normal, metal::max(0.0F, drop)}, seating(body)};
-                                so.orders[slot] = order;
-                                so.ceiling = coarsest ? metal::max(so.orders.x, so.orders.y) : metal::max(metal::max(so.orders.x, so.orders.y), metal::max(so.orders.z, so.orders.w));
-                                return so;
-                            };
-                            return order < so.ceiling ? kept() : so;
-                        };
-                        return outline < margins[index] ? weighed() : so;
+        const Particle_grade source = grade(index);
+        const Particle_grade grains = with<&Particle_grade::pitch>(source, source.pitch * metal::powr(discrete[index], -1.0F / 3.0F));
+        const bool constrained = held.first.distance < INFINITY;
+        const bool supported = !Pores && constrained && held.first.distance < 0.0F && held.first.loosened < 1.0F;
+        const Surface_column path{normal, supported ? held.first.top : column.depth};
+        const Particle_window window{grains, path, lattice_at(cut.point, 1.0F / grains.pitch), cut.point, removed, margins[index]};
+        const auto pressure = [&](const Hit& hit) { return hit.site.mass() * (hit.distance - 0.5F * grains.film); };
+        const Particle coarser = constrained ? formed(held.first.site) : Particle{};
+        const bool flat = Pores || path.depth == 0.0F;
+        const float clearance = constrained && flat ? grains.film - coarser.gauge(float3(0.0F)).distance() : -INFINITY;
+        const auto ranked = [&](const Pair& so, const Particle_site site, const Particle_shape& form) {
+            const float ceiling = metal::min(held.first.order, so.runner_up.order);
+            const float margin = ceiling < -FLT_MIN ? 0.0F : path.depth == 0.0F ? metal::min(margins[index], metal::max(ceiling, grains.film)) : margins[index];
+            const Particle body = form.formed(site, shape);
+            const auto released = [&] {
+                const float washed = opened + metal::dot(site.center, bed_slope);
+                const float floor = supported ? metal::min(washed, path.depth - seating(site)) : washed;
+                return loosened(site.depths.w, form.height, metal::max(0.0F, floor) + metal::dot(site.center, normal));
+            };
+            const float loose = !Pores && loosening ? released() : 0.0F;
+            const auto lost = [&] { return Particle_section{path.depth, body.gauge(path.below(path.depth)).distance()}; };
+            const Particle_section section = flat || loose == 1.0F ? lost() : path.closest(body, margin);
+            const auto weighed = [&] {
+                const bool standing = !flat && loose < 1.0F && section.distance < 0.0F;
+                const float top = standing ? metal::clamp(path.crossing(body, 0.0F), 0.0F, section.seat) : section.seat;
+                const float gap = constrained && !flat ? grains.film - coarser.gauge(path.below(top)).distance() : clearance;
+                const float distance = metal::max(section.distance, gap);
+                const float order = standing && distance < 0.0F ? top - column.depth : metal::max(distance, -FLT_MIN);
+                const Hit found{site, distance, order, section.seat, top, loose};
+                const auto before = [&](const Hit& other) {
+                    const auto closer = [&] {
+                        const float difference = pressure(found) - pressure(other);
+                        return difference != 0.0F ? difference < 0.0F : site.depths.w < other.site.depths.w;
                     };
-                    const Gauge at_cap = body.gauge_value(column.below(cap_hint.x));
-                    const float df = -metal::dot(at_cap.slope, normal);
-                    const float bound = at_cap.value - (df > 0.0F ? df * cap_hint.x : -df * (active_depth - cap_hint.x));
-                    const bool clears = bound - 1.0F >= needed_margin * body.max_grad;
-                    const auto full = [&]() __attribute__((always_inline)) -> Best {
-                        const auto run_full = [&]() __attribute__((always_inline)) -> Best {
-                            const float2 full_hint = must_intersect && active_depth < column.depth ? column.ellipsoid_seed(body) : cap_hint;
-                            return resolve(full_hint.x == cap_hint.x ? column.closest_gauge_with(body, cap_hint.x, at_cap) : column.closest_gauge(body, full_hint.x));
-                        };
-                        const bool misses_cap = must_intersect && active_depth < column.depth && at_cap.value >= 1.0F
-                                                && Surface_column{column.top, column.normal, active_depth}.clears_with(body, 0.0F, cap_hint.x, at_cap);
-                        return misses_cap ? so : run_full();
-                    };
-                    return clears ? so : full();
+                    return order != other.order ? order < other.order : closer();
                 };
-                return column.definitely_clears(body, needed_margin, cap_hint.y) ? so : evaluated();
-            },
-            [&](const thread Best& so) { return !(column.depth >= FLT_MIN && so.ceiling <= -column.depth); });
-
-        const Ranking<particle_contacts> contacts = fold(Steps<particle_contacts>(), Ranking<particle_contacts>{}, [&](const uint slot, const Ranking<particle_contacts> rank) {
-            return gathered.orders[slot] < INFINITY ? rank.met(gathered.orders[slot], slot) : rank;
-        });
-
-        const auto known_blocks = [&](const Falling fall) __attribute__((always_inline)) {
-            const auto hits_known = [&](const thread Hit& known) __attribute__((always_inline)) { return known.distance < INFINITY && !fall.path.clears(known.body, fall.margin); };
-            return index > 0U && (hits_known(held.first) || hits_known(held.beside) || hits_known(held.coarser));
+                const bool visible = distance < margins[index] && order < held.first.order && before(so.runner_up);
+                return visible ? before(so.first) ? Pair{found, so.first} : Pair{so.first, found} : so;
+            };
+            return section.distance <= margin && section.distance < margins[index] ? weighed() : so;
         };
-
-        struct Bounds {
-            float2 depths = float2(INFINITY, 0.0F);
-            float3 lat_min = float3(INFINITY);
-            float3 lat_max = float3(-INFINITY);
-            uint active = 0U;
-        };
-
-        const Bounds bounds = fold(Steps<particle_contacts>(), Bounds{}, [&](const uint rank, const Bounds so) {
-            const uint slot = contacts.visit(rank);
-            const bool valid = contacts.order(rank) < INFINITY;
-            const Falling fall = valid ? falling[slot] : Falling{};
-            const bool keep = valid && !known_blocks(fall);
-            const float below = keep ? metal::dot(cut.point - fall.path.top, normal) : 0.0F;
-            const float3 lat = keep ? fall.path.top - column.below(below) : float3(0.0F);
-            return keep ? Bounds{{metal::min(so.depths.x, below), metal::max(so.depths.y, below + fall.path.depth)}, metal::min(so.lat_min, lat), metal::max(so.lat_max, lat), so.active | (1U << rank)}
-                        : so;
-        });
-
-        const auto obstructed = [&]() __attribute__((always_inline)) {
-            const float3 lat_mid = 0.5F * (bounds.lat_min + bounds.lat_max);
-            const float tube_margin = fold(Steps<particle_contacts>(), 0.0F, [&](const uint rank, const float held_margin) {
-                const bool valid = (bounds.active >> rank & 1U) != 0U;
-                const Falling fall = valid ? falling[contacts.visit(rank)] : Falling{};
-                const float below = valid ? metal::dot(cut.point - fall.path.top, normal) : 0.0F;
-                const float3 lat = valid ? fall.path.top - column.below(below) : float3(0.0F);
-                return valid ? metal::max(held_margin, metal::length(lat - lat_mid) + fall.margin) : held_margin;
-            });
-            const Surface_column tube{column.below(bounds.depths.x) + lat_mid, normal, bounds.depths.y - bounds.depths.x};
-            return searched<particle_clearances, particle_contacts, material_packing_grades - 1U>(
-                *this,
-                index,
-                0U,
-                [&](const uint wider) { return particle_window(*this, shares[wider] > 0.0F ? loads[wider] : 0.0F, wider, tube, face, tube_margin); },
-                [&](const uint, const thread Particle_window& near) -> float3 {
-                    return {tube.depth + swell_bound * (0.5F * near.grade.sizes.y * max_vert) + particle_travel * near.grade.pitch + tube_margin, INFINITY, INFINITY};
-                },
-                [&](const uint blocked, const thread Particle_window& near, const thread Particle_site& found) {
-                    const float3 approx = near.world(found.place);
-                    const float travel = particle_travel * near.grade.pitch;
-                    const float reach = near.grade.reach(found.size);
-                    const float max_h = 0.5F * found.size * max_vert;
-                    const float max_push = metal::max(0.0F, metal::dot(approx - face, normal) + travel + max_h + near.grade.film);
-                    return fold(Steps<particle_contacts>(), false, [&](const uint rank, const bool any) {
-                        const bool open = (bounds.active >> rank & 1U) != 0U && (blocked >> rank & 1U) == 0U;
-                        const Falling fall = open ? falling[contacts.visit(rank)] : Falling{};
-                        const float3 delta = approx - fall.path.top;
-                        const float along = metal::dot(delta, normal);
-                        const float below_approx = -along;
-                        const bool too_deep = below_approx - travel >= fall.path.depth + swell_bound * max_h + fall.margin;
-                        const bool too_high = along - travel - max_push >= swell_bound * max_h + fall.margin;
-                        const float past = metal::max(below_approx - fall.path.depth, 0.0F);
-                        const float limit = reach + fall.margin;
-                        return any || (open && !too_deep && !too_high && metal::length_squared(delta - normal * along) + past * past < limit * limit);
-                    });
-                },
-                [&](const uint blocked, const thread Particle_window& near, const thread Particle_site& found, const thread Shaped& shaped) {
-                    const float3 approx = near.world(found.place);
-                    const float travel = particle_travel * near.grade.pitch;
-                    const float reach = shaped.radii.x + travel;
-                    const float max_push = metal::max(0.0F, metal::dot(approx - face, normal) + travel + shaped.height + near.grade.film);
-                    return fold(Steps<particle_contacts>(), false, [&](const uint rank, const bool any) {
-                        const bool open = (bounds.active >> rank & 1U) != 0U && (blocked >> rank & 1U) == 0U;
-                        const Falling fall = open ? falling[contacts.visit(rank)] : Falling{};
-                        const float3 delta = approx - fall.path.top;
-                        const float along = metal::dot(delta, normal);
-                        const float below_approx = -along;
-                        const bool too_deep = below_approx - travel >= fall.path.depth + swell_bound * shaped.height + fall.margin;
-                        const bool too_high = along - travel - max_push >= swell_bound * shaped.height + fall.margin;
-                        const float3 perp = delta - normal * along;
-                        const float perp_sq = metal::length_squared(perp);
-                        const float3 u = perp * metal::rsqrt(perp_sq + FLT_MIN);
-                        const float horiz_limit = swell_bound * metal::length(shaped.radii * (u * shaped.frame)) + travel + fall.margin;
-                        const float past = metal::max(below_approx - fall.path.depth, 0.0F);
-                        const float limit = reach + fall.margin;
-                        return any || (open && !too_deep && !too_high && perp_sq < horiz_limit * horiz_limit && perp_sq + past * past < limit * limit);
-                    });
-                },
-                [&](const uint blocked, const thread Positioned& positioned) {
-                    const float3 inv_radii = 1.0F / (swell_bound * positioned.radii);
-                    const float3 step = (normal * positioned.frame) * inv_radii;
-                    const float step_sq = metal::dot(step, step);
-                    const float min_scale = swell_bound * metal::min3(positioned.radii.x, positioned.radii.y, positioned.radii.z);
-                    return fold(Steps<particle_contacts>(), 0U, [&](const uint rank, const uint mask) {
-                        const bool open = (bounds.active >> rank & 1U) != 0U && (blocked >> rank & 1U) == 0U;
-                        const Falling fall = open ? falling[contacts.visit(rank)] : Falling{};
-                        const float z_rel = metal::dot(fall.path.top - positioned.center, normal);
-                        const float dz = metal::max(-z_rel, z_rel - fall.path.depth);
-                        const float limit = positioned.radii.x + fall.margin;
-                        const auto ellipsoid_may_hit = [&]() __attribute__((always_inline)) {
-                            const float3 start = ((fall.path.top - positioned.center) * positioned.frame) * inv_radii;
-                            const float t = fall.path.depth > 0.0F ? metal::clamp(safe_div(metal::dot(start, step), step_sq), 0.0F, fall.path.depth) : 0.0F;
-                            return (metal::length(start - t * step) - 1.0F) * min_scale < fall.margin;
-                        };
-                        return mask | uint(open && dz < swell_bound * positioned.height + fall.margin && fall.path.offset_squared(positioned.center) < limit * limit && ellipsoid_may_hit()) << rank;
-                    });
-                },
-                [&](const uint blocked, const thread Particle& body, const uint, const uint rank) __attribute__((always_inline)) {
-                    const Falling fall = falling[contacts.visit(rank)];
-                    return blocked | uint(!fall.path.clears(body, fall.margin)) << rank;
-                },
-                [&](const uint blocked) { return (blocked & bounds.active) != bounds.active; });
-        };
-        const uint blocked = index > 0U && bounds.active != 0U ? obstructed() : 0U;
-        const uint open_ranks = bounds.active & ~blocked;
-        const auto materialized = [&](const Contact found) -> Hit {
-            Hit made{{}, found.distance, found.order, found.seat, found.top, found.loosened};
-            window.body_of(made.body, *this, found.visit);
-            return made;
-        };
-        const auto chosen = [&]() -> Seen {
-            const uint rest = open_ranks & (open_ranks - 1U);
-            return {materialized(hits[contacts.visit(metal::ctz(open_ranks))]), rest != 0U ? materialized(hits[contacts.visit(metal::ctz(rest))]) : Hit{}, held.first};
-        };
-        return open_ranks != 0U ? chosen() : held;
+        const Pair made = window.through(*this, Pair{}, ranked);
+        return made.first.distance < INFINITY ? Seen{made.first, made.runner_up, held.first} : held;
     };
     const bool exposed = removed > 0.0F || column.depth > 0.0F;
-    const auto open = [&](const thread Seen& held) { return column.depth >= FLT_MIN ? held.first.order > -column.depth : held.first.distance > -2.0F * pixel; };
-    const Seen seen = fold(Steps<material_packing_grades>(), Seen{}, [&](const uint index, const Seen held) { return exposed && resolved[index] > 0.0F ? graded(index, held) : held; }, open);
+    const auto open = [&](const Seen& held) { return held.first.order > -column.depth; };
+    const Seen seen = fold(Steps<material_packing_grades>(), Seen{}, [&](const uint index, const Seen& held) { return exposed && resolved[index] > 0.0F ? graded(index, held) : held; }, open);
 
-    const auto met = [&]() -> Packed {
-        const thread Particle& body = seen.first.body;
-        const bool lost = seen.first.loosened == 1.0F;
-        const float crack = lost ? 0.0F : seen.first.loosened * exposure.gap;
+    const auto met = [&]() -> Aggregate_sample {
+        const Particle_site site = seen.first.site;
+        const Particle_shape form = particle_shape(*this, site, normal);
+        const Particle body = form.formed(site, shape);
+        const Particle_grade grains = grade(site.grade);
+        const float radius = site.breadth * grains.girth;
+        const float loose = Pores ? loosened(site.depths.w, form.height, metal::dot(site.center, normal)) : seen.first.loosened;
+        const bool lost = loose == 1.0F;
+        const float crack = lost ? 0.0F : loose * exposure.gap;
         const float3 touch = column.below(seen.first.top);
-        const Dual<3> outline = body.field<true>(column.below(seen.first.seat));
-        const Dual<3> own = seen.first.top == seen.first.seat ? outline : body.field<true>(touch);
-        const auto parted = [&](const thread Hit& other, const float part) {
-            const thread Particle& next = other.body;
-            return other.distance < INFINITY ? own * (1.0F - part) - next.field<true>(touch) * part + body.film * part : Dual<3>(-FLT_MAX);
+        const Dual<3> outline = body.field(column.below(seen.first.seat));
+        const Dual<3> own = seen.first.top == seen.first.seat ? outline : body.field(touch);
+        const auto parted = [&](const Hit& other, const float part) {
+            return other.distance < INFINITY ? own * (1.0F - part) - formed(other.site).field(touch) * part + grains.film * part : Dual<3>(-FLT_MAX);
         };
-        const Dual<3> bounds = max(max(outline, parted(seen.beside, 0.5F)), parted(seen.coarser, 1.0F));
-        const float rounding = 4.0F * seating(body);
-        const Dual<3> wall = max(body.film - obstacle(touch), bounds - rounding);
+        const float other_mass = seen.runner_up.site.mass();
+        const float part = other_mass / (site.mass() + other_mass);
+        const Dual<3> bounds = max(max(outline, parted(seen.runner_up, part)), parted(seen.coarser, 1.0F));
+        const float rounding = 4.0F * seating(site);
+        const Dual<3> wall = max(grains.film - obstacle(cut.point + touch), bounds - rounding);
         const Dual<3> meeting = max(1.0F - abs(bounds - wall) * (1.0F / rounding), 0.0F);
         const Dual<2> edge = along(max(bounds, wall) + squared(meeting) * (0.25F * rounding), cut) + crack;
-        const float bottom = metal::max(column.depth, metal::dot(cut.point - body.center, normal) + body.height);
+        const float bottom = metal::max(column.depth, -metal::dot(site.center, normal) + form.height);
         const float floor = lost ? metal::clamp(column.crossing(body, bottom), column.depth, bottom) : seen.first.top;
         const auto surface = [&]() -> Dual<2> {
             const Dual<3> skin = body.gauge<true>(column.below(floor));
             const float upright = metal::dot(skin.slope, normal);
-            const float leaning = metal::copysign(metal::max(metal::abs(upright), metal::length(skin.slope) * metal::min(1.0F, pixel / body.radius)), upright);
-            const float2 rise = -cut.differential(skin.slope) / leaning;
-            return {-floor, rise, along(skin, cut.dx + normal * rise.x, cut.dy + normal * rise.y).curvature * (-1.0F / leaning)};
+            const float leaning = metal::copysign(metal::max(metal::abs(upright), metal::length(skin.slope) * metal::min(1.0F, pixel / radius)), upright);
+            const float inverse = safe_div(-1.0F, leaning);
+            const float2 rise = cut.differential(skin.slope) * inverse;
+            return {-floor, rise, along(skin, cut.dx + normal * rise.x, cut.dy + normal * rise.y).curvature * inverse};
         };
         const Dual<2> top = floor > 0.0F ? surface() : Dual<2>();
-        const float fillet = fillets[body.grade];
+        const float fillet = fillets[site.grade];
         const Dual<2> climb = saturate(1.0F - max(edge, 0.0F) * safe_div(1.0F, fillet));
-        const Dual<2> climbed = fillet > 0.0F ? min(squared(climb) * (fillet * (1.0F - seen.first.loosened)) - depth, max(-depth, 0.0F)) : -depth;
+        const Dual<2> climbed = fillet > 0.0F ? min(squared(climb) * (fillet * (1.0F - loose)) - depth, max(-depth, 0.0F)) : -depth;
         const Dual<2> groove = crack > 0.0F ? max(min(edge, crack - edge), 0.0F) * 2.0F : Dual<2>();
-        const Dual<2> share = coverage(edge) * resolved[body.grade];
-        const float3 apart = (unit_draws(pcg(uint3(body.key, 2U, 0U))) - 0.5F) * (body.radius * float(1U << 10U));
+        const Dual<2> share = coverage(edge) * contrast[site.grade];
+        const float3 apart = (unit_draws(pcg(uint3(site.depths.w, 2U, 0U))) - 0.5F) * (radius * float(1U << 10U));
         return {
             .edge = edge,
             .share = share,
-            .relief = mix(climbed, top, share) - groove + hidden,
-            .stock = metal::transpose(particle_frame(body.key, alignment))
-                     * Surface_location{cut.point + normal * top.value - body.center + apart, cut.dx + normal * top.slope.x, cut.dy + normal * top.slope.y},
+            .relief = mix(climbed + hidden, top, share) - groove,
+            .stock = metal::transpose(form.frame) * Surface_location{normal * top.value - site.center + apart, cut.dx + normal * top.slope.x, cut.dy + normal * top.slope.y},
             .unresolved = unresolved,
-            .loosened = seen.first.loosened,
-            .grade = body.grade,
-            .element = body.key
+            .loosened = loose,
+            .grade = site.grade,
+            .element = site.depths.w,
+            .crown = top
         };
     };
-    out = seen.first.distance < INFINITY ? met() : Packed{.edge = FLT_MAX, .relief = hidden - depth, .stock = cut, .unresolved = unresolved};
+    return seen.first.distance < INFINITY ? met() : Aggregate_sample{.edge = FLT_MAX, .relief = hidden - depth, .stock = cut, .unresolved = unresolved};
 }
 
-template <typename Recess, typename Obstacle>
-inline auto material_packing::operator()(const Surface_location at, const material_exposure exposure, const Recess recess, const Obstacle obstacle, const Dual<2> level) const -> Packed {
-    const material_packing self = *this;
-    const Surface_location at_copy = at;
-    const material_exposure exposure_copy = exposure;
-    const Recess recess_copy = recess;
-    const Obstacle obstacle_copy = obstacle;
-    const Dual<2> level_copy = level;
-    Packed out{};
-    self.evaluate(out, at_copy, exposure_copy, recess_copy, obstacle_copy, level_copy);
-    return out;
+inline auto material_packing::pores(const Surface_location at) const -> Aggregate_sample {
+    return operator()<true>(at, material_exposure{.cut = grading.sieves[0].opening, .hold = 1.0F}, level_recess(0.0F), Unobstructed{});
 }
 
-inline auto material_packing::pores(const Surface_location at) const -> Packed {
-    return volume > 0.0F ? (*this)(at, material_exposure{.cut = grading.sieves[0].opening, .hold = 1.0F}, level_recess(0.0F), unobstructed) : Packed{.edge = FLT_MAX, .stock = at};
-}
+// --- [MINERAL_COMPOSITION]
 
-// --- [SUBSTANCE]
-
-static inline auto beside(const material_constituent first, const material_constituent second, const float share) -> material_constituent {
+static inline auto blend_particle_material(const material_constituent first, const material_constituent second, const float share) -> material_constituent {
     const auto mixed = [&](const auto a, const auto b) { return metal::mix(a, b, share); };
     const auto fourth = [](const float value) { return value * value * (value * value); };
     return {
@@ -1389,14 +828,15 @@ static inline auto beside(const material_constituent first, const material_const
     };
 }
 
-static inline auto beside(const material_particle_kind first, const material_particle_kind second, const float share) -> material_particle_kind {
+static inline auto blend_particle_material(const material_particle_kind first, const material_particle_kind second, const float share) -> material_particle_kind {
     const float clarity = metal::mix(first.clarity, second.clarity, share);
     const float through = safe_div(share * second.clarity, clarity);
     return {
-        .body = beside(first.body, second.body, share),
+        .body = blend_particle_material(first.body, second.body, share),
         .clear = metal::mix(float3(first.clear), float3(second.clear), through),
         .clarity = clarity,
-        .depth = metal::mix(first.depth, second.depth, through)
+        .depth = metal::mix(first.depth, second.depth, through),
+        .abrasion = metal::mix(first.abrasion, second.abrasion, share)
     };
 }
 
@@ -1410,32 +850,19 @@ inline auto material_aggregate::weight() const -> float4 {
     return fold(Steps<material_particle_kinds>(), float4(0.0F), [&](const uint index, const float4 sum) { return sum + weight(index); });
 }
 
-inline auto material_aggregate::kind(const Packed found) const -> material_particle_kind {
-    struct Lot {
-        float total;
-        uint index;
-    };
-
-    return parts[fold(Steps<material_particle_kinds>(),
-                     Lot{0.0F, 0U},
-                     [&](const uint index, const Lot held) {
-                         const float part = weight(index)[found.grade];
-                         const float total = held.total + part;
-                         return Lot{total, unit_draws(pcg(uint3(found.element, index, 4U))).x * total < part ? index : held.index};
-                     })
-                     .index]
-        .kind;
+inline auto material_aggregate::mineral(const Aggregate_sample found, const float4 weights) const -> uint {
+    const float rank = unit_draws(pcg(uint3(found.element, packing.seed, 4U))).x;
+    return weighted_index(Steps<material_particle_kinds>(), rank, weights[found.grade], [&](const uint index) { return weight(index)[found.grade]; });
 }
 
-inline auto material_aggregate::surface(const Packed found) const -> metal_surface_properties {
+inline auto material_aggregate::surface(const Aggregate_sample found, const material_particle_kind stone) const -> metal_surface_properties {
     constexpr float hurst = 0.7F;
     constexpr float ductility = 0.6F;
     constexpr float2 plates(0.6F, 1.4F);
-    const material_particle_kind stone = kind(found);
     const uint4 words = pcg(uint4(found.element, 5U, 6U, 7U));
     const float4 draw = unit_draws(words);
     const auto figured = [&] {
-        const Surface_location at = found.stock * (1.0F / (stone.pitch * float3(stone.stretch, 1.0F, 1.0F)));
+        const Surface_location at = found.stock * (1.0F / (stone.pitch * float3(metal::max(stone.stretch, 1.0F), 1.0F, 1.0F)));
         const Wander field = wander(at.point, 1.0F, hurst, ductility, at.footprint(), words.y);
         const Dual<2> line(field.shift.x, at.differential(float3(field.rate[0].x, field.rate[1].x, field.rate[2].x)));
         const float width = stone.veining * draw.y;
@@ -1447,40 +874,52 @@ inline auto material_aggregate::surface(const Packed found) const -> metal_surfa
     return with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness>(made, float(stone.nacre > 0.0F), stone.nacre * metal::mix(plates.x, plates.y, draw.y));
 }
 
-inline auto material_aggregate::mean(const float4 share) const -> material_particle_kind {
+inline auto material_aggregate::mean(const float4 share, const float4 weights) const -> material_particle_kind {
     struct Sum {
         material_particle_kind kind;
         float weight;
     };
 
-    const float4 total = weight();
     return fold(Steps<material_particle_kinds>(), Sum{{}, 0.0F}, [&](const uint index, const Sum held) {
         const material_particle_kind stone = parts[index].kind;
-        const float part = metal::dot(share, safe_div(weight(index), total));
+        const float part = metal::dot(share, safe_div(weight(index), weights));
         const float sum = held.weight + part;
         const float figured = stone.pitch > 0.0F ? stone.clouding : 0.0F;
-        const auto plain = with<&material_particle_kind::body>(stone, beside(stone.body, stone.figure, figured));
-        return Sum{beside(held.kind, plain, safe_div(part, sum)), sum};
+        const auto plain = with<&material_particle_kind::body>(stone, blend_particle_material(stone.body, stone.figure, figured));
+        return Sum{blend_particle_material(held.kind, plain, safe_div(part, sum)), sum};
     }).kind;
 }
 
+// --- [AGGREGATE_SURFACE]
+
 template <typename Recess, typename Obstacle, typename Finish>
-inline auto material_aggregate::operator()(
-    const Surface_state binder, const Surface_location at, const material_exposure exposure, const Recess recess, const Obstacle obstacle, const Finish finish, const Dual<2> level) const
+inline auto material_aggregate::operator()(const Particle_bed bed, const material_exposure exposure, const Recess recess, const Obstacle obstacle, const Finish finish, const Dual<2> level) const
     -> Surface_state {
-    material_packing poured = packing;
-    poured.volume *= float(metal::any(weight() > 0.0F));
-    const Packed found = poured(at, exposure, recess, obstacle, level);
+    const Surface_state binder = bed.state;
+    const Surface_location at = binder.stock;
+    const float4 weights = weight();
+    const material_packing poured = with<&material_packing::volume>(packing, metal::any(weights > 0.0F) ? packing.volume : 0.0F);
+    const Aggregate_sample found = poured(at, exposure, recess, obstacle, level);
+    const auto finished =
+        [&](const Surface_state host, const material_particle_kind stone, const metal_surface_properties surface, const Aggregate_sample place, const Dual<2> share, const uint constituent) {
+            const Particle_finish work = finish(surface, stone, place);
+            return host.replaced(work.surface, share, constituent).raised((work.relief + stone.body.relief) * share).with<&Surface_state::wear>(metal::max(host.wear, work.wear * share.value));
+        };
     const auto sanded = [&] {
-        const material_particle_kind fines = mean(found.unresolved);
-        return binder.replaced(finish(surfaced(fines)), found.fine(), 1U).raised(found.fine() * fines.body.relief);
+        const material_particle_kind fines = mean(found.unresolved, weights);
+        return finished(binder, fines, surfaced(fines), Aggregate_sample{.stock = at}, found.fine() * (1.0F - exposure.hold), 1U);
     };
     const Surface_state filled = found.fine() > 0.0F ? sanded() : binder;
     const auto stony = [&] {
-        const metal_surface_properties stone = finish(surface(found));
-        return filled.replaced(stone, found.share, 2U + found.grade).with<&Surface_state::element, &Surface_state::edge>(found.element, found.edge).raised(found.share * kind(found).body.relief);
+        const uint index = mineral(found, weights);
+        const material_particle_kind stone = parts[index].kind;
+        const Surface_state chip = finished(filled, stone, surface(found, stone), found, found.share, 2U + index);
+        return found.share.value > 0.5F ? chip.with<&Surface_state::element, &Surface_state::edge>(found.element, found.edge) : chip;
     };
-    return (found.share.value > 0.0F && !found.lost() ? stony() : filled).raised(found.relief);
+    const Surface_state face = found.share.value > 0.0F && !found.lost() ? stony() : filled;
+    const Dual<2> paste = (1.0F - found.share) * (1.0F - found.fine());
+    const float vacant = metal::mix(found.fine() * exposure.hold, float(found.lost()), found.share.value);
+    return face.with<&Surface_state::pores>(binder.pores * paste.value + vacant).raised(found.relief + bed.grains * paste);
 }
 
 #endif

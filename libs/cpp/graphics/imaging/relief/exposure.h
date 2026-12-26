@@ -8,8 +8,8 @@
 
 typedef struct Relief_exposure {
     float radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance within which relief shades a point") USUAL(0.001F, 0.1F);
-    uint32_t slices PARAMETER(parameter_unit_one, 1, relief_slices, "Directions the horizon is traced along, 4 for a draft and 12 for a final") USUAL(4, 12);
-    uint32_t steps PARAMETER(parameter_unit_one, 2, relief_steps, "Samples along each direction, 6 for a draft and 8 to 16 for a final") USUAL(6, 16);
+    uint32_t slices PARAMETER(parameter_unit_one, 0, relief_slices, "Directions the horizon is traced along, 0 for the usual count") USUAL(4, 12);
+    uint32_t steps PARAMETER(parameter_unit_one, 0, relief_steps, "Samples along each direction, 0 for the usual count") USUAL(6, 16);
 } Relief_exposure;
 
 typedef struct Relief_curvature {
@@ -37,7 +37,7 @@ static inline auto sky_exposure(const float2 slope, const uint slices, const Hor
         float2 flux;
     };
 
-    const Steps<relief_slices> steps(slices);
+    const Steps<relief_slices> steps(slices > 0U ? slices : uint(relief_directions));
     const auto [bent, flux] = fold(steps, Sky{}, [&](const uint slice, const Sky held) {
         const float2 along = bearing(M_PI_F * (float(slice) + 0.5F) / float(steps.count));
         const float2 tangent = metal::dot(slope, along) * float2(1.0F, -1.0F);
@@ -67,27 +67,36 @@ static inline auto horizon_slope(const metal::texture2d<float, metal::access::sa
         float octave;
     };
 
-    const float2 texel_size = domain.texel_size;
-    const float spacing = metal::sqrt(texel_size.x * texel_size.y);
-    const float2 ray = along * spacing / texel_size;
-    const float reach = metal::min(texels(domain, settings.radius), float(relief_side));
-    const Steps<relief_steps> steps(reach >= 1.0F ? settings.steps : 0U);
-    const float pace = metal::log2(reach) / float(metal::max(steps.count, 2U) - 1U);
-    const float breadth = metal::log2(M_LN2_F * pace);
+    const float2 direction = safe_div(along, float2(domain.texel_size));
+    const float density = metal::length(direction);
+    const float2 ray = safe_div(direction, float2(density));
+    const float reach = metal::min(settings.radius * density, float(relief_side));
+    const uint samples = settings.steps > 0U ? metal::max(settings.steps, 2U) : uint(relief_directions);
+    const Steps<relief_steps> steps(reach >= 1.0F ? samples : 0U);
+    const float farthest = metal::log2(metal::max(reach, 1.0F));
+    const float pace = farthest / float(metal::max(steps.count, 2U) - 1U);
+    const float breadth = metal::log2(metal::max(M_LN2_F * pace, FLT_MIN));
     const auto steeper = [&](const Horizon held, const float octave, const float halvings) {
         const float distance = metal::fast::exp2(octave);
         const float rise = domain_sample(heights, domain, at + distance * ray, metal::max(0.0F, octave + breadth - halvings)).r - height;
-        const float slope = rise / (distance * spacing);
+        const float slope = rise * density / distance;
         return slope > held.slope ? Horizon{slope, octave} : held;
     };
     const Horizon found = fold(steps, Horizon{tangent, -INFINITY}, [&](const uint step, const Horizon held) { return steeper(held, float(step) * pace, 0.0F); });
     return fold(Steps<FLT_MANT_DIG>(metal::ceil(found.octave + breadth)), found, [&](const uint step, const Horizon held) {
         const float halvings = float(step + 1U);
         const float aside = 0.5F * pace * metal::fast::exp2(-halvings);
-        const Horizon nearer = steeper({0.0F, held.octave}, held.octave - aside, halvings);
-        const Horizon best = steeper(nearer, held.octave + aside, halvings);
-        return Horizon{metal::max(held.slope, best.slope), best.octave};
+        const Horizon nearer = steeper(held, metal::max(held.octave - aside, 0.0F), halvings);
+        return steeper(nearer, metal::min(held.octave + aside, farthest), halvings);
     }).slope;
+}
+
+static inline auto sky_exposure(const metal::texture2d<float, metal::access::sample> heights, const Relief_domain domain, const Relief_exposure settings, const uint2 pixel) -> float4 {
+    const float2 at = shading::sample_position(pixel);
+    const float height = heights.read(pixel).r;
+    const float4 sky = sky_exposure(
+        surface_slope(heights, domain, pixel), settings.slices, [&](const float2 along, const float tangent) { return horizon_slope(heights, domain, settings, at, height, along, tangent); });
+    return float4(raster_up(sky.xyz), sky.w);
 }
 
 // --- [CURVATURE]

@@ -75,6 +75,10 @@ typedef struct rhino_snapshot_request {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[[gnu::nothrow]] rhino_status rhino_snapshot_hold_add(rhino_session* session, uint32_t document, rhino_handle* handle);
+
+[[gnu::nothrow]] rhino_status rhino_snapshot_hold_restore(rhino_session* session, rhino_handle handle);
+
 [[gnu::nothrow]] rhino_status rhino_snapshot_change_apply(uint32_t document, const rhino_snapshot_change* change);
 
 [[gnu::nothrow]] rhino_status rhino_snapshot_read(uint32_t document, const rhino_snapshot_request* request, rhino_rows rows);

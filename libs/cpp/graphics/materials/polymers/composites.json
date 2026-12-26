@@ -7,6 +7,19 @@
             "seed": 1
         }
     },
-    "material_chips": { "forged": { "chips": { "length": 0.05, "length_spread": 0.3, "width": 0.008, "width_spread": 0.3, "depth": 4e-5, "curvature_spread": 4.0, "orientation_spread": 3.1416, "density": 3.0, "taper": 0.02, "seed": 3 }, "fiber": "carbon", "color": [0.035, 0.036, 0.038], "tilt": 0.05, "shade": 0.25 } },
-    "material_composite": { "twill_carbon": { "cloth": "carbon", "finish": "lacquer", "matrix": [0.008, 0.008, 0.009], "matrix_roughness": 0.3 }, "forged_carbon": { "chopped": "forged", "finish": "lacquer", "matrix": [0.008, 0.008, 0.009], "matrix_roughness": 0.3 } }
+    "material_chips": {
+        "forged": {
+            "chips": { "length": 0.05, "length_spread": 0.3, "width": 0.008, "width_spread": 0.3, "depth": 4e-5, "curvature_spread": 4.0, "orientation_spread": 3.1416, "density": 3.0, "taper": 0.02, "seed": 3 },
+            "fiber": "carbon",
+            "color": [0.035, 0.036, 0.038],
+            "tilt": 0.05,
+            "shade": 0.25,
+            "tow_pitch": 0.00014,
+            "tow_rise": 3e-6
+        }
+    },
+    "material_composite": {
+        "twill_carbon": { "cloth": "carbon", "finish": "lacquer", "matrix": [0.008, 0.008, 0.009], "matrix_roughness": 0.3, "ply": 0.00035, "plies": 12, "interleaf": 3e-5, "crossing": 0.7854, "voids": 0.004, "void_size": 0.00024 },
+        "forged_carbon": { "chopped": "forged", "finish": "lacquer", "matrix": [0.008, 0.008, 0.009], "matrix_roughness": 0.3, "plies": 1, "voids": 0.006, "void_size": 0.00028 }
+    }
 }

@@ -116,6 +116,8 @@ internal static class PixelKernels {
                 return new Defocus_radius {
                     focus = new Lens_focus { distance = focus, residual = (float)(depth.FocusDistance - focus) },
                     scale = depth.Scale.Parameters(plane => bind(plane)), limit = (float)depth.Cap,
+                    projection = depth.FocusPlane.Map(static plane => plane.Projection.Parameters()).IfNone(default(metal_projection_parameters)),
+                    normal = depth.FocusPlane.Map(static plane => plane.Normal).IfNone(Vector3.Zero),
                 };
             }).Called(PixelKernel.DefaultEntry<Defocus_radius>()),
             PositionalOperation.Halftone halftone =>

@@ -86,17 +86,15 @@ auto pool_of(std::size_t count, Order order = {}) -> Pooled {
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto sum_found(const data::handles::Slot_map<std::uint64_t>& pool, std::span<const data::handles::Handle<>> handles) noexcept -> std::uint64_t {
-    return std::ranges::fold_left(handles, std::uint64_t{0U}, [&pool](std::uint64_t sum, data::handles::Handle<> handle) noexcept {
-        return sum + pool.find(handle).transform([](std::reference_wrapper<const std::uint64_t> held) static noexcept { return held.get(); }).value_or(0U);
-    });
+auto sum_payloads(const data::handles::Slot_map<std::uint64_t>& pool, std::span<const data::handles::Handle<>> handles) noexcept -> std::uint64_t {
+    return std::ranges::fold_left(handles, std::uint64_t{0U}, [&pool](std::uint64_t sum, data::handles::Handle<> handle) noexcept { return sum + pool.copy(handle).value_or(0U); });
 }
 
 auto measure_hot_find(benchmark::State& state, std::size_t count) -> std::uint64_t {
     auto fixture = pool_of(count, shuffled);
     return measure(state, [&fixture] {
         benchmark::DoNotOptimize(fixture);
-        return sum_found(*fixture.pool, fixture.handles);
+        return sum_payloads(*fixture.pool, fixture.handles);
     });
 }
 
@@ -110,7 +108,7 @@ auto measure_cold_find(benchmark::State& state, std::size_t count, std::size_t b
         static_cast<benchmark::IterationCount>(batch),
         [&view] {
             benchmark::DoNotOptimize(view);
-            return std::ranges::fold_left(view, std::uint64_t{0U}, [](std::uint64_t sum, const Pooled& cold) noexcept { return sum + sum_found(*cold.pool, cold.handles); });
+            return std::ranges::fold_left(view, std::uint64_t{0U}, [](std::uint64_t sum, const Pooled& cold) noexcept { return sum + sum_payloads(*cold.pool, cold.handles); });
         },
         [&evictor] noexcept { evictor.evict(); });
 }
@@ -155,7 +153,7 @@ auto measure_cold_find(benchmark::State& state, std::size_t count, std::size_t b
         std::ranges::for_each(churned, [&pool, &handles](std::size_t index) { handles[index] = add_payload(*pool, index).value_or(data::handles::Handle<>{}); });
         return taken;
     });
-    const std::uint64_t intact = sum_found(*fixture.pool, fixture.handles);
+    const std::uint64_t intact = sum_payloads(*fixture.pool, fixture.handles);
     verify_oracle(state, digest(std::array{expected_sum(churned), expected_total(count)}), digest(std::array{actual, intact}));
     processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(data::handles::Handle<>) + sizeof(std::uint64_t)));
 }

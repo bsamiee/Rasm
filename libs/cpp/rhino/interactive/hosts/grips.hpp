@@ -2,13 +2,13 @@
 
 #include <ankerl/unordered_dense.h>
 
-#include <atomic>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stop_token>
 #include <vector>
 
 #include "rhino/interactive/gestures/solvers.hpp"
@@ -60,7 +60,7 @@ struct Enabler_slot final : CRhinoGripsEnabler {
 };
 
 struct Grips : std::enable_shared_from_this<Grips> {
-    explicit Grips(const ON_UUID& product);
+    explicit Grips(const ON_UUID& product, std::stop_token closing = {});
     Grips(Grips&&) = delete("Rhino's grips enabler reads the open state by address");
     auto operator=(Grips&&) -> Grips& = delete("Rhino's grips enabler reads the open state by address");
     ~Grips() = default;
@@ -69,9 +69,7 @@ struct Grips : std::enable_shared_from_this<Grips> {
 
     auto registered() const noexcept -> bool { return slot_->registered; }
 
-    auto closed() const noexcept -> bool { return closed_.load(std::memory_order_acquire); }
-
-    auto close() noexcept -> void { closed_.store(true, std::memory_order_release); }
+    auto closed() const noexcept -> bool { return closing_.stop_requested(); }
 
     auto allocate_token() noexcept -> std::uint64_t { return ++slot_->next_token; }
 
@@ -91,7 +89,7 @@ private:
     std::shared_ptr<Enabler_slot> slot_;
     ankerl::unordered_dense::map<const CRhinoObjectGrips*, std::uint64_t> active_;
     values::Unfair_lock active_gate_{};
-    std::atomic<bool> closed_{};
+    const std::stop_token closing_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

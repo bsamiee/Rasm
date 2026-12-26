@@ -5,6 +5,7 @@
 
 #include "rhino/interactive/lists.h"
 #include "rhino/values/buffers.h"
+#include "rhino/values/errors.h"
 #include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
@@ -160,6 +161,16 @@ typedef struct rhino_host {
     rhino_host_kind kind;
     rhino_host_flags flags;
 } rhino_host;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] rhino_status rhino_host_add(rhino_session* session, rhino_handle list, const rhino_host* host, rhino_handle* handle);
+
+[[gnu::nothrow]] rhino_status rhino_host_rebind(rhino_session* session, rhino_handle host, rhino_uuid from, rhino_uuid to);
+
+[[gnu::nothrow]] rhino_status rhino_host_focus(rhino_session* session, uint32_t document);
+
+[[gnu::nothrow]] rhino_status rhino_host_widgets_read(rhino_session* session, rhino_object object, rhino_rows handles);
 
 #pragma clang assume_nonnull end
 

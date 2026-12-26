@@ -42,6 +42,7 @@ static inline auto wrapped_cell(const metal::vec<int, L> cell, const metal::vec<
 
 template <int Rank>
 struct Lattice {
+    static constexpr constant int rank = Rank;
     static constexpr constant int lanes = (Rank > 1 ? Rank : 2);
     metal::vec<int, lanes> cell;
     metal::vec<float, lanes> origin;
@@ -52,7 +53,13 @@ struct Lattice {
 #pragma METAL fp math_mode(safe)
         const auto finite = lanes_of<lanes, float>([&](const int axis) { return axis < Rank && metal::isfinite(point[axis]) ? point[axis] : 0.0F; });
         const metal::vec<float, lanes> whole = metal::floor(finite);
-        return {metal::vec<int, lanes>(whole), whole, finite - whole, cells};
+        const auto hash = [&] {
+            return lanes_of<lanes, int>([&](const int axis) {
+                const float prior = cells[axis] > 0 ? coordinate_remainder(whole[axis], float(cells[axis])) : whole[axis];
+                return as_type<int>(wrap_hash_cell<uint>(prior));
+            });
+        };
+        return {metal::all(metal::abs(whole) < 0x1p31F) ? metal::vec<int, lanes>(whole) : hash(), whole, finite - whole, cells};
     }
 
     auto shifted(const metal::vec<float, lanes> travel) const -> Lattice {
@@ -67,6 +74,17 @@ struct Lattice {
     auto neighbor(const metal::vec<int, lanes> offset) const -> metal::vec<int, lanes> {
         const metal::vec<int, lanes> near = as_type<metal::vec<int, lanes>>(as_type<metal::vec<uint, lanes>>(cell) + as_type<metal::vec<uint, lanes>>(offset));
         return wrapped_cell<Tiled>(near, period);
+    }
+
+    template <bool Tiled>
+    auto row(const metal::vec<int, lanes> corner, const uint field) const -> uint4 {
+        constexpr int last = Rank - 1;
+        const auto base = neighbor(corner);
+        const auto first = as_type<metal::vec<uint, lanes>>(wrapped_cell<Tiled>(base, period));
+        const uint4 cells = as_type<uint>(base[last]) + uint4(0U, 1U, 2U, 3U);
+        const uint4 across = as_type<uint4>(wrapped_cell<Tiled>(as_type<int4>(cells), int4(period[last])));
+        const uint prefix = unrolled<0, last>(cell_root(field), [&](const int axis, const uint held) { return mixed_word(held + first[axis]); });
+        return unrolled<Rank, lanes>(mixed_word(prefix + across), [&](const int axis, const uint4 held) { return mixed_word(held + first[axis]); });
     }
 };
 
@@ -89,6 +107,20 @@ struct Impulse_kernel {
 
 constexpr constant metal::array<Impulse_kernel, 4> impulse_quadratures{{{0.659249F, 0.124261F}, {0.418715F, 0.116750F}, {0.257357F, 0.110331F}, {0.153577F, 0.104736F}}};
 
+template <typename T>
+static inline auto impulse_window(const T reach) {
+    struct Window {
+        T level;
+        T rate;
+        T bend;
+    };
+
+    const T decay = metal::select(T(0.0F), metal::exp(-M_PI_F * reach), reach < 1.0F);
+    const T shoulder = 1.0F + metal::cospi(reach);
+    const T sine = metal::sinpi(reach);
+    return Window{0.5F * decay * shoulder, -M_PI_F * decay * (shoulder + sine), 2.0F * M_PI_F * M_PI_F * decay * (1.0F + 2.0F * sine)};
+}
+
 template <int L>
 struct Impulse {
     uint4 words;
@@ -97,13 +129,8 @@ struct Impulse {
     Dual<L> window;
 
     static auto at(const uint4 words, const metal::vec<float, L> site, const metal::vec<float, L> delta) -> Impulse {
-        const float reach = metal::length_squared(delta);
-        const float decay = metal::exp(-M_PI_F * reach);
-        const float cosine = metal::cospi(reach);
-        const float sine = metal::sinpi(reach);
-        const float rate = -M_PI_F * decay * (1.0F + cosine + sine);
-        const float bend = 2.0F * M_PI_F * M_PI_F * decay * (1.0F + 2.0F * sine);
-        return {words, site, delta, Dual<L>{0.5F * decay * (1.0F + cosine), rate * delta, Dual<L>::outer(delta, bend * delta) + metal::matrix<float, L, L>(rate)}};
+        const auto radial = impulse_window(metal::length_squared(delta));
+        return {words, site, delta, Dual<L>{radial.level, radial.rate * delta, Dual<L>::outer(delta, radial.bend * delta) + metal::matrix<float, L, L>(radial.rate)}};
     }
 
     auto along(const metal::vec<float, L> wave, const float phase = 0.0F) const -> Dual<L> { return {metal::dot(delta, wave) + phase, wave}; }
@@ -135,20 +162,23 @@ static inline auto lattice_at(const Point point, const float rate) {
 
 template <int Rank, int Spread = Rank, typename T, typename Step>
 [[gnu::always_inline]] static inline auto neighborhood(const T initial, const Step step) -> T {
-    constexpr uint4 stride(1U, 3U, 9U, 27U);
-    return fold(Steps<3U * stride[Spread - 1]>(), initial, [&](const uint index, const T held) {
-        return step(held, lanes_of<Lattice<Rank>::lanes, int>([&](const int axis) { return axis < Spread ? int(index / stride[axis] % 3U) - 1 : 0; }));
+    constexpr metal::array<uint, 5> stride{{1U, 3U, 9U, 27U, 81U}};
+    return fold(Steps<stride[Spread]>(), initial, [&](const uint index, const T held) {
+        return step(held, lanes_of<Lattice<Rank>::lanes, int>([&](const int axis) { return axis < Spread ? int(index / stride[uint(axis)] % 3U) - 1 : 0; }));
     });
 }
 
-// --- [GRADIENTS]
+// --- [GRADIENT_NOISE]
+
+static inline auto gradient_wave(const float4 cycle) -> float4 {
+    constexpr float parabola_power = 1.0F / 30.0F;
+    return metal::sqrt(1.0F / parabola_power) * cycle * (1.0F - metal::abs(cycle));
+}
 
 template <int Rank>
 static inline auto unit_gradient(const uint4 words, const uint phase) -> metal::vec<float, Lattice<Rank>::lanes> {
-    constexpr float parabola_power = 1.0F / 30.0F;
     const float2 turn = 0x1p-31F * float2(as_type<int2>(words.xy + phase));
-    const float4 cycle(0.5F - metal::abs(turn), turn);
-    const float4 wave = metal::sqrt(1.0F / parabola_power) * cycle * (1.0F - metal::abs(cycle));
+    const float4 wave = gradient_wave(float4(0.5F - metal::abs(turn), turn));
     if constexpr (Rank < 3) {
         return float2(wave.x, Rank == 2 ? wave.z : 0.0F);
     } else {
@@ -158,90 +188,132 @@ static inline auto unit_gradient(const uint4 words, const uint phase) -> metal::
     }
 }
 
-template <int Rank, int Axis = 0, int Corner = 0, typename Reached, int L>
-[[gnu::always_inline]] static inline auto blended_corners(const Reached reached, const uint held, const metal::array<metal::vec<uint, L>, 2> cells, const Dual_vector<L, L> fade) -> Dual<L> {
+template <int Rank, int Axis = 0, int Corner = 0, typename Reached, int L, typename Blend>
+[[gnu::always_inline]] static inline auto blended_corners(const Reached reached, const uint held, const metal::array<metal::vec<uint, L>, 2> cells, const Blend blend) {
     if constexpr (Axis == L) {
         return reached(cell_words(held), lanes_of<L, float>([](const int axis) { return Corner >> axis & 1; }));
     } else {
         const auto side = [&](const auto far) __attribute__((always_inline)) {
             constexpr int Far = decltype(far)::value;
-            return blended_corners<Rank, Axis + 1, Corner | (Far << Axis)>(reached, mixed_word(held + cells[Far][Axis]), cells, fade);
+            return blended_corners<Rank, Axis + 1, Corner | (Far << Axis)>(reached, mixed_word(held + cells[Far][Axis]), cells, blend);
         };
+        const auto near = side(metal::integral_constant<int, 0>{});
         if constexpr (Axis < Rank) {
-            return mix(side(metal::integral_constant<int, 0>{}), side(metal::integral_constant<int, 1>{}), fade[Axis]);
+            return blend(Axis, near, side(metal::integral_constant<int, 1>{}));
         } else {
-            return side(metal::integral_constant<int, 0>{});
+            return near;
         }
     }
 }
 
-template <int Rank, bool Tiled = false>
-[[gnu::always_inline]] static inline auto lattice_gradient(const Lattice<Rank> lattice, const uint field, const uint phase = 0U) -> Dual<Lattice<Rank>::lanes> {
+template <int Rank, bool Tiled = false, typename Value = Dual<Lattice<Rank>::lanes>>
+[[gnu::always_inline]] static inline auto lattice_gradient(const Lattice<Rank> lattice, const uint field, const uint phase = 0U) -> Value {
 #pragma METAL fp math_mode(fast)
     constexpr int L = Lattice<Rank>::lanes;
     constexpr float fade_reach = 5.0F / 42.0F;
     constexpr float falloff = 1.0F / (float(Rank) * fade_reach);
     constexpr float gain = noise_deviation * lattice_quadratures[Rank - 1].gain;
-    const auto reached = [&](const uint4 words, const metal::vec<float, L> offset) {
-        const float low_bits = metal::fract(0x1p-20F * float(as_type<int>(Rank < 3 ? words.x : words.z)));
-        const float level = noise_deviation * metal::sqrt(3.0F) * (2.0F * low_bits - 1.0F);
+    const auto height = [](const auto bits) { return noise_deviation * metal::sqrt(3.0F) * (2.0F * metal::fract(0x1p-20F * bits) - 1.0F); };
+    const auto sampled = [](const Dual<L> sample) __attribute__((always_inline)) {
+        if constexpr (metal::is_same_v<Value, float>) {
+            return sample.value;
+        } else if constexpr (metal::is_same_v<Value, float4>) {
+            return float4(lanes_of<3, float>([&](const int axis) { return axis < Rank ? sample.slope[axis] : 0.0F; }), sample.value);
+        } else {
+            return sample;
+        }
+    };
+    const auto reached = [&](const uint4 words, const metal::vec<float, L> offset) __attribute__((always_inline)) {
+        const float level = height(float(as_type<int>(Rank < 3 ? words.x : words.z)));
         const float bend = -2.0F * falloff * level;
         const metal::vec<float, L> slope = gain * unit_gradient<Rank>(words, phase);
         const metal::vec<float, L> x = lattice.local - offset;
-        return Dual<L>{level + metal::dot(x, slope) + 0.5F * bend * metal::dot(x, x), slope + bend * x, metal::matrix<float, L, L>(bend)};
+        return sampled({level + metal::dot(x, slope) + 0.5F * bend * metal::dot(x, x), slope + bend * x, metal::matrix<float, L, L>(bend)});
     };
-    const auto fade = Dual_vector<L, L>::made([&](const int axis) { return smootherstep(Dual<L>::variable(lattice.local[axis], axis)); });
+    const auto blend = [&](const int axis, const Value low, const Value high) __attribute__((always_inline)) {
+        const Value fade = sampled(smootherstep(Dual<L>::variable(lattice.local[axis], axis)));
+        const Value step = high - low;
+        if constexpr (metal::is_same_v<Value, float4>) {
+            return low + fade.w * step + float4(fade.xyz * step.w, 0.0F);
+        } else {
+            return low + fade * step;
+        }
+    };
     const auto side = [&](const int far) { return as_type<metal::vec<uint, L>>(lattice.template neighbor<Tiled>(lanes_of<L, int>([&](const int axis) { return axis < Rank ? far : 0; }))); };
-    return blended_corners<Rank>(reached, cell_root(field), {{side(0), side(1)}}, fade);
+    const metal::array<metal::vec<uint, L>, 2> cells{{side(0), side(1)}};
+    if constexpr (Rank == 2 && metal::is_same_v<Value, float>) {
+        const uint2 columns = mixed_word(cell_root(field) + uint2(cells[0].x, cells[1].x));
+        const uint4 words = cell_word(mixed_word(columns.xyxy + uint2(cells[0].y, cells[1].y).xxyy), 0);
+        const float4 level = height(float4(as_type<int4>(words)));
+        const float4 turn = 0x1p-31F * float4(as_type<int4>(words + phase));
+        const float4 x = lattice.local.x - float4(0.0F, 1.0F, 0.0F, 1.0F);
+        const float4 y = lattice.local.y - float4(0.0F, 0.0F, 1.0F, 1.0F);
+        const float4 slope = x * (gain * gradient_wave(0.5F - metal::abs(turn))) + y * (gain * gradient_wave(turn));
+        const float4 values = level + slope - falloff * level * (x * x + y * y);
+        const float2 fade = smootherstep(lattice.local);
+        const float2 rows = metal::mix(values.xy, values.zw, fade.y);
+        return metal::mix(rows.x, rows.y, fade.x);
+    } else {
+        return blended_corners<Rank>(reached, cell_root(field), cells, blend);
+    }
 }
 
 static inline auto gradient_noise(const uint seed) {
     return field_of([](const auto at) __attribute__((always_inline)) {
         constexpr int rank = decltype(at)::rank;
         const Spectrum spectrum{0.0F, noise_deviation * noise_deviation, lattice_quadratures[rank - 1].width, lattice_quadratures[rank - 1].falloff};
-        return at.resolved(spectrum,
-            [&] { return at.local([](const auto place) { return lattice_gradient<rank, decltype(place)::repeats>(Lattice<rank>::at(place.at.value(), place.period), place.stream, place.phase); }); });
+        const auto gradient = [](const auto& place) __attribute__((always_inline)) {
+            return lattice_gradient<rank, decltype(at)::repeats>(Lattice<rank>::at(place.at.value(), place.period), place.stream, place.phase);
+        };
+        return at.resolved(spectrum, [&]() __attribute__((always_inline)) { return at.local(gradient); });
     }).branched(seed);
 }
 
 template <typename Point>
 [[gnu::always_inline]] static inline auto gradient_noise(const Point point, const uint field) -> float {
-    return lattice_gradient(lattice_at(point), field).value;
+    const auto lattice = lattice_at(point);
+    return lattice_gradient<decltype(lattice)::rank, false, float>(lattice, field);
 }
 
 template <typename Point>
 [[gnu::always_inline]] static inline auto gradient_noise_slope(const Point point, const uint field) -> float4 {
     const auto lattice = lattice_at(point);
-    const auto noise = lattice_gradient(lattice, field);
-    return float4(lanes_of<3, float>([&](const int axis) { return axis < decltype(lattice)::lanes ? noise.slope[axis] : 0.0F; }), noise.value);
+    return lattice_gradient<decltype(lattice)::rank, false, float4>(lattice, field);
 }
 
 static inline auto noise_visibility(const float span) -> float { return 1.0F - metal::smoothstep(0.5F, 1.0F, span); }
 
 // --- [IMPULSES]
 
+template <bool Tiled, int Rank, typename T, typename Step>
+[[gnu::always_inline]] static inline auto impulse_rows(const Lattice<Rank> lattice, const uint field, const T initial, const Step step) -> T {
+    constexpr int L = Lattice<Rank>::lanes;
+    constexpr int last = Rank - 1;
+    return neighborhood<Rank, last>(initial, [&](const T held, const auto row) {
+        const auto corner = lanes_of<L, int>([&](const int axis) { return axis == last ? -1 : row[axis]; });
+        const uint4 mixed = lattice.template row<Tiled>(corner, field);
+        const auto delta = [&](const int axis) {
+            const float3 along = axis == last ? float3(-1.0F, 0.0F, 1.0F) : float3(float(row[axis]));
+            return axis < Rank ? lattice.local[axis] - along - unit_draws(cell_word(mixed, axis)).xyz : float3(0.0F);
+        };
+        const auto at_lane = [&](const int lane) { return lanes_of<L, float>([&](const int axis) { return delta(axis)[lane]; }); };
+        const metal::matrix<float, 3, L> offset(at_lane(0), at_lane(1), at_lane(2));
+        const float3 squared = lanes_of<3, float>([&](const int lane) { return metal::length_squared(offset[lane]); });
+        return step(held, mixed, offset, squared);
+    });
+}
+
 template <int Rank, uint Most, typename T, typename At, typename Emit>
 [[gnu::always_inline]] static inline auto splatted(const T initial, const At at, const Steps<Most> impulses, const Emit emit) -> T {
     constexpr int L = At::lanes;
-    constexpr uint cells = uint(Rank > 1 ? 9 : 3) * uint(Rank > 2 ? 3 : 1) * uint(Rank > 3 ? 3 : 1);
-    constexpr uint crowd = 20U;
-    constexpr uint bits = uint(sizeof(uint) * CHAR_BIT);
+    constexpr uint4 stride(1U, 3U, 9U, 27U);
+    constexpr uint rows = stride[Rank - 1];
     const auto lattice = Lattice<Rank>::at(at.at.value(), at.period);
-    return fold(impulses, initial, [&](const uint impulse, const T held) {
+    return fold(impulses, initial, [&](const uint impulse, const T& held) {
         const uint stream = branch(at.stream, impulse);
-        const auto offset = [](const uint index) {
-            constexpr uint4 stride(1U, 3U, 9U, 27U);
-            return lanes_of<L, int>([&](const int axis) { return axis < Rank ? int(index / stride[axis] % 3U) - 1 : 0; });
-        };
-        const auto words_at = [&](const metal::vec<int, L> cell) { return hashed(lattice.template neighbor<At::repeats>(cell), stream); };
-        const auto delta = [&](const metal::vec<int, L> cell, const uint4 words) {
-            const float4 draw = unit_draws(words);
-            return lattice.local - metal::vec<float, L>(cell) - lanes_of<L, float>([&](const int axis) { return axis < Rank ? draw[axis] : 0.0F; });
-        };
-        const uint3 reached = fold(Steps<cells>(), uint3(0U), [&](const uint index, const uint3 found) {
-            const auto cell = offset(index);
-            const uint near = uint(metal::length_squared(delta(cell, words_at(cell))) < 1.0F);
-            return found | metal::select(uint3(0U), uint3(near << index % bits), uint3(index / bits) == uint3(0U, 1U, 2U));
+        const auto offset = [&](const uint index) { return lanes_of<L, int>([&](const int axis) { return axis < Rank ? int(index / stride[axis] % 3U) - 1 : 0; }); };
+        const uint3 reached = impulse_rows<At::repeats>(lattice, stream, uint3(0U), [&](const uint3 found, const uint4, const auto, const float3 squared) {
+            return (found >> 1U) | metal::select(uint3(0U), uint3(1U << (rows - 1U)), squared < 1.0F);
         });
 
         struct Splat {
@@ -250,14 +322,15 @@ template <int Rank, uint Most, typename T, typename At, typename Emit>
         };
 
         const auto splat = [&](const uint, const Splat sofar) {
-            const uint word = sofar.left.x != 0U ? 0U : sofar.left.y != 0U ? 1U : 2U;
-            const auto cell = offset(word * bits + metal::ctz(sofar.left[word]));
-            const uint4 words = words_at(cell);
-            const auto away = delta(cell, words);
+            const uint word = uint(sofar.left.x == 0U) + uint((sofar.left.x | sofar.left.y) == 0U);
+            const auto cell = offset(word * rows + metal::ctz(sofar.left[word]));
+            const uint4 words = hashed(lattice.template neighbor<At::repeats>(cell), stream);
+            const float4 draw = unit_draws(words);
+            const auto away = lattice.local - metal::vec<float, L>(cell) - lanes_of<L, float>([&](const int axis) { return axis < Rank ? draw[axis] : 0.0F; });
             const uint3 left = metal::select(sofar.left, sofar.left & (sofar.left - 1U), uint3(0U, 1U, 2U) == uint3(word));
             return Splat{left, emit(sofar.sum, Impulse<L>::at(words, lattice.origin + lattice.local - away, away))};
         };
-        return fold(Steps<(cells < crowd ? cells : crowd)>(), Splat{reached, held}, splat, [](const Splat sofar) { return metal::any(sofar.left != 0U); }).sum;
+        return fold(Steps<3U * rows>(), Splat{reached, held}, splat, [](const Splat& sofar) { return metal::any(sofar.left != 0U); }).sum;
     });
 }
 #endif

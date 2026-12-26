@@ -39,7 +39,7 @@ Keep texture allocation extents and formats in the scaler descriptor. Derive per
 - Enable `jitteredMotionVectorsEnabled` when the vectors include projection jitter
 - Bind a reactive mask in `0...1` to reduce history at pixels with unreliable motion, and provide exposure when the descriptor requires it
 - Keep scaler history with its ordered queue. Reset after a camera cut, dropped history, or a change in the coordinate or depth convention
-- Publish history on submission and invalidate it on a failed submission before recording dependent frames
+- Track pending history per stream with its producer dependency. On failure discard that history and any results that depend on it
 - Use `requiresSynchronousInitialization` during preparation when an initial frame needs the final scaler's performance
 - Treat MetalFX's internal work as a distinct stage boundary. Connect its `fence` to the input producers and output consumers of untracked resources
 

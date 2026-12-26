@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
@@ -13,7 +14,6 @@ using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Custom;
 
@@ -128,10 +128,9 @@ internal sealed class GripHost : CustomObjectGrips {
            from grips in Scopes.Acquired(Calls.Accepted(() => host.Document.Objects.FindId(host.Object) is { } owner && attach(owner)).OnMainThread,
                _ => closing.Exchange(static _ => true).Map(unit)
                    >> mounted.Exchange(static _ => None).Bind(held => held.Traverse(grips => grips.Close(host.Document, host.Object)).As().Map(unit)).OnMainThread)
-           let accepted = IO.lift(() => host.Document is { IsClosing: false }
-                   && host.Document.Objects.FindId(host.Object) is { IsDeleted: false } owner
-                   && mounted.Value.Exists(active => active.IsAttached(owner))).OnMainThread
-               .Bind(live => staged.Exchange(static _ => None).Map(candidate => live
+           let attached = IO.lift(() => host.Document.IsClosing ? Option<RhinoObject>.None
+               : Optional(host.Document.Objects.FindId(host.Object)).Filter(owner => !owner.IsDeleted && mounted.Value.Exists(active => active.IsAttached(owner))))
+           let accepted = attached.OnMainThread.Bind(owner => staged.Exchange(static _ => None).Map(candidate => owner.IsSome
                    ? candidate.Iter(held => adopted(held.Widget, held.State)) : unit))
            from first in accepted
            let reattach = IO.lift(() => !host.Document.IsClosing).Bind(live => when(live, IO.lift(() => {
@@ -141,13 +140,8 @@ internal sealed class GripHost : CustomObjectGrips {
                    .Iter(owner => ignore(attach(owner)));
                host.Document.Views.Redraw(deferred: true);
            })).As()).OnMainThread >> accepted
-           let visibleIn = fun((Guid viewport) => IO.lift(() => {
-               using RhinoViewport? port = viewport == Guid.Empty || host.Document.IsClosing ? null : RhinoViewport.FromId(viewport);
-               return port is not null
-                   && host.Document.Objects.FindId(host.Object) is { IsDeleted: false, Visible: true } owner
-                   && owner.IsActiveInViewport(port)
-                   && mounted.Value.Exists(held => held.IsAttached(owner));
-           }).OnMainThread)
+           let visibleIn = fun((Guid viewport) => attached.Map(owner => owner.Filter(static held => held.Visible)
+               .Bind(held => Viewports.With(host.Held, viewport, row => Some(held.IsActiveInViewport(row.Viewport)))).IfNone(noneValue: false)).OnMainThread)
            let presentation = fun((WidgetPresentation shown, object request) => new WidgetPresentation(viewport => visibleIn(viewport).Bind(live =>
                live ? shown.PresentationIn(viewport) : IO.pure(Option<bool>.None)),
                mounted.ValueIO.Bind(held => held.Match(
@@ -157,6 +151,7 @@ internal sealed class GripHost : CustomObjectGrips {
            select (painted.Shown with {
                Presented = painted.Shown.Presentation.Map(shown => presentation(shown, painted.Host.Request)),
                Refreshed = painted.Shown.Refresh().Bind(shown => reattach.Map(_ => presentation(shown, painted.Host.Request))),
+               ViewBounds = viewport => visibleIn(viewport).Bind(live => live ? painted.Shown.BoundsIn(viewport) : IO.pure(Option<BoundingBox>.None)),
                ViewInput = viewport => visibleIn(viewport).Bind(live => live ? painted.Shown.AcceptsInputIn(viewport) : IO.pure(value: false)),
            }, painted.Refreshed >> reattach);
 

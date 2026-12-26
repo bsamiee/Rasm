@@ -35,7 +35,7 @@ auto resident(id<MTL4CommandQueue> queue, std::span<const id<MTLAllocation>> all
 - Give shared allocations one set per owner or track owners in a shared set, since Metal ignores repeated membership in one set
 - Remove allocations after their last GPU use. Queue detachment affects later commits, while set membership changes reach active users
 - Balance `requestResidency` with `endResidency` when preparing a set ahead of submission
-- Compare `allocatedSize` of the attached sets with `recommendedMaxWorkingSetSize` before submitting, as the kernel can stall on memory past it
+- Estimate memory pressure from distinct resident allocations and `recommendedMaxWorkingSetSize`. Sets can overlap and the recommendation is advisory
 - Keep within the 32-set attachment limits for queues and command buffers and reuse sets by allocation lifetime
 - Residency sets hold allocations. A heap entry makes the heap resident, and a memoryless attachment needs no entry
 - Reapply `useResidencySet:` after `beginCommandBufferWithAllocator:` clears the previous recording's attachments
@@ -48,7 +48,7 @@ For placement heaps, derive byte ranges with `heapBufferSizeAndAlignWithLength:o
 - Track distinct nonaliasable allocations in automatic heaps independently
 - Record byte and subresource ranges when the backing layout exposes them
 - State the uses a texture has and no more, as `shaderWrite`, `pixelFormatView`, and `unknown` turn lossless compression off before Apple10
-- Shared textures a CPU fills keep a CPU layout, so `optimizeContentsForGPUAccess:` or a copy into private storage precedes repeated reads
+- For repeated reads of CPU uploads, consider `optimizeContentsForGPUAccess:` or a copy into private storage when the savings cover the transfer
 - Order an old allocation's final access before a new alias's first access with `MTL4VisibilityOptionResourceAlias`
 - Barrier against `MTLStageResourceState` after a sparse mapping update
 
@@ -56,7 +56,7 @@ On tile-based deferred renderers, use a separate render pass and interpass synch
 
 ## [04]-[PIPELINED_ENCODING]
 
-Frame `ticket` takes the allocator at `ticket % ring.size()` after completion of its previous use. The ring is nonempty and tickets start at 1:
+Frame `ticket` takes the allocator at `ticket % ring.size()` after completion of its previous use. The ring is nonempty. One queue submits consecutive tickets starting at 1 and signals an initially zero event after each commit.
 
 ```objcpp
 auto acquire(std::span<const id<MTL4CommandAllocator>> ring, id<MTLSharedEvent> finished, uint64_t ticket, uint64_t timeout_ms)
@@ -77,17 +77,21 @@ auto present(id<MTL4CommandQueue> queue, id<MTL4CommandBuffer> commands, id<CAMe
 }
 ```
 
-- Serialize submissions in ticket order and call `[queue signalEvent:finished value:ticket]` after each commit
+- Call `[queue signalEvent:finished value:ticket]` after each commit. On an acquisition timeout leave the slot intact and the ticket unissued
 - Begin a command buffer again after its commit. Ending its previous recording released the allocator for further encoding
 - Reset the allocator only after every submission that uses its memory completes
 - Use `CAMetalDisplayLink`'s `targetTimestamp` for submission pacing and `targetPresentationTimestamp` for display timing
 - Present display-link drawables with `present` before the deadline. Pace a lower rate by choosing which updates to submit
-- Present a late frame, as dropping it after encoding shows nothing once every frame is late
-- Draw a dropped frame (`presentedTime` of 0) again once, as a covered layer drops each one and an open retry runs at the refresh rate
-- Pause the link while picture, input, and size stay equal, its window is occluded, or the GPU refuses the process
-- Publish success-dependent results, cache entries, and signals only when `addFeedbackHandler:` reports success, as a dropped buffer writes nothing
-- Use one ordered publisher per shared event timeline. A Metal 4 queue wait can unblock on timeout
+- Keep a path to presentation under sustained lateness. Dropping every late frame can starve the display
+- A `presentedTime` of 0 indicates a dropped drawable. Redraw a still-needed picture on the next visible update and avoid retries under occlusion
+- Pause an on-demand display link while content, input and size stay unchanged. Resume on the next change
 - Bind per-submission constant storage with `setAddress:atIndex:` and keep it intact until GPU completion
+
+One event value represents a prefix of ordered work. Use separate events for independent producers. A higher signal can satisfy a lower wait, and a timed-out Metal 4 queue wait lets later work proceed.
+
+An ordered GPU consumer can read a pending result. Track the producer with that result and discard dependent history or cache entries on failure. Publish a successful result only after `addFeedbackHandler:` reports success for its dependencies. Before any CPU read, including a count that sizes later work, also complete the required transfer or synchronization.
+
+Let the submission own its resources, indirect references and leases through the last GPU access. Keep callback state and the code it calls alive until the callback returns, even when the caller has timed out.
 
 Choose synchronization by dependency scope. `barrierAfterEncoderStages:beforeEncoderStages:visibilityOptions:` orders commands within one pass. `barrierAfterQueueStages:beforeStages:visibilityOptions:` delays consumer stages in the current and later passes until producer stages from earlier passes complete. `barrierAfterStages:beforeQueueStages:visibilityOptions:` delays consumer stages in later passes until producer stages in the current and earlier passes complete.
 
@@ -150,12 +154,13 @@ inline auto make_timestamp_heap(MTL::Device* device, NS::UInteger count, NS::Err
 - Write render timestamps with `writeTimestampWithGranularity:afterStage:intoHeap:atIndex:`
 - Write `writeTimestampIntoHeap:atIndex:` between passes to sample after prior work completes without implying when later work starts
 - Resolve with `resolveCounterRange:` on the CPU or `resolveCounterHeap:withRange:intoBuffer:waitFence:updateFence:` on the GPU
-- Pool counter slots, and before a CPU resolve or `invalidateCounterRange:` wait on an `MTLSharedEvent` signalled after the writing commit
-- Metal limits performance counter heaps to 32 per process
-- Request precise granularity for intervals within a pass. Sampling can split dispatches and change overlap
+- Resolve on the CPU after GPU writes finish. A shared event signaled after the writing commit suffices. Invalidate only while the heap is idle
+- Order consumers of a GPU resolve after `MTLStageBlit`. Size the destination from the device’s counter entry size and the resolved range
+- Pool slots across submissions. The [feature tables](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf#page=9) limit heaps to 32 per process
+- A timestamp follows prior work and permits later work to overlap. Precise granularity requests finer detail and can perturb scheduling
 - Subtract GPU times as `double`, as `float` seconds of host time step by milliseconds after a day of uptime
-- Relaxed timestamps keep the encoder whole and may be grouped at pass boundaries, later entries resolving to 0
-- Bracket each timed dispatch in one encoder. Writes with no dispatch between them share one tick, four at most per encoder, and blits count as none
+- Relaxed samples can group at pass boundaries. A zero from an invalidated slot gives no measurement
+- Where only four distinct precise stamps resolve per encoder, time three consecutive intervals per pass. Use command-buffer timestamps around blits
 - `kernelStartTime` and `kernelEndTime` of an `MTLCommandBuffer` time driver scheduling on the CPU, never kernel execution
 
 Pipeline timing and hardware counters answer different questions. Use commit feedback's GPU interval for scheduling, and a trace for overlap, occupancy, cache activity, and bandwidth.

@@ -25,14 +25,12 @@ internal import Synchronization
     private final class Field: Sendable {
         let spectrum: PreparedTextures
         let waves: any MTLTexture
-        let rows: any MTLTexture
         let foam: TextureExchange?
         let drawn = Mutex<Double?>(nil)
 
-        init(spectrum: any MTLTexture, waves: any MTLTexture, rows: any MTLTexture, foam: TextureExchange?) {
+        init(spectrum: any MTLTexture, waves: any MTLTexture, foam: TextureExchange?) {
             self.spectrum = PreparedTextures([spectrum])
             self.waves = waves
-            self.rows = rows
             self.foam = foam
         }
     }
@@ -60,9 +58,10 @@ internal import Synchronization
 
     private var isValid: Bool {
         let reals = [sea.wind.x, sea.wind.y, sea.fetch, sea.depth, sea.peakEnhancement, sea.directionalSpread, sea.sizes.z, sea.minimumWindSpeed, choppiness, foamHalfLife, foamDrift.x, foamDrift.y]
-        let isSized = (16...1024).contains(sea.resolution) && sea.resolution.nonzeroBitCount == 1 && sea.sizes.x > 0 && sea.sizes.x < sea.sizes.y && sea.sizes.y < sea.sizes.z
+        let isSized =
+            (OceanMotion.radix...OceanMotion.longestSide).contains(sea.resolution) && sea.resolution.nonzeroBitCount == 1 && sea.sizes.x > 0 && sea.sizes.x < sea.sizes.y && sea.sizes.y < sea.sizes.z
         let isWindy = sea.minimumWindSpeed > 0 && sea.peakEnhancement >= 1 && sea.directionalSpread >= 0 && (0...1).contains(sea.isotropicShare)
-        return reals.allSatisfy(\.isFinite) && isSized && isWindy && foamHalfLife >= 0
+        return reals.allSatisfy(\.isFinite) && isSized && isWindy && sea.fetch > 0 && sea.depth > 0 && choppiness >= 0 && foamHalfLife >= 0
     }
 
     private func field(session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> Field {
@@ -74,17 +73,17 @@ internal import Synchronization
                 try allocator.texture(width: side, height: side, pixelFormat: format, label: label, slices: slices)
             }
             let foam: TextureExchange? = try foamHalfLife > 0 ? TextureExchange(layered(bands, "Ocean foam 0", .r16Float), layered(bands, "Ocean foam 1", .r16Float)) : nil
-            return try Field(spectrum: layered(bands, "Ocean spectrum", .rgba32Float), waves: layered(maps, "Ocean wave maps"), rows: layered(maps, "Ocean Fourier rows"), foam: foam)
+            return try Field(spectrum: layered(bands, "Ocean spectrum", .rgba32Float), waves: layered(maps, "Ocean wave maps"), foam: foam)
         }
         let parameters = OceanSea(
-            sizes: .init(x: sea.sizes.x, y: sea.sizes.y, z: sea.sizes.z), wind: sea.wind, fetch: max(sea.fetch, 1), depth: max(sea.depth, 0.01), minimumWindSpeed: sea.minimumWindSpeed,
+            sizes: .init(x: sea.sizes.x, y: sea.sizes.y, z: sea.sizes.z), wind: sea.wind, fetch: sea.fetch, depth: sea.depth, minimumWindSpeed: sea.minimumWindSpeed,
             peakEnhancement: sea.peakEnhancement, directionalSpread: sea.directionalSpread, isotropicShare: sea.isotropicShare, seed: sea.seed)
         let grid = Pass.Grid.threads(MTLSize(width: side, height: side, depth: bands))
         try field.spectrum.fill(in: &graph, label: "Effects.Ocean.spectrum", [EffectLibrary.pass("ocean_spectrum", textures: field.spectrum.textures, buffers: [.value(parameters)], grid: grid)])
         return field
     }
 
-    @discardableResult public func waves(at time: Double, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (maps: any MTLTexture, foam: (any MTLTexture)?) {
+    private func evolved(at time: Double, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (field: Field, foam: (any MTLTexture)?) {
         let seconds = Float(time)
         try RenderingError.require(isValid && seconds.isFinite && breakingCompression.lowerBound < breakingCompression.upperBound, .parameters)
         let field = try field(session: session, into: &graph)
@@ -92,13 +91,13 @@ internal import Synchronization
         let butterflies = sea.resolution / OceanMotion.radix
         let group = MTLSize(width: butterflies, height: min(sea.resolution, max(1, 32 / butterflies)), depth: 1)
         let lines = Pass.Grid.threads(MTLSize(width: butterflies, height: sea.resolution, depth: field.waves.arrayLength), threadsPerThreadgroup: group)
-        let motion = OceanMotion(sizes: sizes, time: SIMD2(seconds, Float(time - Double(seconds))), choppiness: max(choppiness, 0))
+        let motion = OceanMotion(sizes: sizes, time: SIMD2(seconds, Float(time - Double(seconds))), choppiness: choppiness)
         func transform(_ kernel: String, _ textures: [any MTLTexture], _ buffers: [Pass.Argument] = []) -> Pass {
             let scratch = 2 * sea.resolution * group.height * MemoryLayout<SIMD4<Float>>.stride
             let bindings = Pass.bindings(textures, buffers: buffers).merging([.threadgroupMemory(0): .threadgroupMemory(scratch)]) { _, length in length }
             return Pass(kernel, bindings: bindings, library: .bundle(EffectLibrary.bundle), constants: [Int(ocean_constant_side.rawValue): .uint32(UInt32(sea.resolution))], grid: lines)
         }
-        let transforms = [transform("ocean_rows", [field.rows] + field.spectrum.textures, [.value(motion)]), transform("ocean_columns", [field.waves, field.rows])]
+        let transforms = [transform("ocean_rows", [field.waves] + field.spectrum.textures, [.value(motion)]), transform("ocean_columns", [field.waves])]
         let last = field.drawn.withLock { drawn in drawn }.flatMap { drawn in drawn <= time ? drawn : nil }
         try graph.prepare(
             field.waves, onSubmission: { field.drawn.withLock { drawn in drawn = time } },
@@ -114,15 +113,19 @@ internal import Synchronization
                 }
                 try EffectLibrary.encode(transforms + [foam].compactMap(\.self), into: &graph, label: "Effects.Ocean.waves")
             })
-        return (field.waves, field.foam.map { pair in graph.exchange(pair, steps: 0).held })
+        return (field, field.foam.map { pair in graph.exchange(pair, steps: 0).held })
+    }
+
+    @discardableResult public func waves(at time: Double, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (maps: any MTLTexture, foam: (any MTLTexture)?) {
+        let (field, spread) = try evolved(at: time, session: session, into: &graph)
+        return (field.waves, spread)
     }
 
     public func encode(
         to output: any MTLTexture, at time: Double, session: ComputeEffectSession, into graph: inout PassGraph, sky: ClearSky? = nil,
         clouds: (shading: any MTLTexture, record: CloudLayerUniforms)? = nil, context: EffectContext = .idle
     ) throws(RenderingError) {
-        let (maps, spread) = try waves(at: time, session: session, into: &graph)
-        let spectrum = try field(session: session, into: &graph).spectrum
+        let (field, spread) = try evolved(at: time, session: session, into: &graph)
         let sky = try sky.map { sky throws(RenderingError) in try sky.radiance(session: session, into: &graph) }
         let absorption = [waterAbsorption.x, waterAbsorption.y, waterAbsorption.z]
         let controls = [observer.x, observer.y, observer.z, sun.x, sun.y, sun.z, sunlight, foam, waterRoughness, refractiveIndex, breakingCompression.lowerBound, breakingCompression.upperBound]
@@ -134,14 +137,15 @@ internal import Synchronization
         let ground = context.resolveLinearSRGB(bedColor)
         let encoding = context.destination.stored(in: output.pixelFormat).displayEncoding
         let parameters = OceanSurfaceUniforms(
-            camera: camera.parameters(width: output.width, height: output.height), sizes: sea.sizes, observer: SIMD3(observer.x, observer.y, max(observer.z, 0.01)), sun: sun,
-            water: SIMD3(water.x, water.y, water.z), bed: SIMD3(ground.x, ground.y, ground.z), foam: SIMD3(spray.x, spray.y, spray.z), absorption: waterAbsorption,
+            camera: camera.parameters(width: output.width, height: output.height), sizes: sea.sizes,
+            observer: SIMD3(observer.x, observer.y, Float(signOf: observer.z, magnitudeOf: max(abs(observer.z), 0.01))), sun: sun, water: SIMD3(water.x, water.y, water.z),
+            bed: SIMD3(ground.x, ground.y, ground.z), foam: SIMD3(spray.x, spray.y, spray.z), absorption: waterAbsorption,
             breaking: SIMD2(breakingCompression.lowerBound, breakingCompression.upperBound), sunlight: max(sunlight, 0), foamCoverage: min(max(foam, 0), 1),
-            roughness: min(max(waterRoughness, 0.015), 1), refractiveIndex: refractiveIndex, depth: max(sea.depth, 0.01), horizon: Float(sin(horizonSoftness.radians)),
+            roughness: min(max(waterRoughness, 0.015), 1), refractiveIndex: refractiveIndex, depth: sea.depth, horizon: Float(sin(horizonSoftness.radians)),
             asymmetry: min(max(scatteringAsymmetry, -0.99), 0.99), foam_scale: max(foamScale, 0.001), foam_relief: max(foamRelief, 0), encoding: encoding)
         let function = sky == nil ? "render_ocean" : "render_ocean_with_sky"
         let buffers = [Pass.Argument.value(parameters)] + (sky.map { sky in [.value(sky.air), .value(clouds?.record ?? CloudLayerUniforms())] } ?? [])
-        let textures = [output, maps, sky?.scattering, spread, sky?.optics.depth] + spectrum.textures + [clouds?.shading]
+        let textures = [output, field.waves, sky?.scattering, spread, sky?.optics.depth] + field.spectrum.textures + [clouds?.shading]
         let pass = EffectLibrary.pass(function, textures: textures, buffers: buffers)
         try EffectLibrary.encode([pass], into: &graph)
     }

@@ -44,9 +44,10 @@ describe('build', () => {
 
     test('depends on the build of each project its targets link', async ({ graphed }) => {
         const graph = await graphed(TREE);
+        const { dependencies, tasks } = createTaskGraph(graph, {}, ['tool'], ['build'], undefined, {});
 
-        expect(graph.nodes['tool']?.data.targets?.['build']?.dependsOn).toStrictEqual(['^build']);
-        expect(Record.keys(createTaskGraph(graph, {}, ['tool'], ['build'], undefined, {}).tasks).toSorted()).toStrictEqual(['core:build:default', 'tool:build:default']);
+        expect(dependencies['tool:build:default']).toStrictEqual([{ id: 'core:build:default' }]);
+        expect(Record.keys(tasks).toSorted()).toStrictEqual(['core:build:default', 'tool:build:default']);
     });
 
     test('builds a project a preset provides, and skips it under one that leaves it out', async ({ workspace, graphed }) => {

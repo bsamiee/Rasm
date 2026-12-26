@@ -2,7 +2,7 @@
 
 #include "../../shading/primitives.h"
 #include "../stage.h"
-#include "figure.h"
+#include "motif.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

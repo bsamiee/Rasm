@@ -32,12 +32,11 @@ static_assert(sizeof(material_unit_variety) == 72U && alignof(material_unit_vari
 
 #ifdef __METAL_VERSION__
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 inline auto material_bevel::operator()(const Surface_state held) const -> Surface_state {
-    const float3 dx = held.stock.dx;
-    const float3 dy = held.stock.dy;
     const float2 slope = held.edge.slope;
-    const float2 climb(slope.x * dy.y - slope.y * dx.y, slope.y * dx.x - slope.x * dy.x);
-    const float2 toward = safe_normalize(climb * metal::sign(dx.x * dy.y - dx.y * dy.x));
+    const float2 toward = planar_normal(held.stock, held.edge);
     const bool breaking = section.breaks.share * section.breaks.size > 0.0F && held.edge.value > -section.breaks.size - metal::length(slope);
     const Dual<2> loss = breaking ? section.breaks.lost(held.edge, toward, held.stock, held.element) : Dual<2>();
     const float worn = loss.value > 0.0F ? coverage(-loss).value : 0.0F;
@@ -48,7 +47,7 @@ inline auto material_unit_variety::operator()(const Surface_state held) const ->
     const uint unit = held.element != 0U ? held.element : held.surroundings.region;
     const auto varied = [&] {
         const float4 draw = normal_quantile(unit_draws(pcg(uint4(unit, seed, 0U, 0U))));
-        const Dual<2> inside = coverage(held.edge);
+        const Dual<2> inside = unit_coverage(held.edge);
         const auto toned =
             recolored(held.surface, held.surface.base.rgb * metal::exp(inside.value * (float3(density) * draw.x + float3(shade[metal::min(held.part, uint(material_unit_kinds) - 1U)]))));
         return held.with<&Surface_state::surface>(with<&metal_surface_properties::roughness>(toned, metal::saturate(toned.roughness + roughness * draw.y * inside.value)))

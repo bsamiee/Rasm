@@ -3,10 +3,11 @@ def refused($place; $why): error("\($place) \($why)");
 def rounding: fabs * pow(2; -23);
 
 def number($field; $place): if type != "number" then refused($place; "is \(tojson), no number")
+    elif $field.scalar != "float32" and floor != . then refused($place; "is \(tojson), no integer")
     elif ($field.least != null and . < ($field.least | . - rounding)) or ($field.most != null and . > ($field.most | . + rounding)) then refused($place; "is \(.), outside \($field.least // "any") to \($field.most // "any")")
     else . end;
 
-def constant($book; $kind): type == "string" and $book.constants[$kind][.] == true;
+def constant($book; $kind): type == "string" and $book.constants[$kind][.] != null;
 
 def formed($book; $record; $place; $node): . as $held
     | ($node | if type == "string" then {base: .} elif type == "object" then . else refused($place; "is \(tojson), neither a preset of \($record) nor its values") end) as $node
@@ -17,7 +18,7 @@ def formed($book; $record; $place; $node): . as $held
         elif $book.documents[$record][$node.base] != null then $book.documents[$record][$node.base] as $base | null | formed($book | .taken["\($record).\($node.base)"] = true; $record; "\($record).\($node.base)"; $base)
         elif $node.base | constant($book; $record) | not then refused($place; "stands on \($node.base), no preset of \($record)")
         elif $node | del(.base, .source, .name) != {} then refused($place; "changes \($node.base), a measured constant")
-        else {constant: $node.base} end;
+        else {constant: $node.base, source: $book.constants[$record][$node.base].source} end;
         "\($place).\($stated.key)" as $at | $stated.value as $value | $book.fields[$record][$stated.key] as $field
         | .[$stated.key] |= if $stated.key == "name" then $value
             elif $field == null then refused($at; "is no field of \($record)")
@@ -28,10 +29,11 @@ def formed($book; $record; $place; $node): . as $held
             elif $value | type == "array" then (. // []) as $before | $value | if length > $field.count then refused($at; "has \(length) entries, \($field.count) fit") else . end
                 | to_entries | map(.key as $index | (.value | if type == "string" then {base: .} else . end) as $entry | first($before[] | select(.name != null and .name == $entry.name?)) // null | formed($book; $field.type; "\($at).\($entry.name? // $index)"; $entry))
             else reduce ($value | to_entries[]) as $entry (.; (map(.name) | index([$entry.key])) as $index | if $index == null then refused($at; "has no entry \($entry.key)") else .[$index] |= formed($book; $field.type; "\($at).\($entry.key)"; $entry.value) end)
-            end);
+            end)
+    | .source = ($node.source // .source);
 
 def resolved($book): $book.documents | to_entries[] | select($book.fields[.key] != null) | .key as $record | .value | to_entries[] | .key as $name | .value as $node
-    | {record: $record, name: $name, source: $node.source?, value: (null | formed($book; $record; "\($record).\($name)"; $node))};
+    | null | formed($book; $record; "\($record).\($name)"; $node) | {record: $record, name: $name, source, value: .};
 
 def written($fields; $record; $place; $lists): . as $value | if .constant != null then .constant else
     ([$fields[$record] | to_entries[] | select(.value.scalar == null and .value.cases == null and .value.count != null) | $value[.key] // empty | map(.name)] + $lists) as $lists

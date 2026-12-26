@@ -1,10 +1,11 @@
-import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import process from 'node:process';
+import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { describe, expect, vi } from 'vitest';
+import { Schema } from 'effect';
+import { expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -13,80 +14,58 @@ const test = Workspace.it;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('metal link cache', () => {
-    test('reuses a linked metallib on identical inputs and flags, and re-links when an air input or flag changes', ({ workspace, scratch }) => {
-        const cache = scratch('store-');
-        const log = join(workspace.root, 'links.log');
-        const firstAir = join(workspace.root, 'first.air');
-        const secondAir = join(workspace.root, 'second.air');
-        const output = join(workspace.root, 'out/library.metallib');
-        workspace.write({ 'first.air': 'air-one\n', 'second.air': 'air-two\n' }).commands({
-            xcrun: `
-out=""
-inputs=""
-flags=""
+test('reuses a linked library, relinks for changed AIR or flags, and retries a failed link without replacing the last output', async ({ workspace }) => {
+    workspace.write({ 'first.air': 'air-one\n', 'second.air': 'air-two\n' }).commands({
+        xcrun: `
 shift 3
+printf '%s\\n' "$*" >> links.log
+[ -z "$FAIL_LINK" ] || { printf 'transient link failure\\n' >&2; exit 1; }
 for arg in "$@"; do
-    case "$prev" in
-        -o) out="$arg"; prev=""; continue ;;
-    esac
     case "$arg" in
-        -o) prev="-o" ;;
-        -*) flags="$flags $arg" ;;
-        *) inputs="$inputs $arg" ;;
+        -o) break ;;
+        -*) printf '%s\\n' "$arg" ;;
+        *) cat "$arg" ;;
     esac
-done
-printf 'x\\n' >> "$LINK_LOG"
-[ -n "$FAIL_LINK" ] && { printf 'transient link failure\\n' >&2; exit 1; }
-printf 'linked:%s\\n' "$flags" > "$out"
-for f in $inputs; do
-    cat "$f" >> "$out"
-done
+done > "$(printf '%s\\n' "$@" | tail -n 1)"
 `,
-        });
-        vi.stubEnv('XDG_CACHE_HOME', cache);
-        vi.stubEnv('LINK_LOG', log);
-
-        const link = (flags: readonly string[]) => spawnSync(process.execPath, [COMPILER, '--link', 'test-toolchain', workspace.root, output, ...flags, '--', firstAir, secondAir], { env: process.env, encoding: 'utf-8' });
-        const calls = () => readFileSync(log, 'utf-8').trim().split('\n').filter(Boolean).length;
-
-        const first = link(['-mmacosx-version-min=26.0', '']);
-        const firstBytes = readFileSync(output, 'utf-8');
-
-        expect(first.status).toBe(0);
-        expect(calls()).toBe(1);
-
-        const reused = link(['-mmacosx-version-min=26.0']);
-
-        expect(reused.status).toBe(0);
-        expect(calls()).toBe(1);
-        expect(readFileSync(output, 'utf-8')).toBe(firstBytes);
-
-        workspace.write({ 'second.air': 'air-two-edited\n' });
-        const updated = link(['-mmacosx-version-min=26.0']);
-
-        expect(updated.status).toBe(0);
-        expect(calls()).toBe(2);
-        expect(readFileSync(output, 'utf-8')).toContain('air-two-edited');
-
-        const debug = link(['-mmacosx-version-min=26.0', '-frecord-sources']);
-
-        expect(debug.status).toBe(0);
-        expect(calls()).toBe(3);
-        expect(readFileSync(output, 'utf-8')).toContain('-frecord-sources');
-
-        vi.stubEnv('FAIL_LINK', '1');
-        const failed = link(['-mmacosx-version-min=26.0', '-O0']);
-
-        expect(failed.status).toBe(1);
-        expect(failed.stderr).toContain('transient link failure');
-        expect(calls()).toBe(4);
-
-        vi.stubEnv('FAIL_LINK', '');
-        const retried = link(['-mmacosx-version-min=26.0', '-O0']);
-
-        expect(retried.status).toBe(0);
-        expect(calls()).toBe(5);
-        expect(readFileSync(output, 'utf-8')).toContain('-O0');
     });
+    const output = join(workspace.root, 'out/library.metallib');
+    const flags = ['-mmacosx-version-min=27.0'];
+    const link = (options: readonly string[], env: NodeJS.ProcessEnv = {}) =>
+        workspace.run(execPath, [COMPILER, '--link', 'test-toolchain', workspace.root, output, ...options, '--', join(workspace.root, 'first.air'), join(workspace.root, 'second.air')], { env: { XDG_CACHE_HOME: join(workspace.root, '.cache'), ...env } });
+    const library = () => readFileSync(output, 'utf-8');
+    const calls = () => readFileSync(join(workspace.root, 'links.log'), 'utf-8').trim().split('\n').length;
+
+    await link([...flags, '']);
+
+    expect(library()).toBe('-mmacosx-version-min=27.0\nair-one\nair-two\n');
+
+    rmSync(output);
+    await link(flags);
+
+    expect(library()).toBe('-mmacosx-version-min=27.0\nair-one\nair-two\n');
+    expect(calls()).toBe(1);
+
+    workspace.write({ 'second.air': 'air-two-edited\n' });
+    await link(flags);
+
+    expect(library()).toContain('air-two-edited');
+    expect(calls()).toBe(2);
+
+    await link([...flags, '-frecord-sources']);
+    const debug = library();
+
+    expect(debug).toContain('-frecord-sources');
+    expect(calls()).toBe(3);
+
+    const unoptimized = [...flags, '-O0'];
+
+    await expect(link(unoptimized, { FAIL_LINK: '1' })).rejects.toSatisfy(matchError(Schema.Struct({ reason: Schema.TaggedStruct('Exited', { code: Schema.Literal(1) }), stderr: Schema.String.check(Schema.isPattern(/transient link failure/v)) })));
+    expect(library()).toBe(debug);
+    expect(calls()).toBe(4);
+
+    await link(unoptimized);
+
+    expect(library()).toContain('-O0');
+    expect(calls()).toBe(5);
 });

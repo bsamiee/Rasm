@@ -1,6 +1,7 @@
 """Translate MaterialX node definitions to Blender closures, textures and displacement."""
 
 from collections.abc import Callable, Mapping
+from functools import partial
 from types import MappingProxyType
 from typing import Final, Literal, Self
 
@@ -171,10 +172,14 @@ class Definitions(Struct, frozen=True, kw_only=True):
             case _:
                 return self.literal(value, kind, encoding=encoding, unit=port.getUnit() or port.getActiveUnit())
 
+    def reader(self, scope: Document | NodeGraph, instance: Instance, /, *, interface: Callable[[str], PortValue] | None = None) -> Callable[[PortElement], PortValue]:
+        """Read the graph with units applied independently at each connection and interface."""
+        return graph_values(scope, partial(self.translate, instance=instance), self.port_value, interface=interface, connection=lambda port, value: value.at_unit(port.getUnit()))
+
     def length(self, node: PlacedNode, key: str, target: float, default: str = "", /) -> Term:
         """Convert an authored distance to the target coordinate system."""
         held, instance = node.inputs[key], node.instance
-        unit = instance.units.get(key) or (held.opinion.unit if held.opinion is not None else "") or held.unit
+        unit = held.unit or (held.opinion.unit if held.opinion is not None else "")
         inherited = instance.blender_authored and default == "centimeter" and not unit
         scale = instance.meters_per_unit if inherited else self.units[unit or default] if unit or default else target
         match node.kinds[key], scale / target:
@@ -188,21 +193,23 @@ class Definitions(Struct, frozen=True, kw_only=True):
     def translate(self, declaration: NodeDef, output: Output, operand: Callable[[Input], PortValue], /, *, instance: Instance | None = None) -> PortValue:
         """Build a native shader node or expand its MaterialX implementation graph."""
         name, kind = declaration.getNodeString(), output.getType()
+        if name == "normalize" and instance is not None and isinstance(chart := instance.metadata.get("tangentChart"), str):
+            return PortValue(uv_frame(chart)[1], coordinates=frozenset((None,)))
         ports = {port.getName(): port for port in declaration.getActiveInputs()}
         implementation = declaration.getImplementation()
+        placed = instance if instance is not None else Instance(meters_per_unit=self.scene_scale)
+
+        def resolved(port: Input, /) -> PortValue:
+            return operand(port).at_unit(placed.units.get(port.getName(), ""))
 
         def expanded(graph: NodeGraph, /) -> PortValue:
-            resolve = graph_values(graph, self.translate, self.port_value, interface=lambda key: operand(ports[key]))
+            frame = Instance(meters_per_unit=placed.meters_per_unit, charts=placed.charts)
+            resolve = self.reader(graph, frame, interface=lambda key: resolved(ports[key]))
             return resolve(selected_output(graph, output.getName()))
 
         if declaration.getDocument() != self.library and isinstance(implementation, NodeGraph):
             return expanded(implementation)
-        node = PlacedNode(
-            kind=kind,
-            inputs={key: operand(port) for key, port in ports.items()},
-            kinds={key: port.getType() for key, port in ports.items()},
-            instance=instance if instance is not None else Instance(meters_per_unit=self.scene_scale),
-        )
+        node = PlacedNode(kind=kind, inputs={key: resolved(port) for key, port in ports.items()}, kinds={key: port.getType() for key, port in ports.items()}, instance=placed)
         if name in TRANSLATIONS and (translated := TRANSLATIONS[name](self, node)) is not None:
             return translated
         try:
@@ -262,10 +269,10 @@ def texture_coordinates(_: Definitions, node: PlacedNode, /) -> PortValue | None
 
 
 def normal_vector(_: Definitions, node: PlacedNode, /) -> PortValue:
-    """Restores a Blender bump or tangent normal from its recorded settings, inferring the chart of a file Blender wrote."""
+    """Restores a recorded normal basis or takes the chart of a normal texture without an explicit frame."""
     inputs, metadata = node.inputs, node.instance.metadata
     recorded = metadata.get("normalChart")
-    inferred = node.instance.blender_authored and any(inputs[axis].term is None for axis in FRAME_AXES[:2])
+    inferred = (node.instance.blender_authored or None not in inputs["in"].samples) and any(inputs[axis].term is None for axis in FRAME_AXES[:2])
     charts = (recorded,) if isinstance(recorded, str) else tuple(inputs["in"].samples) if inferred else ()
     match charts or ("",):
         case (str(chart),):
@@ -287,7 +294,9 @@ def displaced(definitions: Definitions, node: PlacedNode, /) -> PortValue:
     height, scale = (definitions.length(node, key, target) for key in ("displacement", "scale"))
     if component_count(node.kinds["displacement"]) == 1:
         return PortValue(displacement(height, scale=scale))
-    return PortValue(Expr.of(bpy.types.ShaderNodeVectorDisplacement, height, 0.0, scale, socket_type=bpy.types.NodeSocketVector, members={"space": "TANGENT"}))
+    tangent, bitangent, normal = map(PortValue(height).channel, range(3))
+    direction = packed_value((tangent, normal, bitangent), color=True)
+    return PortValue(Expr.of(bpy.types.ShaderNodeVectorDisplacement, direction.term, 0.0, scale, socket_type=bpy.types.NodeSocketVector, members={"space": "TANGENT"}))
 
 
 # --- [CLOSURES]

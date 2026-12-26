@@ -10,11 +10,7 @@
     constant Relief_exposure& settings [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const float2 at = shading::sample_position(pixel);
-    const float height = heights.read(pixel).r;
-    const float4 sky = sky_exposure(
-        surface_slope(heights, domain, pixel), settings.slices, [&](const float2 along, const float tangent) { return horizon_slope(heights, domain, settings, at, height, along, tangent); });
-    output.write(float4(raster_up(sky.xyz), sky.w), pixel);
+    output.write(sky_exposure(heights, domain, settings, pixel), pixel);
 }
 
 [[kernel]] void relief_curvature(metal::texture2d<float, metal::access::write> output [[texture(0)]],

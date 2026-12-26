@@ -69,7 +69,7 @@ static_assert(sizeof(metal_light) == 96U && alignof(metal_light) == 8U);
 static_assert(__builtin_offsetof(metal_light, center) == 32U && __builtin_offsetof(metal_light, radiance) == 80U);
 static_assert(sizeof(metal_environment) == 48U && __builtin_offsetof(metal_environment, gain) == 32U);
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [PRESETS]
 
 PRESET metal_studio metal_studio_photographic = {
     .sky = {0.39F, 0.47F, 0.59F},
@@ -88,6 +88,8 @@ PRESET metal_studio metal_studio_photographic = {
 
 #ifdef __METAL_VERSION__
 namespace shading {
+
+// --- [LIGHT_SAMPLES]
 
 struct Light_sample {
     float3 direction;
@@ -182,7 +184,7 @@ struct Environment {
 
     auto irradiance(const float3 normal) const -> float3 { return M_PI_F * filtered(normal, held.filtered.get_num_mip_levels() - 1U); }
 
-    // --- [SAMPLED]
+    // --- [SAMPLING]
 
     auto shone(const float3 direction, const float2 at) const -> Light_sample {
         const uint2 size = texture_extent(held.radiance);
@@ -369,7 +371,7 @@ struct Lamps {
     constant metal_light* held;
     uint count;
 
-    // --- [CHANCES]
+    // --- [PROBABILITIES]
 
     auto strength(const uint lamp, const float3 point) const -> float {
         const Light light{held[lamp]};
@@ -384,7 +386,7 @@ struct Lamps {
         return rec709_luma(float3(light.held.radiance)) * safe_div(seen, squared);
     }
 
-    // --- [SAMPLED]
+    // --- [SAMPLING]
 
     auto sample(const float3 point, const float3 random) const -> Choice {
         struct Reservoir {
@@ -405,15 +407,19 @@ struct Lamps {
         return {with<&Light_sample::density>(found, found.density * safe_div(chosen.held, chosen.total)), chosen.total};
     }
 
-    auto balanced(const float3 point, const float3 direction, const float2 interval, const float density, const float whole) const -> float3 {
+    template <typename Transmission>
+    auto balanced(const float3 point, const float3 direction, const float2 interval, const float density, const float whole, const Transmission through) const -> float3 {
         return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) {
             const Light_sample light = Light{held[lamp]}.found(point, direction);
-            const auto weighed = [&] { return density / (density + light.density * safe_div(strength(lamp, point), whole)) * light.radiance; };
-            return light.distance > interval.x && light.distance <= interval.y ? sum + weighed() : sum;
+            const auto weighed = [&] {
+                const float weight = whole > 0.0F ? safe_div(density, density + light.density * strength(lamp, point) / whole) : 1.0F;
+                return weight * light.radiance * through(light.distance - interval.x);
+            };
+            return light.density > 0.0F && light.distance > interval.x && light.distance <= interval.y ? sum + weighed() : sum;
         });
     }
 
-    // --- [GATHERED]
+    // --- [RADIANCE_EVALUATION]
 
     template <typename Sparkle>
     auto reflected(const float3 point, const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {

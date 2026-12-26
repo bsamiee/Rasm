@@ -4,7 +4,7 @@
 #include "../../shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/flow.h"
+#include "graphics/shading/motion_blur.h"
 #include "graphics/shading/sampling.h"
 #endif
 

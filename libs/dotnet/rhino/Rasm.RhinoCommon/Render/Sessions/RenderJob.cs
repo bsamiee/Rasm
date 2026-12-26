@@ -7,8 +7,8 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Storage.Digests;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Engines;
-using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
@@ -112,6 +112,7 @@ public sealed record MaterialOverride(Action<Material> Shade, Guid Provider) {
                 false => ignore(encoded.DiffuseColor = Color4f.ApplyGamma(new Color4f(encoded.DiffuseColor), 1f / gamma).AsSystemColor()),
             })
             from render in use(() => RenderMaterial.FromMaterial(encoded, doc))
+            from prepared in Contents.Ready(doc, Some(render))
             let inputs = ContentKeys.Of(nameof(MaterialOverride), stream => stream.Integer(render.RenderHash))
             from registered in new MeshProvider(
                     nameof(MaterialOverride),
@@ -299,7 +300,6 @@ public sealed unsafe record RenderJob {
 
     public IO<T> Run<T>(RhinoDoc doc, Func<RenderSession, IO<T>> finished)
         => (from valid in IO.lift(Framing)
-            from formed in MetalMaterial.Ready(doc)
             from parent in IO.env
             from scope in use(() => EnvIO.New(token: parent.Token))
             let serial = doc.RuntimeSerialNumber
@@ -307,9 +307,10 @@ public sealed unsafe record RenderJob {
             from held in Scopes.Acquired(s_running.SwapIO(jobs => jobs.TryAdd(serial, invocation))
                     .Bind(jobs => IO.lift(jobs.Find(serial).Filter(active => ReferenceEquals(active, invocation)).ToFin(Fault.Of(RhinoReason.Taken, serial)))),
                 _ => s_running.SwapIO(jobs => jobs.Remove(serial)).Map(unit))
-            from result in RenderSettingsSource.Within(doc, Steps, Camera.IsNone && Overscan is 0d
-                ? Rendered(doc, held, None, None, finished)
-                : Placed(doc, held, finished)).Scoped(Some(scope))
+            from result in RenderSettingsSource.Within(doc, Steps, (Camera.IsNone, Overscan) switch {
+                (true, 0d) => Rendered(doc, held, None, None, finished),
+                _ => Placed(doc, held, finished),
+            }).Scoped(Some(scope))
             select result).Bracket();
 
     private IO<T> Placed<T>(RhinoDoc doc, Invocation invocation, Func<RenderSession, IO<T>> finished)
@@ -322,8 +323,8 @@ public sealed unsafe record RenderJob {
                frame.Camera.Within(doc, target, Rendered(doc, invocation, Some(frame.Camera), frame.Window, finished)))
            select value;
 
-    private IO<T> Rendered<T>(RhinoDoc doc, Invocation invocation, Option<CameraView> camera, Option<Rectangle> window, Func<RenderSession, IO<T>> finished)
-        => Material.Fold(Start.Within(doc, camera, source => (
+    private IO<T> Rendered<T>(RhinoDoc doc, Invocation invocation, Option<CameraView> camera, Option<Rectangle> window, Func<RenderSession, IO<T>> finished) {
+        IO<T> start = Start.Within(doc, camera, source => (
             from scope in IO.env
             let watch = new RenderWatch(session => session with {
                 SourceCamera = source.Camera,
@@ -338,7 +339,9 @@ public sealed unsafe record RenderJob {
                     >> active.Follow.Bind(finished).Scoped(Some(scope)))
                     .Ensuring(result => active.Release(result.IsFail && scope.Token.IsCancellationRequested, Closes));
             }).Uninterrupted
-            select value).Bracket()), (body, material) => material.Within(doc, body));
+            select value).Bracket());
+        return Material.Match(Some: material => material.Within(doc, start), None: () => Contents.Ready(doc) >> start);
+    }
 
     private IO<T> Started<T>(RenderSource source, Func<Guid, IO<T>> finished)
         => Renderer is Renderer.Own own

@@ -7,11 +7,7 @@
             "schema": "./executors/cmake/schema.json",
             "description": "Configures CMake presets, builds the targets of batched projects sharing a tree, preset, and arguments in one cmake --build, applies the clang-tidy fixes a built preset exports, and runs follow-up commands"
         },
-        "clangd": {
-            "implementation": "./dist/executors/clangd/executor#clangdExecutor",
-            "schema": "./executors/clangd/schema.json",
-            "description": "Prints every finding clangd shows in an editor, hints included, for C, C++ and Objective-C files whose content or includes changed, and refuses any. Workspace-relative files or folders after the target select the files below them"
-        },
+        "clangd": { "implementation": "./dist/executors/clangd/executor#clangdExecutor", "schema": "./executors/clangd/schema.json", "description": "Reports clangd diagnostics, including hints, for C, C++ and Objective-C inputs. Workspace-relative paths select the files below them" },
         "install": {
             "implementation": "./dist/executors/install/executor#installExecutor",
             "schema": "./executors/install/schema.json",

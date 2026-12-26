@@ -10,7 +10,7 @@ constexpr constant uint word_bits = CHAR_BIT * sizeof(uint);
 constexpr constant uint row_levels = 12U;
 constexpr constant uint digit_bits = 8U;
 constexpr constant uint radix_turns = radix_block / radix_threads;
-constexpr constant uint radix_waves = 16U;
+constexpr constant uint radix_simdgroups = radix_threads / least_lanes;
 constexpr constant uint radix_most_blocks = 1U << 20U;
 constexpr constant uint row_most_texels = 1U << 15U;
 
@@ -33,19 +33,20 @@ static inline auto row_key(const float4 value, const int channel) -> Row_key {
     return {channel < 0 ? ~rank : rank, (uint(member) << 1U) | uint(spanned && value.z != 0.0F), !member || (spanned && value.y == float(span_place_start))};
 }
 
-static inline auto active_lanes(const bool held) -> uint { return uint(static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(held))); }
+static inline auto active_lanes(const bool participates) -> metal::simd_vote::vote_t { return static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(participates)); }
 
-static inline auto lanes_alike(const uint digit, const bool held) -> uint {
-    return fold(Steps<digit_bits>(), active_lanes(held), [&](const uint bit, const uint alike) {
+static inline auto matching_lanes(const uint digit, const bool valid, const uint lanes) -> metal::simd_vote::vote_t {
+    const auto participating = metal::extract_bits(active_lanes(valid), 0U, lanes);
+    return fold(Steps<digit_bits>(), participating, [&](const uint bit, const metal::simd_vote::vote_t alike) {
         const bool raised = ((digit >> bit) & 1U) != 0U;
-        const uint votes = active_lanes(raised);
+        const auto votes = active_lanes(raised);
         return alike & (raised ? votes : ~votes);
     });
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-// --- [ROWS]
+// --- [PIXEL_ROWS]
 
 [[kernel]] void spans(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], constant Spans_parameters& parameters [[buffer(0)]]) {
@@ -81,13 +82,14 @@ static inline auto lanes_alike(const uint digit, const bool held) -> uint {
     const uint lane [[thread_index_in_threadgroup]],
     const uint2 dimensions [[threads_per_threadgroup]]) {
     const Worker worker{lane, dimensions.x * dimensions.y};
+    const uint row_index = grid_group(group, dimensions).y;
     const uint width = input.get_width();
     const uint levels = metal::min(word_bits - metal::clz(metal::max(width, 2U) - 1U), row_levels);
     const uint size = 1U << levels;
     const uint shift = word_bits + levels;
     const ulong carried = (4UL << shift) - 1UL;
     each_share<sort_row_texels>(size, worker, [&](const uint x) {
-        const Row_key key = row_key(x < width ? keys.read(uint2(x, group.y)) : float4(0.0F), channel);
+        const Row_key key = row_key(x < width ? keys.read(uint2(x, row_index)) : float4(0.0F), channel);
         const uint segment = (key.opens || x >= width ? (x + 1U) << 2U : 0U) | key.place;
         row[x] = as_type<uint2>((ulong(segment) << shift) | (ulong(key.rank) << levels) | ulong(x));
     });
@@ -118,7 +120,7 @@ static inline auto lanes_alike(const uint digit, const bool held) -> uint {
             metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         });
     });
-    each_share<sort_row_texels>(width, worker, [&](const uint x) { output.write(input.read(uint2(uint(as_type<ulong>(row[x])) & (size - 1U), group.y)), uint2(x, group.y)); });
+    each_share<sort_row_texels>(width, worker, [&](const uint x) { output.write(input.read(uint2(uint(as_type<ulong>(row[x])) & (size - 1U), row_index)), uint2(x, row_index)); });
 }
 
 [[kernel]] void row_ranks(const metal::texture2d<float, metal::access::read> keys [[texture(0)]],
@@ -154,7 +156,7 @@ static inline auto lanes_alike(const uint digit, const bool held) -> uint {
     output.write(normal_quantile_from_tail(ranks.read(position)), position);
 }
 
-// --- [KEYS]
+// --- [RADIX_SORT]
 
 [[kernel, required_threads_per_threadgroup(radix_threads, 1, 1)]] void radix_count(const device uint2* keys [[buffer(0)]],
     device uint* offsets [[buffer(1)]],
@@ -192,7 +194,7 @@ static inline auto lanes_alike(const uint digit, const bool held) -> uint {
     const uint lanes [[threads_per_simdgroup]],
     const uint wave [[simdgroup_index_in_threadgroup]],
     const uint waves [[simdgroups_per_threadgroup]]) {
-    threadgroup uint starts[radix_waves][radix_digits];
+    threadgroup uint starts[radix_simdgroups][radix_digits];
     threadgroup uint bases[radix_digits];
     threadgroup ushort ranks[radix_block];
     const Radix_pass pass = settings;
@@ -200,7 +202,7 @@ static inline auto lanes_alike(const uint digit, const bool held) -> uint {
     const auto slot = [&](const uint turn) { return (wave * radix_turns + turn) * lanes + lane; };
     const auto held = [&](const uint at) { return group * radix_block + at < pass.count; };
     const auto digit = [&](const uint at) { return radix_digit(pass, keys[group * radix_block + at].x); };
-    each(Steps<radix_waves>(waves), [&](const uint each_wave) { starts[each_wave][index] = 0U; });
+    each(Steps<radix_simdgroups>(waves), [&](const uint each_wave) { starts[each_wave][index] = 0U; });
     each(Steps<1U>(uint(wave == 0U)), [&](const uint) {
         return simd_scan<radix_digits>(
             radix_digits, [&](const uint at) { return offsets[radix_digits * blocks + at]; }, [&](const uint at, const uint through) { bases[at] = through - offsets[radix_digits * blocks + at]; });
@@ -210,16 +212,16 @@ static inline auto lanes_alike(const uint digit, const bool held) -> uint {
         const uint at = slot(turn);
         const bool present = held(at);
         const uint value = present ? digit(at) : 0U;
-        const uint alike = lanes_alike(value, present);
-        const uint rank = metal::popcount(alike & ((1U << lane) - 1U));
+        const auto alike = matching_lanes(value, present, lanes);
+        const uint rank = uint(metal::popcount(metal::extract_bits(alike, 0U, lane)));
         const uint before = starts[wave][value];
         ranks[at] = ushort(before + rank);
         metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
-        static_cast<void>(present && rank == 0U ? (starts[wave][value] = before + metal::popcount(alike)) : 0U);
+        static_cast<void>(present && rank == 0U ? (starts[wave][value] = before + uint(metal::popcount(alike))) : 0U);
         metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    static_cast<void>(fold(Steps<radix_waves>(waves), bases[index] + offsets[index * blocks + group], [&](const uint each_wave, const uint start) {
+    static_cast<void>(fold(Steps<radix_simdgroups>(waves), bases[index] + offsets[index * blocks + group], [&](const uint each_wave, const uint start) {
         const uint count = starts[each_wave][index];
         starts[each_wave][index] = start;
         return start + count;

@@ -91,7 +91,7 @@ auto overlaps_part(const Authority& left, const Authority& right) -> bool {
 
 auto Authority::active() const -> bool {
     const auto source = list.lock();
-    const auto owner = source ? source->state.lock() : nullptr;
+    const auto owner = source ? scene::lock_scene(source->state) : nullptr;
     return !revoked && !finished && owner && owner->lists.find(source->handle).transform([&](const std::shared_ptr<scene::List>& current) { return current == source; }).value_or(false);
 }
 

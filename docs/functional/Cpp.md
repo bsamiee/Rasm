@@ -9,7 +9,7 @@ Fields one event sets together are one value, held or absent, so no later line t
 ```cpp
 struct Key {
     std::uint64_t revision;
-    std::array<double, 2> measures;
+    std::array<std::size_t, 2> extent;
 
     auto operator==(const Key&) const -> bool = default;
 };
@@ -24,11 +24,10 @@ auto current(std::optional<Built>& held [[clang::lifetimebound]], const Key& key
 }
 ```
 
-- Keys hold inputs themselves, so a debugger names the one that changed, and a digest stands for inputs of varying length alone
-- Keys cost less than their hit saves, hold the inputs their build reads and no others, and hand any work done for them to the build
-- Storage refilled per frame is a member taking `points_.assign_range(rows)`, which keeps its capacity where `ranges::to` allocates each time
-- Key doubles sit in `std::array`, as `-Wfloat-equal` refuses them as members, and compare as `std::bit_cast` integers where one can be NaN
-- Keys share the build's equivalence, as decoding refuses non-finite measures a build rejects and canonicalizes signed zero and NaN
+- Include every input that can change the result. Pass the key to the builder so it can reuse work done during lookup
+- Match key equality to the computation. For floating-point inputs, decide whether signed zeros are equivalent and how to handle NaNs
+- Synchronize lookup and use of the returned reference. Finish each borrow before replacing the entry
+- Refill exclusive storage with `points_.assign_range(rows)` after its last reader finishes. Lease separate storage for overlapping operations
 - Declared types enforce an invariant, name a case, own operations, or name fields a function returns, as `std::pair` and `std::tuple` name none
 - `enum class Layer_id : std::uint64_t {};` types each id, units and spaces take a `struct`, clocks `std::chrono`, and a mix of 2 fails to compile
 - Fields one state alone uses become an alternative of a `std::variant` beside shared fields
@@ -45,7 +44,7 @@ Functions take their subject first, then what it cannot supply, and a partial st
 - `[[clang::lifetimebound]]` on each parameter a result points into, lambdas included, warns of a temporary or local owner behind it
 - Spans enter by value, as a `lifetimebound` `Rows&` refuses a local `std::span`, and a local `optional<T&>` returns whole, as `*found` warns
 - Callbacks enter last, by value, as `std::invocable<const Row&> auto make` moved into one call, or `std::invocable<F&, const Row&>` called again
-- Stateful callbacks enter as `std::ref`, and a `std::function` stores a copyable one
+- Use `std::ref` to borrow a callable that outlives every invocation. A `std::function` owns its target, which can itself borrow state
 - Values one branch reads stay in its arm or arrive as a callable (`deliver(kind, make)`), as arguments evaluate before their callee tests
 - `template <auto Function>` writes one body for N callees or fields (`widest<&Row::width>(rows)`), and `std::cw<Mode::exact>` picks an overload
 
@@ -92,28 +91,24 @@ Traversals name their result through the `std::ranges` or `std::views` member li
 
 - Trees fold by `[](this const auto& self, const Line& line) -> double { ... }`, with `views::transform(self)` over the `std::vector<Line>` of an arm
 - Nearest is `fold_left_first(hits, std::ranges::min)`, an `optional` empty for no element, where `ranges::min` traps on an empty range
-- `transform(decode) | views::join` over `optional` results runs `decode` once, where `transform | filter | ranges::to` runs it up to 3 times
+- `transform(decode) | views::join` holds each returned `optional` value while visiting it. Filtering and then dereferencing a transform view can repeat the decode
 - Steps of views, predicates, and folds write nothing outside themselves, as a view runs a step twice or never, and `for_each` holds effects
 - `-fexperimental-library` makes `optional` a range, which `views::join` flattens, and `for_each(row_at(t, i), effect)` calls once for a hit
 - Worklists and fixed points no member covers are one generic algorithm over `next` that callers pass steps to
-- `filter`, `drop_while`, and `chunk_by` cache `begin()` and refuse `const` iteration, so functions take views as `auto&&` or by value
+- Views that cache their first match can require non-const iteration. Accept such views by value or forwarding reference
 
 ## [05]-[FAILURE]
 
 Use `std::optional` for absence and `std::expected` for a result that can fail. Stop at the first failure. Convert exceptions at the boundary.
 
 ```cpp
-template <std::ranges::input_range Rows, typename Step, typename Out = std::remove_cvref_t<std::invoke_result_t<Step&, std::ranges::range_reference_t<Rows>>>>
-constexpr auto each(Rows&& rows, Step step) -> Out {
-    auto&& source = std::forward<Rows>(rows);
-    auto row = std::ranges::begin(source);
-    const auto last = std::ranges::end(source);
-    Out outcome{};
+template <std::ranges::input_range Rows, typename Step>
+constexpr auto each(Rows&& rows, Step step) {
+    auto row = std::ranges::begin(rows);
+    const auto last = std::ranges::end(rows);
+    decltype(std::invoke(step, *row)) outcome{};
     while (outcome && row != last) {
-        outcome = std::invoke(step, *row).and_then([&row](auto&&...) {
-            std::ranges::advance(row, 1);
-            return Out{};
-        });
+        outcome = std::invoke(step, *row).transform([&row] { std::ranges::advance(row, 1); });
     }
     return outcome;
 }
@@ -126,7 +121,7 @@ auto first_refusal(std::span<const Row> rows) -> std::optional<Refusal> {
 
 template <typename Refuse, typename Work, typename Error = std::invoke_result_t<Refuse&>>
 auto contain(Refuse refuse, Work work) noexcept -> decltype(std::expected<void, Error>{}.transform(work)) try {
-    return std::expected<void, Error>{}.transform([&work] { return std::invoke(work); });
+    return std::expected<void, Error>{}.transform(work);
 } catch (const std::exception& caught) {
     return std::unexpected{std::invoke(refuse, caught)};
 } catch (...) {
@@ -134,20 +129,17 @@ auto contain(Refuse refuse, Work work) noexcept -> decltype(std::expected<void, 
 }
 ```
 
-- `each(std::array{parts...}, std::identity{})` returns the first refusal of its parts, and an empty success where each one holds
-- Advance only after a successful step. A failed step must leave even a single-pass range at the failed row
+- Pass `each` a step returning an assignable `std::expected<void, E>` by value. A failure stops before advancing the input iterator
 - Use `fold_left` when consuming every row is intentional. Skipping the step on failure still reads the remaining input
 - `refusal_for` returns `std::optional<Refusal>`, `join` holds the active prvalue, and `std::move(*first)` extracts it before `refusals` expires
 - `contain` lifts `void` and valued work alike through `transform`, and `refuse` names a cause by overload, one `catch` arm per type it tells apart
-- Foreign entry points convert exceptions through `contain`, with a `refuse` that allocates nothing where failure can mean exhausted memory
+- Both `refuse` and construction of the error result must be nonthrowing. Keep the allocation failure path free of allocations
 - Decoded values stay private until the whole decode succeeds, and host edits that can fail partway run inside the host's transaction
 - `require(holds, refusal)` returns `expected<void, E>` for `transform(build)`, and a lookup returns `expected<reference_wrapper<Row>, E>`
 - Errors hold an enumerator per cause a caller handles apart (`unsupported`, `failed`), which a boundary maps to its outcome (skip, exit code)
 - Unlike parts join as `width.and_then([&](double w) { return label.transform([&](const Text& text) { return Plate{w, text}; }); })`
 - `expected` steps return values, as `transform(&Row::width)` yields a reference it refuses, and `optional` keeps `optional<double&>` into its source
-- `held ? f(*held) : other` of the same kind is `transform` or `and_then` beside `or_else`, and `held ? f(*held) : 0` is `transform(f).value_or(0)`
-- `held ? f(*held) : g()` stays a conditional where both arms return outcomes, as `and_then(f).or_else(g)` also runs `g` on a refusal of `f`
-- Steps chained through `and_then` return `answer.transform(f).or_else(g)` in place of `answer ? f(*answer) : g(answer.error())`
+- Use `transform` for a plain value and `and_then` for a fallible step. Keep `held ? f(*held) : g()` when only missing input selects `g`
 - Defects stop at `__builtin_verbose_trap("<category>", "<reason>")`, named in a debugger's stack, and `std::unreachable()` is undefined when reached
 
 ## [06]-[EFFECTS]
@@ -167,16 +159,15 @@ auto advance(const Event& event) -> void {
 ```
 
 - Overrides hold one line, `receive([&press] { return pressed_at(press); })`, whose `std::optional<Event>` is empty for an event nothing handles
-- `report_` takes the whole outcome, as clang-tidy refuses a dropped one, and an event states its time, so `decide` reads no clock
+- `report_` handles success and failure without throwing. Events carry their time so `decide` reads no clock
 - Overrides alike but for their body hand one function a callable, `entered(mouse, [&](const Entered& at) { ... })`, and it locks and tests once
-- `phase_` takes its next state, any mutex released, ahead of the commands, as one can re-enter `receive`
+- Store the next state and release any mutex before running commands that can re-enter `receive`. Work awaiting completion stays pending until its outcome arrives
 - Writes acting on a change test `std::exchange(shown_, next) != next`, which stores and compares in one expression
-- Host callbacks can free what their caller holds, so a step after one reads copies and finds its row again by id, never by an earlier pointer
+- Snapshot values or generation-bearing keys before reentrant callbacks. Resolve each key again before borrowing a row after a callback
 - Paired host calls sit in one function taking `std::invocable auto work`, where a `boost::scope::scope_exit` holds the second
-- C handles are `std::unique_ptr<T, std::constant_wrapper<close>>`, one pointer wide, filled by `std::out_ptr` and replaced by `std::inout_ptr`
-- `std::out_ptr(handle)` and `std::inout_ptr(handle)` store into `handle` as their full-expression ends, so `handle` reads in the next statement
-- C calls writing an argument sit in one function returning `std::optional` or `std::expected`, empty when the call refuses, as failure writes none
-- Effects a runtime test gates run from its decode, `for_each(borrowed(found), effect)` once for a hit, or `require(holds, E).transform(effect)`
+- Own a C handle with `std::unique_ptr<T, std::constant_wrapper<close>>`. Use `std::out_ptr` for a fresh output and `std::inout_ptr` when the callee takes responsibility for the old handle
+- Read the owner in the next statement, after the temporary pointer adapter has updated it
+- Read and release the C outputs defined for the returned status. Preserve failure in `std::expected` and absence in `std::optional`
 
 ## [07]-[DENSITY]
 
@@ -229,8 +220,7 @@ Each smell names its rebuild:
 |  [09]   | `const auto _ = save(row)` over an outcome                       | Outcome returned, or both of its arms handled                         |
 |  [10]   | `bool read(double& out)`, `-1` or NaN for a missing value        | `std::optional<double>`, or `std::expected` naming the cause          |
 |  [11]   | Template parameter or overload every caller fills alike          | Plain function over the type or value callers pass                    |
-|  [12]   | `c ? effect() : skip()`, `(c ? f : skip)(x)`, `c ? f() : void()` | Test decoded to the `optional` its effect reads, run by `for_each`    |
-|  [13]   | `views::iota(0, n)`                                              | `views::indices(n)`                                                   |
-|  [14]   | `transform(f) \| filter(has_value)`                              | `transform(f) \| views::join`                                         |
-|  [15]   | `return local \| views::transform(f)`                            | `std::move(local) \| ...`, as a `ref_view` dangles                    |
-|  [16]   | `handle` read in the call taking `std::out_ptr(handle)`          | Status bound first, `handle` read in the next statement               |
+|  [12]   | `views::iota(0, n)`                                              | `views::indices(n)`                                                   |
+|  [13]   | `transform(f) \| filter(has_value)`                              | `transform(f) \| views::join`                                         |
+|  [14]   | `return local \| views::transform(f)`                            | `std::move(local) \| ...`, as a `ref_view` dangles                    |
+|  [15]   | `handle` read in the call taking `std::out_ptr(handle)`          | Status bound first, `handle` read in the next statement               |

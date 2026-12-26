@@ -168,7 +168,9 @@ TEST_CASE("a value's destructor finds its own entry gone and inserts without reu
         return Pinned{53, std::shared_ptr<Handle<>>{&doomed, release}};
     });
     REQUIRE(placed.has_value());
-    CHECK(slots.take(*placed, [](const Pinned& pinned) static noexcept { return pinned.value; }) == 53);
+    int consumed{};
+    REQUIRE(slots.consume(*placed, [&](const Pinned& pinned) noexcept { consumed = pinned.value; }).has_value());
+    CHECK(consumed == 53);
     CHECK(removed_during == std::unexpected{Slot_error::missing});
     REQUIRE(inserted_during.has_value());
     CHECK(*inserted_during == Handle<>{.index = 2U, .generation = 1U, .pool = 17U});
@@ -185,9 +187,10 @@ TEST_CASE("lookup and enumeration borrow the stored binding even when the value 
     REQUIRE(held.has_value());
     held->get() = std::ref(second);
     auto bindings = slots.entries() | std::views::values;
-    REQUIRE_FALSE(std::ranges::empty(bindings));
-    CHECK(std::addressof(bindings.front()) == std::addressof(held->get()));
-    CHECK(std::addressof(bindings.front().get()) == std::addressof(second));
+    const auto binding = bindings.begin();
+    REQUIRE(binding != bindings.end());
+    CHECK(std::addressof(*binding) == std::addressof(held->get()));
+    CHECK(std::addressof((*binding).get()) == std::addressof(second));
     CHECK(first == 17);
 }
 
@@ -211,11 +214,12 @@ TEST_CASE("teardown closes the map before the first value is destroyed") {
     {
         Slot_map<std::shared_ptr<int>> slots{13U};
         const auto observe = [&](Handle<> key) {
+            auto entries = slots.entries();
             seen.push_back(
                 {.added = slots.add([] static { return std::make_shared<int>(); }),
                     .emplaced = slots.emplace(),
                     .size = slots.size(),
-                    .listed = !std::ranges::empty(slots.entries()),
+                    .listed = entries.begin() != entries.end(),
                     .removed = slots.remove(key)});
         };
         std::ranges::for_each(resources, [&](int& resource) {

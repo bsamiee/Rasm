@@ -13,6 +13,7 @@
             "stretch": 8.0,
             "tone": 0.03,
             "seed": 2
-        }
+        },
+        "restarted": { "base": "walled", "run": 0.72, "splice": 0.025, "stagger": 0.65 }
     }
 }

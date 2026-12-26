@@ -8,6 +8,7 @@
 #include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
+#include "rhino/viewport/pipelines.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -1008,6 +1009,38 @@ typedef struct rhino_display_aperture {
 } rhino_display_aperture;
 
 #pragma clang diagnostic pop
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] rhino_status rhino_display_list_add(
+    rhino_session* session, const rhino_display_list* list, rhino_display_callbacks callbacks, rhino_handle* handle, rhino_refused_row* _Nullable refused);
+
+[[gnu::nothrow]] rhino_status rhino_display_list_define(rhino_session* session, rhino_handle handle, const rhino_display_list* list, rhino_refused_row* _Nullable refused);
+
+[[gnu::nothrow]] rhino_status rhino_display_list_values_set(
+    rhino_session* session, rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rhino_transition transition, const rhino_value_samples* _Nullable sampled);
+
+[[gnu::nothrow]] rhino_status rhino_display_list_bounds_read(rhino_session* session, rhino_handle handle, rhino_bounding_box* bounds);
+
+[[gnu::nothrow]] rhino_status rhino_display_list_view_bounds_read(rhino_session* session, rhino_handle handle, uint32_t document, rhino_uuid viewport, rhino_bounding_box* bounds);
+
+[[gnu::nothrow]] rhino_status rhino_display_list_view_presentation_read(rhino_session* session, rhino_handle handle, uint32_t document, rhino_uuid viewport, rhino_display_presentation* presentation);
+
+[[gnu::nothrow]] rhino_status rhino_display_list_interrupt(rhino_session* session, rhino_handle handle, uint64_t hold);
+
+[[gnu::nothrow]] rhino_status rhino_display_list_apertures_set(rhino_session* session,
+    rhino_handle handle,
+    uint64_t definition,
+    void* pipeline,
+    rhino_pipeline_stage_flags stage,
+    const rhino_display_aperture* _Nullable rows,
+    size_t row_count,
+    const rhino_display_aperture_vertex* _Nullable vertices,
+    size_t vertex_count);
+
+[[gnu::nothrow]] rhino_status rhino_display_list_draw(rhino_session* session, rhino_handle handle, void* pipeline);
+
+[[gnu::nothrow]] rhino_status rhino_display_list_drag(rhino_session* session, rhino_handle handle, uint32_t document);
 
 #pragma clang assume_nonnull end
 

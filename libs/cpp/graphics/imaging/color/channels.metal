@@ -15,6 +15,8 @@
 
 [[stitchable]] auto opaque(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(color.rgb, 1.0F); }
 
+[[stitchable]] auto reciprocal(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(float3(1.0F / color.r), 1.0F); }
+
 [[stitchable]] auto difference(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     const Difference_parameters parameters = parameters_of<Difference_parameters>(step);
     const auto scaled = [&] {

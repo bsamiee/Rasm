@@ -2,8 +2,10 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
+using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Shading;
 using SixLabors.ImageSharp.PixelFormats;
@@ -104,6 +106,10 @@ public closed record PixelContent {
 }
 
 public sealed class PixelFrame {
+    private readonly struct Sampling(Vector4[] pixels, Func<int, Vector4> sample) : IAction {
+        public void Invoke(int i) => pixels[i] = sample(i);
+    }
+
     private readonly struct Transforming(Func<Vector4, Vector4> convert) : IKernel<Vector4, Vector4> {
         public Vector4 Invoke(Vector4 color) => convert(color);
     }
@@ -133,10 +139,28 @@ public sealed class PixelFrame {
         => (Origin, Size, Extent, Content, _pixels, UInt32Samples) = (origin, size, extent, content, pixels, uint32Samples);
 
     public ReadOnlySpan<float> Block => MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan());
+    internal Vector4 this[int index] => _pixels[index];
     public ReadOnlyMemory2D<Vector4> View => new(_pixels, Size.Height, Size.Width);
     public Rectangle Window => new(Origin, new Size(Size.Width, Size.Height));
+    public (Vector4 Low, Vector4 High) Bounds
+        => _pixels.Aggregate((Low: new Vector4(float.PositiveInfinity), High: new Vector4(float.NegativeInfinity)),
+            static (bounds, sample) => (Vector4.MinNumber(bounds.Low, sample), Vector4.MaxNumber(bounds.High, sample)));
+
+    public Vector4 Mean {
+        get {
+            Vector256<double> mean = _pixels.Aggregate(Vector256<double>.Zero,
+                static (sum, sample) => sum + Vector256.WidenLower(sample.AsVector128().ToVector256Unsafe())) / _pixels.Length;
+            return new((float)mean[0], (float)mean[1], (float)mean[2], (float)mean[3]);
+        }
+    }
 
     // --- [CREATION]
+
+    internal PixelFrame Sampled(PixelContent content, Func<int, Vector4> sample) {
+        PixelFrame frame = new(Origin, Size, Extent, content);
+        ParallelHelper.For(0, _pixels.Length, new Sampling(frame._pixels, sample), 1 << 12);
+        return frame;
+    }
 
     public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels, PixelContent content) {
         Vector4[] row = texels.ToArray();

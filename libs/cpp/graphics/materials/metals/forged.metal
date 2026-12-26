@@ -1,4 +1,4 @@
-#include "graphics/materials/metals/mail.h"
+#include "graphics/materials/metals/chainmail.h"
 #include "graphics/materials/metals/pattern_welding.h"
 #include "graphics/materials/program.h"
 

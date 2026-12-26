@@ -20,7 +20,9 @@
 #include <type_traits>
 #include <utility>
 
-#include "rhino/document/holds.hpp"
+#include "rhino/document/history.h"
+#include "rhino/document/leases.hpp"
+#include "rhino/document/snapshots.h"
 #include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
@@ -32,8 +34,8 @@
 #include "rhino/interactive/picks.hpp"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/render/contents.h"
 #include "rhino/render/holds.hpp"
-#include "rhino/session/display.h"
 #include "rhino/session/interface.h"
 #include "rhino/session/interface_digest.h"
 #include "rhino/session/session.hpp"
@@ -48,7 +50,6 @@
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
 #include "rhino/values/registrations.hpp"
-#include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/drawings.h"
 #include "rhino/viewport/pipelines.h"
@@ -61,10 +62,10 @@ namespace rhino::session {
 namespace {
 
 template <auto... Members>
-struct Pools {
+struct Pool_layout {
     std::array<std::uint32_t, sizeof...(Members) + 1UZ> offsets{0U, std::remove_reference_t<decltype(*(std::declval<Session&>().*Members))>::pool_count...};
 
-    consteval Pools() { std::partial_sum(offsets.begin(), offsets.end(), offsets.begin()); }
+    consteval Pool_layout() { std::partial_sum(offsets.begin(), offsets.end(), offsets.begin()); }
 
     template <auto Member>
     consteval auto offset() const -> std::uint32_t {
@@ -83,7 +84,7 @@ struct Pools {
     }
 };
 
-constexpr Pools<&Session::document, &Session::events, &Session::render, &Session::viewport, &Session::interactive> pools{};
+constexpr Pool_layout<&Session::document, &Session::events, &Session::render, &Session::viewport, &Session::interactive> pools{};
 
 class Sessions {
 public:
@@ -119,8 +120,7 @@ public:
         auto closed = sessions.gate_.run([&] { return sessions.live_.extract(key); });
         std::ranges::for_each(closed, [](auto& entry) static {
             auto& owner = entry.second;
-            owner->events->close();
-            owner->interactive->close();
+            static_cast<void>(owner->closing.request_stop());
             values::Protected_region::end(std::move(owner));
         });
     }
@@ -141,10 +141,10 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 Session::Session(const ON_UUID& product, std::uint32_t first)
-    : document{std::make_unique<rhino::document::Holds>(first + pools.offset<&Session::document>())},
-      events{std::make_unique<rhino::events::Watchers>(product, first + pools.offset<&Session::events>())},
-      render{std::make_unique<rhino::render::Holds>(first + pools.offset<&Session::render>())},
-      viewport{std::make_shared<rhino::viewport::Displays>(first + pools.offset<&Session::viewport>())},
+    : document{std::make_unique<rhino::document::Leases>(first + pools.offset<&Session::document>())},
+      events{std::make_unique<rhino::events::Watchers>(product, first + pools.offset<&Session::events>(), closing.get_token())},
+      render{std::make_unique<rhino::render::Display_updates>(first + pools.offset<&Session::render>())},
+      viewport{std::make_shared<rhino::viewport::Displays>(first + pools.offset<&Session::viewport>(), closing.get_token())},
       interactive{std::make_unique<rhino::interactive::State>(product, viewport, first + pools.offset<&Session::interactive>())},
       first_pool{first} {}
 
@@ -156,15 +156,16 @@ constexpr auto session_key_of = [](const rhino_session* _Nullable session) stati
     return session == nullptr ? std::nullopt : std::optional{std::bit_cast<std::uintptr_t>(session)};
 };
 
-constexpr values::Overloaded reach{
+constexpr values::Overloaded session_member{
     [](this const auto&, auto& owner [[clang::lifetimebound]]) -> auto& { return owner; },
     [](this const auto& self, auto& owner [[clang::lifetimebound]], auto member, auto... rest) -> auto& { return self(*(owner.*member), rest...); }
 };
 
 template <auto... Path, typename Work>
 auto with_session(std::optional<std::uintptr_t> key, Work&& work [[clang::lifetimebound]]) noexcept {
-    return [key, &work](
-               auto&... inputs) { return Sessions::pin(key).and_then([&](const std::shared_ptr<Session>& held) { return std::invoke(std::forward<Work>(work), reach(*held, Path...), inputs...); }); };
+    return [key, &work](auto&... inputs) {
+        return Sessions::pin(key).and_then([&](const std::shared_ptr<Session>& session) { return std::invoke(std::forward<Work>(work), session_member(*session, Path...), inputs...); });
+    };
 }
 
 template <auto... Path, typename... Lent, typename Work>
@@ -207,40 +208,25 @@ extern "C" void rhino_close(rhino_session* _Nullable session) noexcept {
 
 extern "C" rhino_status rhino_release(rhino_session* session, rhino_handle handle) noexcept { return entry(session_key_of(session), std::bind_back(pools, handle)); }
 
-// --- [DOCUMENTS]
-
-extern "C" rhino_status rhino_documents_read(rhino_documents* documents) noexcept {
-    return values::boundary(values::borrowed(documents), [] static {
-        return values::require_main_thread().transform(
-            [] static { return rhino_documents{.modeless = CRhinoDoc::ModelessUserInterfaceDocSerialNumber(), .target = CRhinoDoc::TargetDocSerialNumber()}; });
-    });
-}
-
-extern "C" rhino_status rhino_document_close(uint32_t document) noexcept {
-    return values::boundary([=] {
-        return document::document_at(document).and_then([=](const CRhinoDoc& held) { return values::require(held.IsClosing() || CRhinoDoc::CloseDocument(document), values::Rhino_error::declined); });
-    });
-}
-
-// --- [HOLDS]
+// --- [DOCUMENT_STATE]
 
 extern "C" rhino_status rhino_snapshot_hold_add(rhino_session* session, uint32_t document, rhino_handle* handle) noexcept {
-    return entry<&Session::document>(session_key_of(session), values::borrowed(handle), std::bind_back(&document::Holds::hold_snapshot, document));
+    return entry<&Session::document>(session_key_of(session), values::borrowed(handle), std::bind_back(&document::Leases::save_snapshot, document));
 }
 
 extern "C" rhino_status rhino_snapshot_hold_restore(rhino_session* session, rhino_handle handle) noexcept {
-    return entry<&Session::document>(session_key_of(session), std::bind_back(&document::Holds::restore_snapshot_hold, handle));
+    return entry<&Session::document>(session_key_of(session), std::bind_back(&document::Leases::restore_snapshot, handle));
 }
 
 extern "C" rhino_status rhino_history_hold_add(rhino_session* session, uint32_t document, rhino_handle* handle) noexcept {
-    return entry<&Session::document>(session_key_of(session), values::borrowed(handle), std::bind_back(&document::Holds::pause_history, document));
+    return entry<&Session::document>(session_key_of(session), values::borrowed(handle), std::bind_back(&document::Leases::pause_history, document));
 }
+
+// --- [EVENTS]
 
 extern "C" rhino_status rhino_main_loop_hold_add(rhino_session* session, rhino_handle* handle) noexcept {
     return entry<&Session::events>(session_key_of(session), values::borrowed(handle), &events::Watchers::continue_main_loop);
 }
-
-// --- [WATCHES]
 
 extern "C" rhino_status rhino_watch_register(rhino_session* session, const rhino_watch* watch, rhino_watch_callbacks callbacks, rhino_handle* handle) noexcept {
     return entry<&Session::events>(session_key_of(session), values::borrowed(handle), std::bind_back(&events::Watchers::watch, callbacks), values::borrowed(watch));
@@ -254,10 +240,10 @@ extern "C" rhino_status rhino_watch_document_register(rhino_session* session, co
         values::borrowed(watch));
 }
 
-// --- [CONTENTS]
+// --- [RENDER_UPDATES]
 
 extern "C" rhino_status rhino_content_hold_add(rhino_session* session, int32_t expected_changes, bool wait_cursor, rhino_handle* handle) noexcept {
-    return entry<&Session::render>(session_key_of(session), values::borrowed(handle), std::bind_back(&render::Holds::pause, expected_changes, wait_cursor));
+    return entry<&Session::render>(session_key_of(session), values::borrowed(handle), std::bind_back(&render::Display_updates::begin, expected_changes, wait_cursor));
 }
 
 // --- [DRAWINGS]
@@ -269,7 +255,7 @@ extern "C" rhino_status rhino_drawing_add(rhino_session* session, const rhino_dr
 extern "C" rhino_status rhino_drawing_draw(rhino_session* session, void* pipeline, rhino_handle handle, rhino_region destination) noexcept {
     return entry<&Session::viewport>(
         session_key_of(session),
-        [handle, destination](viewport::Displays& held, CRhinoDisplayPipeline& target) { return viewport::draw(held, target, handle, destination); },
+        [handle, destination](const viewport::Displays& held, CRhinoDisplayPipeline& target) { return viewport::draw(held, target, handle, destination); },
         values::borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
 }
 
@@ -290,7 +276,7 @@ extern "C" rhino_status rhino_realtime_mode_register(rhino_session* session, con
 extern "C" rhino_status rhino_realtime_state_set(rhino_session* session, rhino_handle mode, uint32_t instance, const rhino_realtime_state* state) noexcept {
     return entry<&Session::viewport>(
         session_key_of(session),
-        [mode, instance](viewport::Displays& held, const rhino_realtime_state& stated) { return viewport::set_mode_state(held, mode, instance, stated); },
+        [mode, instance](const viewport::Displays& held, const rhino_realtime_state& stated) { return viewport::set_mode_state(held, mode, instance, stated); },
         values::borrowed(state));
 }
 
@@ -299,43 +285,6 @@ extern "C" rhino_status rhino_viewport_settings_add(rhino_session* session, cons
 }
 
 // --- [LISTS]
-
-namespace {
-
-auto view_in(rhino_uuid id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> {
-    const auto requested = std::bit_cast<ON_UUID>(id);
-    return values::require(!ON_UuidIsNil(requested), values::Rhino_error::invalid).and_then([&] { return viewport::viewport_of(id); }).and_then([&](const CRhinoViewport& view) {
-        const auto serial = view.DocumentRuntimeSerialNumber();
-        const auto* const document = CRhinoDoc::FromRuntimeSerialNumber(serial);
-        const auto* const detail = CRhinoDetailViewObject::FromViewport(&view);
-        const bool exact =
-            document != nullptr && !document->IsClosing() && view.ViewportId() == requested
-            && (document->ViewportFromId(requested) == &view || (detail != nullptr && !detail->IsDeleted() && detail->DocumentRuntimeSerialNumber() == serial && &detail->Viewport() == &view));
-        return values::present(exact ? &view : nullptr, values::Rhino_error::missing);
-    });
-}
-
-auto read_view_bounds(interactive::scene::Scene& scene, rhino_handle handle, rhino_uuid id, interactive::scene::Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error> {
-    return values::require_main_thread().and_then([&] {
-        return values::build_from(
-            [&](const std::shared_ptr<interactive::scene::List>& list, const CRhinoViewport& view) {
-                const auto* const pipeline = view.DisplayPipeline();
-                const auto* const source = pipeline == nullptr ? nullptr : pipeline->GeometrySource();
-                const auto actual = values::borrowed<const CRhinoDisplayPipeline>(pipeline).and_then(viewport::active_viewport_of);
-                const bool exact =
-                    actual && &*actual == &view && !interactive::hosts::captures(*pipeline) && (source == nullptr || source->RuntimeSerialNumber() == view.DocumentRuntimeSerialNumber());
-                const bool visible = std::ranges::empty(interactive::scene::hosts_of(scene, handle)) || interactive::scene::hosted(scene, handle, view, &interactive::scene::Host::shows);
-                return values::present(exact && visible ? pipeline : nullptr, values::Rhino_error::missing).and_then([&](const CRhinoDisplayPipeline& target) {
-                    const ON_BoundingBox box = interactive::scene::bounds_of(*list, target, now);
-                    return values::require(box.IsValid(), values::Rhino_error::missing).transform([&] { return std::bit_cast<rhino_bounding_box>(box); });
-                });
-            },
-            scene.lists.find(handle),
-            view_in(id));
-    });
-}
-
-}
 
 extern "C" rhino_status rhino_display_list_add(
     rhino_session* session, const rhino_display_list* list, rhino_display_callbacks callbacks, rhino_handle* handle, rhino_refused_row* _Nullable refused) noexcept {
@@ -375,28 +324,21 @@ extern "C" rhino_status rhino_display_list_bounds_read(rhino_session* session, r
         session_key_of(session), values::borrowed(bounds), std::bind_back(interactive::scene::read_list_bounds, handle, interactive::scene::Clock::now()));
 }
 
-extern "C" rhino_status rhino_display_list_view_bounds_read(rhino_session* session, rhino_handle handle, rhino_uuid viewport, rhino_bounding_box* bounds) noexcept {
+extern "C" rhino_status rhino_display_list_view_bounds_read(rhino_session* session, rhino_handle handle, uint32_t document, rhino_uuid viewport, rhino_bounding_box* bounds) noexcept {
     return entry<&Session::interactive, &interactive::State::scene>(
-        session_key_of(session), values::borrowed(bounds), std::bind_back(read_view_bounds, handle, viewport, interactive::scene::Clock::now()));
+        session_key_of(session), values::borrowed(bounds), std::bind_back(interactive::scene::read_view_bounds, handle, document, viewport, interactive::scene::Clock::now()));
 }
 
-extern "C" rhino_status rhino_display_list_view_presentation_read(rhino_session* session, rhino_handle handle, rhino_uuid viewport, rhino_display_presentation* presentation) noexcept {
-    return entry<&Session::interactive, &interactive::State::scene>(session_key_of(session), values::borrowed(presentation), [handle, viewport](interactive::scene::Scene& held) {
-        return values::require_main_thread().and_then([&] {
-            return values::build_from([](const std::shared_ptr<interactive::scene::List>& list,
-                                          const CRhinoViewport& view) { return std::expected<rhino_display_presentation, values::Rhino_error>{interactive::scene::presentation(*list, view)}; },
-                held.lists.find(handle),
-                view_in(viewport));
-        });
-    });
+extern "C" rhino_status rhino_display_list_view_presentation_read(
+    rhino_session* session, rhino_handle handle, uint32_t document, rhino_uuid viewport, rhino_display_presentation* presentation) noexcept {
+    return entry<&Session::interactive, &interactive::State::scene>(
+        session_key_of(session), values::borrowed(presentation), std::bind_back(interactive::scene::read_view_presentation, handle, document, viewport));
 }
 
 extern "C" rhino_status rhino_display_list_interrupt(rhino_session* session, rhino_handle handle, uint64_t hold) noexcept {
     const auto now = interactive::scene::Clock::now();
     return entry<&Session::interactive>(session_key_of(session), [handle, hold, now](interactive::State& held) {
-        return values::require_main_thread().and_then([&] { return held.scene->lists.find(handle); }).and_then([&](const std::shared_ptr<interactive::scene::List>& list) {
-            return interactive::hosts::interrupt(*held.overlays, list, hold, now);
-        });
+        return held.scene->lists.copy(handle).and_then([&](const std::shared_ptr<interactive::scene::List>& list) { return interactive::hosts::interrupt(*held.overlays, list, hold, now); });
     });
 }
 
@@ -413,14 +355,12 @@ extern "C" rhino_status rhino_display_list_apertures_set(rhino_session* session,
     return entry<&Session::interactive, &interactive::State::scene>(
         session_key_of(session),
         [handle, stage, definition, rows, row_count, vertices, vertex_count, now](interactive::scene::Scene& held, CRhinoDisplayPipeline& target) {
-            return values::require_main_thread().and_then([&] {
-                return values::build_from(
-                    [&](std::span<const rhino_display_aperture> posed, std::span<const rhino_display_aperture_vertex> points) {
-                        return interactive::scene::set_apertures(held, handle, definition, target, stage, posed, points, now);
-                    },
-                    values::elements_of(rows, row_count),
-                    values::elements_of(vertices, vertex_count));
-            });
+            return values::build_from(
+                [&](std::span<const rhino_display_aperture> posed, std::span<const rhino_display_aperture_vertex> points) {
+                    return interactive::scene::set_apertures(held, handle, definition, target, stage, posed, points, now);
+                },
+                values::elements_of(rows, row_count),
+                values::elements_of(vertices, vertex_count));
         },
         values::borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
 }
@@ -436,8 +376,8 @@ extern "C" rhino_status rhino_display_list_draw(rhino_session* session, rhino_ha
 extern "C" rhino_status rhino_display_list_drag(rhino_session* session, rhino_handle handle, uint32_t document) noexcept {
     const auto now = interactive::scene::Clock::now();
     return entry<&Session::interactive, &interactive::State::scene>(session_key_of(session), [handle, document, now](interactive::scene::Scene& held) {
-        return values::build_from([&held, now](const std::shared_ptr<interactive::scene::List>& list, const CRhinoDoc& target) { return interactive::gestures::gizmo(held, list, target, now); },
-            held.lists.find(handle),
+        return values::build_from([&held, now](std::shared_ptr<interactive::scene::List> list, const CRhinoDoc& target) { return interactive::gestures::gizmo(held, std::move(list), target, now); },
+            held.lists.copy(handle),
             values::document_of(document));
     });
 }
@@ -461,7 +401,8 @@ extern "C" rhino_status rhino_host_add(rhino_session* session, rhino_handle list
 }
 
 extern "C" rhino_status rhino_host_rebind(rhino_session* session, rhino_handle host, rhino_uuid from, rhino_uuid to) noexcept {
-    return entry<&Session::interactive>(session_key_of(session), std::bind_back(interactive::hosts::rebind, host, std::bit_cast<ON_UUID>(from), std::bit_cast<ON_UUID>(to)));
+    return entry<&Session::interactive, &interactive::State::scene>(session_key_of(session),
+        [=](interactive::scene::Scene& scene) { return scene.hosts.copy(host).and_then([&](const std::shared_ptr<interactive::scene::Host>& held) { return held->rebind(from, to); }); });
 }
 
 extern "C" rhino_status rhino_host_focus(rhino_session* session, uint32_t document) noexcept {
@@ -475,22 +416,6 @@ extern "C" rhino_status rhino_host_widgets_read(rhino_session* session, rhino_ob
             return values::object_of(object).transform([&](const CRhinoObject& found) { values::deliver(receiver, interactive::hosts::widgets_of(held, found)); });
         },
         values::receiver_of(handles));
-}
-
-extern "C" rhino_status rhino_panel_visible(uint32_t document, rhino_uuid panel, bool selected, bool* visible) noexcept {
-    return values::boundary(values::borrowed(visible), [=] {
-        return values::require_main_thread().and_then([=] { return values::document_of(document); }).transform([=](const CRhinoDoc& doc) {
-            return RhinoUiIsTabVisible(doc, std::bit_cast<ON_UUID>(panel), selected);
-        });
-    });
-}
-
-extern "C" rhino_status rhino_panel_open(uint32_t document, rhino_uuid panel, bool selected) noexcept {
-    return values::boundary([=] {
-        return values::require_main_thread().and_then([=] { return values::document_of(document); }).transform([=](const CRhinoDoc& doc) {
-            RhinoUiShowDockbarTab(doc, std::bit_cast<ON_UUID>(panel), true, selected);
-        });
-    });
 }
 
 }

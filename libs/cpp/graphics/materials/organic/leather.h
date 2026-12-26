@@ -48,7 +48,7 @@ typedef struct ROLE(substance, 0.1F) material_leather {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [COLOR]
+// --- [FINISH]
 
 inline auto material_leather_finish::operator()(const Surface_state held) const -> Surface_state {
     const float dome = 1.0F - held.pores;
@@ -63,34 +63,44 @@ inline auto material_leather_finish::operator()(const Surface_state held) const 
         &metal_surface_properties::haze_spread>(filled, held.surface.coat, held.surface.coat_roughness, held.surface.coat_ior, held.surface.roughness * (1.0F - burnish * dome), haze, haze_spread));
 }
 
-// --- [WORK]
+// --- [PERFORATION]
 
 inline auto material_perforation::operator()(const Surface_state held) const -> Surface_state {
     const auto punched = [&] {
         const material_pelt sheet{.heading = turn};
-        const Row_member hole = rows.nearest(sheet.mapped(held.site, 0U), 0.0F, 0U);
+        const Row_element hole = rows.nearest(sheet.mapped(held.site, 0U), 0.0F, 0U);
         const Dual<2> outside = length(hole.along, hole.across) - radius;
         const float seen = noise_visibility(0.5F * held.site.footprint() / radius);
         const float crowd = M_PI_F * radius / (rows.pitch.x * rows.pitch.y);
         const Dual<2> open = mix(Dual<2>(metal::min(crowd * radius, 1.0F)), coverage(outside), seen);
         const Dual<2> bent = lip > 0.0F ? exp(max(outside, 0.0F) * (-1.0F / lip)) * (-lip * seen) + held.site.hidden(crowd * lip, seen) : Dual<2>();
         const auto cloth = with<&metal_surface_properties::opacity>(dielectric_surface(float3(lining), lining_roughness), backing);
-        const Dual<2> height = mix(held.height + bent, Dual<2>(-thickness), open);
+        const Dual<2> height = held.height + mix(bent, Dual<2>(-thickness), open);
         const Dual<2> coat = height + (held.coat - held.height) * (1.0F - open);
-        return held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::height, &Surface_state::coat, &Surface_state::edge>(
-            phase_mixed(held.surface, cloth, open.value), held.constituent + uint(open.value > 0.5F), height, coat, max(held.edge, -outside));
+        const float visible = held.local_visibility * (1.0F - backing * open.value * fiber_horizon(thickness, radius));
+        return held
+            .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::pores, &Surface_state::local_visibility>(
+                phase_mixed(held.surface, cloth, open.value),
+                held.constituent + uint(open.value > 0.5F),
+                height,
+                coat,
+                max(held.edge, -outside),
+                metal::mix(held.pores, 1.0F - backing, open.value),
+                visible);
     };
     return radius > 0.0F && rows.laid() ? punched() : held;
 }
 
-// --- [LEATHER]
+// --- [LAYERING]
 
 inline auto material_leather::operator()(const Surface_state held) const -> Surface_state {
     const bool filmed = finish.film.thickness > 0.0F;
     const auto embossed = [&](const Surface_state raw) { return raw >> hide >> emboss; };
-    const Leveled_ground under = leveled(held, filmed ? finish.film.leveling : 0.0F, embossed(held), embossed);
-    const Surface_state dressed = under.bare >> dye >> dressing;
-    return (filmed ? finish.over(dressed, under.broad, dressed) : dressed) >> perforation >> quilting;
+    const Leveled_substrate under = leveled(held, filmed ? finish.film.leveling : 0.0F, embossed(held), embossed);
+    return quilting.over(under.substrate, [&](const Surface_state strained) {
+        const Surface_state dressed = strained >> dye >> dressing;
+        return (filmed ? finish.over(dressed, under.smoothed_height, dressed) : dressed) >> perforation;
+    });
 }
 
 #endif

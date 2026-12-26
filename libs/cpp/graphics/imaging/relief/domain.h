@@ -9,7 +9,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { relief_planes = 8, relief_side = 1U << 15U, relief_slices = 64, relief_steps = 256 };
+enum { relief_planes = 8, relief_side = 1U << 15U, relief_directions = 8U, relief_slices = 64, relief_steps = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

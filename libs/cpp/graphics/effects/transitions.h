@@ -8,7 +8,7 @@
 
 #include "../shading/aperture.h"
 #include "../shading/color.h"
-#include "../shading/flow.h"
+#include "../shading/motion_blur.h"
 #include "../shading/parameter.h"
 #include "../shading/primitives.h"
 #include "coverage.h"
@@ -36,12 +36,15 @@ typedef enum shader_transition_limit : uint32_t {
     shader_transition_limit_taps = 256U,
     shader_transition_limit_steps = 256U,
     shader_transition_limit_folds = 64U,
+    shader_transition_limit_prisms = 512U,
     shader_transition_limit_shards = 1024U,
     shader_transition_limit_corners = 8U,
     shader_transition_limit_visits = 32768U,
     shader_transition_limit_meetings = 67108864U,
     shader_transition_limit_tile = 32U
 } shader_transition_limit;
+
+enum { shader_transition_lanes = 32U, shader_prism_samples = 4U };
 
 typedef enum shader_picture_fit : uint32_t { shader_picture_fit_stretched, shader_picture_fit_contained, shader_picture_fit_covering } shader_picture_fit;
 
@@ -195,7 +198,7 @@ typedef struct shader_morph_transition {
     float strength PARAMETER("1", 0.0F, 1.0F, "Share of the flow followed");
     float longest PARAMETER("1", 0.0001F, 1.0F, "Longest flow followed, in frames");
     uint32_t reserved;
-    TRANSITION(1U, 6U)
+    TRANSITION(1U, 15U)
 } shader_morph_transition;
 
 typedef struct shader_parallax_transition {
@@ -221,7 +224,7 @@ typedef struct shader_prism_transition {
     shader_transition_light light;
     simd_float4 ground MEANING("Wall and floor behind the prisms, linear, clear at alpha 0");
     simd_float4 side MEANING("Color of the cut edges, linear");
-    simd_float2 count PARAMETER("1", 1.0F, 512.0F, "Prisms across and down, in rows that follow the angle");
+    simd_float2 count PARAMETER("1", 1.0F, shader_transition_limit_prisms, "Prisms across and down, in rows that follow the angle");
     float angle PARAMETER("rad", -6.2831853F, 6.2831853F, "Heading each prism turns toward");
     float turn PARAMETER("rad", 0.1F, 3.1415927F, "Angle between the pictures: a quarter turn is a cube, a half turn a card");
     float perspective PARAMETER("1", 0.0F, 1.0F, "Short side of the frame over the distance of the eye");
@@ -230,8 +233,8 @@ typedef struct shader_prism_transition {
     float lift PARAMETER("1", 0.0F, 1.0F, "Rise toward the eye halfway, in short sides");
     float recede PARAMETER("1", 0.0F, 4.0F, "Retreat from the eye halfway, in short sides");
     float mirror PARAMETER("1", 0.0F, 1.0F, "Share of light the floor returns straight on") USUAL(0.0F, 0.2F);
-    uint32_t reserved[2];
-    SHARED_TRANSITION(4U, 384U)
+    simd_float2 extent MEANING("Size of the drawing surface used to place the prism delays");
+    TRANSITION(shader_prism_samples, 384U)
 } shader_prism_transition;
 
 typedef struct shader_panel_transition {
@@ -305,10 +308,11 @@ typedef struct shader_shatter_transition {
     float push PARAMETER("1", -1.0F, 1.0F, "Share of the speed toward the viewer, the rest leaving along the pane");
     float bounce PARAMETER("1", 0.0F, 1.0F, "Speed pieces keep after they strike each other");
     float clarity PARAMETER("1", 0.0F, 1.0F, "Share of the light the cracked pane lets through, bent by its thickness");
-    float clearing PARAMETER("1", 0.0F, 1.0F, "Share of the transition over which the pieces fade at its end");
+    simd_float2 fade PARAMETER("1", 0.0F, 1.0F, "Start and end of the pieces fading out, in shares of the transition");
     float reveal PARAMETER("1", 0.0F, 1.0F, "Share of the transition the second picture takes to light up");
     uint32_t steps PARAMETER("1", 1U, 256U, "Steps the whole flight is solved in, which times the square of the shards stays within the limit of meetings. 1 is exact while nothing bounces");
     uint32_t shards PARAMETER("1", 1U, 1024U, "Shards held in the buffers. Cracks spread until they need more, from 24 up");
+    uint32_t reserved[3];
 } shader_shatter_transition;
 
 typedef struct shader_shard {
@@ -318,6 +322,7 @@ typedef struct shader_shard {
     float release MEANING("Seconds until it comes loose");
     float fall MEANING("Pull downward that brings it out of the frame in time, in short sides a second squared");
     uint32_t corners;
+    uint32_t rim MEANING("Edges of the original shard present in this convex piece, one bit per edge");
 } shader_shard;
 
 typedef struct shader_shard_pose {
@@ -326,6 +331,20 @@ typedef struct shader_shard_pose {
     packed_float3 spin MEANING("Radians a second");
     metal_packed_quaternion attitude;
 } shader_shard_pose;
+
+typedef struct shader_shard_geometry {
+    simd_float4 sphere;
+    simd_float4 edges[shader_transition_limit_corners];
+    float sweep;
+    uint32_t reserved[3];
+} shader_shard_geometry;
+
+typedef struct shader_shard_layer {
+    packed_float4 color;
+    float depth;
+    uint32_t next;
+    uint32_t index;
+} shader_shard_layer;
 
 typedef struct shader_sand_transition {
     shader_transition_frame frame;
@@ -354,9 +373,11 @@ typedef struct shader_melt_transition {
     TRANSITION(4U, 4U)
 } shader_melt_transition;
 
-static_assert(sizeof(shader_shatter_transition) == 288U && alignof(shader_shatter_transition) == 16U);
-static_assert(sizeof(shader_shard) == 88U && alignof(shader_shard) == 4U);
+static_assert(sizeof(shader_shatter_transition) == 304U && alignof(shader_shatter_transition) == 16U);
+static_assert(sizeof(shader_shard) == 92U && alignof(shader_shard) == 4U);
 static_assert(sizeof(shader_shard_pose) == 52U && alignof(shader_shard_pose) == 4U);
+static_assert(sizeof(shader_shard_geometry) == 160U && alignof(shader_shard_geometry) == 16U);
+static_assert(sizeof(shader_shard_layer) == 28U && alignof(shader_shard_layer) == 4U);
 static_assert(sizeof(shader_sand_transition) == 368U && alignof(shader_sand_transition) == 16U);
 static_assert(sizeof(shader_melt_transition) == 176U && alignof(shader_melt_transition) == 16U);
 
@@ -365,7 +386,7 @@ static_assert(sizeof(shader_melt_transition) == 176U && alignof(shader_melt_tran
 #define KEY_LIGHT .direction = {-0.42F, -0.5F, 0.75F, 0.1F}, .color = {1.0F, 1.0F, 1.0F, 1.0F}, .ior = 1.5F
 #define GLASS_PANE \
     .toughness = 8.0F, .side = 1.0F, .thickness = 0.006F, .irregularity = 0.9F, .rupture = 0.12F, .hold = 0.35F, .settle = 0.05F, .reach = 0.35F, .tumble = 7.0F, .gravity = 9.81F, .bevel = 0.004F, \
-    .depth = 0.12F, .perspective = 0.45F
+    .depth = 0.12F, .perspective = 0.45F, .fade = {1.0F, 1.0F}
 
 // --- [ORDERS]
 

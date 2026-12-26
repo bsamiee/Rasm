@@ -1,4 +1,5 @@
 {
+    "material_log": { "oak": { "wood": "oak", "stem": "broadleaf", "grain": "straight", "trees": 12 } },
     "material_log_anatomy": {
         "oak": {
             "source": "Quercus robur, petraea, alba. Vessels, rays: Richter and Dallwitz fagqu-wh. Years: Wood Research 57(4) 2012. Density: hal-02630990. Color: Maderas 19(2) 2017",
@@ -490,22 +491,23 @@
         }
     },
     "material_timber": {
-        "oak": { "boards": "plank_floor", "profile": "floor", "sawing": "plain", "wood": { "wood": "oak", "stem": "broadleaf", "grain": "straight", "trees": 12 }, "tooling": "brushed", "oiling": "hardwax", "joint": [0.03, 0.02, 0.013], "joint_roughness": 0.9 },
+        "oak": { "boards": "plank_floor", "profile": "floor", "sawing": "plain", "wood": "oak", "tooling": "brushed", "oiling": "hardwax", "joint": [0.03, 0.02, 0.013], "joint_roughness": 0.9 },
         "oak_quarter": { "base": "oak", "sawing": "quarter", "tooling": "planed" },
         "oak_rift": { "base": "oak", "sawing": "rift", "tooling": "planed" },
         "oak_scraped": { "base": "oak", "wood": { "stem": "limby" }, "tooling": "scraped", "oiling": "linseed" },
-        "oak_carved": { "sawing": "plain", "wood": { "wood": "oak", "stem": "broadleaf", "grain": "straight", "trees": 12 }, "tooling": "carved", "oiling": "linseed" },
+        "oak_carved": { "sawing": "plain", "wood": "oak", "tooling": "carved", "oiling": "linseed" },
         "oak_limed": { "base": "oak", "oiling": "limed" },
         "oak_herringbone": { "base": "oak", "boards": "herringbone", "tooling": "planed" },
         "oak_basket": { "base": "oak", "boards": "basket", "tooling": "planed" },
         "oak_blocks": { "base": "oak", "boards": "blocks", "sawing": "end", "tooling": "sanded", "oiling": "linseed" },
-        "oak_end": { "sawing": "end", "wood": { "wood": "oak", "stem": "broadleaf", "grain": "straight", "trees": 12 }, "tooling": "sanded" },
+        "oak_end": { "sawing": "end", "wood": "oak", "tooling": "sanded" },
         "oak_beam_end": { "base": "oak_end", "tooling": "circular_sawn", "greying": "seasoned" },
         "ash": { "sawing": "crown_book", "wood": { "wood": "ash", "stem": "broadleaf", "grain": "straight", "trees": 12 }, "tooling": "sanded", "oiling": "hardwax" },
         "teak": { "base": "oak", "wood": { "wood": "teak", "stem": "tropical" }, "tooling": "planed", "oiling": "linseed" },
         "walnut": { "base": "oak", "wood": { "wood": "walnut" }, "tooling": "planed", "oiling": "linseed" },
         "walnut_book": { "base": "ash", "wood": { "wood": "walnut" }, "oiling": "linseed" },
-        "walnut_burl": { "base": "walnut_book", "sawing": "crown_box", "wood": { "stem": "burl", "grain": "burl" } },
+        "walnut_burl": { "base": "walnut_book", "sawing": "burl", "wood": { "stem": "burl", "grain": "burl" } },
+        "walnut_burl_bookmatched": { "base": "walnut_burl", "sawing": "crown_box" },
         "walnut_crotch": { "base": "walnut_book", "sawing": "center", "wood": { "stem": "forked", "grain": "curly" } },
         "maple": { "base": "oak", "wood": { "wood": "maple" }, "tooling": "planed" },
         "maple_curly": { "base": "ash", "sawing": "quarter", "wood": { "wood": "maple", "grain": "curly" }, "oiling": "linseed" },

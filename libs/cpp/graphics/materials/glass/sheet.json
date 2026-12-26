@@ -24,36 +24,9 @@
         "float": { "sheet": { "matrix": "clear_glass", "faces": [{ "base": "floated" }, { "base": "floated" }], "thickness": 0.006 } },
         "low_iron": { "sheet": { "matrix": "low_iron_glass", "faces": [{ "base": "floated" }, { "base": "floated" }], "thickness": 0.01 } },
         "bronze": { "sheet": { "matrix": "bronze_glass", "faces": [{ "base": "floated" }, { "base": "floated" }], "thickness": 0.006 } },
-        "reeded": {
-            "sheet": {
-                "matrix": "clear_glass",
-                "faces": [
-                    { "name": "reeded", "base": "reeded" },
-                    { "name": "rolled", "base": "rolled" }
-                ],
-                "thickness": 0.004
-            }
-        },
-        "fluted": {
-            "sheet": {
-                "matrix": "low_iron_glass",
-                "faces": [
-                    { "name": "fluted", "base": "fluted" },
-                    { "name": "rolled", "base": "rolled" }
-                ],
-                "thickness": 0.008
-            }
-        },
-        "hammered": {
-            "sheet": {
-                "matrix": "clear_glass",
-                "faces": [
-                    { "name": "hammered", "base": "hammered" },
-                    { "name": "rolled", "base": "rolled" }
-                ],
-                "thickness": 0.004
-            }
-        },
+        "reeded": { "sheet": { "matrix": "clear_glass", "faces": [{ "base": "floated" }, { "name": "rolled", "base": "rolled" }], "thickness": 0.004 }, "roller": { "pitch": [0.0127, 0.0], "depth": 0.0016, "fillet": 0.00022 } },
+        "fluted": { "sheet": { "matrix": "low_iron_glass", "faces": [{ "base": "floated" }, { "name": "rolled", "base": "rolled" }], "thickness": 0.008 }, "roller": { "pitch": [0.025, 0.0], "depth": -0.0022, "fillet": 0.00028 } },
+        "hammered": { "sheet": { "matrix": "clear_glass", "faces": [{ "base": "floated" }, { "name": "rolled", "base": "rolled" }], "thickness": 0.004 }, "roller": { "pitch": [0.0085, 0.0085], "depth": -0.0009, "fillet": 0.00018, "scatter": 0.88, "seed": 3 } },
         "rain": {
             "sheet": {
                 "matrix": "clear_glass",
@@ -125,7 +98,7 @@
         },
         "crown": {
             "sheet": { "matrix": { "absorption": [48.0, 16.0, 26.0], "ior": 1.5234, "dispersion": 0.0156 }, "inclusions": [{ "name": "drawn_seeds", "base": "drawn_seeds" }], "faces": [{ "base": "rolled" }, { "base": "rolled" }], "thickness": 0.0025 },
-            "spin": { "center": [0.15, 0.15], "ring": 0.0003, "ring_pitch": 0.014, "wobble": 0.0014, "bullion": 0.009, "bullion_radius": 0.045, "punty": 0.0025, "punty_radius": 0.014 }
+            "spin": { "center": [0.15, 0.15], "ring": 0.0003, "ring_pitch": 0.014, "striation": 0.000035, "striation_pitch": 0.0028, "wobble": 0.0014, "bullion": 0.009, "bullion_radius": 0.045, "punty": 0.0025, "punty_radius": 0.014 }
         },
         "cast": {
             "sheet": {

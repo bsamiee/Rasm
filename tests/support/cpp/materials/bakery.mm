@@ -116,16 +116,18 @@ auto bake(material_program& program, Region region, id<MTLTexture> output, const
     const auto wrap = region.tiles ? metal_wrap_mode_code_periodic : metal_wrap_mode_code_clamp;
     const material_bake request{
         .domain =
-            {.placement = {.origin = {.x = region.origin[0], .y = region.origin[1], .z = 0.0F}, .texel = region.texel},
-                .width = region.width,
-                .height = region.height,
+            {.placement = {.origin = {.x = region.origin[0], .y = region.origin[1], .z = 0.0F}, .texel = region.texel / static_cast<float>(region.reduction)},
+                .width = region.source_width == 0U ? region.width * region.reduction : region.source_width,
+                .height = region.source_height == 0U ? region.height * region.reduction : region.source_height,
                 .across = wrap,
                 .down = wrap,
                 .overlap = region.overlap,
                 .feather = 0.25F * region.overlap},
         .environment = environment,
         .rows = (__bridge void*)output,
-        .row_mask = (1U << row_count) - 1U
+        .row_mask = (1U << row_count) - 1U,
+        .first = region.first,
+        .reduction = region.reduction
     };
     return accepted(answer([&](const material_error** error) { return material_program_bake(&program, &request, error); }));
 }

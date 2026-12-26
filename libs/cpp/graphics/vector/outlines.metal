@@ -12,17 +12,24 @@ constexpr constant uint simd_lanes = 32U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto snapped(const float2 at) -> float2 {
+static inline auto snap_to_subpixel_grid(const float2 at) -> float2 {
     constexpr float grid = float(vector_pixel_steps);
     return metal::rint(at * grid) / grid;
 }
 
+static inline auto increment_count(device uint& total, device uint& maximum) -> uint {
+    const uint slot = metal::atomic_fetch_add_explicit(reinterpret_cast<device metal::atomic_uint*>(&total), 1U, metal::memory_order_relaxed);
+    slot == vector_none - 1U ? metal::atomic_store_explicit(reinterpret_cast<device metal::atomic_uint*>(&maximum), uint(vector_none), metal::memory_order_relaxed) : void();
+    return slot;
+}
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Tile_sink {
+struct Tile_segment_writer {
     vector_placement placement;
     device vector_tile* tiles;
     device vector_segment* segments;
+    device vector_totals& totals;
     uint capacity;
     float side;
 
@@ -35,13 +42,12 @@ struct Tile_sink {
 
     auto record(const int column, const int row, const Quadratic_arc arc, const float crossing) const -> void {
         device vector_tile& own = tile(column, row);
-        const auto counted = [&] { metal::atomic_fetch_add_explicit(&reinterpret_cast<device metal::atomic_uint&>(own.count), 1U, metal::memory_order_relaxed); };
         const auto stored = [&] {
             const uint slot = metal::atomic_fetch_sub_explicit(&reinterpret_cast<device metal::atomic_uint&>(own.first), 1U, metal::memory_order_relaxed) - 1U;
             const auto written = [&] { segments[slot] = {packed_float2(arc.start), packed_float2(arc.control), packed_float2(arc.end), crossing, uint(&own - tiles)}; };
             slot < capacity ? written() : void();
         };
-        counting() ? counted() : stored();
+        counting() ? void(increment_count(own.count, totals.most)) : stored();
     }
 
     [[gnu::noinline]] auto monotone(const Quadratic_arc arc) const -> void {
@@ -97,7 +103,7 @@ struct Tile_sink {
         fold(Steps<3U>(), float3(arc.start, 0.0F), [&](const uint index, const float3 from) {
             const auto piece = [&] {
                 const Quadratic_arc part = arc.between(float2(from.z, cuts[index]));
-                const float2 to = snapped(part.end);
+                const float2 to = snap_to_subpixel_grid(part.end);
                 monotone({from.xy, metal::clamp(part.control, metal::min(from.xy, to), metal::max(from.xy, to)), to});
                 return float3(to, cuts[index]);
             };
@@ -106,21 +112,21 @@ struct Tile_sink {
     }
 };
 
-struct Arc_sink {
+struct Outline_arc_writer {
     Region region;
     device vector_arc* arcs;
-    device metal::atomic_uint* used;
+    device vector_totals& totals;
     uint capacity;
     uint shape;
 
-    auto operator()(const Quadratic_arc traced) const -> void {
-        const float2 start = snapped(traced.start);
-        const float2 end = snapped(traced.end);
+    [[gnu::noinline]] auto operator()(const Quadratic_arc traced) const -> void {
+        const float2 start = snap_to_subpixel_grid(traced.start);
+        const float2 end = snap_to_subpixel_grid(traced.end);
         const float2 low = metal::min3(start, traced.control, end);
         const float2 high = metal::max3(start, traced.control, end);
         const float2 control = high.x < region.low.x ? 0.5F * (start + end) : traced.control;
         const auto stored = [&] {
-            const uint slot = metal::atomic_fetch_add_explicit(used, 1U, metal::memory_order_relaxed);
+            const uint slot = increment_count(totals.arcs, totals.most);
             slot < capacity ? void(arcs[slot] = {packed_float2(start), packed_float2(control), packed_float2(end), shape}) : void();
         };
         metal::any(low != high) && metal::all(low <= region.high) && high.y >= region.low.y ? stored() : void();
@@ -134,7 +140,7 @@ struct Arc_sink {
 [[kernel, required_threads_per_threadgroup(simd_lanes, 1U, 1U)]] void vector_measure(device vector_contour* const contours [[buffer(0)]],
     const device vector_curve* const curves [[buffer(1)]],
     device vector_station* const stations [[buffer(2)]],
-    const uint index [[threadgroup_position_in_grid]],
+    const uint2 group [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]]) {
     struct Walk {
         float distance;
@@ -142,6 +148,7 @@ struct Arc_sink {
         uint last;
     };
 
+    const uint index = grid_group(group, uint2(simd_lanes, 1U)).x;
     const vector_contour contour = contours[index];
     const uint rounds = (contour.curve_count + simd_lanes - 1U) / simd_lanes;
     const Steps<vector_contour_limit / simd_lanes> steps(rounds);
@@ -206,7 +213,7 @@ struct Arc_sink {
     const float side = float(view.tile_size);
     const float2 low = float2(placement.outline.first) * side;
     const Region region{low, low + float2(placement.outline.extent) * side};
-    const Arc_sink sink{region, arcs, reinterpret_cast<device metal::atomic_uint*>(&totals.arcs), capacity, at};
+    const Outline_arc_writer sink{region, arcs, totals, capacity, at};
     const auto filled = [&] {
         const vector_contour contour = contours[stations[index].contour];
         const Cubic_curve curve = cubic_curve(curves[index]);
@@ -223,11 +230,11 @@ struct Arc_sink {
     device vector_tile* const tiles [[buffer(3)]],
     device vector_segment* const segments [[buffer(4)]],
     const device vector_arc* const arcs [[buffer(5)]],
-    const device vector_totals& totals [[buffer(6)]]) {
+    device vector_totals& totals [[buffer(6)]]) {
     const uint index = grid_index().x;
     const auto placed = [&] {
         const vector_arc arc = arcs[index];
-        const Tile_sink sink{placements[arc.shape], tiles, segments, view.segment_capacity, float(view.tile_size)};
+        const Tile_segment_writer sink{placements[arc.shape], tiles, segments, totals, view.segment_capacity, float(view.tile_size)};
         sink({float2(arc.start), float2(arc.control), float2(arc.end)});
     };
     index < totals.arcs ? placed() : void();

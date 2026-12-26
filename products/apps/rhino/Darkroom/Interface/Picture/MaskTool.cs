@@ -212,7 +212,7 @@ internal static class MaskTool {
     internal static Widget PickCaption(string action, string detail, Point3d at) {
         Readout heading = ((Readout)action).Weighted(Rhino.DocObjects.Font.FontWeight.Semibold);
         Readout plate = detail.Length is 0 ? heading : heading + (Readout)$"\n{detail}";
-        return new WidgetPart(new Primitive.Grip(at) { Marker = GripUserInterfaceObjectShape.Circle }) { Role = WidgetRole.Handle }
+        return new WidgetPart(new Primitive.Grip(at) { Marker = Some(GripUserInterfaceObjectShape.Circle) }) { Role = WidgetRole.Handle }
             + new WidgetPart(new Primitive.Label(plate, at) { Places = LabelPlace.Beside }) { Role = WidgetRole.Label };
     }
 
@@ -278,6 +278,9 @@ internal static class MaskTool {
                 })),
             .. modes,
             .. sources,
+            .. Present(mask).Bind(static layer => layer.Source is CoverageSource.Materials { Ids.IsEmpty: false } materials ? Some(materials.Ids) : None)
+                .Map<Row<DarkroomState>>(ids => Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Part.InspectMaterials"), state =>
+                    DarkroomInterface.InspectMaterials(state.Document, ids, culture))).ToSeq(),
             .. !matching.IsEmpty && tool.Occurrence < matching.Count ? Seq<Row<DarkroomState>>(
                 Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Part.AddOwner", ("name", DarkroomWords.Write(culture, tool.By.Caption))),
                     state => Select(state, tool.By, state.Stack.Find(effect.Id).Map(current => Matches(current.Where, tool.By).Count).IfNone(matching.Count)))) : [],

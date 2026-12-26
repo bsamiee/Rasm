@@ -20,13 +20,13 @@ target_link_libraries(item_tests PRIVATE item Catch2::Catch2WithMain)
 catch_discover_tests(item_tests DISCOVERY_MODE PRE_TEST TEST_PREFIX "item_tests::" EXTRA_ARGS --warn=NoAssertions ADD_TAGS_AS_LABELS)
 ```
 
-- `PRE_TEST` lists cases as `ctest` starts, after signing, where the default runs the binary inside the build and macOS kills an unsigned one
+- Use `PRE_TEST` with the Xcode generator on Apple silicon. Xcode signs the executable after the default `POST_BUILD` discovery would run it
 - `NoAssertions` fails a case that asserted nothing, such as one with an empty range or a callback nothing called
 - `EXTRA_ARGS` holds one `--option=value` item, as discovery quotes a longer list into a single argument Catch2 refuses
 - Further runner options are set on `configData()` of a `Catch::Session` in a `main` of the suite, which links `Catch2::Catch2` alone
-- `PROPERTIES` splits a list value into separate arguments, so an `ENVIRONMENT` of 2 variables is set by a script run after discovery
-- Directory property `TEST_INCLUDE_FILES` appends that script, which calls `set_tests_properties` on the names in `<target>_TESTS`
-- `TEST_PREFIX` keeps equal case names of different executables apart, as CTest names are global to a build tree
+- Escape list separators through generation and discovery to pass several variables as one `PROPERTIES ENVIRONMENT` value
+- For per-case settings, append a script to `TEST_INCLUDE_FILES` after discovery and call `set_tests_properties` on names in `<target>_TESTS`
+- `TEST_PREFIX` distinguishes equal case names from different executables in CTest filters and reports
 - Cases sharing a GPU, document, or other exclusive host resource take one `RESOURCE_LOCK`, as `ctest -j` runs cases of one executable at once
 - `SKIP_IS_FAILURE` fails a skipped case on hosts that must hold every capability, where CTest otherwise reports it as skipped
 - Executables outside Catch2 exit with their `SKIP_RETURN_CODE` on an unsupported host, a `cmake -P` driver through `cmake_language(EXIT <code>)`
@@ -43,7 +43,7 @@ catch_discover_tests(item_tests DISCOVERY_MODE PRE_TEST TEST_PREFIX "item_tests:
 |  [06]   | `<test-executable> --order rand --rng-seed <seed>`                        | In-process order dependence |
 
 - `ctest` exits 0 when a filter matches no case, which `--no-tests=error` turns into a failure
-- CTest starts one process per case, so state leaking between cases shows only when the executable runs them together
+- `catch_discover_tests` registers a process per case. Run cases together in the executable to expose shared process state
 - Rows of a generator share their case's process, so a crash in one row hides every later row
 - Catch2 reseeds before each case and prints its seed, so seed and case name replay every draw
 
@@ -83,7 +83,7 @@ TEST_CASE("decimal text yields its quantity or the reason it holds none") {
 
 Float comparisons fail or pass on special values in ways their names hide:
 - `WithinRel(0, epsilon)` matches 0 alone, as its margin scales with the operands, so `WithinAbs(want, floor) || WithinRel(want, epsilon)` covers both
-- NaN fails every matcher and comparison, so a contract returning it is checked with `std::isnan`
+- Use `std::isnan` for a promised NaN. Inequality also succeeds for unrelated values, and NaN compares unequal to itself
 - `WithinULP` counts in the type of its target, so a `float` result takes a `float` target
 - `RangeEquals(want, close)` takes a tolerance as a predicate over each actual and expected element, and refuses ranges of unequal length
 
@@ -141,7 +141,7 @@ static_assert(!Lends<Table<int>>);
 - Accepted types prove the expression well formed, as a misspelled member satisfies every negated concept
 - `requires` outside a template is a hard error on an invalid expression, so the refused type arrives as a template parameter
 - Constant evaluation refuses undefined behavior, so `static_assert` over an algorithm checks its bounds and lifetimes for those inputs
-- `if consteval` arms and intrinsics run at run time alone, so the same law also runs over values the compiler cannot fold
+- `if consteval` selects separate bodies for constant evaluation and run time, so exercise the law in both when their operations differ
 - Refusals inside a body (`consteval` call, `static_assert`) take `try_compile` beside an accepted source with the same headers and flags
 - `try_compile` takes `NO_CACHE`, as a cached result outlives a header edit, and its `OUTPUT_VARIABLE` is matched against the expected diagnostic
 - `CMAKE_TRY_COMPILE_TARGET_TYPE` of `STATIC_LIBRARY` compiles a probe that has no `main`
@@ -231,19 +231,20 @@ ABI contracts are checked by a client of the installed library:
 
 ## [08]-[METAL]
 
-GPU cases take an executable of their own, which presets for GPU hosts alone register. Each case loads the production library, specializes its function constants, and compares whole buffers, guards included:
+Use a GPU case when the result depends on execution on the device. Load the production library from the fixture's artifact target and use the specialization under study. Pipeline creation establishes availability. Readback observes the shader result. A claim about presentation needs the host's display path.
 
 ```objcpp
 TEST_CASE("doubled values fill their range and leave both guards untouched", "[gpu]") {
     const auto step = GENERATE(-1, 0, 1);
     @autoreleasepool {
         constexpr int guard = std::numeric_limits<int>::min();
-        const auto gpu = checked(Gpu::open(beside_executable("kernels.metallib")));
-        const auto count = checked(gpu.execution_width("doubled")) + step;
+        const auto gpu = checked(Gpu::open(production_library_path()));
+        const auto count = static_cast<int>(checked(gpu.execution_width("doubled"))) + step;
         CAPTURE(count);
         const auto source = std::views::iota(1, count + 1) | std::ranges::to<std::vector>();
+        const auto input = checked(gpu.upload(source));
         const auto output = checked(gpu.upload(std::vector(source.size() + 2UZ, guard)));
-        checked(gpu.dispatch("doubled", source.size(), {{.buffer = checked(gpu.upload(source))}, {.buffer = output, .offset = sizeof(int)}}));
+        checked(gpu.dispatch("doubled", source.size(), {{.buffer = input}, {.buffer = output, .offset = sizeof(int)}}));
         const auto doubled = source | std::views::transform([](int value) static { return value + value; });
         const auto want = std::views::concat(std::views::single(guard), doubled, std::views::single(guard)) | std::ranges::to<std::vector>();
         CHECK_THAT(checked(gpu.read<int>(output)), Catch::Matchers::RangeEquals(want));
@@ -251,19 +252,15 @@ TEST_CASE("doubled values fill their range and leave both guards untouched", "[g
 }
 ```
 
-`Gpu` wraps device, queue, and library in `std::expected`, and `checked` returns a held value, calls `SKIP` for an unsupported capability, and `FAIL` otherwise.
+Here the fixture supplies `production_library_path()` and returns `std::expected` outcomes. `checked` unwraps success, calls `SKIP` for a missing device or required capability and fails on a library, pipeline, resource or submission error. Report the device and missing capability when available.
 
-- `SKIP` names device, capability, and family, and every other refusal (library, pipeline, resource, commit) fails its case
-- Outputs start at a value the kernel cannot write, NaN for floats, with known bytes after them, so an unwritten element and a write past the end fail
-- Grids run below, at, and above `threadExecutionWidth` and the threadgroup extent, as a partial group breaks collectives and tile loads
-- Width, height, strides, and binding offsets all differ, so a swapped axis or an ignored offset changes the result
-- Cases run over one library per math mode production compiles, as relaxed math reorders sums and changes special values
-- Each function constant changing a binding or formula gets a row, as specialization compiles a different kernel
-- Expected values come from the definition or its inverse in `double` on the CPU, as a port of the shader's formula shares its mistakes
-- Failures on images name coordinate, variant, wanted value, and read value, as printed ranges hide where they differ
-- Private resources are copied to shared storage, and the copy completes, before the CPU reads them
-- Waits for `MTL4CommitFeedback` are bounded and end the process at their limit, and a nil `error` precedes every read
-- Each limit on a loop takes equal output at the limit and at ten times it, over a grid that finishes with no limit at all
-- Feedback handlers retain the state they write and each resource of the commit, as a case ending at its deadline releases what the GPU still reads
-- Dependent passes and a resource reused by the next commit run in one case, as a missing barrier leaves stale data in it
-- Use `cpp:metal` for devices, GPU families, validation layers, and synchronization
+- Choose a sentinel outside the valid output, such as NaN for finite results. Compare both guards and every promised write
+- For partial groups, straddle the pipeline's SIMD and tile widths. For fixed groups, vary the logical extent inside legal launches
+- Use distinct dimensions, strides and aligned offsets to expose a swapped axis or ignored offset
+- Match production math mode and function constants where they change arithmetic, special values or resource layout
+- Derive expected values from an independent definition, inverse or higher-precision reference. Name the coordinate, variant, expected and actual values
+- For a saturating control compare the maximum with a larger accepted value. For a partition, put a decisive contribution just beyond its boundary
+- For a global reduction, place competing winners in different partitions and include the tie rule. Compare against the entire input
+- For a dependency or reuse defect, keep the producer and consumer in one case. A CPU wait between passes can hide a missing GPU barrier
+
+Bound the feedback wait and fail the case on timeout. A submission retains its resources and feedback state through completion even after the case ends. Read only after successful `MTL4CommitFeedback` and CPU visibility, including completion of a private-to-shared copy when required. Use `cpp:metal` for device support and synchronization.

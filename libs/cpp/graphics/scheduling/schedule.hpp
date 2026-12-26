@@ -7,7 +7,10 @@
 #include <simd/vector_types.h>
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <concepts>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -16,12 +19,14 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stop_token>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "graphics/pacing/pace.h"
 #include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/pipelines.hpp"
 
 #pragma clang assume_nonnull begin
@@ -29,6 +34,8 @@
 namespace graphics::scheduling {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [PASS_DESCRIPTORS]
 
 struct Range {
     id<MTLBuffer> buffer;
@@ -41,6 +48,12 @@ struct Argument {
     std::variant<Range, std::vector<std::byte>, id<MTLAccelerationStructure>> value;
 };
 
+enum class Axes : std::uint8_t { x = 1U, y = 2U, xy = 3U, z = 4U, xz = 5U, yz = 6U, xyz = 7U };
+
+struct Strided {};
+
+struct Collective {};
+
 struct Pass {
     Kernel kernel;
     MTLSize grid{};
@@ -51,7 +64,7 @@ struct Pass {
     std::optional<MTLSize> group{};
     std::size_t scratch{};
     double weight{1.0};
-    bool whole{};
+    std::variant<Axes, Strided, Collective> partition{Axes::xyz};
 };
 
 struct Access {
@@ -70,10 +83,17 @@ struct Framework {
     std::function<void(id<MTL4CommandBuffer>)> encode;
 };
 
+// --- [COMMAND_SUBMISSION]
+
 struct Usage {
     double longest{};
     double seconds{};
     std::uint64_t peak{};
+};
+
+struct Timeline {
+    std::chrono::steady_clock::time_point (*now)() noexcept {std::chrono::steady_clock::now};
+    std::stop_token stop{};
 };
 
 class Machine {
@@ -89,29 +109,33 @@ public:
 private:
     friend class Schedule;
 
-    struct Frame;
+    struct Command_slot;
 
-    static constexpr auto overlapping = 1UZ;
+    static constexpr auto max_pending_buffers = 1UZ;
 
     explicit Machine(std::unique_ptr<Pipelines> pipelines)
-        : pipelines_{std::move(pipelines)} {}
+        : pipelines_{std::move(pipelines)} {
+        dispatch_queue_set_specific(submissions_, this, this, nullptr);
+    }
 
     std::unique_ptr<Pipelines> pipelines_;
-    std::array<std::shared_ptr<Frame>, overlapping + 1U> frames_{};
-    std::size_t begun_{};
-    std::size_t landed_{};
-    dispatch_semaphore_t turn_{dispatch_semaphore_create(1)};
-    dispatch_group_t resting_{dispatch_group_create()};
-    Cost moving_{};
-    bool endless_{};
-    bool refused_{};
+    std::array<std::shared_ptr<Command_slot>, max_pending_buffers + 1U> command_slots_{};
+    std::size_t submitted_count_{};
+    std::size_t completed_count_{};
+    dispatch_queue_t submissions_{dispatch_queue_create(nullptr, DISPATCH_QUEUE_SERIAL)};
+    std::thread::id owner_{};
+    std::condition_variable_any available_{};
+    std::chrono::steady_clock::time_point last_completion_{};
+    std::chrono::steady_clock::time_point resume_after_{};
+    Pipeline::Timing transfer_cost_{};
+    bool submissions_revoked_{};
     Usage usage_{};
-    mutable std::mutex counting_{};
+    mutable std::mutex state_mutex_{};
 };
 
 class Schedule {
 public:
-    Schedule(Machine& machine, id<MTL4CommandQueue> queue, scheduling_pace pace = scheduling_pace_shared);
+    Schedule(Machine& machine, id<MTL4CommandQueue> queue, scheduling_pace pace = scheduling_pace_shared, Timeline timeline = {});
 
     ~Schedule();
 
@@ -126,9 +150,15 @@ public:
     auto finish() -> std::expected<void, Failure>;
 
 private:
-    auto divided(const Pass& pass, Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> std::expected<void, Failure>;
-    auto placed(Cost& cost, double work, std::invocable auto encode) -> std::expected<void, Failure>;
-    auto alone(std::invocable auto encode) -> std::expected<void, Failure>;
+    struct Release {
+        auto operator()(Machine* machine) const noexcept -> void;
+    };
+
+    auto encode_partition(const Pass& pass, const Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> std::expected<void, Failure>;
+    auto encode_with_budget(Pipeline::Timing& timing, double work, std::invocable auto encode, std::function<std::expected<void, Failure>()> split = {}) -> std::expected<void, Failure>;
+    auto encode_in_separate_buffer(std::invocable auto encode) -> std::expected<void, Failure>;
+    auto record(std::invocable auto operation) -> std::expected<void, Failure>;
+    auto abandon() -> void;
 
     auto claim() -> std::expected<void, Failure>;
     auto begin() -> std::expected<void, Failure>;
@@ -138,10 +168,12 @@ private:
 
     Machine& machine_;
     id<MTL4CommandQueue> queue_;
-    std::shared_ptr<std::expected<void, Failure>> fate_{std::make_shared<std::expected<void, Failure>>()};
-    std::shared_ptr<Machine::Frame> frame_{};
+    std::unique_ptr<Machine, Release> turn_{};
+    std::shared_ptr<std::expected<void, Failure>> completion_result_{std::make_shared<std::expected<void, Failure>>()};
+    std::shared_ptr<Machine::Command_slot> frame_{};
+    Timeline timeline_;
     scheduling_pace pace_{};
-    bool claimed_{};
+    std::atomic_flag recording_{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -152,7 +184,9 @@ auto bytes(const Value& value) -> std::vector<std::byte> {
     return std::as_bytes(std::span{&value, 1UZ}) | std::ranges::to<std::vector>();
 }
 
-auto load(Pipelines& pipelines, std::span<const Pass> passes, scheduling_pace pace) -> double;
+auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool;
+
+auto load(const Pipelines& pipelines, std::span<const Pass> passes, scheduling_pace pace) -> double;
 
 auto encoded(Pipelines& pipelines, std::span<const Pass> passes, id<MTLComputeCommandEncoder> encoder) -> std::expected<void, Failure>;
 

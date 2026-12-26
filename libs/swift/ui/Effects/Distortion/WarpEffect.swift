@@ -21,6 +21,12 @@ internal enum WarpFunction: String, EffectFunction {
 
     var usage: Shader.UsageType { .layerEffect }
     var moves: Bool { self != .emboss }
+    var textureName: String? {
+        switch self {
+        case .warp, .pixelSort: nil
+        case .ripple, .displacement, .emboss: "image_\(name)"
+        }
+    }
 }
 
 public protocol CoordinateWarp: DrawnEffect { func warp(in size: CGSize, pointLength: CGFloat, context: EffectContext) -> WarpDrawing? }
@@ -345,7 +351,7 @@ extension WarpEffect {
             let amount = axes * Float(strength)
             let radius = Float(sampleRadius * context.pixelLength)
             let record = DisplacementUniforms(map: (map ?? .whole).record(at: context.time), strength: amount, radius: radius, photographic: map == nil ? 1 : 0)
-            let reach = simd_max(SIMD2(repeating: radius), simd_abs(amount))
+            let reach = simd_max(SIMD2(repeating: radius), simd_abs(amount)) + Float(context.pixelLength * 0.5)
             return radius.isNormal && radius > 0 && amount.x.isFinite && amount.y.isFinite && amount != .zero
                 ? EffectDraw(warp: .displacement, record, images: [map?.picture(in: size)?.image], reach: reach) : .unchanged
         }
@@ -617,41 +623,81 @@ extension CGSize { internal var extent: SIMD2<Float> { SIMD2(Float(width), Float
 extension UnitPoint { fileprivate var vector: SIMD2<Float> { SIMD2(Float(x), Float(y)) } }
 
 extension EffectDraw {
-    internal init(warp function: WarpFunction, _ record: some BitwiseCopyable, payload: Data = Data(), images: [Image?] = [], reach: SIMD2<Float>) {
-        self.init(function, record, payload: payload, images: images, reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
+    internal init(warp function: WarpFunction, _ record: some BitwiseCopyable, payload: Data = Data(), images: [Image?] = [], reach: SIMD2<Float>, inlineFailure: InlinePass.Requirement? = nil) {
+        self.init(function, record, payload: payload, images: images, reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)), inlineFailure: inlineFailure)
     }
 }
 
 extension CoordinateWarp {
     public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         warp(in: size, pointLength: 1, context: context).flatMap { warp in
-            switch Result(catching: { () throws(RenderingError) in try ImageWarp.chain(warp.maps) }) {
-            case .success(let maps): EffectDraw(warp: .warp, warp.share.record(at: context.time), payload: Data(maps), images: [warp.share.follows?.picture(in: size)?.image], reach: warp.reach)
-            case .failure: nil
+            let footprint = warp.maps.last?.sampling == .nearest ? 0 : Float(context.pixelLength * 0.5)
+            return switch Result(catching: { () throws(RenderingError) in try ImageWarp.chain(warp.maps) }) {
+            case .success(let maps):
+                EffectDraw(warp: .warp, warp.share.record(at: context.time), payload: Data(maps), images: [warp.share.follows?.picture(in: size)?.image], reach: warp.reach + footprint)
+            case .failure: EffectDraw(warp: .warp, UInt32.zero, reach: .zero, inlineFailure: .textureInputs)
             }
         } ?? .unchanged
     }
 
     public func encode(
         source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) { try encode(source: source, image: image, destination: destination, limit: nil, coverage: nil, context: context, budget: budget, session: session, into: &graph) }
+
+    public func encode(
+        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, limitedBy limit: EffectLimit, coverage: Coverage.Raster?, context: EffectContext, budget: EffectBudget,
+        session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) { try encode(source: source, image: image, destination: destination, limit: limit, coverage: coverage, context: context, budget: budget, session: session, into: &graph) }
+
+    private func encode(
+        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, limit: EffectLimit?, coverage: Coverage.Raster?, context: EffectContext, budget: EffectBudget,
+        session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         let pixels = CGSize(width: source.width, height: source.height)
+        try destination.requireExtent(of: [source])
+        let stored = context.destination.stored(in: source.pixelFormat)
+        let output = context.destination.stored(in: destination.pixelFormat)
         switch isEnabled(context: context, budget: budget) ? warp(in: pixels, pointLength: 1 / context.pixelLength, context: context) : nil {
-        case nil: try EffectDraw.unchanged.encode(source: source, destination: destination, context: context, into: &graph)
+        case nil: try graph.transferEffect(source, into: destination, context: context)
         case let warp?:
-            try RenderingError.require(warp.share.follows?.readsPicture != true || image != nil, .requiredInput)
-            let share = warp.share.record(at: context.time)
-            let coverage = try warp.share.follows.map { follows throws(RenderingError) in
-                let baked = try session.resources(of: WarpDrawing.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
-                    try allocator.texture(width: source.width, height: source.height, pixelFormat: .r32Float, label: "Warp.Share")
+            let mask = try limit.map { limit throws(RenderingError) in try limit.prepare(coverage, over: destination, context: context, session: session, into: &graph) }
+            let varying = warp.share.record(at: context.time)
+            let frame = EffectFrame(context, in: source.pixelFormat, size: 0)
+            let applies = varying.least != 1 && varying.coverage.kind != .constant
+            try RenderingError.require(!applies || warp.share.follows?.readsPicture != true || image != nil, .requiredInput)
+            let field: (any MTLTexture)? =
+                switch (applies, mask) {
+                case (false, nil): nil
+                default: try graph.effectTexture(like: destination, format: .rg32Float, label: "Warp.Strength")
                 }
-                let working = context.withTime(context.time, destination: context.destination.stored(in: source.pixelFormat))
-                try follows.draw(in: working.size(of: baked), context: working, budget: budget).encode(source: source, destination: baked, context: working, into: &graph, image: image)
-                return baked
+            switch field {
+            case let field?:
+                let white = EffectLimit(least: 1).record(at: context.time)
+                let shape = applies ? varying.coverage : Coverage.whole.record(at: context.time)
+                let fraction = VaryingUniforms(coverage: shape, value: 1, least: varying.least)
+                let prepared = EffectLibrary.pass(
+                    "warp_strength", textures: [field, source, applies ? image : nil, mask?.texture], buffers: [.value(frame), .value(fraction), .value(mask?.record ?? white)])
+                try EffectLibrary.encode([prepared], into: &graph)
+            case nil: ()
             }
-            let warped = ImageWarp(warp.maps, share: share.value, leastShare: share.least, shareCoverage: coverage)
-            try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
-                try warped.passes(from: input, into: output)
+            let warped = ImageWarp(warp.maps, share: varying.value, leastShare: field == nil ? 0 : -1, shareCoverage: field)
+            switch (mask, field) {
+            case (let mask?, let field?):
+                let format: MTLPixelFormat = destination.pixelFormat == .rgba32Float && destination.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
+                let picture = try graph.effectTexture(like: destination, format: format, label: "Warp.Picture")
+                try EffectLibrary.filter(Self.self, source: source, image: nil, destination: picture, context: context, session: session, into: &graph, destinationSpace: stored.linear) {
+                    input, output, _ throws(RenderingError) in try warped.passes(from: input, into: output)
+                }
+                let target = try StorageIdentity.overlaps(source, destination) ? graph.effectTexture(like: destination, label: "Warp.Destination") : destination
+                let present = EffectLibrary.pass(
+                    "moved_image", textures: [target, source, picture, field],
+                    buffers: [.value(frame), .value(stored.linear.displayEncoding), .value(output.displayEncoding), .value(mask.record.blending)])
+                try EffectLibrary.encode([present], into: &graph)
+                try graph.encode(target === destination ? [] : ImagePresentation.copy(target, into: destination))
+            default:
+                try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
+                    try warped.passes(from: input, into: output)
+                }
             }
         }
     }

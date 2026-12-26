@@ -43,6 +43,7 @@
 #include "rhino/values/pixels.h"
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
+#include "rhino/viewport/views.hpp"
 
 namespace rhino::interactive::scene {
 
@@ -317,7 +318,7 @@ auto exposure_of(const Reader& reader, const rhino_inset& inset, const Candidate
     const auto document = document_of(view);
     const auto active = viewport::active_viewport_of(parent);
     const auto selected = [&] -> std::optional<const CRhinoViewport&> {
-        const auto found = viewport::capture_viewport(*document, inset.viewport);
+        const auto found = viewport::viewport_in(*document, inset.viewport);
         return found ? std::optional<const CRhinoViewport&>{found->get()} : std::nullopt;
     };
     const auto source = target && document ? selected() : active;

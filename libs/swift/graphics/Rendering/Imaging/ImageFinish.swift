@@ -98,11 +98,11 @@ extension NoiseMaskParameters: ImageKernel {
         let (texels, most) = (target.width * target.height, Int(NoiseMaskLimit.texels.rawValue))
         try RenderingError.require(texels <= most, .capacity(texels, limit: most))
         try RenderingError.require(frames > 0 && target.height.isMultiple(of: Int(max(frames, 1))) && spread.isFinite && spread > 0 && persistence.isFinite && persistence > 0, .parameters)
-        let steps = min(max(Int(NoiseMaskLimit.visits.rawValue) / texels, 1), Int(NoiseMaskLimit.steps.rawValue))
+        let steps = min(Int(NoiseMaskLimit.steps.rawValue), max(1, Int(NoiseMaskLimit.visits.rawValue) / texels - 1))
         let ranks = try ImageGPU.surface(target)
         func round(from first: Int) -> Self {
             var record = self
-            (record.first, record.steps) = (UInt32(first), UInt32(steps))
+            (record.first, record.steps) = (UInt32(first), UInt32(min(steps, texels - first)))
             return record
         }
         let ranked = stride(from: 0, to: texels, by: steps).map { first in
@@ -110,7 +110,7 @@ extension NoiseMaskParameters: ImageKernel {
                 "noise_mask_ranks", into: ranks, buffers: [.value(round(from: first))],
                 grid: .threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: Int(NoiseMaskLimit.threads.rawValue), height: 1, depth: 1)))
         }
-        return ranked + [ImageGPU.kernel(Self.function, into: target, reading: [ranks], buffers: [.value(round(from: 0))])]
+        return ranked + [ImageGPU.kernel(Self.function, into: target, reading: [ranks], buffers: [.value(self)])]
     }
 }
 

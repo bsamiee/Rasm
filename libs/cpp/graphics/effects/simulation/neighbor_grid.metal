@@ -6,8 +6,9 @@
     const device float* points [[buffer(0)]], device metal::atomic_uint* counts [[buffer(1)]], device uint2* slots [[buffer(2)]], constant neighbor_grid& grid [[buffer(3)]]) {
     const uint index = grid_index().x;
     const Neighbor_cells cells{grid};
-    const device float* const at = points + index * grid.stride;
-    const uint bucket = cells.bucket(cells.at(float3(at[0], at[1], grid.stride > 2U ? at[2] : 0.0F)));
+    const device float* const at = points + ulong(index) * grid.stride;
+    const float3 point(at[0], at[1], grid.stride > 2U ? at[2] : 0.0F);
+    const uint bucket = present(point) ? cells.bucket(cells.at(point)) : cells.bucket(cells.last()) + 1U;
     slots[index] = uint2(bucket, metal::atomic_fetch_add_explicit(counts + bucket, 1U, metal::memory_order_relaxed));
 }
 

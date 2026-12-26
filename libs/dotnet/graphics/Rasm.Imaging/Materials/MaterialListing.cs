@@ -1,18 +1,22 @@
+using System.Collections.Generic;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Resources;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Shading;
+using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MaterialChannel(
-    material_property Property, string Name, string Exchange, ImmutableArray<string> Inputs, bool Color, bool Derived, int Lanes, parameter_unit Unit, string Code, float Least, float Most,
-    string Meaning, ImmutableArray<float> Unformed) {
+    material_property Property, string Name, string Exchange, Seq<string> Inputs, bool Color, bool Derived, int Lanes, parameter_unit Unit, string Code, float Least, float Most,
+    string Meaning, Seq<float> Unformed) {
     internal bool Covers(MaterialChannel other) => other.Property != Property && Property <= other.Property && (int)other.Property + other.Lanes <= (int)Property + Lanes;
 }
 
@@ -26,9 +30,35 @@ public sealed record MaterialParameter(
     public Option<float> UsualLeast { get; init; }
     public Option<float> UsualMost { get; init; }
 
+    public bool CanVary => Cases.IsEmpty && Scalar is material_scalar.float32 or material_scalar.int32 or material_scalar.uint32;
+
     public string Named(MaterialCase held) => held.Name[Enumeration.Map(static name => name.Length + 1).IfNone(0)..];
 
     public Option<MaterialCase> Case(string name) => toSeq(Cases).Find(held => string.Equals(Named(held), name, StringComparison.Ordinal));
+
+    public static Unicolour ReadColor(Arr<double> lanes)
+        => new(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, lanes[0], lanes[1], lanes[2], toSeq(lanes).At(3).IfNone(1d));
+
+    public Arr<double> ColorLanes(Unicolour color) => Gamut.StandardRgb.Linear(color) switch {
+        var rgb when Lanes is 4 => [rgb.X, rgb.Y, rgb.Z, rgb.W],
+        var rgb => [rgb.X, rgb.Y, rgb.Z],
+    };
+
+    public Fin<JsonNode> Encode(Arr<double> lanes)
+        => Fault.Unless(lanes.Count == Lanes && lanes.ForAll(lane => double.IsFinite(lane)
+            && (Scalar is material_scalar.float32 || double.IsInteger(lane))
+            && (Cases.IsEmpty || Cases.Any(item => item.Value == lane))
+            && Least.ForAll(least => lane >= least) && Most.ForAll(most => lane <= most)), ImagingReason.Range, (Path, lanes))
+            .Map(_ => lanes switch {
+                [var value] => toSeq(Cases).Find(held => held.Value == value).Match(Some: held => Named(held), None: () => Encode(value)),
+                _ => new JsonArray([.. lanes.Map(Encode)]),
+            });
+
+    public JsonNode Encode(double lane) => Scalar switch {
+        material_scalar.float32 => JsonValue.Create((float)lane),
+        material_scalar.int32 => JsonValue.Create((int)lane),
+        material_scalar.uint32 or material_scalar.uint16 or material_scalar.uint8 => JsonValue.Create((uint)lane),
+    };
 
     public double[] Read(ReadOnlySpan<byte> record) {
         double[] lanes = new double[Lanes];
@@ -64,17 +94,32 @@ public sealed record MaterialStage(
     public float Width { get; init; }
 
     public Option<MaterialPreset> Preset(string name) => toSeq(Presets).Find(preset => string.Equals(preset.Name, name, StringComparison.Ordinal));
+
+    public bool IsColor(material_varying control) => Parameters.Any(parameter => parameter.Color && control.offset >= parameter.Offset &&
+        control.offset < parameter.Offset + int.Min(3, parameter.Lanes) * parameter.Scalar.Size);
 }
 
-public sealed record MaterialListing(string Digest, JsonElement Interface, ImmutableArray<MaterialStage> Stages, ImmutableArray<MaterialStage> Parts, ImmutableArray<MaterialChannel> Channels) {
+public sealed record MaterialListing {
+    public string Digest { get; init; } = "";
+    public JsonElement Interface { get; init; }
+    public ImmutableArray<MaterialStage> Stages { get; init; } = [];
+    public ImmutableArray<MaterialStage> Parts { get; init; } = [];
+    public ImmutableArray<MaterialChannel> Channels { get; init; } = [];
+
     private static readonly JsonSerializerOptions s_json = new(JsonSerializerOptions.Strict) {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-        Converters = { new JsonStringEnumConverter(), new OptionConverterFactory() },
+        Converters = { new JsonStringEnumConverter(), new OptionConverterFactory(), new SeqConverterFactory() },
     };
 
     public static ReadOnlyMemory<byte> Source { get; } = Embedded();
 
-    public static MaterialListing Current { get; } = JsonSerializer.Deserialize<MaterialListing>(Source.Span, s_json) ?? throw new JsonException(nameof(MaterialListing));
+    public static MaterialListing Current { get; } = Read(Source.Span);
+
+    private static readonly FrozenDictionary<string, MaterialChannel> s_channels = Current.Channels.ToFrozenDictionary(static channel => channel.Exchange, StringComparer.Ordinal);
+
+    public static Option<MaterialChannel> Channel(string exchange) => Optional(s_channels.GetValueOrDefault(exchange));
+
+    public static MaterialListing Read(ReadOnlySpan<byte> source) => JsonSerializer.Deserialize<MaterialListing>(source, s_json) ?? throw new JsonException(nameof(MaterialListing));
 
     private static byte[] Embedded() {
         using Stream listing = typeof(MaterialListing).Assembly.GetManifestResourceStream("materials.json") ?? throw new MissingManifestResourceException("materials.json");

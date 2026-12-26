@@ -7,6 +7,15 @@
 #include "../structure/fractures.h"
 #include "../structure/relief.h"
 
+#ifdef __METAL_VERSION__
+#include "../../shading/filtered_fields.h"
+#include "../../shading/pigment.h"
+#include "../../shading/strewing.h"
+#include "../../shading/substances.h"
+#include "../aggregates/matrix.h"
+#include "../structure/solids.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_ripples {
@@ -38,7 +47,7 @@ typedef struct ROLE(wear, 1.0F) material_treads {
     float disorder PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn of a foot from that direction");
     uint32_t seed MEANING("Draw of the steps");
 #ifdef __METAL_VERSION__
-    auto operator()(const Surface_location at) const -> struct Trodden;
+    auto operator()(const Surface_location at) const -> struct Impression_relief;
 #endif
     STAGE
 } material_treads;
@@ -58,7 +67,7 @@ typedef struct ROLE(wear, 2.0F) material_ruts {
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction driven in");
     uint32_t seed MEANING("Draw of the wheels");
 #ifdef __METAL_VERSION__
-    auto operator()(const Surface_location at) const -> struct Trodden;
+    auto operator()(const Surface_location at) const -> struct Impression_relief;
 #endif
     STAGE
 } material_ruts;
@@ -79,9 +88,7 @@ typedef struct ROLE(substance, 1.0F) material_bed {
     float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that passes through those pores") USUAL(0.4F, 0.95F);
     uint32_t seed MEANING("Draw of the bed");
 #ifdef __METAL_VERSION__
-    auto grained(const Surface_location at) const -> Dual<2>;
-
-    auto formed(const Surface_state held, const Dual<2> rough) const -> Surface_state;
+    auto formed(const Surface_state held, const Dual<2> openness = 1.0F) const -> Particle_bed;
 #endif
     STAGE
 } material_bed;
@@ -94,7 +101,10 @@ typedef struct ROLE(substance, 1.0F) material_stones {
     float dusting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a stone's face the matter around it clings to") USUAL(0.0F, 0.6F);
 #ifdef __METAL_VERSION__
     template <typename Recess>
-    auto settled(const Surface_state held, const Recess recess, const Dual<2> beneath = Dual<2>()) const -> Surface_state;
+    auto settled(const Particle_bed bed, const Recess recess) const -> Surface_state;
+
+    template <typename Recess, typename Finish>
+    auto settled(const Particle_bed bed, const Recess recess, const Finish finish) const -> Surface_state;
 
     auto over(const Surface_state held, const material_bed bed) const -> Surface_state;
 #endif
@@ -119,29 +129,36 @@ typedef struct ROLE(substance, 1.0F) material_granular {
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/pigment.h"
-#include "../../shading/strewing.h"
-#include "../../shading/substances.h"
-#include "../aggregates/matrix.h"
-#include "../structure/solids.h"
-
-struct Trodden {
+struct Impression_relief {
     Dual<2> rise;
-    Dual<2> pressed;
+    Dual<2> compaction;
 
-    auto sunk(const Dual<2> edge, const Dual<2> floor, const float depth, const float steepness, const float rim) const -> Trodden {
-        constexpr float settled = 0.25F;
-        const Dual<2> wall = edge * steepness + rim;
-        const Dual<2> hole = (wall + floor + sqrt(squared(wall - floor) + settled * settled * depth * depth)) * 0.5F;
-        const Dual<2> pushed = rim > 0.0F ? exp(max(edge, 0.0F) * (-steepness / rim)) * rim : Dual<2>();
-        const bool trodden = pressed.value > 0.5F;
-        return {edge.value < 0.0F ? (trodden ? min(rise, hole) : hole) : trodden ? rise : max(rise, pushed), max(pressed, coverage(edge))};
+    auto apply(const Surface_state ground) const -> Surface_state { return ground.with<&Surface_state::wear>(metal::max(ground.wear, compaction.value)).raised(rise); }
+
+    static auto reach(const float steepness, const float rim) -> float { return safe_div(-metal::log(unseen_energy) * rim, steepness); }
+
+    template <typename Floor>
+    auto imprint(const Dual<2> edge, const Floor floor, const float steepness, const float rim) const -> Impression_relief {
+        const bool trodden = compaction.value > 0.5F;
+        const Dual<2> inside = coverage(edge);
+        const auto sunk = [&] {
+            const Dual<2> bottom = floor();
+            const Dual<2> wall = edge * steepness + rim;
+            const Dual<2> hole = steepness > 0.0F ? mix(bottom, wall, coverage(bottom - wall)) : bottom;
+            return trodden ? min(rise, hole) : hole;
+        };
+        const auto displaced = [&] {
+            const Dual<2> pushed = rim * steepness > 0.0F ? exp(max(edge, 0.0F) * (-steepness / rim)) * rim : Dual<2>();
+            return max(rise, pushed);
+        };
+        const Dual<2> outside = trodden || inside.value == 1.0F ? rise : displaced();
+        return {inside.value > 0.0F ? mix(outside, sunk(), inside) : outside, max(compaction, inside)};
     }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [WIND]
+// --- [RIPPLES]
 
 inline auto material_ripples::operator()(const Surface_location at) const -> Dual<2> {
     constexpr float waves = 2.0F;
@@ -152,144 +169,166 @@ inline auto material_ripples::operator()(const Surface_location at) const -> Dua
     const Dual<2> crosswind = plane_axis(at, float2(-heading.y, heading.x)) * (1.0F / (metal::max(run, 1.0F) * wavelength));
     const Place<2, 2, true> place{{{{downwind, crosswind}}}, metal::float2x2(1.0F), int2(0), 0U, 0U};
     const Dual<2> phase = phasor_noise(Wavelets<>{waves, spread, impulses, {0.0F}}, seed)(place);
-    const float lee = metal::min(2.0F / (index * metal::tan(repose)), 0.5F);
+    const float lee = metal::min(safe_div(2.0F, index * metal::tan(repose), 0.5F), 0.5F);
     const Dual<2> climb = place.averaged(wave_form(1.0F - lee, 0.0F, lee), phase);
     const float cycles = waves * metal::length(downwind.slope);
     const float seen = noise_visibility(cycles);
-    const float steepness = 13.0F / 12.0F * (1.0F / (1.0F - lee) + 1.0F / lee) * cycles * cycles;
+    const float steepness = 13.0F / 12.0F * (1.0F / (1.0F - lee) + 1.0F / lee) * waves * waves;
     const float eased = metal::min(crowding * cycles / metal::max(metal::length(phase.slope), FLT_MIN), 1.0F);
-    return (climb + squared(climb)) * (0.5F * eased) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, (1.0F - seen * seen) * steepness);
+    return (climb + squared(climb)) * (0.5F * eased) + hidden(downwind, steepness, seen);
 }
 
-// --- [FEET]
+// --- [FOOTPRINTS]
 
-inline auto material_treads::operator()(const Surface_location at) const -> Trodden {
+inline auto material_treads::operator()(const Surface_location at) const -> Impression_relief {
     constexpr float heel_width = 0.36F;
     constexpr float ball_width = 0.5F;
     constexpr float waist = 0.4F;
     constexpr float inward = 0.35F;
     constexpr float lightest = 0.5F;
-    constexpr float faded = 8.0F;
     constexpr float chevron = 0.35F;
     constexpr float flank = 0.2F;
     constexpr float arch = 1.6F;
     constexpr float printed = 0.7F;
     const float heel = heel_width * width - 0.5F * size;
-    const float stretch = size - (heel_width + ball_width) * width;
-    const Dual<2> strayed = crumbling > 0.0F ? ruggedness(at, width, 0.5F, branch(seed, 1U)) * crumbling : Dual<2>();
+    const float stretch = metal::max(size - (heel_width + ball_width) * width, 0.0F);
+    const bool active = spacing * width * size * share > 0.0F;
+    const Dual<2> strayed = active && crumbling > 0.0F ? ruggedness(at, width, 0.5F, branch(seed, 1U)) * crumbling : Dual<2>();
     const auto barred = [&, bars = wave_form(flank, flank, flank)](const Dual<2> across) {
-        const Response mean = bars.averaged(across.value, Blur::of(across.slope, 0.0F));
+        const auto mean = bars.averaged(across.value, Blur::of(across.slope, 0.0F));
         return across.mapped(mean.level, mean.rate, mean.bend) * tread;
     };
-    const auto stepped = [&](const Trodden over, const Strewn<2> step) {
+    const auto stepped = [&](const Impression_relief over, const Strewn<2> step) {
         const auto foot = rotation(-direction - disorder * (2.0F * step.draw.y - 1.0F)) * (step.local * step.radius);
         const float hand = metal::copysign(1.0F, step.draw.z - 0.5F);
-        const Dual<2> forward = saturate((foot[0] - heel) * (1.0F / stretch));
+        const Dual<2> forward = stretch > 0.0F ? saturate((foot[0] - heel) / stretch) : Dual<2>(1.0F);
         const Dual<2> beside = forward * (1.0F - forward);
         const Dual<2> middle = beside * beside * 4.0F;
         const Dual<2> radius = (forward * (ball_width - heel_width) + heel_width - middle * waist) * width;
         const Dual<2> edge = length(foot[1] - middle * (hand * inward * width), foot[0] - heel - forward * stretch) - radius + strayed;
-        const float sunk = depth * metal::mix(lightest, 1.0F, step.draw.w);
-        const Dual<2> floor = (pitch > 0.0F ? barred((foot[0] + abs(foot[1]) * chevron) * (1.0F / pitch)) : Dual<2>()) - (1.0F - middle * arch) * sunk;
-        return over.sunk(edge, floor, sunk, steepness, rim);
+        const auto floor = [&] {
+            const float imprint_depth = depth * metal::mix(lightest, 1.0F, step.draw.w);
+            const Dual<2> bars = pitch * tread > 0.0F ? barred((foot[0] + abs(foot[1]) * chevron) * (1.0F / pitch)) : Dual<2>();
+            return bars - (1.0F - middle * arch) * imprint_depth;
+        };
+        return over.imprint(edge, floor, steepness, rim);
     };
     const float walked = 1.0F - metal::exp(-share * safe_div(printed * width * size, spacing * spacing));
-    const auto worn = [&](const Trodden, const Trodden drawn, const Strewn_level level) {
+    const auto worn = [&](const Impression_relief, const Impression_relief drawn, const Strewn_level level) {
         const float lost = walked * (1.0F - level.seen);
-        return Trodden{drawn.rise * level.seen - lost * depth * metal::mix(lightest, 1.0F, 0.5F), drawn.pressed * level.seen + lost};
+        return Impression_relief{drawn.rise * level.seen - lost * depth * metal::mix(lightest, 1.0F, 0.5F), drawn.compaction * level.seen + lost};
     };
-    const auto trod = [&] { return strewn<2>({.share = share, .size = size + 2.0F * safe_div(faded * rim, steepness), .spacing = spacing * metal::rsqrt(share)}, at, seed, Trodden{}, stepped, worn); };
-    return spacing * width * size * share > 0.0F ? trod() : Trodden{};
+    const auto sample_footprints = [&] {
+        const Strewing footprints{.share = share, .size = size + 2.0F * Impression_relief::reach(steepness, rim), .spacing = spacing * metal::rsqrt(share)};
+        return strewn<2>(footprints, at, seed, Impression_relief{}, stepped, worn);
+    };
+    return active ? sample_footprints() : Impression_relief{};
 }
 
-inline auto material_treads::operator()(const Surface_state held) const -> Surface_state {
-    const Trodden found = (*this)(held.stock);
-    return held.with<&Surface_state::wear>(metal::max(held.wear, found.pressed.value)).raised(found.rise);
-}
+inline auto material_treads::operator()(const Surface_state held) const -> Surface_state { return (*this)(held.stock).apply(held); }
 
-// --- [WHEELS]
+// --- [RUTS]
 
-inline auto material_ruts::operator()(const Surface_location at) const -> Trodden {
+inline auto material_ruts::operator()(const Surface_location at) const -> Impression_relief {
     const auto driven = [&] {
         constexpr float lightest = 0.6F;
-        constexpr float strayed = 0.5F;
         const float2 heading = bearing(direction);
         const Dual<2> broken = crumbling > 0.0F ? ruggedness(at, width, 0.5F, branch(seed, 1U)) * crumbling : Dual<2>();
-        const Dual<2> across = plane_axis(at, float2(-heading.y, heading.x)) + (wander * reach > 0.0F ? undulation(at, float3(reach), branch(seed, 2U)) * wander : Dual<2>());
-        const float place = metal::rint(across.value / spacing);
-        const float seen = noise_visibility(at.footprint() / spacing);
-        const float lost = share * metal::min(width / spacing, 1.0F) * (1.0F - seen);
-        const Trodden ground = fold(Steps<3U>(), Trodden{}, [&](const uint index, const Trodden so) {
-            const float lane = place + float(index) - 1.0F;
+        const float strayed = metal::min(metal::sqrt(reach > 0.0F ? 6.0F : 12.0F) * wander, spacing);
+        const float sway = metal::sqrt(metal::max(wander * wander - strayed * strayed / 12.0F, 0.0F));
+        const Dual<2> across = plane_axis(at, float2(-heading.y, heading.x)) + (sway * reach > 0.0F ? undulation(at, float3(reach), branch(seed, 2U)) * sway : Dual<2>());
+        const float pixel = metal::length(across.slope);
+        const float span = 0.5F * (width + strayed + pixel + metal::length(broken.slope)) + Impression_relief::reach(steepness, rim) - broken.value;
+        const float first = metal::ceil((across.value - span) / spacing);
+        const float count = metal::floor((across.value + span) / spacing) - first + 1.0F;
+        const float seen = noise_visibility(metal::max(pixel / spacing, count / float(strewn_visits)));
+        const float tracks = width / spacing;
+        const float whole = metal::floor(tracks);
+        const float clear = whole > 0.0F ? metal::powr(1.0F - share, whole) : 1.0F;
+        const float lost = (1.0F - clear * (1.0F - share * (tracks - whole))) * (1.0F - seen);
+        const bool barred = pitch * tread > 0.0F;
+        const Dual<2> along = barred ? plane_axis(at, heading) / pitch : Dual<2>();
+        const Impression_relief ground = fold(Steps<strewn_visits>(seen > 0.0F ? count : 0.0F), Impression_relief{}, [&](const uint index, const Impression_relief& so) {
+            const float lane = first + float(index);
             const float4 draw = unit_draws(int4(int(lane), 0, 0, 0), seed);
-            const float sunk = depth * metal::mix(lightest, 1.0F, draw.y);
-            const Dual<2> edge = abs(across - (lane + strayed * (draw.x - 0.5F)) * spacing) - 0.5F * width + broken;
-            const Dual<2> bars = pitch > 0.0F ? cospi(plane_axis(at, heading) * (2.0F / pitch) + edge * (2.0F / width)) * (0.5F * tread * noise_visibility(2.0F * at.footprint() / pitch)) : Dual<2>();
-            return draw.z < share ? so.sunk(edge, bars - sunk, sunk, steepness, rim) : so;
+            const auto pressed = [&] {
+                const Dual<2> edge = abs(across - lane * spacing - strayed * (draw.x - 0.5F)) - 0.5F * width + broken;
+                const auto bars = [&] {
+                    const Dual<2> phase = along + edge / width;
+                    return cospi(2.0F * phase) * (0.5F * tread * noise_visibility(metal::length(phase.slope)));
+                };
+                const auto floor = [&] { return (barred ? bars() : Dual<2>()) - depth * metal::mix(lightest, 1.0F, draw.y); };
+                return so.imprint(edge, floor, steepness, rim);
+            };
+            return draw.z < share ? pressed() : so;
         });
-        return Trodden{ground.rise * seen - lost * depth, ground.pressed * seen + lost};
+        return Impression_relief{ground.rise * seen - lost * depth * metal::mix(lightest, 1.0F, 0.5F), ground.compaction * seen + lost};
     };
-    return spacing * width * share > 0.0F ? driven() : Trodden{};
+    return spacing * width * share > 0.0F ? driven() : Impression_relief{};
 }
 
-inline auto material_ruts::operator()(const Surface_state held) const -> Surface_state {
-    const Trodden found = (*this)(held.stock);
-    return held.with<&Surface_state::wear>(metal::max(held.wear, found.pressed.value)).raised(found.rise);
-}
+inline auto material_ruts::operator()(const Surface_state held) const -> Surface_state { return (*this)(held.stock).apply(held); }
 
-// --- [BED]
+// --- [SUBSTRATE]
 
-static inline auto watered(const metal_surface_properties dry, const float porosity, const float moisture) -> metal_surface_properties {
+static inline auto wet_substrate(const metal_surface_properties dry, const float porosity, const float moisture) -> metal_surface_properties {
     constexpr float sodium_line = 0.5893F;
     const metal_refractive_index water = dielectric_water.index;
     return wetted(dry, porosity, moisture, water({.length = float4(sodium_line)}).x);
 }
 
-inline auto material_bed::grained(const Surface_location at) const -> Dual<2> { return (relief + speckle) * grain > 0.0F ? ruggedness(at, grain, persistence, branch(seed, 1U)) : Dual<2>(); }
+inline auto material_bed::operator()(const Surface_state held) const -> Surface_state { return formed(held).surface(); }
 
-inline auto material_bed::operator()(const Surface_state held) const -> Surface_state { return formed(held, grained(held.stock)); }
-
-inline auto material_bed::formed(const Surface_state held, const Dual<2> rough) const -> Surface_state {
+inline auto material_bed::formed(const Surface_state held, const Dual<2> openness) const -> Particle_bed {
     const Surface_location at = held.stock;
-    const Trodden walked = treads(at);
-    const Trodden driven = ruts(at);
-    const Trodden trodden{min(walked.rise, driven.rise) + max(max(walked.rise, driven.rise), 0.0F), max(walked.pressed, driven.pressed)};
-    const Dual<2> untouched = 1.0F - trodden.pressed;
-    const Dual<2> blown = ripples.wavelength > 0.0F ? ripples(at) * untouched : Dual<2>();
+    const Dual<2> rough = (relief + speckle) * grain > 0.0F ? ruggedness(at, grain, persistence, branch(seed, 1U)) * openness : Dual<2>();
+    const Impression_relief walked = treads(at);
+    const Impression_relief driven = ruts(at);
+    const Impression_relief traffic{min(walked.rise, driven.rise) + max(max(walked.rise, driven.rise), 0.0F), max(walked.compaction, driven.compaction)};
+    const Dual<2> untouched = 1.0F - traffic.compaction;
+    const Dual<2> blown = ripples.wavelength * ripples.index > 0.0F ? ripples(at) * untouched : Dual<2>();
     const Dual<2> swells = swell.amplitude > 0.0F ? along(broken_face(swell, at, branch(seed, 2U)), at) : Dual<2>();
     const float tone = uneven(at.point, patch, brownian, mottle, at.footprint(), branch(seed, 3U)) * uneven(rough)(speckle) * metal::exp(ripples.sorting * blown.value);
     const auto dry = with<&metal_surface_properties::diffuse_roughness>(retoned(surfaced(body), tone), body.roughness);
-    const auto damp = watered(dry, porosity, moisture);
+    const auto damp = wet_substrate(dry, porosity, moisture);
     const Dual<2> grains = rough * untouched * (relief * (1.0F - moisture));
-    const Dual<2> formed = swells + trodden.rise + blown * safe_div(ripples.wavelength, ripples.index) + grains + held.surroundings.loose;
-    return held
-        .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::moisture, &Surface_state::wear>(
-            damp, 0U, porosity, metal::max(held.moisture, moisture), metal::max(held.wear, trodden.pressed.value))
-        .raised(formed);
+    const Dual<2> formed = swells + traffic.rise + blown * safe_div(ripples.wavelength, ripples.index) + held.surroundings.loose;
+    return {
+        held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::moisture, &Surface_state::wear>(
+                damp, 0U, porosity, metal::max(held.moisture, moisture), metal::max(held.wear, traffic.compaction.value))
+            .raised(formed),
+        grains
+    };
 }
 
-// --- [STONES]
+// --- [AGGREGATE]
+
+template <typename Recess, typename Finish>
+inline auto material_stones::settled(const Particle_bed bed, const Recess recess, const Finish finish) const -> Surface_state {
+    const thread Surface_state& held = bed.state;
+    const auto laid_out = [&] {
+        const auto weathered = [&](const metal_surface_properties& fresh, const material_particle_kind& mineral, const Aggregate_sample& found) {
+            const Dual<2> profile = found.share.value > 0.0F && face.amplitude * face.reach > 0.0F ? along(broken_face(face, found.stock, found.element), found.stock) : Dual<2>();
+            const auto dry = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(fresh, roughness, roughness);
+            const auto damp = held.moisture * held.pores > 0.0F ? wet_substrate(dry, held.pores, held.moisture) : dry;
+            const Particle_finish dressed = finish(phase_mixed(damp, held.surface, dusting), mineral, found, profile);
+            return with<&Particle_finish::relief>(dressed, dressed.relief + profile);
+        };
+        return aggregate(bed, exposure, recess, Unobstructed{}, weathered);
+    };
+    return aggregate.packing.volume > 0.0F ? laid_out() : bed.surface();
+}
 
 template <typename Recess>
-inline auto material_stones::settled(const Surface_state held, const Recess recess, const Dual<2> beneath) const -> Surface_state {
-    const auto laid_out = [&] {
-        const auto weathered = [&](const metal_surface_properties fresh) {
-            const auto dry = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(fresh, roughness, roughness);
-            return phase_mixed(held.moisture * held.pores > 0.0F ? watered(dry, held.pores, held.moisture) : dry, held.surface, dusting);
-        };
-        const Surface_state laid = aggregate(held, held.stock, exposure, recess, unobstructed, weathered);
-        const auto faced = [&] { return laid.raised(((face.amplitude > 0.0F ? along(broken_face(face, held.stock, laid.element), held.stock) : Dual<2>()) - beneath) * coverage(laid.edge)); };
-        return laid.element != held.element ? faced() : laid;
-    };
-    return aggregate.packing.volume > 0.0F ? laid_out() : held;
+inline auto material_stones::settled(const Particle_bed bed, const Recess recess) const -> Surface_state {
+    return settled(bed, recess, [](const metal_surface_properties& surface, const material_particle_kind&, const Aggregate_sample&, const Dual<2>&) { return Particle_finish{.surface = surface}; });
 }
 
-inline auto material_stones::over(const Surface_state held, const material_bed bed) const -> Surface_state {
-    const Dual<2> rough = bed.grained(held.stock);
-    return settled(bed.formed(held, rough), level_recess(exposure.recess), rough * (bed.relief * (1.0F - bed.moisture)));
-}
+inline auto material_stones::over(const Surface_state held, const material_bed bed) const -> Surface_state { return settled(bed.formed(held), level_recess(exposure.recess)); }
 
-inline auto material_stones::operator()(const Surface_state held) const -> Surface_state { return settled(held, level_recess(exposure.recess)); }
+inline auto material_stones::operator()(const Surface_state held) const -> Surface_state { return settled(Particle_bed{held, {}}, level_recess(exposure.recess)); }
+
+// --- [SURFACE_CRUST]
 
 inline auto material_rind::operator()(const Surface_state held) const -> Surface_state {
     const auto broken_away = [&] {
@@ -298,6 +337,8 @@ inline auto material_rind::operator()(const Surface_state held) const -> Surface
     };
     return share * reach > 0.0F ? broken_away() : held;
 }
+
+// --- [DEPOSITION]
 
 inline auto material_granular::operator()(const Surface_state held) const -> Surface_state { return stones.over(held, bed); }
 

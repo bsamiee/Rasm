@@ -2,6 +2,7 @@
 
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
+#include "../composition.h"
 #include "../stage.h"
 #include "../structure/strands.h"
 
@@ -19,6 +20,13 @@ typedef struct ROLE(wear, 0.1F) material_scratches {
     float filling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the stroke that matter fills");
     STAGE
 } material_scratches;
+
+typedef struct ROLE(join, 0.2F) material_stripping {
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Area polished or stripped. The second input supplies the buried material");
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth removed through the stack") USUAL(0.00001F, 0.002F);
+    float polish PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the remaining face roughness removed by contact");
+    JOIN
+} material_stripping;
 
 typedef struct ROLE(wear, 0.1F) material_fingerprints {
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.001F, 0.1F, "Width and length of a print") USUAL(0.014F, 0.022F);
@@ -88,7 +96,7 @@ typedef struct ROLE(wear, 0.3F) material_dust {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [COVERS]
+// --- [COATING_OPTICS]
 
 static inline auto matte(const metal_surface_properties surface, const float roughness) -> metal_surface_properties { return with<&metal_surface_properties::roughness>(surface, roughness); }
 
@@ -112,13 +120,29 @@ static inline auto grown_over(const Surface_state held, const Dual<2> rise) -> S
     return held.with<&Surface_state::surface>(with<&metal_surface_properties::thickness>(held.surface, metal::max(thickness + rise.value, 0.0F) * float(thickness > 0.0F))).raised(rise);
 }
 
-// --- [STAGES]
+// --- [ABRASION]
 
 inline auto material_scratches::operator()(const Surface_state held) const -> Surface_state {
     const Strand_sample cut = strokes.drawn<material_strand_wiped>(sweep > 0.0F ? swept_guide(held.site, direction, sweep) : straight_guide(held.site, direction));
     const auto worn = held.with<&Surface_state::surface>(roughened(held.surface, cut.spread, held.site)).raised(cut.height);
     return worn.replaced(beneath(worn.surface, float3(splinters)), filling * cut.coverage(), held.constituent);
 }
+
+inline auto material_stripping::operator()(const Surface_state held, const Surface_state below, const Dual<2> area) const -> Surface_state {
+    const Dual<2> cut = held.coat - depth;
+    const Dual<2> toward = below.coat - cut;
+    const Dual<2> reached = depth + held.surroundings.worn.value > 0.0F ? coverage(-toward) : Dual<2>();
+    const auto polished = [&](const Surface_state face) {
+        const auto smooth = with<&metal_surface_properties::roughness, &metal_surface_properties::coat_roughness>(
+            face.surface, face.surface.roughness * (1.0F - polish), face.surface.coat_roughness * (1.0F - polish));
+        return face.with<&Surface_state::surface, &Surface_state::wear>(smooth, metal::max(polish, face.wear));
+    };
+    const auto upper = polished(held.raised(-depth));
+    const auto lower = polished(below.raised(-max(toward, 0.0F)));
+    return blended(held, blended(upper, lower, reached), area);
+}
+
+// --- [FINGERPRINTS]
 
 inline auto material_fingerprints::operator()(const Surface_state held) const -> Surface_state {
     const float2 half_size = 0.5F * float2(extent);
@@ -147,6 +171,8 @@ inline auto material_fingerprints::operator()(const Surface_state held) const ->
     const auto grease = matte(held.surface, metal::max(roughness, held.surface.roughness));
     return held.replaced(grease, pressed, held.constituent).replaced(beneath(grease, float3(color)), hiding * pressed, held.constituent);
 }
+
+// --- [CONDENSATION]
 
 inline auto material_condensation::operator()(const Surface_state held) const -> Surface_state {
     struct Drops {
@@ -198,7 +224,7 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
             return over.over(Drops{drawn_drops.rise * sieve.seen, 1.0F - (1.0F - drawn_drops.taken * sieve.seen) * (1.0F - lost), coverage * sieve.hidden() * steepness});
         });
     const Drops wet = (runs > 0.0F && run_length > 0.0F ? trailed() : Drops{}).over(still);
-    const auto misted = roughened(held.surface, wet.hidden * float3(metal::length_squared(at.dx), metal::length_squared(at.dy), 0.0F), at);
+    const auto misted = roughened(held.surface, wet.hidden * float3(metal::length_squared(at.dx), metal::length_squared(at.dy), metal::dot(at.dx, at.dy)), at);
     const float left = 1.0F - dried;
     const float covered = left * float(wet.rise.value > 0.0F) * ::coverage(-wet.rise).value;
     const Surface_state damp = held.with<&Surface_state::surface, &Surface_state::coat, &Surface_state::moisture>(
@@ -214,6 +240,8 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
     };
     return dried * tide > 0.0F ? spotted() : damp;
 }
+
+// --- [DUST]
 
 inline auto material_dust::operator()(const Surface_state held) const -> Surface_state {
     const float pixel = held.site.footprint();

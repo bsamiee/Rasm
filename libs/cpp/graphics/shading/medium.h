@@ -20,6 +20,8 @@ constexpr constant float3 primary_wavelengths(611.4e-9F, 549.1e-9F, 464.2e-9F);
 extern "C" {
 #endif
 
+// --- [PHASE_PARAMETERS]
+
 typedef struct metal_phase_lobe {
     float asymmetry PARAMETER("1", -1.0F, 1.0F, "Lean of the lobe. 1 is forward, 0 even, -1 back toward the light") USUAL(-0.5F, 0.98F);
     float alpha PARAMETER("1", 0.0F, INFINITY, "Weight of the squared cosine. 0 is Henyey-Greenstein, 1 with no asymmetry is Rayleigh") USUAL(0.0F, 50.0F);
@@ -30,6 +32,8 @@ typedef struct metal_phase_parameters {
     metal_phase_lobe second;
     float share PARAMETER("1", 0.0F, 1.0F, "Light the second lobe scatters");
 } metal_phase_parameters;
+
+// --- [MEDIUM_PARAMETERS]
 
 typedef enum metal_medium_code : uint32_t { metal_medium_code_coefficients, metal_medium_code_tint, metal_medium_code_free_path, metal_medium_code_droplets } metal_medium_code;
 
@@ -82,7 +86,7 @@ static_assert(__builtin_offsetof(metal_medium_parameters, emission) == 24U && __
 #ifdef __METAL_VERSION__
 namespace shading {
 
-// --- [PHASES]
+// --- [PHASE_FUNCTIONS]
 
 template <typename T>
 static inline auto draine(const float cosine, const T asymmetry, const float alpha) -> T {
@@ -153,7 +157,7 @@ static inline auto droplet_phase(const float diameter) -> metal_phase_parameters
     return {{fit.x, 0.0F}, {fit.y, fit.z}, fit.w};
 }
 
-// --- [MEDIA]
+// --- [OPTICAL_COEFFICIENTS]
 
 static inline auto channel_mean(const float3 spectrum) -> float { return metal::dot(spectrum, 1.0F / 3.0F); }
 
@@ -165,6 +169,8 @@ struct Medium {
     float3 emission;
 
     auto extinction() const -> float3 { return absorption + scattering; }
+
+    auto transmission(const float distance) const -> float3 { return metal::exp(-extinction() * metal::min(distance, FLT_MAX)); }
 
     friend auto operator*(const Medium medium, const float density) -> Medium { return {medium.absorption * density, medium.scattering * density, medium.emission * density}; }
 };

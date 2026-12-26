@@ -64,15 +64,14 @@ inline auto material_poles::operator()(const Surface_state held) const -> Surfac
     const float scale = radius / thick;
     const auto placed = [&](const int axis) { return scale * float3(lie.along.slope[axis], beside.slope[axis], front.slope[axis]); };
     const Surface_location stock{scale * float3(lie.along.value + draw.z * bow_length, beside.value, front.value), placed(0), placed(1)};
-    const Dual<2> hidden(0.0F, float2(0.0F), metal::float2x2(0.0F), 0.0F, (1.0F - seen * seen) * metal::length_squared(lie.across.slope));
-    const Dual<2> rise = (front - radius) * seen + hidden;
+    const Dual<2> rise = (front - radius) * seen + hidden(lie.across, 1.0F, seen);
     return held.with<&Surface_state::stock, &Surface_state::element, &Surface_state::edge>(stock, key.x, abs(beside) - thick).raised(rise);
 }
 
 inline auto material_culm::operator()(const Surface_state held) const -> Surface_state {
     const Surface_location at = held.stock;
     const uint stalk = branch(seed, held.element);
-    const float3 normal = safe_normalize(metal::cross(at.dx, at.dy));
+    const float3 normal = at.normal();
     const auto axis = [&](const int index) { return Dual<2>(at.point[index], float2(at.dx[index], at.dy[index])); };
     const auto crossed = [&]() -> Dual<2> {
         const float level = at.point.x / node_spacing;
@@ -81,22 +80,22 @@ inline auto material_culm::operator()(const Surface_state held) const -> Surface
         const Dual<2> beyond = (axis(0) - (number + stray) * node_spacing) * (2.0F / node_width);
         return exp(-(beyond * beyond));
     };
-    const Dual<2> crossing = node_spacing > 0.0F ? crossed() : Dual<2>(0.0F);
-    const float2 sway = node_sway * (2.0F * unit_draws(int4(int2(metal::floor(at.point.yz / metal::max(node_width, FLT_MIN))), 2, 0), stalk).xy - 1.0F);
+    const Dual<2> crossing = node_spacing * node_width > 0.0F ? crossed() : Dual<2>(0.0F);
+    const float2 sway = crossing.value * node_sway > 0.0F ? node_sway * (2.0F * unit_draws(int4(int2(metal::floor(at.point.yz / node_width)), 2, 0), stalk).xy - 1.0F) : float2(0.0F);
     const Grain_point grain{length(axis(1), axis(2)), axis(0), axis(1) + crossing * sway.x, axis(2) + crossing * sway.y};
     const Dual<2> bundle = ruggedness(grain.location(), float3(fibers.length, fibers.bundle, fibers.bundle), fibers.persistence, branch(stalk, 3U));
 
     const float full = metal::length(grain.section());
     const float depth = (radius - full) / wall;
     const auto standing = [&](const float beyond) { return 1.0F - thinning * metal::saturate((radius - full - beyond) / wall); };
-    const Vessels strands{size, crowding, spread, disorder, 0.0F};
+    const Vessel_population strands{size, crowding, spread, disorder, 0.0F};
     const float seen = noise_visibility(grain.pixel() / strands.pitch());
     const float2 facing(normal.y, normal.z);
-    const Opening mean{metal::saturate(strands.share()) * standing(0.0F), 0.0F};
-    const Opening cut = crowding > 0.0F && seen > 0.0F ? vessels_cut(strands, grain, facing, fibers.length, branch(stalk, 4U), standing) * seen + mean * (1.0F - seen) : mean;
+    const Lumen_sample mean = strands.mean(standing(0.0F), facing);
+    const Lumen_sample cut = crowding > 0.0F && seen > 0.0F ? vessels_cut(strands, grain, facing, fibers.length, branch(stalk, 4U), standing) * seen + mean * (1.0F - seen) : mean;
     const float share = metal::saturate(cut.share) * float(depth > 0.0F && depth < 1.0F);
 
-    const float cloud = fibers.clouding * gradient_noise(branch(stalk, 5U)).scaled(float3(1.0F / fibers.cloud_length, 1.0F, 1.0F) / fibers.cloud)(at.point).value / noise_deviation;
+    const float cloud = fibers.sample_mottle(grain.location(), branch(stalk, 5U));
     const float piece = fibers.variety * triangular_quantile(unit_draws(int4(as_type<int>(held.element), 0, 0, 0), seed).x);
     const float shade = metal::exp(piece + cloud + fibers.contrast * bundle.value);
     const auto toned = [&](const float3 color) { return deep_reflectance(absorption_ratio(color) * shade, float3(1.0F)); };
@@ -104,9 +103,7 @@ inline auto material_culm::operator()(const Surface_state held) const -> Surface
     const float covered = skin_depth > 0.0F ? coverage(Dual<2>(radius) - grain.growth - skin_depth).value : 0.0F;
     const float open = share * hollow * (1.0F - covered);
     const float mouth = lumen_mouth(metal::length(facing), 1.0F);
-    const float dive = metal::abs(normal.x);
-    const float walls = fibers.slope * (1.0F - share) * (1.0F - covered);
-    const float2 climb = at.differential(safe_normalize(metal::cross(normal, float3(1.0F, 0.0F, 0.0F))));
+    const float3 walls = fibers.spread(at, float3(1.0F, 0.0F, 0.0F), (1.0F - share) * (1.0F - covered));
     const auto face = with<&metal_surface_properties::base, &metal_surface_properties::ior, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(held.surface,
         float4(metal::mix(metal::mix(tissue, toned(float3(strand)), share), metal::mix(toned(float3(skin)), toned(float3(node)), crossing.value), covered), 1.0F),
         cellulose_index,
@@ -114,8 +111,8 @@ inline auto material_culm::operator()(const Surface_state held) const -> Surface
         fibers.diffuse_roughness);
     const auto lumen = with<&metal_surface_properties::base, &metal_surface_properties::specular, &metal_surface_properties::roughness>(
         face, float4(lumen_light(toned(float3(strand)), mouth), 1.0F), float4(face.specular.rgb, face.specular.a * mouth), 1.0F);
-    const auto finished = phase_mixed(roughened(face, walls * walls * (1.0F - dive) * float3(climb * climb, climb.x * climb.y), at), lumen, open);
-    const Dual<2> relief = crossing * node_rise + bundle * (fibers.swelling * (1.0F - share)) - cut.depth * (hollow * float(share > 0.0F));
+    const auto finished = phase_mixed(roughened(face, walls, at), lumen, open);
+    const Dual<2> relief = crossing * node_rise + bundle * (fibers.swelling * (1.0F - share)) - cut.depth * safe_div(open, cut.share);
     return held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores>(finished, uint(crossing.value > 0.5F ? material_stalk_node : material_stalk_internode), open)
         .raised(relief);
 }

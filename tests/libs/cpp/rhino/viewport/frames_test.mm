@@ -20,7 +20,6 @@
 #include <vector>
 
 #include "rhino/library_session.hpp"
-#include "rhino/session/display.h"
 #include "rhino/session/library.h"
 #include "rhino/top_view.hpp"
 #include "rhino/values/buffers.h"

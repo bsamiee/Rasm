@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Render.Engines;
 using Rhino;
 using Rhino.DocObjects;
 
@@ -85,41 +86,37 @@ public sealed class AnalysisMeshCache : IDisposable {
         });
     }
 
-    private void Trim() {
-        while (_entries.Count > 0 && (_bytes > _budget || _entries.Count > _capacity))
-            _entries.Trim(1);
-    }
-
     // --- [PREPARATION]
 
     public Fin<AnalysisPrepared> Prepare(
         GeometryBase geometry, string request, Func<Mesh, int, Fin<AnalysisSamples>> sample, Option<MeshingParameters> meshing = default, LengthUnit units = default)
         => Build(revision => Prepare(revision, new AnalysisMeshKey(GeometryRevision.Of(geometry, units), MeshingSignature.Of(meshing), request),
-            () => AnalysisMesh.Tessellate(geometry, meshing), sample, own: true));
+            () => MeshRequest.Tessellate(geometry, MeshType.Analysis, meshing), sample, own: true));
 
     public Fin<AnalysisPrepared> Prepare(
         RhinoObject obj, string request, Func<Mesh, int, Fin<AnalysisSamples>> sample, Option<MeshingParameters> meshing = default)
-        => Build(revision => {
-            using MeshingParameters? defaults = meshing.IsNone ? obj.Document?.GetAnalysisMeshingParameters() : null;
-            Option<MeshingParameters> active = meshing | Optional(defaults);
-            Mesh[]? existing = meshing.IsNone ? obj.GetMeshes(MeshType.Analysis) : null;
-            return existing is { Length: > 0 }
-                ? Prepare(revision, Key(obj, existing, request, active), () => Copies(existing, obj.Id), sample, own: true, existing)
-                : Prepare(revision, new AnalysisMeshKey(GeometryRevision.Of(obj), MeshingSignature.Of(active), request),
-                    () => AnalysisMesh.Tessellate(obj.Geometry, active), sample, own: true);
-        });
+        => Build(revision => Prepare(revision, obj, request, sample, meshing));
 
-    private static Fin<Mesh[]> Copies(Mesh[] meshes, object subject) => AnalysisMesh.Copies<Mesh[]>(meshes, subject, static copies => copies);
-
-    private static AnalysisMeshKey Key(RhinoObject obj, Mesh[] meshes, string request, Option<MeshingParameters> meshing) {
+    private Fin<AnalysisPrepared> Prepare(long revision, RhinoObject obj, string request, Func<Mesh, int, Fin<AnalysisSamples>> sample,
+        Option<MeshingParameters> meshing, Mesh[]? target = null) {
+        using MeshingParameters? defaults = meshing.IsNone ? obj.Document?.GetAnalysisMeshingParameters() : null;
+        Option<MeshingParameters> active = meshing | Optional(defaults);
         GeometryRevision source = GeometryRevision.Of(obj);
-        GeometryRevision revision = meshes.Aggregate(source with { PartCount = meshes.Length, VertexCount = 0, FaceCount = 0 },
-            static (current, mesh) => mesh is null ? current : current with {
-                VertexCount = current.VertexCount + mesh.Vertices.Count,
-                FaceCount = current.FaceCount + mesh.Faces.Count,
-                DataCrc = mesh.DataCRC(current.DataCrc),
-            });
-        return new(revision, MeshingSignature.Of(meshing), request);
+        MeshingSignature signature = MeshingSignature.Of(active);
+        return target is not null ? Existing(target, own: false)
+            : meshing.IsNone && obj.GetMeshes(MeshType.Analysis) is { Length: > 0 } existing ? Existing(existing, own: true)
+            : Prepare(revision, new AnalysisMeshKey(source, signature, request), () => MeshRequest.Tessellate(obj.Geometry, MeshType.Analysis, active), sample, own: true);
+
+        Fin<AnalysisPrepared> Existing(Mesh[] meshes, bool own) {
+            GeometryRevision topology = meshes.Aggregate(source with { PartCount = meshes.Length, VertexCount = 0, FaceCount = 0 },
+                static (current, mesh) => mesh is null ? current : current with {
+                    VertexCount = current.VertexCount + mesh.Vertices.Count,
+                    FaceCount = current.FaceCount + mesh.Faces.Count,
+                    DataCrc = mesh.DataCRC(current.DataCrc),
+                });
+            return Prepare(revision, new AnalysisMeshKey(topology, signature, request),
+                () => own ? AnalysisMesh.Copies(meshes, obj.Id, Fin.Succ) : meshes, sample, own, meshes);
+        }
     }
 
     private Fin<T> Build<T>(Func<long, Fin<T>> build) {
@@ -137,6 +134,7 @@ public sealed class AnalysisMeshCache : IDisposable {
         (GeometryRevision, MeshingSignature) shape = (key.Geometry, key.Meshing);
         Entry? Current() => _entries.TryGet(key, out Entry? entry) ? entry : null;
         bool Usable(Entry entry) => expected is null || entry.Field.Matches(expected);
+        bool Ready(Entry entry) => Usable(entry) && (!own || entry.Group.HasTopology);
         Fin<AnalysisPrepared> Cached(Entry entry) => new AnalysisPrepared(entry.Field, own ? entry.Group.Pin() : null);
 
         Entry? prior;
@@ -145,7 +143,7 @@ public sealed class AnalysisMeshCache : IDisposable {
             if (_disposed)
                 return Fault.Of(RhinoReason.Unavailable, key);
             prior = Current();
-            if (prior is not null && Usable(prior) && (!own || prior.Group.HasTopology))
+            if (prior is not null && Ready(prior))
                 return Cached(prior);
 
             pin = own ? _groups.GetValueOrDefault(shape)?.Pin() : null;
@@ -174,7 +172,7 @@ public sealed class AnalysisMeshCache : IDisposable {
                     return Fault.Of(RhinoReason.Unavailable, key);
 
                 Entry? held = Current();
-                if (held is not null && Usable(held) && (!own || held.Group.HasTopology))
+                if (held is not null && Ready(held))
                     return Cached(held);
 
                 Group? group = _groups.GetValueOrDefault(shape);
@@ -206,17 +204,11 @@ public sealed class AnalysisMeshCache : IDisposable {
     public Fin<AnalysisDrawLease> Acquire(
         GeometryBase geometry, string request, Func<Mesh, int, Fin<AnalysisSamples>> sample, AnalysisPalette palette,
         Option<MeshingParameters> meshing = default, LengthUnit units = default)
-        => Acquired(Prepare(geometry, request, sample, meshing, units), palette);
+        => WithPrepared(Prepare(geometry, request, sample, meshing, units), held => Acquire(held, palette));
 
     public Fin<AnalysisDrawLease> Acquire(
         RhinoObject obj, string request, Func<Mesh, int, Fin<AnalysisSamples>> sample, AnalysisPalette palette, Option<MeshingParameters> meshing = default)
-        => Acquired(Prepare(obj, request, sample, meshing), palette);
-
-    private Fin<AnalysisDrawLease> Acquired(Fin<AnalysisPrepared> prepared, AnalysisPalette palette)
-        => prepared.Bind(held => {
-            using (held)
-                return Acquire(held, palette);
-        });
+        => WithPrepared(Prepare(obj, request, sample, meshing), held => Acquire(held, palette));
 
     public Fin<AnalysisDrawLease> Acquire(AnalysisPrepared prepared, AnalysisPalette palette)
         => prepared.With((field, meshes) => {
@@ -254,13 +246,12 @@ public sealed class AnalysisMeshCache : IDisposable {
 
     public Fin<Unit> PaintExisting(RhinoObject obj, Mesh[] targetMeshes, string request, Func<Mesh, int, Fin<AnalysisSamples>> sample,
         ColorLookup lookup, Option<MeshingParameters> meshing = default)
-        => Build(revision => {
-            using MeshingParameters? defaults = meshing.IsNone ? obj.Document?.GetAnalysisMeshingParameters() : null;
-            AnalysisMeshKey key = Key(obj, targetMeshes, request, meshing | Optional(defaults));
-            return Prepare(revision, key, () => targetMeshes, sample, own: false, targetMeshes).Bind(prepared => {
-                using (prepared)
-                    return prepared.PaintOnto(targetMeshes, lookup);
-            });
+        => Build(revision => WithPrepared(Prepare(revision, obj, request, sample, meshing, targetMeshes), held => held.PaintOnto(targetMeshes, lookup)));
+
+    private static Fin<T> WithPrepared<T>(Fin<AnalysisPrepared> prepared, Func<AnalysisPrepared, Fin<T>> use)
+        => prepared.Bind(held => {
+            using (held)
+                return use(held);
         });
 
     // --- [CLEANUP]
@@ -268,6 +259,11 @@ public sealed class AnalysisMeshCache : IDisposable {
     public void Invalidate(Guid objectId) => Remove(key => key.Source.Exists(source => source.ObjectId == objectId));
 
     public void InvalidateDocument(uint documentSerial) => Remove(key => key.Source.Exists(source => source.DocumentSerial == documentSerial));
+
+    private void Trim() {
+        while (_entries.Count > 0 && (_bytes > _budget || _entries.Count > _capacity))
+            _entries.Trim(1);
+    }
 
     private void Remove(Func<GeometryRevision, bool> predicate) {
         lock (_gate) {

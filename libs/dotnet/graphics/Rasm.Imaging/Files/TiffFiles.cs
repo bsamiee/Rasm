@@ -21,7 +21,7 @@ namespace Rasm.Imaging.Files;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 file sealed record TiffLayout(PixelExtent Extent, Size Cell, int Bytes, int Stride, int Interleaved, int Planes, Seq<(int Sample, int Component)> Lanes, AlphaConvention Alpha) {
-    public static Fin<TiffLayout> Of(Tiff tiff, string path) {
+    public static Fin<TiffLayout> Of(Tiff tiff, string path, bool values) {
         (int samples, Photometric photometric) = (tiff.Field(TiffTag.SAMPLESPERPIXEL), (Photometric)tiff.Field(TiffTag.PHOTOMETRIC));
         bool separate = (PlanarConfig)tiff.Field(TiffTag.PLANARCONFIG) is PlanarConfig.SEPARATE;
         return
@@ -37,9 +37,10 @@ file sealed record TiffLayout(PixelExtent Extent, Size Cell, int Bytes, int Stri
                 _ => Fault.Of(ImagingReason.Unsupported, (path, photometric, samples)),
             }
             let alpha = TiffFiles.AlphaSample(tiff, samples).Filter(held => held.Sample >= colors)
+            let fourth = values && samples > colors ? Some(colors) : alpha.Map(static held => held.Sample)
             select new TiffLayout(
                 extent, cell, bytes, stride, separate ? 1 : samples, separate ? samples : 1,
-                Seq(0, 1, 2).Map(component => (Sample: component % colors, Component: component)) + alpha.Map(static held => (held.Sample, Component: 3)).ToSeq(),
+                Seq(0, 1, 2).Map(component => (Sample: component % colors, Component: component)) + fourth.Map(static sample => (Sample: sample, Component: 3)).ToSeq(),
                 alpha.Map(static held => held.Convention).IfNone(AlphaConvention.Opaque));
     }
 
@@ -128,14 +129,16 @@ internal static class TiffFiles {
             return (Utf8.IsValid(bytes) ? Encoding.UTF8 : Encoding.Latin1).GetString(bytes);
         });
 
-    internal static IO<PixelFrame> Decoded(Stream stream, string path)
+    internal static IO<PixelFrame> Decoded(Stream stream, string path, bool values = false)
         => Opened(stream, path, "r").Bind(tiff => {
             int samples = tiff.Field(TiffTag.SAMPLESPERPIXEL);
             AlphaConvention alpha = AlphaSample(tiff, samples).IsSome ? AlphaConvention.Straight : AlphaConvention.Opaque;
-            IO<PixelFrame> sampled = Pixels(tiff, path).Bind(held => held.Match(Some: IO.pure, None: () => ImageFile.Converted(stream, path, alpha)));
-            return (SampleFormat)tiff.Field(TiffTag.SAMPLEFORMAT) switch {
-                SampleFormat.IEEEFP => sampled,
-                _ => ImageFile.Decoded(stream, path, alpha) | @catch(ImageFile.Thrown, _ => sampled),
+            IO<PixelFrame> sampled = Pixels(tiff, path, values).Bind(held => held.Match(Some: IO.pure, None: () => ImageFile.Converted(stream, path, alpha)));
+            IO<PixelFrame> decoded = ImageFile.Decoded(stream, path, alpha, values);
+            return ((SampleFormat)tiff.Field(TiffTag.SAMPLEFORMAT), values) switch {
+                (SampleFormat.IEEEFP, _) => sampled,
+                (SampleFormat.UINT, true) => sampled | @catch(static error => error.HasReason(ImagingReason.Unsupported), _ => decoded),
+                _ => decoded | @catch(ImageFile.Thrown, _ => sampled),
             };
         }).Bracket();
 
@@ -146,15 +149,16 @@ internal static class TiffFiles {
                 .Map(held => (samples - extras.Length + held.Index, held.Kind is ExtraSample.ASSOCALPHA ? AlphaConvention.Associated : AlphaConvention.Straight))
             : None;
 
-    internal static IO<Option<PixelFrame>> Pixels(Tiff tiff, string path)
-        => from layout in IO.lift(TiffLayout.Of(tiff, path))
+    internal static IO<Option<PixelFrame>> Pixels(Tiff tiff, string path, bool values = false)
+        => from layout in IO.lift(TiffLayout.Of(tiff, path, values))
            let format = (SampleFormat)tiff.Field(TiffTag.SAMPLEFORMAT)
            let bits = tiff.Field(TiffTag.BITSPERSAMPLE)
-           let encoding = EncodingOf(tiff)
-           from frame in encoding.Traverse(held => PixelFrame.Filled(layout.Extent, new PixelContent.Colors(layout.Alpha, Some(held)), canvas =>
+           let content = values ? Some<PixelContent>(new PixelContent.Values()) : EncodingOf(tiff).Map<PixelContent>(held => new PixelContent.Colors(layout.Alpha, Some(held)))
+           from frame in content.Traverse(held => PixelFrame.Filled(layout.Extent, held, canvas =>
                (format, bits) switch {
                    (SampleFormat.UINT, 8) => layout.Read(tiff, canvas, static (row, samples) => Decoded<byte>(row, samples, byte.MaxValue)),
                    (SampleFormat.UINT, 16) => layout.Read(tiff, canvas, static (row, samples) => Decoded<ushort>(row, samples, ushort.MaxValue)),
+                   (SampleFormat.UINT, 32) => layout.Read(tiff, canvas, static (row, samples) => Decoded<uint>(row, samples, uint.MaxValue)),
                    (SampleFormat.IEEEFP, 16) => layout.Read(tiff, canvas, static (row, samples) => Decoded<Half>(row, samples)),
                    (SampleFormat.IEEEFP, 32) => layout.Read(tiff, canvas, static (row, samples) => Decoded<float>(row, samples)),
                    (SampleFormat.IEEEFP, 64) => layout.Read(tiff, canvas, static (row, samples) => Decoded<double>(row, samples)),

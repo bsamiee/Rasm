@@ -84,7 +84,7 @@
         "pinholes": { "color": [0.24, 0.1, 0.06], "dark": [0.24, 0.1, 0.06], "opacity": 0.8, "size": 0.0016, "share": 0.0041, "relief": -0.25, "raggedness": 0.12, "grading": 0.25, "roughness": 0.6, "halvings": 2, "seed": 55 }
     },
     "material_glaze": {
-        "clear": { "melt": { "film": { "thickness": 0.0003, "leveling": 0.006, "cling": 0.35, "unevenness": 0.08, "reach": 0.03, "batch": 0.06, "drainage": 0.002, "gathering": 0.15, "roughness": 0.05, "ior": 1.52 }, "seed": 41 } },
+        "clear": { "melt": { "film": { "thickness": 0.0003, "leveling": 0.006, "cling": 0.35, "unevenness": 0.08, "reach": 0.03, "batch": 0.06, "drainage": 0.002, "gathering": 0.15, "roughness": 0.05, "ior": 1.52 }, "seed": 41 }, "flux": 0.75 },
         "celadon": {
             "melt": { "film": { "colorants": [{ "pigment": { "color": [0.21, 0.36, 0.27], "scattering": 900.0 }, "share": 1.0 }], "thickness": 0.0008, "leveling": 0.012, "cling": 0.2, "unevenness": 0.16, "reach": 0.05, "batch": 0.18, "drainage": 0.0045, "gathering": 0.35, "roughness": 0.07, "ior": 1.52 }, "seed": 43 }
         },
@@ -175,7 +175,8 @@
                 "loss": { "chipping": 1.0 },
                 "seed": 54
             },
-            "pinholes": "pinholes"
+            "pinholes": "pinholes",
+            "flux": 1.2
         }
     },
     "material_glazed_tile": {
@@ -186,7 +187,19 @@
         "hare_fur": { "clay": "clay_stoneware", "forming": "pressed_tile", "glaze": "hare_fur", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
         "crackle": { "clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "crackle", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
         "crawled": { "clay": "clay_stoneware", "forming": "pressed_tile", "glaze": "crawled", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
-        "zellige": { "clay": "clay_terracotta", "forming": "chiseled", "glaze": "zellige", "units": "zellige", "joint": "zellige", "grout": "grout_pale" },
+        "zellige": { "clay": "clay_terracotta", "forming": "chiseled", "firing": { "base": "buff_clamp", "shrinkage": [0.0004, 0.0005], "bow": [0.0008, -0.00044] }, "glaze": "zellige", "units": "zellige", "joint": "zellige", "grout": "grout_pale" },
+        "terracotta": { "clay": "clay_terracotta", "forming": "pressed_tile", "firing": "buff_clamp", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
+        "bannai": {
+            "source": "https://www.iranicaonline.org/articles/emamzada-ii/",
+            "clay": "clay_buff",
+            "forming": "pressed_tile",
+            "firing": "buff_clamp",
+            "glaze": "turquoise",
+            "units": { "base": "wall_tile", "cell": "bannai_step", "size": [0.058, 0.051], "joint": [0.004, 0.004], "turns": 1 },
+            "joint": "wall_tile",
+            "grout": "grout_pale",
+            "unglazed": [1, 0, 1, 1]
+        },
         "fishscale": { "clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "clear", "units": "fishscale_tile", "joint": "wall_tile", "grout": "grout_pale" },
         "penny": { "clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "celadon", "units": "penny_tile", "joint": "wall_tile", "grout": "grout_pale" },
         "roundel": { "clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "clear", "units": "roundel_tile", "joint": "wall_tile", "grout": "clay_terracotta" },
@@ -197,9 +210,32 @@
             "units": { "base": "wall_tile", "size": [0.17, 0.17], "joint": [0.0065, 0.0065], "edge": { "width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.006 } },
             "grout": { "base": "grout_pale", "color": [0.33, 0.29, 0.25] }
         },
-        "talavera_azulejo": { "base": "clear", "clay": { "base": "clay_porcelain", "color": [0.68, 0.585, 0.44] }, "motif": "azulejo", "units": { "base": "wall_tile", "size": [0.152, 0.152], "joint": [0.0015, 0.0015] } }
+        "talavera_azulejo": { "base": "clear", "clay": { "base": "clay_porcelain", "color": [0.68, 0.585, 0.44] }, "motif": "azulejo", "units": { "base": "wall_tile", "size": [0.152, 0.152], "joint": [0.0015, 0.0015] } },
+        "talavera_interlace": { "base": "talavera_azulejo", "motif": "stepped_interlace", "units": { "turns": 1 } }
     },
     "material_motif": {
+        "stepped_interlace": {
+            "strokes": [
+                { "start": [-1.15, -0.52], "end": [-0.44, -0.52], "width": 0.22, "color": [0.016, 0.039, 0.14], "opacity": 1, "layer": "underglaze" },
+                { "start": [-0.44, -0.52], "end": [-0.44, 0.52], "width": 0.22, "color": [0.016, 0.039, 0.14], "opacity": 1, "layer": "underglaze" },
+                { "start": [-0.44, 0.52], "end": [0.44, 0.52], "width": 0.22, "color": [0.016, 0.039, 0.14], "opacity": 1, "layer": "underglaze" },
+                { "start": [0.44, 0.52], "end": [0.44, -0.52], "width": 0.22, "color": [0.016, 0.039, 0.14], "opacity": 1, "layer": "underglaze" },
+                { "start": [0.44, -0.52], "end": [1.15, -0.52], "width": 0.22, "color": [0.016, 0.039, 0.14], "opacity": 1, "layer": "underglaze" },
+                { "start": [0.52, -1.15], "end": [0.52, -0.44], "width": 0.18, "color": [0.032, 0.095, 0.26], "opacity": 1, "layer": "underglaze" },
+                { "start": [0.52, -0.44], "end": [-0.52, -0.44], "width": 0.18, "color": [0.032, 0.095, 0.26], "opacity": 1, "layer": "underglaze" },
+                { "start": [-0.52, -0.44], "end": [-0.52, 0.44], "width": 0.18, "color": [0.032, 0.095, 0.26], "opacity": 1, "layer": "underglaze" },
+                { "start": [-0.52, 0.44], "end": [0.52, 0.44], "width": 0.18, "color": [0.032, 0.095, 0.26], "opacity": 1, "layer": "underglaze" },
+                { "start": [0.52, 0.44], "end": [0.52, 1.15], "width": 0.18, "color": [0.032, 0.095, 0.26], "opacity": 1, "layer": "underglaze" },
+                { "start": [-0.44, 0.29], "end": [-0.44, 0.52], "width": 0.2, "color": [0.016, 0.039, 0.14], "opacity": 1, "layer": "underglaze" },
+                { "start": [0.44, -0.52], "end": [0.44, -0.28], "width": 0.2, "color": [0.016, 0.039, 0.14], "opacity": 1, "layer": "underglaze" }
+            ],
+            "ink": [0.01, 0.024, 0.085],
+            "outline": 0.018,
+            "wander": 0.00031,
+            "rise": 0.000018,
+            "reach": 0.014,
+            "seed": 73
+        },
         "marigold": {
             "rosettes": [
                 { "color": [0.19, 0.032, 0.006], "opacity": 1.0, "place": [0, 0], "radius": 0, "length": 0.09 },

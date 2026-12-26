@@ -2,6 +2,20 @@
 
 #include "../stage.h"
 
+#ifdef __METAL_VERSION__
+#include "../../shading/noise.h"
+#include "../../shading/numerics/iteration.h"
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+constexpr constant float farthest_deviation = 3.0F;
+constexpr constant float finest_relief = 1.0e-4F;
+constexpr constant float brownian = 0.5F;
+constexpr constant uint wander_octaves = 12U;
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_fracture_walls {
@@ -11,19 +25,15 @@ typedef struct material_fracture_walls {
     float ductility PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Facets with sharp kinks at 0 and flowing bends at 1");
 } material_fracture_walls;
 
+typedef struct material_population {
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between changes in the local population, 0 for independent pieces");
+    float coherence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Correlation of a piece's draw with the population at its position");
 #ifdef __METAL_VERSION__
+    auto rank(const float own, const float2 center, const float2 period, const uint seed) const -> float;
+#endif
+} material_population;
 
-#include "../../shading/noise.h"
-#include "../../shading/numerics/iteration.h"
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant float farthest_deviation = 3.0F;
-constexpr constant float finest_relief = 1.0e-4F;
-constexpr constant float brownian = 0.5F;
-constexpr constant uint wander_octaves = 12U;
-
-// --- [TYPES] ---------------------------------------------------------------------------
+#ifdef __METAL_VERSION__
 
 struct Unevenness {
     float standard = 0.0F;
@@ -50,7 +60,7 @@ template <uint Most>
 struct Ranking {
     static constexpr constant uint lanes = 4U;
     metal::array<float4, Most / lanes> orders;
-    metal::array<uint4, Most / lanes> visits;
+    metal::array<uint4, Most / lanes> visits = {};
 
     Ranking() {
         each([&](const uint group) { orders[group] = INFINITY; }, metal::make_integer_sequence<uint, Most / lanes>{});
@@ -77,7 +87,7 @@ struct Ranking {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [DRAWS]
+// --- [SAMPLING]
 
 static inline auto keyed(const int4 key, const uint field) -> uint4 { return pcg(as_type<uint4>(key) + uint4(0U, 0U, 0U, field)); }
 
@@ -87,7 +97,29 @@ static inline auto signed_draws(const uint4 words) -> float4 { return 2.0F * uni
 
 static inline auto lognormal(const float deviation, const float standard) -> float { return Unevenness{standard}(deviation); }
 
-// --- [SELF_AFFINE]
+static inline auto planar_normal(const Surface_location at, const Dual<2> edge) -> float2 {
+    const float2 across(edge.slope.x * at.dy.y - edge.slope.y * at.dx.y, edge.slope.y * at.dx.x - edge.slope.x * at.dy.x);
+    const float determinant = at.dx.x * at.dy.y - at.dx.y * at.dy.x;
+    return safe_normalize(across * metal::sign(determinant));
+}
+
+inline auto material_population::rank(const float own, const float2 center, const float2 period, const uint seed) const -> float {
+    const auto grouped = [&] {
+        const float2 repeats = metal::select(float2(0.0F), metal::max(metal::rint(period / reach), 1.0F), period > 0.0F);
+        const float2 pitch = metal::select(float2(reach), period / metal::max(repeats, 1.0F), period > 0.0F);
+        const Lattice<2> lattice = Lattice<2>::at(center / pitch, int2(repeats));
+        const float2 fade(smootherstep(lattice.local.x), smootherstep(lattice.local.y));
+        const float2 share = metal::select(fade, float2(0.0F), repeats == 1.0F);
+        const float4 weights = float4(1.0F - share.y, 1.0F - share.y, share.y, share.y) * float4(1.0F - share.x, share.x, 1.0F - share.x, share.x);
+        const float4 samples = lanes_of<4, float>([&](const int bit) { return normal_draws(lattice.neighbor<true>(int2(bit & 1, bit >> 1)), seed).x; });
+        const float local = metal::dot(weights, samples) / metal::length(weights);
+        const float independent = metal::sqrt(metal::max(1.0F - coherence * coherence, 0.0F)) * normal_quantile(own);
+        return normal_survival(-(coherence * local + independent));
+    };
+    return reach > 0.0F && coherence > 0.0F ? grouped() : own;
+}
+
+// --- [SELF_AFFINE_ROUGHNESS]
 
 static inline auto undulation(const Surface_location at, const float3 pitch, const uint seed) -> Dual<2> {
     return along(gradient_noise(seed).scaled(1.0F / metal::max(pitch, finest_relief))(at), at) * (1.0F / noise_deviation);
@@ -183,7 +215,8 @@ static inline auto swept(const Section section, const Dual<2> across) -> Dual<2>
     const float3 level(section(across.value - 0.5F * width), section(across.value), section(across.value + 0.5F * width));
     const float bend = level.x - 2.0F * level.y + level.z;
     const Dual<2> mean = across.mapped((level.x + 4.0F * level.y + level.z) / 6.0F, (level.z - level.x) / width);
-    return mean + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, 4.0F / 3.0F * bend * bend);
+    const float2 normal = safe_normalize(across.slope);
+    return mean + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, Dual<2>::outer(normal, normal * (4.0F / 3.0F * bend * bend)));
 }
 
 template <int Axes = 1>

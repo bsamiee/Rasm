@@ -21,43 +21,33 @@ public sealed record FluidScene(fluid_parameters Fluid, simulation_air Air) {
 }
 
 public sealed unsafe class FluidSimulation : SolverState {
-    private delegate simulation_status SceneCall(simulation_scene* scene, simulation_error** error);
+    private delegate simulation_status SceneCall(simulation_scene* scene);
 
     private FluidSimulation(SimulationLibrary library, nint state) : base(library, state) { }
 
-    public static IO<FluidSimulation> Create(SimulationLibrary library, simulation_domain domain, simulation_resolution resolution, FluidScene scene)
-        => IO.lift(() => {
-            simulation_fluid* made = null;
-            simulation_fluid** created = &made;
-            lock (library.Gate)
-                return Stated(scene, (native, error) => {
-                    (simulation_domain box, simulation_resolution cells) = (domain, resolution);
-                    return NativeMethods.simulation_fluid_create(library.Native, &box, &cells, native, created, error);
-                }).Map(_ => new FluidSimulation(library, (nint)(*created)));
-        });
-
-    private protected override void Destroy(nint state) => NativeMethods.simulation_fluid_destroy((simulation_fluid*)state);
-
-    // --- [ADVANCING]
+    protected override void Destroy(nint value) => NativeMethods.simulation_fluid_destroy((simulation_fluid*)value);
 
     public NodaTime.Duration Time => Read(static state => NodaTime.Duration.FromSeconds(NativeMethods.simulation_fluid_time_read((simulation_fluid*)state)));
 
+    public static IO<FluidSimulation> Create(SimulationLibrary library, simulation_domain domain, simulation_resolution resolution, FluidScene scene)
+        => library.Create<simulation_fluid, FluidSimulation>(scene.Fluid, (native, result, error) => Stated(scene, settings => {
+            (simulation_domain box, simulation_resolution cells) = (domain, resolution);
+            return NativeMethods.simulation_fluid_create(native, &box, &cells, settings, result, error);
+        }), static (owner, handle) => new(owner, handle));
+
     public IO<Unit> Change(FluidScene scene)
-        => IO.lift(() => Read(state => Stated(scene, (native, error) => NativeMethods.simulation_fluid_change((simulation_fluid*)state, native, error))));
+        => IO.lift(() => Read(state => SimulationLibrary.Called(error =>
+            Stated(scene, settings => NativeMethods.simulation_fluid_change((simulation_fluid*)state, settings, error)), scene.Fluid)));
 
     public IO<Unit> Advance(NodaTime.Duration time)
         => IO.lift(() => Read(state => SimulationLibrary.Called(error => NativeMethods.simulation_fluid_advance((simulation_fluid*)state, time.TotalSeconds, error), time)));
 
-    // --- [RESULTS]
-
     public Option<IMTLTexture> Field(simulation_field field)
         => Shared<IMTLTexture>(state => (nint)NativeMethods.simulation_fluid_field_read((simulation_fluid*)state, field));
 
-    // --- [SCENES]
-
-    private static Fin<Unit> Stated(FluidScene scene, SceneCall call) {
-        ReadOnlySpan<fluid_source> sources = scene.Sources.Map(static source => source.Bound).ToArray();
-        ReadOnlySpan<fluid_obstacle> obstacles = scene.Obstacles.Map(static obstacle => obstacle.Bound).ToArray();
+    private static simulation_status Stated(FluidScene scene, SceneCall call) {
+        ReadOnlySpan<fluid_source> sources = scene.Sources.Map(static source => source.Bound).AsSpan();
+        ReadOnlySpan<fluid_obstacle> obstacles = scene.Obstacles.Map(static obstacle => obstacle.Bound).AsSpan();
         combustion_fuel fuel = scene.Fuel.IfNone(default(combustion_fuel));
         fixed (fluid_source* feeding = sources)
         fixed (fluid_obstacle* standing = obstacles) {
@@ -71,10 +61,7 @@ public sealed unsafe class FluidSimulation : SolverState {
                 fuel = scene.Fuel.IsSome ? &fuel : null,
                 force = SimulationLibrary.Pointer(scene.Force),
             };
-            simulation_scene* native = &stated;
-            Fin<Unit> called = SimulationLibrary.Called(error => call(native, error), scene.Fluid);
-            GC.KeepAlive(scene);
-            return called;
+            return call(&stated);
         }
     }
 }

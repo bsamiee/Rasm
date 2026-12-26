@@ -13,6 +13,7 @@
     "benchmark",
     "boost-scope",
     "catch2",
+    "eigen3",
     "magic-enum",
     "oidn",
     "sqlite-vec",
@@ -57,6 +58,12 @@
       "description": "Compile-time regular expressions evaluated over string views without runtime compilation",
       "dependencies": [
         "ctre"
+      ]
+    },
+    "eigen3": {
+      "description": "Least squares and symmetric eigensolvers for mesh curvature",
+      "dependencies": [
+        "eigen3"
       ]
     },
     "flux": {

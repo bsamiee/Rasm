@@ -21,7 +21,7 @@ internal static class Enhancements {
         };
 
     private static IO<Unit> Guided(CommandScope scope, Enhancement.Guided filter, PixelExtent extent, MPSImage destination) {
-        uint radius = (uint)((int.Min(filter.Radius, int.Max(extent.Width, extent.Height)) - 1) / filter.Downsample + 1);
+        uint radius = (uint)((filter.Radius - 1) / filter.Downsample + 1);
         return (from grid in IO.lift(PixelExtent.Validated((extent.Width - 1) / filter.Downsample + 1, (extent.Height - 1) / filter.Downsample + 1))
                 from picture in scope.Image(filter.Picture)
                 from guide in scope.Image(filter.Guide)
@@ -42,7 +42,7 @@ internal static class Enhancements {
         IO<MPSTemporaryImage> Averaged(PixelExtent grid, MPSTemporaryImage prior, bool column, float tolerance, int channels)
             => scope.Chain(grid, prior, (input, output) => scope.Dispatch(
                 Kernel(new Guided_average { radius = radius, column = column.Flag, tolerance = tolerance },
-                    (long)prior.FeatureChannels / 4L * (long.Min(column ? grid.Height : grid.Width, 2L * radius + 1L) / 2L + 2L)) with { WritesLayers = true },
+                    (long)prior.FeatureChannels / 4L * (long.Min(column ? grid.Height : grid.Width, 2L * radius + 1L) / 2L + 2L)) with { WritesLayers = true, Vertical = column },
                 output, [input]), channels: channels);
     }
 }

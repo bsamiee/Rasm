@@ -212,7 +212,7 @@ Metal compilation:
 - State the digest of a library loaded elsewhere in `PipelineLibrary(device:library:digest:)`, or none for one without a `layout_` function
 - SwiftPM tracks declared inputs to the whole build command. Compiler dependency files narrow recompilation within it to affected AIR objects
 - `MetalCompiler` compiles shader units concurrently under a shared slot lock capped at half the active processor count
-- `MetalCompiler` shares a precompiled `textures.pcm` module and content-addressed AIR cache across checkouts under `METAL_AIR_CACHE_DIR`
+- `MetalCompiler` shares a precompiled `textures.pcm` module and content-addressed AIR cache across checkouts under the first available location among `METAL_AIR_CACHE_DIR`, `CCHROOT` and the temporary directory
 - `MetalCompiler` applies `MTL_*` overrides after `metal.cfg`. Debug source recording reaches both AIR compilation and metallib linking
 - Exclude `Metal/` from target sources so the build command owns the shader library
 - Metal selects its language revision from the deployment target

@@ -12,8 +12,8 @@ using graphics::scheduling::Shape;
 using graphics::scheduling::target_of;
 using graphics::scheduling::texture;
 using graphics::simulation::borrowed;
+using graphics::simulation::flatten_passes;
 using graphics::simulation::hierarchy;
-using graphics::simulation::joined;
 using graphics::simulation::Level;
 using graphics::simulation::Multigrid;
 using graphics::simulation::reported;
@@ -90,7 +90,7 @@ auto solved(const simulation_library& library, const simulation_potential& poten
                     {finer.source, finer.faces, finer.drains, solution, borrowed<>(potential.source), borrowed<>(potential.slopes), borrowed<>(potential.guide), mask, borrowed<>(potential.held)},
                 .arguments = {{.slot = 0U, .value = stated(at)}}
             };
-            return schedule.run(joined(std::array{std::vector{prepare}, at == 0U ? grid.coarsened() : std::vector<Pass>{}}))
+            return schedule.run(flatten_passes(std::array{std::vector{prepare}, at == 0U ? grid.coarsened() : std::vector<Pass>{}}))
                 .and_then([&] { return schedule.fill(Range{.buffer = sums}); })
                 .and_then([&] { return each(std::views::indices(potential.cycles), [&](std::uint32_t) { return steered ? steer() : schedule.run(grid.cycled(0U, true)); }); });
         };

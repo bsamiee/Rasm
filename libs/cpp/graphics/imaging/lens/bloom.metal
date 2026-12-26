@@ -19,6 +19,8 @@ constexpr constant uint ghost_limit = 64U;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+// --- [HIGHLIGHTS]
+
 [[stitchable]] auto bright_pass(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 { return float4(parameters_of<Bright_pass_parameters>(step)(color), 0.0F); }
 
 [[kernel]] void glare_source(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -48,6 +50,8 @@ constexpr constant uint ghost_limit = 64U;
     output.write(display_encoded_premultiplied(record(display_decoded_premultiplied(picture.read(position), record.source), layered, emitted, tint), record.destination), position);
 }
 
+// --- [PYRAMID]
+
 [[kernel]] void bloom_downsample(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> finer [[texture(1)]], constant Bloom_downsample& record [[buffer(0)]]) {
     const uint2 position = grid_position();
@@ -56,7 +60,7 @@ constexpr constant uint ghost_limit = 64U;
     const auto tap = [&](const float2 at, const float weight) { return weight * metal::float2x4(finer.sample(linear_clamp, at), float4(1.0F)); };
     const auto response = [&](const float4 color) { return record.weighted != 0U ? 1.0F / (1.0F + metal::max(0.0F, metal::max3(color.r, color.g, color.b))) : 1.0F; };
     const auto averaged = [&] { return blur_karis(tap, (float2(position) + 0.5F) * scale, metal::select(float2(0.0F), 0.5F * scale, reduced), response); };
-    output.write(float4((metal::any(reduced) ? averaged() : finer.read(position)).rgb, 0.0F), position);
+    output.write(metal::any(reduced) ? averaged() : finer.read(position), position);
 }
 
 [[kernel]] void bloom_merge(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -65,10 +69,12 @@ constexpr constant uint ghost_limit = 64U;
     constant Bloom_merge& record [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float2 scale = float2(texture_extent(coarse)) / float2(texture_extent(output));
-    const float3 kept = record.weight < 1.0F ? fine.read(position).rgb : float3(0.0F);
-    const auto spread = [&] { return float3(record.tint) * cubic_bspline_pixel(coarse, (float2(position) + 0.5F) * scale, scale != 1.0F).rgb; };
-    output.write(float4(record.weight > 0.0F ? metal::mix(kept, spread(), record.weight) : kept, 0.0F), position);
+    const float4 kept = record.weight < 1.0F ? fine.read(position) : float4(0.0F);
+    const auto spread = [&] { return float4(float3(record.tint), 1.0F) * cubic_bspline_pixel(coarse, (float2(position) + 0.5F) * scale, scale != 1.0F); };
+    output.write(record.weight > 0.0F ? metal::mix(kept, spread(), record.weight) : kept, position);
 }
+
+// --- [LENS_GHOSTS]
 
 [[kernel]] void ghost_copies(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> narrow [[texture(1)]],
@@ -86,24 +92,24 @@ constexpr constant uint ghost_limit = 64U;
         const float2 low = metal::max(offset - 0.5F, -edge);
         const float2 high = metal::min(offset + 0.5F, edge);
         const float2 area = metal::max(high - low, 0.0F);
-        const auto seen = [&](const float2 centered, const float shift) {
+        const auto sample_ghost = [&](const float2 centered, const float shift) {
             const float2 at = metal::fma(centered, float2(1.0F + shift), 0.5F);
             return metal::mix(place < 1.0F ? narrow.sample(linear_zero, at).rgb : float3(0.0F), place > 0.0F ? wide.sample(linear_zero, at).rgb : float3(0.0F), place);
         };
-        const auto passed = [&](const float2 centered) {
+        const auto ghost_response = [&](const float2 centered) {
             const float fade = 1.0F - metal::length_squared(2.0F * centered);
-            const auto dispersed = [&] { return float3(seen(centered, -record.shift).r, seen(centered, 0.0F).g, seen(centered, record.shift).b); };
-            return fade > 0.0F ? fade * (record.shift == 0.0F ? seen(centered, 0.0F) : dispersed()) : float3(0.0F);
+            const auto dispersed = [&] { return float3(sample_ghost(centered, -record.shift).r, sample_ghost(centered, 0.0F).g, sample_ghost(centered, record.shift).b); };
+            return fade > 0.0F ? fade * (record.shift == 0.0F ? sample_ghost(centered, 0.0F) : dispersed()) : float3(0.0F);
         };
-        const auto imaged = [&] {
+        const auto integrate_ghost = [&] {
             const float2 footprint = area / metal::abs(size);
             const float2 texels = footprint * detail * (1.0F + metal::abs(record.shift));
             const float2 unresolved = footprint * metal::sqrt(1.0F - 1.0F / metal::max(texels * texels, 1.0F)) / extent;
             const float2 middle = 0.5F * (low + high) / (size * extent);
             const float3 coating = metal::select(float3(1.0F - record.modulation), float3(1.0F), copy % 3U == uint3(0U, 1U, 2U));
-            return coating * (metal::any(unresolved > 0.0F) ? box_average(passed, middle, unresolved) : passed(middle)) * (area.x * area.y);
+            return coating * (metal::any(unresolved > 0.0F) ? box_average(ghost_response, middle, unresolved) : ghost_response(middle)) * (area.x * area.y);
         };
-        return metal::all(area > 0.0F) ? held + imaged() : held;
+        return metal::all(area > 0.0F) ? held + integrate_ghost() : held;
     });
     output.write(float4(light / float(metal::max(steps.count, 1U)), 0.0F), position);
 }

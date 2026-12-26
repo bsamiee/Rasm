@@ -30,7 +30,8 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
     private static readonly WidgetPresentation s_absent = new(static _ => IO.pure(Option<bool>.None));
 
     internal Ref<HashMap<uint, CameraSample>> Pictures { get; init; } = Ref(HashMap<uint, CameraSample>());
-    internal rhino_handle Handle { get; init; }
+    private Func<rhino_handle> LiveHandle { get; init; } = static () => default;
+    internal rhino_handle Handle => LiveHandle();
     public IO<HashMap<Key, Point3d>> Targets { get; init; } = IO.pure(HashMap<Key, Point3d>());
     internal Func<DisplayPipeline, IO<Unit>> Painted { get; init; } = static _ => unitIO;
     internal Func<RhinoDoc, RhinoViewport, System.Drawing.Point, IO<Unit>> Pressed { get; init; } = static (_, _, _) => unitIO;
@@ -61,7 +62,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
     public IO<WidgetPresentation> Refresh() => Refreshed;
 
     public unsafe IO<Unit> Draw(DisplayPipeline pipeline)
-        => OnList<Unit>(pipeline, () => Handle, list => (session, _) => HostNative.rhino_display_list_draw(session, list, (void*)Interop.NativeNonConstPointer(pipeline)))
+        => OnList<Unit>(pipeline, LiveHandle, list => (session, _) => HostNative.rhino_display_list_draw(session, list, (void*)Interop.NativeNonConstPointer(pipeline)))
             .Bind(drawn => drawn.IsSome ? unitIO : Painted(pipeline));
 
     // --- [SESSIONS]
@@ -71,28 +72,29 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
 
     public static unsafe IO<Seq<ShownWidget>> Of(RhinoDoc doc, Guid associated)
         => from read in atomIO<Fin<Seq<rhino_handle>>>(Fault.Of(RhinoReason.Missing, nameof(Of)))
-           from called in Native.Call<Unit>(associated, (session, _) => Delivered(read, session, new rhino_object { document = doc.RuntimeSerialNumber, id = associated }))
+           let owner = new rhino_object { document = doc.RuntimeSerialNumber, id = associated }
+           from called in Native.Call<Unit>(associated, (session, _) => Delivered(read, session, owner))
            from lists in IO.lift(read.Value)
-           select lists.Map(static list => Of(() => list));
+           select lists.Map(list => Of(owner.document, () => list));
 
-    internal static unsafe ShownWidget Of(Func<rhino_handle> handle)
+    internal static unsafe ShownWidget Of(uint document, Func<rhino_handle> handle)
         => new(OnList<BoundingBox>(typeof(ShownWidget), handle, list => (session, bounds) => HostNative.rhino_display_list_bounds_read(session, list, bounds))
             .Bind(static bounds => IO.lift(bounds.ToFin(Fault.Of(RhinoReason.Missing, typeof(ShownWidget))))), WidgetNeeds.None) {
-            Handle = handle(),
-            ViewBounds = viewport => NativeBounds(viewport, handle),
-            ViewInput = viewport => Observed(viewport, handle).Map(static shown => shown.Exists(static facts => facts.flags.HasFlag(rhino_display_presentation_flags.live))),
-            Presented = IO.pure(new WidgetPresentation(viewport => Observed(viewport, handle).Map(static shown => shown
+            LiveHandle = handle,
+            ViewBounds = viewport => OnList<BoundingBox>(viewport, () => viewport == Guid.Empty ? default : handle(),
+                list => (session, bounds) => HostNative.rhino_display_list_view_bounds_read(session, list, document, viewport, bounds)),
+            ViewInput = viewport => Live(document, viewport, handle),
+            Presented = IO.pure(new WidgetPresentation(viewport => Observed(document, viewport, handle).Map(static shown => shown
                 .Filter(static facts => facts.flags.HasFlag(rhino_display_presentation_flags.attached))
                 .Map(static facts => !facts.flags.HasFlag(rhino_display_presentation_flags.staged))))),
         };
 
-    internal static unsafe IO<Option<BoundingBox>> NativeBounds(Guid viewport, Func<rhino_handle> handle)
-        => OnList<BoundingBox>(viewport, () => viewport == Guid.Empty ? default : handle(),
-            list => (session, bounds) => HostNative.rhino_display_list_view_bounds_read(session, list, viewport, bounds));
+    internal static IO<bool> Live(uint document, Guid viewport, Func<rhino_handle> handle)
+        => Observed(document, viewport, handle).Map(static shown => shown.Exists(static facts => facts.flags.HasFlag(rhino_display_presentation_flags.live)));
 
-    internal static unsafe IO<Option<rhino_display_presentation>> Observed(Guid viewport, Func<rhino_handle> handle)
+    internal static unsafe IO<Option<rhino_display_presentation>> Observed(uint document, Guid viewport, Func<rhino_handle> handle)
         => OnList<rhino_display_presentation>(viewport, () => viewport == Guid.Empty ? default : handle(),
-            list => (session, facts) => HostNative.rhino_display_list_view_presentation_read(session, list, viewport, facts));
+            list => (session, facts) => HostNative.rhino_display_list_view_presentation_read(session, list, document, viewport, facts));
 
     private static IO<Option<T>> OnList<T>(object subject, Func<rhino_handle> handle, Func<rhino_handle, SessionEntry<T>> entry) where T : unmanaged
         => IO.lift(handle).Bind(list => list.pool is 0u ? IO.pure(Option<T>.None)

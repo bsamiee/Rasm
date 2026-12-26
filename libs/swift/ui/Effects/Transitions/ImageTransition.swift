@@ -107,7 +107,7 @@ public enum ImageTransition: Sendable {
             self.taper = taper.isFinite ? min(max(0, taper), 1) : 0
         }
 
-        fileprivate func parameters(exposing share: Double) -> ShutterParameters {
+        internal func parameters(exposing share: Double) -> ShutterParameters {
             let length = interval.upperBound - interval.lowerBound
             var shutter = ShutterParameters()
             (shutter.interval, shutter.exposure) = (1, Float(share) * length)
@@ -496,20 +496,23 @@ public enum ImageTransition: Sendable {
         public var material: Material = Material()
 
         public var drivers: EffectDriver { delay.drivers }
-        public var readsPicture: Bool { delay.shape?.readsPicture == true }
+        public var readsPicture: Bool { transitionProgress(delayAmount) > 0 && delay.shape?.readsPicture == true }
         public var authoredColors: Set<Color> { [ground, material.light.color] }
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
-            let across = min(max(columns, 1), 512)
-            let down = min(max(rows ?? Int((Double(across) * min(stage.extent.y / stage.extent.x, 512)).rounded()), 1), 512)
-            return TransitionDraw(reach: stage.extent, order: delay) { (record: inout PrismTransition) in
+            let most = Int(TransitionLimit.prisms.rawValue)
+            let across = min(max(columns, 1), most)
+            let down = min(max(rows ?? Int((Double(across) * min(stage.extent.y / stage.extent.x, Double(most))).rounded()), 1), most)
+            let stagger = min(0.95, transitionProgress(delayAmount))
+            return TransitionDraw(reach: stage.extent, order: stagger > 0 ? delay : nil) { (record: inout PrismTransition) in
                 record.frame.seed = delay.seed
                 record.order = stage.record(of: delay)
                 record.light = material.record(ambient: transitionProgress(shade), context: stage.context)
                 record.ground = stage.ink(ground, drawnBy: .leaving)
                 record.count = SIMD2(Float(across), Float(down))
+                record.extent = SIMD2<Float>(stage.extent)
                 (record.angle, record.turn) = (Float(axis.radians), .pi)
-                (record.perspective, record.stagger) = (transitionProgress(perspective), min(0.95, transitionProgress(delayAmount)))
+                (record.perspective, record.stagger) = (transitionProgress(perspective), stagger)
                 (record.thickness, record.lift, record.recede) = (transitionProgress(thickness), transitionProgress(lift), transitionProgress(recede))
             }
         }

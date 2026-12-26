@@ -44,7 +44,7 @@ static inline auto media_pixel(const float2 uv, const uint2 extent) -> uint2 { r
 struct Grained {
     Picture_grain record;
 
-    auto operator()(const Site at) const -> half4 { return at.shown(grained(at.linear(at.color), media_pixel(at.uv(), media_extent(at)), record)); }
+    auto operator()(const Site at) const -> half4 { return at.shown(apply_picture_grain(at.linear(at.color), media_pixel(at.uv(), media_extent(at)), record)); }
 };
 
 struct Damaged {
@@ -89,7 +89,7 @@ struct Tape_static {
             path.tape.dropouts = record.dropouts.least < 1.0F ? varied(record.dropouts, site, [&] { return at.center(); }) : record.dropouts.value;
             return path;
         };
-        const video::Clock clock{dropouts(), samples_per_cycle * record.path.tape.band.luma};
+        const video::Raster_clock clock{dropouts(), samples_per_cycle * record.path.tape.band.luma};
         const float2 signal(raster.picture * clock.rate, float(raster.active));
         const float2 place = site.uv() * signal;
         const uint row = metal::min(uint(place.y), raster.active - 1U);
@@ -99,9 +99,9 @@ struct Tape_static {
             return float4(video::component_of(transferred(site.encoding) ? straight : srgb_encoded(straight)), 0.0F);
         };
         const auto playback = video::playback_filter(clock);
-        const auto track = [&](const int column, const uint line) { return video::reproduced(clock, column, line, scanned); };
+        const auto track = [&](const int column, const uint line) { return video::read_tape_signal(clock, column, line, scanned); };
         const auto component = [&](const float moved, const uint line) { return video::played(clock, playback, moved, line, track); };
-        const float3 light = video::shown(clock, place.x, row, component);
+        const float3 light = video::render_scan_sample(clock, place.x, row, component);
         const float alpha = float(at.center().a);
         return half4(premultiply(float4(transferred(site.encoding) ? srgb_encoded(light) : light, alpha)));
     }

@@ -113,6 +113,8 @@ public closed record PositionalOperation {
     public sealed record Premultiply : PositionalOperation;
     public sealed record EdgeSource(Filtering.EdgeSource Source) : PositionalOperation;
     public sealed record BokehDepth(double FocusDistance, double Cap, VaryingNumber Scale) : PositionalOperation {
+        public Option<(Projection Projection, Vector3 Normal)> FocusPlane { get; init; }
+
         public BokehDepth(LensFocus focus, Projection.Rectilinear lens, double cap, VaryingNumber scale)
             : this((double)focus.FocusDistance.Meters, cap, scale with {
                 Value = (float)(scale.Value * ((double)focus.FocalLength.Meters / ((double)focus.FocusDistance.Meters - (double)focus.FocalLength.Meters)

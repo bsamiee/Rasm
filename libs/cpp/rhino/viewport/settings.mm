@@ -23,6 +23,7 @@
 #include "rhino/values/identities.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/pipelines.h"
+#include "rhino/viewport/views.hpp"
 
 namespace rhino::viewport {
 
@@ -172,7 +173,7 @@ auto change_settings(Settings& held, CRhinoViewport& viewport, const rhino_viewp
 auto restore_settings(const std::shared_ptr<Settings>& held) noexcept -> std::expected<void, values::Rhino_error> { return held->restore(); }
 
 auto apply_settings(Displays& displays, const rhino_viewport_settings& settings) -> std::expected<rhino_handle, values::Rhino_error> {
-    return values::flag_set_of(settings.flags).and_then([&](auto) { return viewport_of(settings.viewport); }).and_then([&](CRhinoViewport& viewport) {
+    return values::flag_set_of(settings.flags).and_then([&](auto) { return writable_viewport_at(settings.document, settings.viewport); }).and_then([&](CRhinoViewport& viewport) {
         return displays.settings.add([&] {
             std::shared_ptr<Settings> held{new Settings{}, values::Release_on_main_thread<Settings>{}};
             return change_settings(*held, viewport, settings).transform([&] { return std::move(held); });
@@ -180,9 +181,8 @@ auto apply_settings(Displays& displays, const rhino_viewport_settings& settings)
     });
 }
 
-extern "C" rhino_status rhino_viewport_frame_rate_read(rhino_uuid viewport, uint32_t* frames_per_second) noexcept {
-    return values::boundary(values::borrowed(frames_per_second),
-        [viewport] { return values::require_main_thread().and_then([&viewport] { return viewport_of(viewport); }).and_then(pipeline_of).transform(&CRhinoDisplayPipeline::GetFramesPerSecond); });
+extern "C" rhino_status rhino_viewport_frame_rate_read(uint32_t document, rhino_uuid viewport, uint32_t* frames_per_second) noexcept {
+    return values::boundary(values::borrowed(frames_per_second), [=] { return viewport_at(document, viewport).and_then(pipeline_of).transform(&CRhinoDisplayPipeline::GetFramesPerSecond); });
 }
 
 }

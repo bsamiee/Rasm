@@ -23,7 +23,8 @@ dependencies = [
     "rasm-rasters",
     "rasm-records",
     "rasm-scene-editing",
-    "rasm-textures[bake]",
+    "rasm-textures[bake,materialx]",
+    "scipy",
 ]
 
 [project.optional-dependencies]

@@ -223,41 +223,42 @@ public closed record MaterialLink {
 
     public sealed record RenderMaterial(Guid Id) : MaterialLink;
 
-    public sealed record SubObjectSlots(HashMap<ComponentIndex, Guid> Slots) : MaterialLink;
-
     public static IO<MaterialLink> Read(RhinoObject owner)
-        => IO.lift(() => owner.HasSubobjectMaterials
-            ? new SubObjectSlots(toHashMap(Conversions.Rows(owner.SubobjectMaterialComponents)
-                .Choose(component => Optional(owner.GetRenderMaterial(component)).Map(material => (component, material.Id)))))
-            : owner.Attributes.MaterialSource switch {
-                ObjectMaterialSource.MaterialFromLayer => new ByLayer(),
-                ObjectMaterialSource.MaterialFromParent => new ByParent(),
-                ObjectMaterialSource.MaterialFromObject => Optional(owner.RenderMaterial)
-                    .Map<MaterialLink>(static material => new RenderMaterial(material.Id))
-                    .IfNone(() => new TableIndex(owner.Attributes.MaterialIndex)),
-            }).OnMainThread;
+        => IO.lift(() => owner.Attributes.MaterialSource switch {
+            ObjectMaterialSource.MaterialFromLayer => new ByLayer(),
+            ObjectMaterialSource.MaterialFromParent => new ByParent(),
+            ObjectMaterialSource.MaterialFromObject => Optional(owner.RenderMaterial)
+                .Map<MaterialLink>(static material => new RenderMaterial(material.Id))
+                .IfNone(() => new TableIndex(owner.Attributes.MaterialIndex)),
+        }).OnMainThread;
 
-    internal IO<Unit> Apply(RhinoDoc doc, ObjectAttributes staged)
-        => this switch {
-            ByLayer => IO.lift(() => {
-                staged.MaterialSource = ObjectMaterialSource.MaterialFromLayer;
-                staged.MaterialIndex = -1;
-            }),
-            ByParent => IO.lift(() => {
-                staged.MaterialSource = ObjectMaterialSource.MaterialFromParent;
-                staged.MaterialIndex = -1;
-            }),
-            TableIndex table => IO.lift(() => Fault.Unless(table.Index >= -1, RhinoReason.OutOfRange, table.Index).Map(_ => {
-                staged.MaterialSource = ObjectMaterialSource.MaterialFromObject;
-                staged.MaterialIndex = table.Index;
-                return unit;
-            })),
-            RenderMaterial render => IO.lift(() => Conversions.Required(doc.RenderMaterials.Find(render.Id), subject: render.Id).Map(material => {
-                staged.RenderMaterial = material;
-                return unit;
-            })),
-            SubObjectSlots => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, this)),
-        };
+    public static IO<HashMap<ComponentIndex, Guid>> Assignments(RhinoObject owner, ComponentIndex part)
+        => IO.lift(() => toHashMap((part.IsSet switch {
+            true => Seq(part),
+            false => part.Cons(Conversions.Rows(owner.SubobjectMaterialComponents)),
+        }).Choose(component => Optional(owner.GetRenderMaterial(component)).Map(material => (component, material.Id))))).OnMainThread;
+
+    internal IO<Unit> Apply(RhinoDoc doc, ObjectAttributes staged) {
+        return IO.lift(() => this switch {
+            ByLayer => Set(ObjectMaterialSource.MaterialFromLayer),
+            ByParent => Set(ObjectMaterialSource.MaterialFromParent),
+            TableIndex table => Fault.Unless(table.Index >= -1, RhinoReason.OutOfRange, table.Index).Map(_ => Set(ObjectMaterialSource.MaterialFromObject, table.Index)),
+            RenderMaterial render => Conversions.Required(doc.RenderMaterials.Find(render.Id), subject: render.Id).Bind(material =>
+                toSeq(doc.Materials).Find(row => !row.IsDeleted && row.RenderMaterialInstanceId == render.Id).Match<Fin<Unit>>(
+                    Some: row => Set(ObjectMaterialSource.MaterialFromObject, row.Index),
+                    None: () => {
+                        staged.MaterialIndex = -1;
+                        staged.RenderMaterial = material;
+                        return Fault.Unless(staged.MaterialIndex >= 0, RhinoReason.Declined, render.Id);
+                    })),
+        });
+
+        Unit Set(ObjectMaterialSource source, int index = -1) {
+            staged.MaterialSource = source;
+            staged.MaterialIndex = index;
+            return unit;
+        }
+    }
 }
 
 public closed record HatchBoundaryColor {

@@ -81,22 +81,20 @@ test.for([
     expect(after !== before).toBe(rehashed);
 });
 
-test('derives literal target_metallib OPTIONS from CMakeLists.txt, skips variable expansions, and rehashes when that CMakeLists.txt changes', async ({ workspace }) => {
-    workspace
-        .install(import.meta.resolve('@rasm/nx-metal/package.json'), import.meta.resolve('@rasm/nx/package.json'))
-        .write({ ...PACKAGE, 'libs/cpp/materials/CMakeLists.txt': 'target_metallib(mat SOURCES sub/a.metal OPTIONS -mllvm -inline-threshold=1000000 ${extra_flags})\n', 'libs/cpp/materials/sub/a.metal': '#include <metal_stdlib>\n' });
-    const run = async () => workspace.graph(metal, { includes: ['libs/cpp'], headers: ['libs/cpp/graphics/shading/**/*.h'], checks: ['tests/**/*.metal', 'libs/cpp/materials/**/*.metal', 'libs/swift/**/*.metal'] });
+test('selects native shaders for the configured Ninja database and rehashes when their CMake inputs change', async ({ workspace }) => {
+    workspace.install(import.meta.resolve('@rasm/nx-metal/package.json'), import.meta.resolve('@rasm/nx/package.json')).write({ ...PACKAGE, 'libs/cpp/materials/CMakeLists.txt': 'target_metallib(mat SOURCES sub/a.metal OPTIONS ${extra_flags})\n', 'libs/cpp/materials/sub/a.metal': '#include <metal_stdlib>\n' });
+    const run = () => workspace.graph(metal, { includes: ['libs/cpp'], checks: ['**/*.metal'], cmakePreset: 'xcode' });
     const graph = await run();
-    const { groups } = await workspace.targetOptions(analyzeExecutor.options, { graph, project: 'workspace-root', target: 'check--metal' });
-    const before = await workspace.hashed({ graph, project: 'workspace-root', target: 'check--metal' });
+    const task = { project: 'workspace-root', target: 'check--metal' };
+    const { groups, cmake } = await workspace.targetOptions(analyzeExecutor.options, { graph, ...task });
+    const before = await workspace.hashed({ graph, ...task });
 
-    expect(groups.map(({ units, options }) => ({ units, options }))).toStrictEqual([
-        { units: ['libs/cpp/materials/sub/a.metal'], options: ['-mllvm', '-inline-threshold=1000000'] },
-        { units: ['tests/shader.metal'], options: undefined },
-    ]);
+    expect(graph.nodes[task.project]?.data.targets?.[task.target]?.dependsOn).toContainEqual({ target: 'configure', configuration: 'xcode' });
+    expect(cmake).toStrictEqual({ tree: '.', preset: 'xcode', units: ['libs/cpp/graphics/vector/winding.metal', 'libs/cpp/materials/sub/a.metal', 'tests/shader.metal'] });
+    expect(groups).toStrictEqual([{ units: ['libs/cpp/materials/sub/a.metal', 'tests/shader.metal'], includes: ['libs/cpp'], pkgConfig: [], options: [] }]);
 
     workspace.write({ 'libs/cpp/materials/CMakeLists.txt': 'target_metallib(mat SOURCES sub/a.metal OPTIONS -mllvm -inline-threshold=500000)\n' });
-    const after = await workspace.hashed({ graph: await run(), project: 'workspace-root', target: 'check--metal' });
+    const after = await workspace.hashed({ graph: await run(), ...task });
 
     expect(after).not.toBe(before);
 });

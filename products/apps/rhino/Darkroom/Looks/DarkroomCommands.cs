@@ -3,6 +3,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Styling;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Effects;
@@ -12,6 +13,7 @@ using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing;
 using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
+using Rasm.Traversals;
 using Rhino.DocObjects;
 using Rhino;
 
@@ -114,17 +116,18 @@ internal static class DarkroomCommands {
         => Target(run.Document).Bind(target => edit(run.Document, target.Stack, target.Effect).Bind(changed => Written(run, target.Stack, changed)));
 
     private static IO<Coverage> Where(RhinoDoc doc) {
-        IO<Seq<ObjRef>> Find(string key) => Prompt.Of(DarkroomWords.Write(LocalText.Culture, key),
-            new ObjectRequest(ObjectType.AnyObject) { End = new SelectionEnd.OnEnter() }).Ask(doc);
+        IO<Seq<ObjRef>> Find(string key, Option<SelectionScope> scope = default) => Prompt.Of(DarkroomWords.Write(LocalText.Culture, key),
+            new ObjectRequest(ObjectType.AnyObject) { End = new SelectionEnd.OnEnter(), Scope = scope }).Ask(doc);
 
         return Chosen(doc, "Command.Where", [
             .. Coverage.Named.Map(static named => (named.Name, Then: IO.pure(named.Place))),
             (Name: nameof(CoverageSource.Objects), Then: Find("Command.Objects").Map(static selected => (Coverage)new CoverageSource.Objects(selected.Map(static item => item.ObjectId).Distinct()))),
-            (Name: nameof(CoverageSource.Materials), Then: Find("Command.Materials").Bind(static selected => IO.lift(selected
-                .Choose(static item => Optional(item.Object()?.GetRenderMaterial(item.GeometryComponentIndex)).Map(static material => material.Id))
-                .Distinct() is { IsEmpty: false } ids
-                ? Fin.Succ<Coverage>(new CoverageSource.Materials(ids))
-                : Fault.Of(RhinoReason.Missing, nameof(CoverageSource.Materials))))),
+            (Name: nameof(CoverageSource.Materials), Then:
+                from selected in Find("Command.Materials", Some(SelectionScope.SubObjects))
+                from assignments in selected.MapM(static item => Calls.Of(item.Object).Bind(owner => MaterialLink.Assignments(owner, item.GeometryComponentIndex)))
+                let ids = assignments.Bind(static slots => toSeq(slots.Values)).Distinct().Strict()
+                from present in IO.lift(Fault.Unless(!ids.IsEmpty, RhinoReason.Missing, nameof(CoverageSource.Materials)))
+                select (Coverage)new CoverageSource.Materials(ids)),
         ], static choice => choice.Name).Bind(static choice => choice.Then);
     }
 

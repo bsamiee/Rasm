@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -20,13 +21,46 @@ public readonly record struct RoughnessLobe(float Roughness, float Anisotropy, O
 public static class MaterialTexels {
     private static readonly FrozenDictionary<material_property, MaterialChannel> s_channels = MaterialListing.Current.Channels.ToFrozenDictionary(static channel => channel.Property);
 
+    private static readonly FrozenDictionary<material_property, (Seq<material_property> Sources, Func<material_texel, Vector4> Project)> s_projections
+        = new Dictionary<material_property, (Seq<material_property>, Func<material_texel, Vector4>)> {
+            [material_property.color] = ([material_property.@base, material_property.conductor, material_property.conductor_weight, material_property.opacity],
+                static texel => new Vector4(texel.surface.WeightedBase, texel.surface.opacity)),
+            [material_property.normal] = ([material_property.slope], static texel => Normal(texel.slope)),
+            [material_property.coat_normal] = ([material_property.coat_slope], static texel => Normal(texel.coat_slope)),
+            [material_property.resolved_roughness] = ([material_property.roughness, material_property.slope_variance],
+                static texel => Resolved(texel.surface.roughness, texel.slope_variance)),
+            [material_property.coat_resolved_roughness] = ([material_property.coat_roughness, material_property.coat_slope_variance],
+                static texel => Resolved(texel.surface.coat_roughness, texel.coat_slope_variance)),
+            [material_property.direction] = ([material_property.anisotropy], static texel => {
+                RoughnessLobe lobe = RoughnessLobe.Of(texel.surface.roughness, texel.surface.anisotropy);
+                return new Vector4(lobe.Anisotropy, lobe.Tangent.Map(static tangent => -(float)tangent.Radians).IfNone(0f), 0f, 0f);
+            }
+            ),
+        }.ToFrozenDictionary();
+
+    private static Vector4 Normal(Vector2 slope) => new(Vector3.Normalize(new Vector3(-slope.X, slope.Y, 1f)), 0f);
+
+    private static Vector4 Resolved(float roughness, float variance) => new(float.Sqrt(float.Sqrt(float.Clamp(float.Pow(roughness, 4f) + variance, 0f, 1f))), 0f, 0f, 0f);
+
     private static readonly Seq<MaterialChannel> s_stored
         = toSeq(MaterialListing.Current.Channels).Filter(static channel => !channel.Derived && !MaterialListing.Current.Channels.Any(wider => wider.Covers(channel))).Strict();
 
     private static readonly material_texel s_unformed = s_stored.Fold(default(material_texel), static (texel, channel) => texel.With(channel.Property, channel.Unformed.AsSpan()));
 
+    extension(material_scalar scalar) {
+        public int Size => scalar switch {
+            material_scalar.float32 => sizeof(float),
+            material_scalar.uint32 => sizeof(uint),
+            material_scalar.int32 => sizeof(int),
+            material_scalar.uint16 => sizeof(ushort),
+            material_scalar.uint8 => sizeof(byte),
+        };
+    }
+
     extension(material_property property) {
         public MaterialChannel Channel => s_channels[property];
+
+        public Seq<material_property> Sources => property.Channel.Derived ? s_projections[property].Sources : [property];
     }
 
     extension(metal_surface_properties) {
@@ -38,6 +72,8 @@ public static class MaterialTexels {
     }
 
     extension(metal_surface_properties surface) {
+        public Vector3 WeightedBase => Vector3.Lerp(surface.@base.AsVector3() * surface.@base[3], surface.conductor.AsVector3() * surface.conductor_weight, surface.conductor[3]);
+
         private Seq<(float Roughness, Vector64<float> Moment, float Share)> Highlights
             => [
                 (surface.roughness, surface.anisotropy, 1f - surface.haze),
@@ -67,7 +103,8 @@ public static class MaterialTexels {
     }
 
     extension(material_texel texel) {
-        public Vector4 Values(material_property property) => Padded(At(ref texel, property.Channel));
+        public Vector4 Values(material_property property)
+            => property.Channel.Derived ? s_projections[property].Project(texel) : Padded(At(ref texel, property.Channel));
 
         public material_texel With(material_property property, ReadOnlySpan<float> values) {
             values.CopyTo(At(ref texel, property.Channel));

@@ -62,7 +62,7 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
     internal DefinedContentSection(HostView.ContentSection view) {
         _view = view;
         _hosted = new HostedSection(this, view.Actions, Some(ProviderIds.ContentSelection), () => Excluded, visible: true, Selected.Bind(selected =>
-            HostedView.Opened(view, new RowScope(view.Identity, selected.Head.Bind(static content => Optional(content.DocumentOwner)), new CommitMode.Contents(Selected)))));
+            HostedView.Opened(view, new RowScope(view.Identity, selected.Head.Bind(static content => Optional(content.DocumentAssoc)), new CommitMode.Contents(Selected)))));
     }
 
     // --- [IDENTITY]

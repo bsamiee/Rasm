@@ -5,7 +5,7 @@
             "batchImplementation": "./dist/executors/analyze/executor#analyzeExecutor",
             "preferBatch": true,
             "schema": "./executors/analyze/schema.json",
-            "description": "Compiles shaders whose files changed, checks the LLVM AIR of those that compile for recursion, instruction limits, and oversized out-of-line by-value calls, then runs Metal static analysis over them. Workspace-relative files or folders after the target select the shaders below them, or else the shaders that include a file there, and a header named is compiled by itself too"
+            "description": "Compiles shaders, inspects LLVM AIR, and runs Metal static analysis. Paths select shaders below them and shaders that include a file there. An explicitly named header is also analyzed in each selected reader context"
         }
     }
 }

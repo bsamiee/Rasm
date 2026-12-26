@@ -215,9 +215,9 @@ Clang can end an imprecise automatic strong lifetime at the last use. `objc_prec
 
 ## [06]-[BLOCKS]
 
-Blocks pair callable signatures with captured environments. A literal can use global, stack, or heap storage. `__block` makes closures share a by-reference cell that can move to the heap through its forwarding pointer. Reading an ivar captures `self`. A copied block property owns an escaping callback. `NS_NOESCAPE` constrains a parameter's lifetime. `NS_NOESCAPE` can remove the need to copy a borrowed closure. Captured references still need a synchronization policy. Capturing a relay in its own stored block can form a cycle until a terminal event removes the relay's ownership. Notification-center block observers similarly need a token owner and removal. [Clang block variables](https://clang.llvm.org/docs/BlockLanguageSpec.html#variables-and-blocks), [Apple Blocks ABI](https://clang.llvm.org/docs/Block-ABI-Apple.html), [NotificationCenter block observer](https://developer.apple.com/documentation/foundation/notificationcenter/addobserver(forname:object:queue:using:)).
+Blocks pair callable signatures with captured environments. A literal can use global, stack, or heap storage. `__block` shares a by-reference cell that can move to the heap through its forwarding pointer. Reading an ivar captures `self`. A `copy` property owns an escaping block. `NS_NOESCAPE` promises the callee finishes with a borrowed block before returning. Shared mutable captures still need synchronization. A relay that stores a block capturing the relay can form a cycle until a terminal event clears it. Give a notification observer token an owner responsible for removal. [Clang block variables](https://clang.llvm.org/docs/BlockLanguageSpec.html#variables-and-blocks), [Apple Blocks ABI](https://clang.llvm.org/docs/Block-ABI-Apple.html), [NotificationCenter block observer](https://developer.apple.com/documentation/foundation/notificationcenter/addobserver(forname:object:queue:using:)).
 
-Delivery owns its recipient until the first terminal action claims it. The recipient stores a mandatory copied handler. Completion sends the claimed object a message, and cancellation merely releases the claim. A nil receiver absorbs a send without attempting a call through a missing block.
+Completion and cancellation compete for one recipient with a copied handler. A nil recipient ignores the message. Calling a nil block has undefined behavior. Outstanding work keeps its inputs alive even if cancellation wins.
 
 ```objectivecpp
 @interface ReadingRecipient : NSObject
@@ -259,11 +259,11 @@ Delivery owns its recipient until the first terminal action claims it. The recip
 @end
 ```
 
-Construction assigns `_recipient` before publication. The exchange is the linearization point. The returned strong reference outlives the synchronized scope, and the main-queue block owns only the handler and immutable snapshot. A losing completion and a winning cancellation create neither snapshot nor main-queue callback. A completion that wins the exchange delivers even if cancellation arrives before it enqueues. A reentrant callback likewise finds the slot empty. The input must remain stable during the winning copy. Swift async import requires exactly one completion per terminal path, so silent cancellation needs a synchronous or callback interface. A variant that imports as async can send the winning recipient a cancellation outcome. [Apple synchronization](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/Multithreading/ThreadSafety/ThreadSafety.html), [Swift async import proposal](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0297-concurrency-objc.md).
+The factory installs the recipient before publication. Under the lock, `std::exchange` gives the first caller a strong reference and leaves the slot empty for later or reentrant calls. Only a winning completion copies the reading, which must stay stable during the copy. The queued block owns the handler and snapshot. Cancellation after the exchange cannot revoke delivery. This callback interface permits silent cancellation. A Swift async import needs exactly one outcome even when cancellation wins. [Apple synchronization](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/Multithreading/ThreadSafety/ThreadSafety.html), [Swift async import proposal](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0297-concurrency-objc.md).
 
 Target queues can give child queues a shared serial execution domain. Synchronous redispatch into that domain can deadlock across different queue names. A barrier provides an exclusive phase only for work reaching the appropriate private concurrent queue. Dispatch sources can coalesce events. A cancelled source stops new handler invocations and calls its cancellation handler after in-progress work, when the underlying descriptor can be closed safely. [Concurrency with GCD](https://developer.apple.com/videos/play/wwdc2016/720/), [Dispatch source cancellation](https://developer.apple.com/documentation/dispatch/dispatch_source_set_cancel_handler_f).
 
-Objective-C++ block copy and dispose helpers construct and destroy captured C++ values. By-value capture needs a copyable value. A compatible lambda converts to a block by capturing a copy of the closure. A C trampoline can carry a `std::move_only_function` in an owning context. Its registration must specify whether invocation or disposal destroys that context. A copied shared owner permits retention across queues and leaves final destruction affinity unspecified. [Clang block variables](https://clang.llvm.org/docs/BlockLanguageSpec.html#variables-and-blocks), [Clang lambda-to-block conversion](https://clang.llvm.org/docs/LanguageExtensions.html#interoperability-with-c-11-lambdas).
+Copying an Objective-C++ block copies captured C++ values. A lambda converted to a block also copies its closure. C++ references and raw pointers to C++ objects in either copy still borrow. When a lambda creates an escaping block, keep the owner alive through block creation and give the block ownership of state that could expire before its last use. A C trampoline can carry `std::move_only_function` in an owning context. Specify whether invocation or disposal destroys it. With shared ownership, the last release can occur on either queue. [Clang block variables](https://clang.llvm.org/docs/BlockLanguageSpec.html#variables-and-blocks), [Clang lambda-to-block conversion](https://clang.llvm.org/docs/LanguageExtensions.html#interoperability-with-c-11-lambdas).
 
 ## [07]-[PCM_REGIONS]
 
@@ -297,10 +297,7 @@ public:
     }
 };
 
-static auto measurePCM(NSData *snapshot) -> std::expected<std::optional<Moments>, int> {
-    switch (snapshot.length % 2) {
-    case 1: return std::unexpected(EINVAL);
-    }
+static auto decodeEvenPCM(NSData *snapshot) -> std::expected<std::optional<Moments>, int> {
     __block std::expected<std::vector<std::span<const std::byte>>, int> regions{std::in_place};
     [snapshot enumerateByteRangesUsingBlock:^(const void *bytes, NSRange range, BOOL *stop) {
         try {
@@ -326,15 +323,19 @@ static auto measurePCM(NSData *snapshot) -> std::expected<std::optional<Moments>
 static NSDictionary<NSString *, NSNumber *> * _Nullable
 pcmStatistics(NSData *data, void (NS_NOESCAPE ^reject)(NSError *)) {
     __attribute__((objc_precise_lifetime)) NSData *snapshot = [data copy];
-    return measurePCM(snapshot).transform([](const auto& summary) {
-        return summary.transform([](const Moments& moments) -> NSDictionary<NSString *, NSNumber *> * {
+    const auto measured = snapshot.length % 2 == 0
+        ? decodeEvenPCM(snapshot)
+        : std::unexpected{EINVAL};
+    return measured.transform([](const auto& summary) {
+        const auto dictionary = [](const Moments& moments) -> NSDictionary<NSString *, NSNumber *> * {
             const auto [count, mean, variance] = moments.estimates();
             NSMutableDictionary<NSString *, NSNumber *> *result =
                 [@{@"count": @(count), @"mean": @(mean)} mutableCopy];
             result[@"sampleVariance"] = variance.transform([](double x) { return @(x); })
                                                 .value_or(nullptr);
             return [result copy];
-        }).value_or(@{@"count": @0});
+        };
+        return summary ? dictionary(*summary) : @{@"count": @0};
     }).transform_error([&](int code) {
         reject([NSError errorWithDomain:NSPOSIXErrorDomain code:code userInfo:nil]);
         return code;

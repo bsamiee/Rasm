@@ -315,7 +315,12 @@ internal enum SimulationSuite {
                 let clouds = CloudLayer(sun: simd_normalize(SIMD3(0.4, 0.5, 0.75)), steps: mode.steps, seed: 13)
                 let session = ComputeEffectSession(device: surfaces.device)
                 return WorkloadDescriptor(label: "Sim.clouds", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
-                    try clouds.encode(to: surfaces.output, at: Double(frame) * 0.5 + 1, session: session, into: &graph, history: mode.temporal ? CloudLayer.History(picture: surfaces.naturalA) : nil)
+                    let time = Double(frame) * 0.5 + 1
+                    let previous =
+                        mode.temporal
+                        ? try clouds.encodeQuarterSize(width: surfaces.output.width, height: surfaces.output.height, at: time - 1.0 / 60, session: session, into: &graph, history: .init()) : nil
+                    let history = previous.map { CloudLayer.History(previous: $0.temporal) }
+                    try clouds.encode(to: surfaces.output, at: time, session: session, into: &graph, history: history)
                 }
             }
         }

@@ -1570,7 +1570,7 @@ dependencies = [
     { name = "rasm-datablocks" },
     { name = "rasm-editors" },
     { name = "rasm-image-data", extra = ["commands"] },
-    { name = "rasm-materials" },
+    { name = "rasm-materials", extra = ["materialx"] },
     { name = "rasm-nodes" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
@@ -1731,6 +1731,7 @@ dependencies = [
     { name = "numpy" },
     { name = "openimageio" },
     { name = "platformdirs" },
+    { name = "rasm-datablocks" },
     { name = "rasm-materials" },
     { name = "rasm-nodes" },
     { name = "rasm-rasters" },
@@ -1756,7 +1757,8 @@ dependencies = [
     { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "rasm-scene-editing" },
-    { name = "rasm-textures", extra = ["bake"] },
+    { name = "rasm-textures", extra = ["bake", "materialx"] },
+    { name = "scipy" },
 ]
 
 [package.optional-dependencies]

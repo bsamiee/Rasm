@@ -1,7 +1,6 @@
 """Blender shader expressions for MaterialX values, arithmetic, normals and closure mixing."""
 
-from collections.abc import Callable, Mapping
-from functools import partial
+from collections.abc import Mapping
 from itertools import chain
 from math import e, pi
 from types import MappingProxyType
@@ -11,9 +10,11 @@ import bpy
 from msgspec import Struct
 from msgspec.structs import replace
 
+from rasm.materials.exchange.arithmetic import SCALAR_OPERATIONS, VECTOR_OPERATIONS
 from rasm.materials.surfaces.closures import mix_shader
 from rasm.materials.surfaces.inputs import product
 from rasm.materials.surfaces.normals import bump, tangent_normal, uv_frame
+from rasm.materials.weathering.attributes import geometry_attribute
 from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, rotated, Scalar, Term, vector, xyz
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.graph import component_count, component_index
@@ -26,32 +27,6 @@ VALUE_INPUTS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType({
     "rotate2d": ("in",),
     "rotate3d": ("in",),
     **dict.fromkeys(("ifequal", "ifgreater", "ifgreatereq"), ("in1", "in2")),
-})
-
-VECTOR_OPERATIONS: Final[Mapping[str, Callable[[*tuple[Term, ...]], Expr]]] = MappingProxyType({
-    **{mode.lower(): partial(vector, mode) for mode in ("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "NORMALIZE", "DISTANCE")},
-    "absval": partial(vector, "ABSOLUTE"),
-    "dotproduct": partial(vector, "DOT_PRODUCT"),
-    "crossproduct": partial(vector, "CROSS_PRODUCT"),
-    "magnitude": partial(vector, "LENGTH"),
-    "min": partial(vector, "MINIMUM"),
-    "max": partial(vector, "MAXIMUM"),
-})
-SCALAR_OPERATIONS: Final[Mapping[str, Callable[[*tuple[Term, ...]], Term]]] = MappingProxyType({
-    **{mode.lower(): partial(math, mode) for mode in ("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "POWER", "FLOOR", "CEIL", "SQRT", "SIGN", "ROUND", "TRUNC")},
-    "atan2": partial(math, "ARCTAN2"),
-    "absval": partial(math, "ABSOLUTE"),
-    "min": partial(math, "MINIMUM"),
-    "max": partial(math, "MAXIMUM"),
-    "sin": partial(math, "SINE"),
-    "cos": partial(math, "COSINE"),
-    "tan": partial(math, "TANGENT"),
-    "asin": partial(math, "ARCSINE"),
-    "acos": partial(math, "ARCCOSINE"),
-    "exp": partial(math, "EXPONENT"),
-    "modulo": partial(math, "FLOORED_MODULO"),
-    "clamp": partial(Expr.of, bpy.types.ShaderNodeClamp),
-    "remap": partial(Expr.of, bpy.types.ShaderNodeMapRange, members={"clamp": False}),
 })
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -92,6 +67,10 @@ class PortValue(Struct, frozen=True):
     opinion: Opinion | None = None
     encoding: str = ""
     unit: str = ""
+
+    def at_unit(self, unit: str, /) -> "PortValue":
+        """Use an explicit destination unit for this connection only."""
+        return replace(self, unit=unit) if unit and unit != self.unit else self
 
     @property
     def term(self) -> Term:
@@ -265,9 +244,8 @@ def native_operation(name: str, output: str, kind: str, inputs: Mapping[str, Por
         case "texcoord", {"index": 0}:
             return PortValue(uv_frame("")[0], coordinates=frozenset(("",)))
         case "geompropvalue", {"geomprop": str(attribute), "default": 0 | (0.0, 0.0, 0.0) | (0.0, 0.0, 0.0, 0.0) | (0.0, 0.0, 0.0, 1.0)} if attribute and (0 < size < 4 or color):
-            socket, shape = ("Color", bpy.types.NodeSocketColor) if color else ("Factor", bpy.types.NodeSocketFloat) if size == 1 else ("Vector", bpy.types.NodeSocketVector)
-            node = Expr.of(bpy.types.ShaderNodeAttribute, socket=socket, socket_type=shape, members={"attribute_name": attribute, "attribute_type": "GEOMETRY"})
-            components = (*(PortValue(node).channel(index) for index in range(3)), node.at("Alpha")) if size == 4 else ()
+            node = geometry_attribute(attribute, bpy.types.NodeSocketColor if color else bpy.types.NodeSocketFloat if size == 1 else bpy.types.NodeSocketVector)
+            components = (*map(PortValue(node).channel, range(3)), node.at("Alpha", bpy.types.NodeSocketFloat)) if size == 4 else ()
             return PortValue(node, components, coordinates=unidentified)
         case "position", {"space": "object"}:
             return PortValue(Expr.of(bpy.types.ShaderNodeTexCoord, socket="Object", socket_type=bpy.types.NodeSocketVector), coordinates=unidentified)
@@ -290,7 +268,7 @@ def native_operation(name: str, output: str, kind: str, inputs: Mapping[str, Por
                 )
             )
         case _, _ if name in VECTOR_OPERATIONS and not color and max(widths.values(), default=0) in {2, 3} and (size == 3 or name not in SCALAR_OPERATIONS):
-            return carried(PortValue(VECTOR_OPERATIONS[name](*values.values())))
+            return carried(PortValue(vector(VECTOR_OPERATIONS[name], *values.values())))
         case _, _ if size <= 1:
             return carried(PortValue(_scalar(name, *values.values())))
         case _, _ if size > 1 and max(widths.values(), default=0) <= size:
@@ -302,6 +280,10 @@ def native_operation(name: str, output: str, kind: str, inputs: Mapping[str, Por
 
 def _scalar(name: str, *terms: Term) -> Term:
     match name, terms:
+        case "clamp", _:
+            return Expr.of(bpy.types.ShaderNodeClamp, *terms)
+        case "remap", _:
+            return Expr.of(bpy.types.ShaderNodeMapRange, *terms, members={"clamp": False})
         case "smoothstep", (value, low, high):
             return Expr.of(bpy.types.ShaderNodeMapRange, value, low, high, 0.0, 1.0, members={"interpolation_type": "SMOOTHSTEP"})
         case "mix", (front, back, factor):
@@ -320,7 +302,7 @@ def _scalar(name: str, *terms: Term) -> Term:
                     condition = math("SUBTRACT", 1.0, math("LESS_THAN", left, right))
             return mixed_values(condition, other, held)
         case _ if (operation := SCALAR_OPERATIONS.get(name)) is not None:
-            return operation(*terms)
+            return math(operation, *terms)
         case _:
             raise MaterialXError("unsupported scalar operation", name, len(terms))
 

@@ -1,6 +1,5 @@
 module EffectsLayout {
     use ImagingLayout
-    use SchedulingLayout
     use ShadingLayout
 
     // --- [HEADERS] ---------------------------------------------------------------------
@@ -37,11 +36,10 @@ module EffectsLayout {
     header "environment/precipitation.h"
     header "environment/fire.h"
     header "simulation/atmosphere.h"
-    header "simulation/picture.h"
+    header "simulation/compositing.h"
     header "simulation/potential.h"
     header "environment/volumes.h"
     header "environment/water.h"
-    header "simulation/simulation.h"
 
     // --- [EXPORTS] ---------------------------------------------------------------------
 

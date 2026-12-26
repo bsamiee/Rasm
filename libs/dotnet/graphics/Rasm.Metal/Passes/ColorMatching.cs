@@ -1,4 +1,3 @@
-using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
@@ -47,8 +46,8 @@ internal static class ColorMatching {
             Parameters record = Parameters.Of(new Color_match_round {
                 round = (uint)round, seed = match.Seed, adaptation = match.Adaptation, span = match.Span, clipping = match.Clipping,
             });
-            return scope.Dispatch(record.Called("color_match_curve", 2L * 96L * 96L / 256L) with {
-                GroupLimit = Some(new MTLSize(nint.MaxValue, 1, 1)),
+            return scope.Dispatch(record.Called("color_match_curve", 2L * 96L * 96L) with {
+                Collective = Some(ThreadgroupShape.AtMost(nint.MaxValue)),
                 Block = (256, 1),
             }, curve, [source, reference, held]).Bind(_ => scope.Dispatch(record.Called("color_match_displaced"), next, [held, curve]));
         }

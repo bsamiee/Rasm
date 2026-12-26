@@ -269,7 +269,7 @@ auto texture_of(decltype(Displays::drawings)& drawings, const rhino_path_texture
     return values::require(texture.opacity >= 0.0F && texture.opacity <= 1.0F, values::Rhino_error::out_of_range).and_then([&] {
         return values::build_from([&texture](std::unique_ptr<CRhinoDib> image,
                                       const ON_Xform& placement) { return Path::Fill{Path::Texture{.image = std::move(image), .placement = placement, .opacity = texture.opacity}}; },
-            drawings.find(texture.bitmap).and_then([](const std::shared_ptr<Drawing>& found) static {
+            drawings.copy(texture.bitmap).and_then([](const std::shared_ptr<Drawing>& found) static {
                 return found->visit(values::Overloaded{
                     [](Bitmap& bitmap) static { return image_of(bitmap); },
                     [](const Path&) static -> std::expected<std::unique_ptr<CRhinoDib>, values::Rhino_error> { return std::unexpected{values::Rhino_error::missing}; }
@@ -363,8 +363,8 @@ auto add_drawing(Displays& displays, const rhino_drawing& drawing) -> std::expec
     });
 }
 
-auto draw(Displays& displays, CRhinoDisplayPipeline& pipeline, rhino_handle drawing, const rhino_region& destination) -> std::expected<void, values::Rhino_error> {
-    return displays.drawings.find(drawing).and_then([&](std::shared_ptr<Drawing> found) { return draw(*found, pipeline, destination); });
+auto draw(const Displays& displays, CRhinoDisplayPipeline& pipeline, rhino_handle drawing, const rhino_region& destination) -> std::expected<void, values::Rhino_error> {
+    return displays.drawings.copy(drawing).and_then([&](const std::shared_ptr<Drawing>& found) { return draw(*found, pipeline, destination); });
 }
 
 auto draw(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_region& destination) -> std::expected<void, values::Rhino_error> {

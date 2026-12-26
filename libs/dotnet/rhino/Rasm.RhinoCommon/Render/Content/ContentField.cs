@@ -70,21 +70,20 @@ public closed record ParameterOwner {
 
 public static class ContentField {
     public static ContentField<TState> Of<TState, T>(string key, Lens<TState, T> value, FieldTexture texture = FieldTexture.None) where TState : notnull where T : notnull
+        => Of(key, value.Get, (state, read) => value.Set(read, state), texture);
+
+    public static ContentField<TState> Of<TState, T>(string key, Func<TState, T> write, Func<TState, T, Fin<TState>> read, FieldTexture texture = FieldTexture.None)
+        where TState : notnull where T : notnull
         => new(
             key,
-            (row, content, prompt, state) => Bound(row, content, prompt, value.Get(state), texture),
+            (row, content, prompt, state) => Bound(row, content, prompt, write(state), texture),
             (field, state) => Conversions.Cast<T>(field is Color4fField color && color.SystemColorValue is T system ? system : field.GetValue<T>(), key)
-                .Map(read => value.Set(read, state)),
-            state => value.Get(state),
+                .Bind(value => read(state, value)),
+            state => write(state),
             file: false);
 
     public static ContentField<TState> Whole<TState, T>(string key) where TState : DomainType<TState, T> where T : notnull
-        => new(
-            key,
-            static (row, content, prompt, state) => Bound(row, content, prompt, state.To(), FieldTexture.None),
-            (field, _) => Conversions.Cast<T>(field.GetValue<T>(), key).Bind(TState.From),
-            static state => state.To(),
-            file: false);
+        => Of<TState, T>(key, static state => state.To(), static (_, value) => TState.From(value));
 
     public static ContentField<TState> File<TState>(string key, Lens<TState, string> path) where TState : notnull
         => new(

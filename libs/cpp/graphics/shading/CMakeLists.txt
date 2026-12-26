@@ -18,7 +18,6 @@ target_sources(
                 distortion.h
                 fiber.h
                 fields.h
-                flow.h
                 geometry.h
                 gradient_noise.h
                 grid.h
@@ -27,6 +26,7 @@ target_sources(
                 lines.h
                 measured_colors.h
                 medium.h
+                motion_blur.h
                 neural_network.h
                 neural_texture.h
                 noise.h

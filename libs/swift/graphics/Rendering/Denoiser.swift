@@ -1,5 +1,4 @@
 internal import Concurrency
-internal import Darwin
 public import Denoising
 internal import Dispatch
 public import Foundation
@@ -241,7 +240,7 @@ private final class DenoiserHandle: Sendable {
 
     deinit {
         switch unsafe OpaquePointer(bitPattern: address) {
-        case let raw?: unsafe runtime.destroy(raw)
+        case let raw?: unsafe runtime.retire(raw)
         case nil: ()
         }
     }
@@ -283,23 +282,16 @@ private final class DenoiserHandle: Sendable {
     private static let cachedDefault = Mutex<DenoiserRuntime?>(nil)
     private static let libraryName = "librasm-denoising.dylib"
 
-    private let handleAddress: UInt
+    private let library: NativeLibrary
     private let interface: DenoiserInterface
 
-    @unsafe private init?(handle: UnsafeMutableRawPointer) {
-        let read = unsafe dlsym(handle, "metal_denoiser_interface_read").map { symbol in unsafe unsafeBitCast(symbol, to: (@convention(c) () -> UnsafePointer<DenoiserInterface>).self) }
-        switch unsafe read.map({ read in unsafe read().pointee }) {
-        case let interface? where interface.digest == denoisingInterfaceDigest:
-            self.handleAddress = UInt(bitPattern: handle)
-            self.interface = interface
+    private init?(_ library: NativeLibrary) {
+        let read = unsafe library.symbol("metal_denoiser_interface_read", as: (@convention(c) () -> UnsafePointer<DenoiserInterface>).self)
+        switch read?() {
+        case let table? where unsafe table.pointee.digest == denoisingInterfaceDigest:
+            self.library = library
+            self.interface = unsafe table.pointee
         case nil, .some: return nil
-        }
-    }
-
-    deinit {
-        switch unsafe UnsafeMutableRawPointer(bitPattern: handleAddress) {
-        case let handle?: _ = unsafe dlclose(handle)
-        case nil: ()
         }
     }
 
@@ -326,21 +318,7 @@ private final class DenoiserHandle: Sendable {
     }
 
     private static func open(candidates: [String?]) throws(RenderingError) -> DenoiserRuntime {
-        let resolved: DenoiserRuntime? = candidates.lazy.compactMap { path in
-            let opened =
-                switch path {
-                case nil: unsafe dlopen(nil, RTLD_LAZY)
-                case let path?: unsafe dlopen(path, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST)
-                }
-            return unsafe opened.flatMap { handle in
-                switch unsafe DenoiserRuntime(handle: handle) {
-                case let runtime?: return runtime
-                case nil:
-                    _ = unsafe dlclose(handle)
-                    return nil
-                }
-            }
-        }.first
+        let resolved = candidates.lazy.compactMap { NativeLibrary($0) }.compactMap(DenoiserRuntime.init).first
         return switch resolved {
         case let runtime?: runtime
         case nil: throw .unavailable(.denoiser)
@@ -383,13 +361,23 @@ private final class DenoiserHandle: Sendable {
                 case .invalid: .invalidRequest
                 case .unsupported: .unsupportedHardware
                 case .outOfMemory: .outOfMemory
+                case .endless: .timedOut
                 case .failed, .done: .executionFailed
                 }
             throw .denoisingFailed(failure, underlying)
         }
     }
 
-    @unsafe func destroy(_ denoiser: OpaquePointer) { unsafe interface.destroy(denoiser) }
+    @unsafe func retire(_ denoiser: OpaquePointer) {
+        let context = unsafe Unmanaged.passRetained(self).toOpaque()
+        unsafe interface.retire(denoiser, context) { context in
+            switch unsafe context {
+            case let context?: unsafe Unmanaged<DenoiserRuntime>.fromOpaque(context).release()
+            case nil: ()
+            }
+        }
+        withExtendedLifetime(self) {}
+    }
 
     @unsafe func filter(device: any MTLDevice) throws(RenderingError) -> OpaquePointer {
         var error: OpaquePointer?

@@ -1,5 +1,4 @@
 using Darkroom.Interface;
-using Darkroom.Interface.Materials;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Queue.Planning;
@@ -10,7 +9,6 @@ using NodaTime;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
-using Rasm.RhinoCommon.Render.Materials;
 using Rhino.PlugIns;
 
 namespace Darkroom;
@@ -25,9 +23,8 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
 
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
-        Views = [DarkroomPanel.Definition, MaterialsPanel.Definition, DarkroomSettings.Page],
-        Registered = [MetalMaterial.Registered(Clock)],
-        Commands = [DarkroomPanel.Open, MaterialsPanel.Open, .. DarkroomCommands.All, OutputCapture.Command, .. OutputExport.Commands, .. QueueCommands.All],
+        Views = [DarkroomPanel.Definition, DarkroomSettings.Page],
+        Commands = [DarkroomPanel.Open, .. DarkroomCommands.All, OutputCapture.Command, .. OutputExport.Commands, .. QueueCommands.All],
         Instrumentation = [PassEncoder.InstrumentationName],
         Load = [DarkroomEffect.Snapshots, DarkroomEffect.Requested, LookStorage.Follow, DarkroomPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Offered],
     };

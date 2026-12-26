@@ -23,6 +23,8 @@ typedef struct ROLE(substance, 0.3F) material_ground {
     float clouding PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of that share between clouds");
     float cloud PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Size of the largest cloud");
     float stretch PARAMETER(parameter_unit_one, 1.0F, 40.0F, "Length of a cloud along the layers over its thickness");
+    float veil PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Thickness of the strongest fine mineral veils parallel to the foliation");
+    float veiling PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of the impurity within those veils");
     float variety PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of that share between fragments");
     float straining PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Impurity gathered at unit strain over that of the resting rock");
     float clarity PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Depth under the face from which clouds and flecks still show, 0 for an opaque rock") USUAL(0.0F, 0.008F);
@@ -128,15 +130,21 @@ struct Overlay {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [HOST_ROCK]
+
 inline auto material_ground::mineral(const Surface_location at, const uint element, const float strain) const -> material_constituent {
-    constexpr uint clouds = 1U;
-    const Layered layers = foliation(restored(foliation, at), Gradings::of(), Gradings::of(grading));
-    const metal::float3x3 axes(layers.point.along.slope, layers.point.depth.slope, layers.point.strike.slope);
-    const Surface_location flat{layers.point.position(), layers.point.pixel[0] * axes, layers.point.pixel[1] * axes};
-    const Unevenness cloudy = patches<5U>(flat, cloud * float3(stretch, 1.0F, stretch), branch(seed, clouds));
-    const float own = normal_quantile(unit_draws(pcg(uint4(element, seed, 0U, 0U))).x);
-    const float load = share * layers.grade.x * (1.0F + straining * strain) * cloudy(clouding) * lognormal(variety, own);
-    return mingled(matrix, impurity, 1.0F - metal::exp(-metal::max(load, 0.0F)));
+    const auto enriched = [&] {
+        const Stratigraphy_sample layers = foliation(restored(foliation, at), Layer_grading::of(), Layer_grading::of(grading));
+        const metal::float3x3 axes(layers.point.along.slope, layers.point.depth.slope, layers.point.strike.slope);
+        const Surface_location flat{layers.point.position(), layers.point.pixel[0] * axes, layers.point.pixel[1] * axes};
+        const float3 habit(stretch, 1.0F, stretch);
+        const float cloudy = cloud * clouding > 0.0F ? patches<5U>(flat, cloud * habit, branch(seed, 1U))(clouding) : 1.0F;
+        const float veiled = veil * veiling > 0.0F ? patches<4U>(flat, veil * habit, branch(seed, 3U))(veiling) : 1.0F;
+        const float own = variety > 0.0F ? lognormal(variety, normal_quantile(unit_draws(pcg(uint4(element, seed, 0U, 0U))).x)) : 1.0F;
+        const float load = share * layers.grade.x * (1.0F + straining * strain) * cloudy * veiled * own;
+        return mingled(matrix, impurity, shading::removed_share(metal::max(load, 0.0F)));
+    };
+    return share > 0.0F ? enriched() : matrix;
 }
 
 inline auto material_ground::crystallized(const material_constituent body, const Surface_location at) const -> material_constituent {
@@ -148,6 +156,8 @@ inline auto material_ground::operator()(const Surface_state held) const -> Surfa
     const material_constituent rock = crystallized(mineral(held.stock, held.element, 0.0F), held.stock);
     return held.with<&Surface_state::surface, &Surface_state::constituent>(surfaced(rock, held.surface), 0U).raised(rock.relief);
 }
+
+// --- [FLECKS]
 
 inline auto material_flecks::cover(const Surface_location at) const -> float {
     constexpr uint outlines = 2U;
@@ -166,12 +176,14 @@ inline auto material_flecks::cover(const Surface_location at) const -> float {
             return coverage(placed.edge + ragged, grading * level.size).value;
         };
         const float seen = placed.edge.value < level.size ? outlined() : 0.0F;
-        return Fleck_cover{held.edge, held.share + (1.0F - held.share) * metal::mix(level.share * filled_share, seen, level.seen)};
+        return Fleck_cover{held.edge, held.share + (1.0F - held.share) * metal::mix(shading::removed_share(level.share * filled_share), seen, level.seen)};
     };
     return strewn<3>({.share = share, .size = size, .least = least, .levels = levels, .stray = grading + raggedness}, at, seed, Fleck_cover{INFINITY, 0.0F}, painted, merged).share;
 }
 
 inline auto material_flecks::operator()(const Surface_state held) const -> Surface_state { return held.replaced(surfaced(body, held.surface), cover(held.stock) * opacity, 1U); }
+
+// --- [VEINS]
 
 inline auto material_veined::operator()(const Surface_state held) const -> Surface_state {
     constexpr uint spar = 40U;

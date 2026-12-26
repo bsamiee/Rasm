@@ -1,17 +1,17 @@
 """Stages, controls and surface properties of a compiled material shader library, decoded from the listing beside it."""
 
 from collections.abc import Callable, Iterable, Mapping
-from enum import IntEnum, StrEnum
+from enum import auto, IntEnum, StrEnum
 from functools import cache, cached_property, partial, reduce
 from itertools import chain, groupby, takewhile
 from keyword import iskeyword
 from operator import getitem, or_
 from pathlib import Path
 import re
-from types import GenericAlias
+from types import GenericAlias, MappingProxyType
 from typing import Annotated, Final, Self
 
-from expression import Error
+from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -31,23 +31,32 @@ type Plane = NDArray[numpy.float32]
 # --- [FIELDS]
 
 
-class Image(Case, frozen=True, eq=False):
+class FieldSpace(StrEnum):
+    """Coordinate frame in which a material samples a variation field."""
+
+    AUTOMATIC = auto()
+    SITE = auto()
+    STOCK = auto()
+    RASTER = auto()
+
+
+class Image[Source: str | Plane = str | Plane](Case, frozen=True, eq=False, tag=str.lower):
     """An image repeating every `scale` meters, or stretched once over the domain at 0.
 
     `lane` 0 to 3 reads that channel, 4 gives each lane of the control a channel of its own and 5
-    reads the Rec.709 luminance. `path` names its file in a design.
+    reads the Rec.709 luminance. Supply a plane or the path to its file in a design.
     """
 
-    image: Plane
-    path: str = ""
+    image: Source
     lane: int = 0
     scale: float = 0.0
     offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
     least: float = 0.0
     most: float = 1.0
+    space: FieldSpace = FieldSpace.AUTOMATIC
 
 
-class Noise(Case, frozen=True):
+class Noise(Case, frozen=True, tag=str.lower):
     """Fractal noise with features `scale` meters wide."""
 
     scale: float
@@ -56,9 +65,10 @@ class Noise(Case, frozen=True):
     offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
     least: float = -1.0
     most: float = 1.0
+    space: FieldSpace = FieldSpace.AUTOMATIC
 
 
-class Property(Case, frozen=True):
+class Property(Case, frozen=True, tag=str.lower):
     """One lane of a surface property as the material below left it, `property` its name in files."""
 
     property: str
@@ -67,7 +77,14 @@ class Property(Case, frozen=True):
     most: float = 1.0
 
 
-class Cavity(Case, frozen=True):
+class IdentityField(Case, frozen=True, tag="identity"):
+    """One stable draw per element, part, constituent, or region of the underlying surface."""
+
+    property: str = "element"
+    seed: int = 0
+
+
+class Cavity(Case, frozen=True, tag=str.lower):
     """Share of the sky the finished relief hides within `radius` meters."""
 
     radius: float
@@ -75,7 +92,7 @@ class Cavity(Case, frozen=True):
     most: float = 1.0
 
 
-class Curvature(Case, frozen=True):
+class Curvature(Case, frozen=True, tag=str.lower):
     """Convexity in 1/m of the finished relief at the size of `radius` meters, the largest in lane 0 and the smallest in lane 1."""
 
     radius: float
@@ -84,7 +101,10 @@ class Curvature(Case, frozen=True):
     lane: int = 0
 
 
-class Varying(msgspec.Struct, frozen=True):
+type Variation[Source: str | Plane = str | Plane] = Noise | Cavity | Curvature | Property | IdentityField | Image[Source]
+
+
+class Varying[Source: str | Plane = str | Plane](msgspec.Struct, frozen=True):
     """A control that runs from `least` to `most` with its field, held in place of the control's value.
 
     `curve` bends the way between them by points of the field's share and the share the control takes
@@ -93,20 +113,25 @@ class Varying(msgspec.Struct, frozen=True):
 
     least: float | tuple[float, ...]
     most: float | tuple[float, ...]
-    field: Image | Noise | Property | Cavity | Curvature
+    field: Variation[Source]
     curve: tuple[tuple[float, float], ...] = ()
+
+    @property
+    def kind(self) -> str:
+        """Field tag shared by design documents and the native graph."""
+        return str(self.field.__struct_config__.tag)
 
     def document(self, listing: "Listing", /) -> Mapping[str, object]:
         """States the control as a design does, an image by its path and a property by its own name."""
-        stated = {name: value for name, value in msgspec.structs.asdict(self.field).items() if name != "path"}
+        stated = msgspec.structs.asdict(self.field)
         match self.field:
-            case Image(path=path):
-                stated["image"] = path
-            case Property(property=name):
+            case Image(image=numpy.ndarray()):
+                raise ValueError("Use MaterialLibrary.design to save embedded image planes")
+            case Property(property=name) | IdentityField(property=name):
                 stated["property"] = found(listing.channels, name, "listing").name
             case _:
                 pass
-        law = {"kind": type(self.field).__name__.lower(), **stated, **({"curve": self.curve} if self.curve else {})}
+        law = {"kind": self.kind, **stated, **({"curve": self.curve} if self.curve else {})}
         return {"least": self.least, "most": self.most, "field": law}
 
 
@@ -120,7 +145,7 @@ class Choice(msgspec.Struct, frozen=True):
     value: int
 
 
-class Control(msgspec.Struct, frozen=True, kw_only=True):
+class Control(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """One value a stage reads, with its unit in the Unified Code for Units of Measure, a color in linear Rec.709."""
 
     path: str
@@ -136,7 +161,11 @@ class Control(msgspec.Struct, frozen=True, kw_only=True):
     usual_least: float | None = None
     usual_most: float | None = None
 
-    @property
+    def overlaps(self, start: int, stop: int, /) -> bool:
+        """Whether the half-open byte range of a field intersects this control."""
+        return self.offset < stop and start < self.offset + numpy.dtype(self.scalar).itemsize * self.lanes
+
+    @cached_property
     def steps(self) -> tuple[str | int, ...]:
         """Field names and tuple indices leading to the control inside its record."""
         return tuple(int(step) if step.isdigit() else f"{step}_" if iskeyword(step) else step for step in re.findall(r"\w+", self.path))
@@ -154,9 +183,9 @@ class Control(msgspec.Struct, frozen=True, kw_only=True):
             else getitem(Annotated, (number, msgspec.Meta(ge=least, le=most)))
         )
         described = msgspec.Meta(description=self.meaning, extra={"unit": self.code, "color": self.color, "usual": (self.usual_least, self.usual_most)})
-        return getitem(Annotated, (or_(named if self.lanes == 1 else GenericAlias(tuple, (named,) * self.lanes), Varying), described))
+        return getitem(Annotated, (or_(named if self.lanes == 1 else GenericAlias(tuple, (named,) * self.lanes), Varying[str]), described))
 
-    def number(self, value: float, /) -> float:
+    def number(self, value: float, /) -> int | float:
         """Returns the shortest number the shader's scalar type stores as it stores `value`, so 1.1 for the nearest single."""
         stored = numpy.dtype(self.scalar).type(value)
         return (float if stored.dtype.kind == "f" else int)(str(stored))
@@ -198,6 +227,11 @@ class Part(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     parts: tuple[Member, ...]
     controls: tuple[Control, ...] = msgspec.field(name="parameters")
     settings: tuple[Preset, ...] = msgspec.field(name="presets")
+
+    @property
+    def key(self) -> str:
+        """Name used in designs and presets, without the native symbol prefix."""
+        return self.name.removeprefix("material_")
 
     @cached_property
     def layout(self) -> numpy.dtype[numpy.void]:
@@ -253,10 +287,10 @@ class Part(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 class Role(StrEnum):
     """What a stage does to a surface."""
 
-    SUBSTANCE = "substance"
-    FINISH = "finish"
-    WEAR = "wear"
-    JOIN = "join"
+    SUBSTANCE = auto()
+    FINISH = auto()
+    WEAR = auto()
+    JOIN = auto()
 
 
 class Stage(Part, frozen=True, kw_only=True, eq=False, dict=True):
@@ -270,7 +304,7 @@ class Stage(Part, frozen=True, kw_only=True, eq=False, dict=True):
 # --- [PROPERTIES]
 
 
-class Channel(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+class Channel(msgspec.Struct, frozen=True, kw_only=True):
     """One property of a baked texel, its own `name` used in designs, named in files as `exchange` and in shading models as `inputs`, colors in linear Rec.709."""
 
     name: str
@@ -300,11 +334,16 @@ class Field(msgspec.Struct, frozen=True, kw_only=True):
     count: int
 
 
-class Record(msgspec.Struct, frozen=True, kw_only=True):
+class Record(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Layout of one native record."""
 
     size: int
     fields: tuple[Field, ...]
+
+    @cached_property
+    def members(self) -> Mapping[str, Field]:
+        """Members by their names in the native declaration."""
+        return {field.name: field for field in self.fields}
 
 
 class Interface(msgspec.Struct, frozen=True, kw_only=True):
@@ -321,30 +360,40 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     formations: tuple[Stage, ...] = msgspec.field(name="stages")
     components: tuple[Part, ...] = msgspec.field(name="parts")
     properties: tuple[Channel, ...] = msgspec.field(name="channels")
-    interface: Interface = Interface(digest="0", records={}, cases={})
+    interface: Interface = Interface(digest="0", records=MappingProxyType({}), cases=MappingProxyType({}))
 
     @classmethod
     def read(cls, paths: Iterable[Path], /) -> Outcome[Self]:
         """Decodes the listing of a shader library and those of libraries whose stages join it."""
 
-        def merged(listings: tuple[Self, ...], /) -> Self:
-            formations, components = (tuple(chain.from_iterable(rows)) for rows in zip(*((listing.formations, listing.components) for listing in listings), strict=True))
-            return msgspec.structs.replace(listings[0], formations=formations, components=components)
+        def merged(listings: tuple[Self, ...], /) -> Outcome[Self]:
+            if not listings:
+                return Error(Fault.of(Reason.ABSENT, "shader library", member="listing"))
+            parts = tuple(part for listing in listings for part in chain(listing.components, listing.formations))
+            records = {part.key: part for part in parts}
+            properties = next((listing.properties for listing in listings if listing.properties), ())
+            interface = next((listing.interface for listing in listings if listing.interface.records), listings[0].interface)
+            conflicts = tuple(part.name for part in parts if part is not (held := records[part.key]) and msgspec.structs.astuple(part) != msgspec.structs.astuple(held))
+            if conflicts or any((listing.properties and listing.properties != properties) or (listing.interface.records and listing.interface != interface) for listing in listings):
+                return Error(Fault.of(Reason.INVALID, "shader library", conflicts or "conflicting channel or interface definitions"))
+            stages = tuple(part for part in records.values() if isinstance(part, Stage))
+            components = tuple(part for part in records.values() if not isinstance(part, Stage))
+            return Ok(cls(formations=stages, components=components, properties=properties, interface=interface))
 
         def decoded(path: Path, /) -> Outcome[Self]:
             return catch(Path.read_bytes, exception=OSError)(path).bind(catch(msgspec.json.Decoder(cls).decode, exception=msgspec.DecodeError)).map_error(partial(Fault.of, Reason.UNREADABLE, path))
 
-        return accumulated(map(decoded, paths)).map(merged)
+        return accumulated(map(decoded, paths)).bind(merged)
 
     @cached_property
     def stages(self) -> Mapping[str, Stage]:
         """Stages by name, without the prefix of their library."""
-        return {_plain(stage): stage for stage in self.formations}
+        return {stage.key: stage for stage in self.formations}
 
     @cached_property
     def parts(self) -> Mapping[str, Part]:
         """Every record a stage may hold by name, stages that lie in others included."""
-        return {_plain(part): part for part in (*self.components, *self.formations)}
+        return {part.key: part for part in (*self.components, *self.formations)}
 
     @cached_property
     def channels(self) -> Mapping[str, Channel]:
@@ -352,13 +401,21 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return {channel.exchange: channel for channel in self.properties}
 
     @cached_property
+    def subchannels(self) -> Mapping[str, tuple[str, "slice[int, int, None]"]]:
+        """Properties stored as lanes of a wider property, by the offsets declared in the texel."""
+        return {
+            inner.exchange: (outer.exchange, slice(start, start + inner.lanes))
+            for outer in self.properties
+            if not outer.derived
+            for inner in self.properties
+            if not inner.derived and inner.lanes < outer.lanes
+            if 0 <= (start := inner.property - outer.property) <= outer.lanes - inner.lanes
+        }
+
+    @cached_property
     def stored(self) -> Mapping[str, Channel]:
-        """Properties a texel holds, without those derived from others or naming one lane of a wider property."""
-
-        def spanned(inner: Channel, /) -> bool:
-            return any(outer.lanes > inner.lanes and outer.property <= inner.property < outer.property + outer.lanes for outer in self.properties if not outer.derived)
-
-        return {name: channel for name, channel in self.channels.items() if not channel.derived and not spanned(channel)}
+        """Independent properties of a texel, omitting derived values and duplicate lanes."""
+        return {name: channel for name, channel in self.channels.items() if not channel.derived and name not in self.subchannels}
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -368,7 +425,7 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 def packaged_listing() -> Outcome[Listing]:
     """Reads the listing of the shaders this package holds, which Macs with Apple silicon alone have."""
     path = SHIPPED.with_suffix(".json")
-    return Listing.read((path,)) if path.exists() else Error(Fault.of(Reason.ABSENT, SHIPPED, member="material library, which Macs with Apple silicon alone have"))
+    return Listing.read((path,)) if SHIPPED.is_file() else Error(Fault.of(Reason.ABSENT, SHIPPED, member="material library for Apple silicon"))
 
 
 def found[T](held: Mapping[str, T], name: str, subject: str, /) -> T:
@@ -383,10 +440,6 @@ def found[T](held: Mapping[str, T], name: str, subject: str, /) -> T:
     if name not in held:
         raise LookupError(f"{subject} holds no {name}, but {', '.join(held)}")
     return held[name]
-
-
-def _plain(part: Part, /) -> str:
-    return part.name.partition("_")[2]
 
 
 def _changed(record: msgspec.Struct, changes: Mapping[str, object], /) -> msgspec.Struct:
@@ -412,4 +465,29 @@ def _folded[T](rows: Iterable[tuple[tuple[str | int, ...], T]], join: Callable[[
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SHIPPED", "Cavity", "Channel", "Control", "Curvature", "Image", "Listing", "Noise", "Part", "Plane", "Property", "Role", "Stage", "Varying", "found", "packaged_listing"]
+__all__ = [
+    "SHIPPED",
+    "Cavity",
+    "Channel",
+    "Choice",
+    "Control",
+    "Curvature",
+    "Field",
+    "FieldSpace",
+    "IdentityField",
+    "Image",
+    "Interface",
+    "Listing",
+    "Member",
+    "Noise",
+    "Part",
+    "Plane",
+    "Preset",
+    "Property",
+    "Record",
+    "Role",
+    "Stage",
+    "Variation",
+    "Varying",
+    "packaged_listing",
+]

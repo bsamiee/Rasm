@@ -36,7 +36,27 @@
         "bubbles": { "shapes": { "section": "dome", "gauge": 0.0035, "pitch": [0.0112, 0.0091], "extent": [0.01, 0.01], "corner": 0.005, "stagger": 0.5, "traffic": 1.0, "sides": 4, "bars": 1, "seed": 3 }, "failing": 1.0, "slump": 1.0, "crumple": 0.006 }
     },
     "material_tread": { "zigzag": { "width": [0.004, 0.011], "notch": 0.006, "notch_length": 0.005, "pitch": 0.0535, "period": 0.102, "swing": 0.0085, "depth": 0.007, "draft": 0.0008 }, "folds": { "width": [0.0006, 0.0006], "pitch": 0.0273, "period": 1.0, "depth": 0.0012, "draft": 0.0016 } },
-    "material_molding": { "pinpoint_gate": { "gate": [-0.05, 0.04], "surge": 0.012, "dulling": 0.05, "ripple": 8e-7, "rib": 0.06, "rib_width": 0.0035, "sink": 2e-5, "straying": 8.0, "seed": 1 }, "split": { "parting": 0.12, "flash": 0.00025, "torn": 0.5, "straying": 8.0, "mismatch": 6e-5, "gap": 0.0002, "seed": 2 } },
+    "material_molding": {
+        "pinpoint_gate": { "gate": [-0.05, 0.04], "surge": 0.012, "dulling": 0.05, "ripple": 8e-7, "rib": 0.06, "rib_width": 0.0035, "sink": 2e-5, "straying": 8.0, "seed": 1 },
+        "split": { "parting": 0.12, "flash": 0.00025, "torn": 0.5, "straying": 8.0, "mismatch": 6e-5, "gap": 0.0002, "seed": 2 },
+        "opposed_gates": {
+            "base": "pinpoint_gate",
+            "gate": [0.026, 0.082],
+            "gates": [{ "position": [0.18, 0.075], "rate": 0.87, "delay": 0.012 }],
+            "weld_width": 0.0007,
+            "weld_depth": 2.2e-5,
+            "skin": 0.0012,
+            "yield_strain": 0.025,
+            "whitening": 0.65,
+            "seam_center": [0.102, 0.13],
+            "seam_turn": 0.07,
+            "seam_length": 0.18,
+            "gap": 0.00018,
+            "flash": 2.4e-5,
+            "mismatch": 1.8e-5,
+            "torn": 0.6
+        }
+    },
     "material_printing": {
         "extruded": { "layer": 0.0002, "bulge": 0.35, "wobble": 1.2e-5, "reach": 0.012, "seam": 0.0001, "loop": 0.18, "scatter": 0.0006, "seed": 1 },
         "raster": { "layer": 0.00042, "bulge": 0.12, "wobble": 6e-6, "reach": 0.02, "turn": 0.7854, "seed": 2 },
@@ -103,6 +123,7 @@
         },
         "abs_eroded": { "body": "abs_black", "erosion": "vdi_30" },
         "polypropylene_etched": { "body": "polypropylene", "etching": "stipple", "erosion": "vdi_24" },
+        "polypropylene_welded": { "body": "polypropylene", "molding": "opposed_gates" },
         "polypropylene_haircell": { "body": "polypropylene", "grain": "haircell", "erosion": "vdi_18" },
         "vinyl_leather_grain": { "body": "vinyl", "grain": { "creases": "pebble" }, "erosion": "vdi_18" },
         "acrylic_clear": { "body": "acrylic" },

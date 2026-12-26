@@ -35,29 +35,29 @@ typedef struct ROLE(substance, 1.0F) material_drywall {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_drywall::operator()(const Surface_state held) const -> Surface_state {
-    const Laid_unit board = boards.laid(held);
+inline auto material_drywall::operator()(const Surface_state substrate) const -> Surface_state {
+    const Laid_unit board = boards.laid(substrate);
     const Surface_state hung = board.state;
     const Surface_location at = hung.stock;
     const Dual<2> strayed = wander * band > 0.0F ? ruggedness(at, band, brownian, branch(seed, 1U)) * wander : Dual<2>();
     const float fade = metal::max(feather * band, FLT_MIN);
-    const Dual<2> taped = band > 0.0F ? coverage(-hung.edge - band + strayed + 0.5F * fade, fade) : coverage(-hung.edge);
-    const auto fixed = [&] {
-        const Dual<2> x = plane_axis(at, float2(1.0F, 0.0F)) - at.point.x + board.local.x;
-        const Dual<2> y = plane_axis(at, float2(0.0F, 1.0F)) - at.point.y + board.local.y;
+    const Dual<2> taped = unit_coverage(-hung.edge - band + strayed + 0.5F * fade, fade);
+    const auto fastener_fill = [&] {
+        const Dual<2> x = plane_axis(board.within, float2(1.0F, 0.0F));
+        const Dual<2> y = plane_axis(board.within, float2(0.0F, 1.0F));
         const Dual<2> away = length(x - fixings.x * metal::rint(x.value / fixings.x), y - fixings.y * metal::rint(y.value / fixings.y));
         return coverage(away - 0.5F * spot + strayed, spot);
     };
-    const Dual<2> spotted = metal::all(fixings > 0.0F) && spot > 0.0F ? fixed() : Dual<2>();
+    const Dual<2> spotted = metal::all(fixings > 0.0F) && spot > 0.0F ? fastener_fill() : Dual<2>();
     const Dual<2> filled = max(taped, spotted);
-    const Dual<2> rolled = stipple * nap > 0.0F ? ruggedness(held.site, nap, persistence, branch(seed, 2U)) * (stipple * hiding) : Dual<2>();
-    const auto lined = phase_mixed(surfaced(face, held.surface), surfaced(compound, held.surface), filled.value);
-    const auto coat = surfaced(paint, held.surface);
-    const auto drunk = with<&metal_surface_properties::roughness>(coat, metal::saturate(coat.roughness + flashing * filled.value));
-    return hung
-        .with<&Surface_state::surface, &Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::gap_depth, &Surface_state::constituent>(
-            phase_mixed(lined, drunk, hiding), held.stock, hung.bed, hung.bed, 0.0F, uint(filled.value > 0.5F))
-        .raised(taped * compound.relief + spotted * dish + rolled);
+    const Dual<2> rolled = stipple * nap > 0.0F ? ruggedness(substrate.site, nap, persistence, branch(seed, 2U)) * (stipple * hiding) : Dual<2>();
+    const auto paper_and_compound = phase_mixed(surfaced(face, substrate.surface), surfaced(compound, substrate.surface), filled.value);
+    const auto coat = surfaced(paint, substrate.surface);
+    const auto absorbent_coat = with<&metal_surface_properties::roughness>(coat, metal::saturate(coat.roughness + flashing * filled.value));
+    const Surface_state finished = hung.with<&Surface_state::surface, &Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::gap_depth, &Surface_state::constituent>(
+                                           phase_mixed(paper_and_compound, absorbent_coat, hiding), substrate.stock, hung.bed, hung.bed, 0.0F, uint(filled.value > 0.5F))
+                                       .raised(taped * compound.relief + spotted * dish + rolled);
+    return board.clipped(finished);
 }
 
 #endif

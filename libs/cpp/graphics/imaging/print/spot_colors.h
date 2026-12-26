@@ -48,7 +48,7 @@ typedef struct Print_plate {
 } Print_plate;
 
 typedef struct Print_separation {
-    uint32_t key MEANING("Plate that replaces neutral mixtures, or the plate limit for none");
+    uint32_t key MEANING("Plate that replaces neutral mixtures, or an index outside the printed plates for none");
     float black_replacement PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a neutral mixture the key plate prints in its place");
     float ink_limit PARAMETER(parameter_unit_one, 0.5F, 8.0F, "Most ink on one spot, in full films") USUAL(1.8F, 3.4F);
     float gain_compensation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the press's dot gain the plates allow for. 0 prints dark, as copy shops and fanzines do");
@@ -227,7 +227,7 @@ PRESET Print_process print_process_risograph = {
             {.ink = ink_risograph_blue, .screen = {.ruling = 150.0F, .lattice = {.columns = 52U, .aspect = 1.0F}, .grain = screen_grain_stochastic}}},
     .count = 3U,
     .texel_size = 5.0e-5F,
-    .separation = {.key = print_limit_plates, .ink_limit = 2.6F, .gain_compensation = 0.5F},
+    .separation = {.key = ~0U, .ink_limit = 2.6F, .gain_compensation = 0.5F},
     .press =
         {.film = 4.0e-6F,
             .roughness = 0.9F,
@@ -533,7 +533,8 @@ static inline auto films_of(const Level level) -> Plate_films {
 
 struct Printed_light {
     Band_spectrum passed;
-    Band_spectrum turned;
+    Band_spectrum front;
+    Band_spectrum back;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -547,7 +548,7 @@ static inline auto solved_ink(const Table inks, const uint plate) -> Ink_layer {
 }
 
 static inline auto solid_darkness(const Ink_layer ink) -> float {
-    const auto over_white = [](const float4 passed, const float4 turned) { return turned + passed * passed / (1.0F - turned); };
+    const auto over_white = [](const float4 passed, const float4 turned) { return turned + safe_div(passed * passed, 1.0F - turned); };
     return 1.0F - metal::dot(ink.passed.mapped(ink.reflected, over_white).color(), float3(1.0F / 3.0F));
 }
 
@@ -560,7 +561,7 @@ static inline auto unresolved_contrast(const Print_screen screen, const Paper_st
 }
 
 template <typename Layer, typename Contrast>
-static inline auto printed_reflectance(const Band_spectrum paper, const uint count, const Layer layer, const Contrast contrast, const Plate_films near, const Plate_films wide) -> Band_spectrum {
+static inline auto printed_layers(const uint count, const Layer layer, const Contrast contrast, const Plate_films near, const Plate_films wide) -> Printed_light {
     const auto over = [&](const uint plate, const Printed_light held) {
         const auto covered = [&] {
             const Ink_layer ink = layer(plate);
@@ -569,13 +570,24 @@ static inline auto printed_reflectance(const Band_spectrum paper, const uint cou
             const float share = metal::saturate(near[plate]);
             const float apart = contrast(plate) * share * (1.0F - share);
             const Band_spectrum returned = product(here.passed, around.passed) + ink.passed.mapped([&](const float4 passed) { return apart * (1.0F - passed) * (1.0F - passed); });
-            return Printed_light{product(held.passed, returned), here.reflected + product(returned, held.turned)};
+            const Band_spectrum bounces = product(held.front, here.reflected).mapped([](const float4 reflection) { return 1.0F / metal::max(1.0F - reflection, FLT_EPSILON); });
+            const Band_spectrum upper = product(returned, bounces);
+            const Band_spectrum lower = product(held.passed, bounces);
+            return Printed_light{product(upper, lower), here.reflected + product(upper, held.front), held.back + product(lower, here.reflected)};
         };
         return near[plate] > 0.0F || wide[plate] > 0.0F ? covered() : held;
     };
-    const Printed_light light = fold(Steps<print_limit_plates>(count), Printed_light{1.0F, 0.0F}, over);
-    const Band_spectrum again = product(paper, light.turned).mapped([](const float4 returned) { return 1.0F / (1.0F - returned); });
-    return light.turned + product(product(paper, again), light.passed);
+    return fold(Steps<print_limit_plates>(count), Printed_light{1.0F, 0.0F, 0.0F}, over);
+}
+
+static inline auto printed_reflectance(const Band_spectrum paper, const Printed_light light) -> Band_spectrum {
+    const Band_spectrum again = product(paper, light.back).mapped([](const float4 returned) { return 1.0F / metal::max(1.0F - returned, FLT_EPSILON); });
+    return light.front + product(product(paper, again), light.passed);
+}
+
+template <typename Layer, typename Contrast>
+static inline auto printed_reflectance(const Band_spectrum paper, const uint count, const Layer layer, const Contrast contrast, const Plate_films near, const Plate_films wide) -> Band_spectrum {
+    return printed_reflectance(paper, printed_layers(count, layer, contrast, near, wide));
 }
 
 template <typename Stock>
@@ -653,7 +665,7 @@ static inline auto hairs(const Strewing law, const float2 point, const float tex
     });
 }
 
-static inline auto tooth_of(const Paper_stock stock, const float2 point, const float texel, const uint seed) -> Dual<2> {
+static inline auto tooth_of(const thread Paper_stock& stock, const float2 point, const float texel, const uint seed) -> Dual<2> {
     constexpr uint directions = 3U;
     const uint field = pcg(uint3(seed, 0U, 1U)).x;
     const float seen = noise_visibility(texel / stock.tooth_size);

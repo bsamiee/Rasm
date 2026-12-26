@@ -51,7 +51,7 @@ class BoundMeshes(Struct, frozen=True):
             (values.min(axis=0), values.max(axis=0))
             for path in self.paths
             for primvar in (geom.PrimvarsAPI(usd.Stage.GetPrimAtPath(self.stage, path)).FindPrimvarWithInheritance(chart),)
-            for time in sample_times(primvar)
+            for time in sample_times(primvar.GetTimeSamples(), include_default=True)
             if (uv := primvar.ComputeFlattened(time)) is not None and len(uv)
             for values in (numpy.asarray(uv, dtype=numpy.float64),)
         )
@@ -60,24 +60,18 @@ class BoundMeshes(Struct, frozen=True):
         return Coordinates(chart, float_values(numpy.diag(1.0 / extent)), float_values(-low / extent))
 
     def world_scale(self, /) -> float:
-        """Reads the uniform scale every mesh shares between its own space and world space, refusing an animated or sheared one."""
-        transforms = geom.XformCache()
+        """Reads the common distance scale across meshes and composed transform samples, including rigid animation."""
 
-        def scale(path: object, /) -> float:
-            if any(xform.TransformMightBeTimeVarying() for parent in sdf.Path.GetPrefixes(path) if (xform := geom.Xformable(usd.Stage.GetPrimAtPath(self.stage, parent)))):
-                raise MaterialXError(path, "animated displacement frame")
-            axes = numpy.asarray(transforms.GetLocalToWorldTransform(usd.Stage.GetPrimAtPath(self.stage, path)), dtype=numpy.float64)[:3, :3]
-            metric = axes @ axes.T
-            length = numpy.trace(metric) / 3.0
-            if length <= 0.0 or not numpy.allclose(metric / length, numpy.eye(3), rtol=0.0, atol=1e-6):
-                raise MaterialXError(path, "nonuniform displacement frame")
-            return float(numpy.sqrt(length))
+        def samples(path: object, /) -> Iterable[object]:
+            transforms = tuple(geom.Xformable(usd.Stage.GetPrimAtPath(self.stage, parent)) for parent in sdf.Path.GetPrefixes(path))
+            times = sample_times(time for frame in transforms if frame for time in frame.GetTimeSamples())
+            return map(transforms[-1].ComputeLocalToWorldTransform, times)
 
-        match tuple(map(scale, self.paths)):
-            case (first, *others) if numpy.allclose(others, first, rtol=1e-6, atol=0.0):
-                return first
-            case _:
-                raise MaterialXError(self.material, "bindings require different displacement scales")
+        matrices = numpy.asarray(tuple(matrix for path in self.paths for matrix in samples(path)), dtype=numpy.float64).reshape(-1, 4, 4)
+        scales = numpy.linalg.svdvals(matrices[:, :3, :3])
+        if scales.size and scales[0, 0] > 0.0 and numpy.allclose(scales, scales[0, 0], rtol=1e-6, atol=0.0):
+            return float(scales[0, 0])
+        raise MaterialXError(self.material, "displacement requires one uniform scale across bindings and samples")
 
     def tangent_frame(self, chart: str, /) -> tuple[str, str]:
         """Authors the tangent and bitangent of a chart on each mesh, returning the primvar names the meshes share."""
@@ -98,7 +92,7 @@ class BoundMeshes(Struct, frozen=True):
         for target in targets:
             original = target.FindPrimvarWithInheritance(coordinates.chart)
             placed = target.CreatePrimvar(name, original.GetTypeName(), original.GetInterpolation())
-            for time in sample_times(original):
+            for time in sample_times(original.GetTimeSamples(), include_default=True):
                 if (uv := original.ComputeFlattened(time)) is not None:
                     placed.Set(vt.Vec2fArray.FromNumpy((numpy.asarray(uv) @ matrix.T + coordinates.offset).astype(numpy.float32)), time)
         return name
@@ -109,9 +103,10 @@ class BoundMeshes(Struct, frozen=True):
 # --- [CHARTS]
 
 
-def sample_times(primvar: object, /) -> tuple[object, ...]:
-    """Lists the default time and each authored sample of a primvar."""
-    return (usd.TimeCode.Default(), *map(usd.TimeCode, geom.Primvar.GetTimeSamples(primvar)))
+def sample_times(times: Iterable[float], /, *, include_default: bool = False) -> tuple[object, ...]:
+    """Lists authored samples in order, keeping a default for static attributes and primvars."""
+    authored = tuple(map(usd.TimeCode, sorted(set(times))))
+    return (usd.TimeCode.Default(), *authored) if include_default or not authored else authored
 
 
 def bound_meshes(stage: object, prim_map: Mapping[object, Iterable[bpy.types.ID]], /, *, renamed_uv: bool) -> Callable[[object], BoundMeshes]:
@@ -206,8 +201,7 @@ def author_tangents(prim: object, chart: str, /) -> tuple[str, str]:
                 native.loops.foreach_get(field, vectors.ravel())
                 port.Set(vt.Vec3fArray.FromNumpy(vectors), time)
 
-    times = sorted({time for attribute in (*attributes, uv) for time in attribute.GetTimeSamples()})
-    for time in map(usd.TimeCode, times) if times else (usd.TimeCode.Default(),):
+    for time in sample_times(time for attribute in (*attributes, uv) for time in attribute.GetTimeSamples()):
         author(time)
     return names
 

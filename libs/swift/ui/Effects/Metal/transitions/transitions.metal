@@ -8,6 +8,7 @@
 #include "graphics/effects/transitions/motion.h"
 #include "graphics/effects/transitions/orders.h"
 #include "graphics/effects/transitions/planes.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
@@ -28,6 +29,8 @@ struct Value_grid {
         const uint index = (at.y * extent.x + at.x) * 2U;
         return index + 1U < count ? float4(values[index], values[index + 1U], 0.0F, 1.0F) : float4(0.0F);
     }
+
+    auto operator()(const float2 uv) const -> float4 { return count != 0U ? bilinear(*this, uv * float2(extent), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp) : float4(0.0F); }
 };
 
 struct Layer_picture {
@@ -46,11 +49,16 @@ struct Image_picture {
     float4 surround;
     float2 scale;
     bool shown;
+    float4 window = float4(0.0F, 0.0F, 1.0F, 1.0F);
 
     auto stored(const float2 uv) const -> half4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const float2 at = metal::fma(metal::saturate(uv) - 0.5F, scale, float2(0.5F));
-        return !shown ? half4(0.0H) : metal::all(at == metal::saturate(at)) ? image.sample(linear, at) : half4(display_encoded(surround, pixels));
+        const auto cropped = [&] {
+            const float2 texel = 0.5F / float2(texture_extent(image));
+            return metal::clamp(metal::mix(window.xy, window.zw, at), window.xy + texel, window.zw - texel);
+        };
+        return !shown ? half4(0.0H) : metal::all(at == metal::saturate(at)) ? image.sample(linear, window.y > 0.0F ? cropped() : at) : half4(display_encoded(surround, pixels));
     }
 
     auto operator()(const float2 uv, const metal::float2x2 = metal::float2x2(0.0F)) const -> float4 { return display_decoded(float4(stored(uv)), pixels); }
@@ -62,7 +70,7 @@ struct Layer_pair {
     Value_grid grid;
     float pixel;
 
-    auto map(const float2 uv) const -> float4 { return grid.count != 0U ? bilinear(grid, uv * float2(grid.extent), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp) : float4(0.0F); }
+    auto map(const float2 uv) const -> float4 { return grid(uv); }
 
     auto coverage(const shader_coverage field, const float2 uv) const -> float {
         return grid.count != 0U ? coverage_value(field, map(uv).x)
@@ -70,7 +78,55 @@ struct Layer_pair {
     }
 };
 
+struct Delay_picture {
+    Value_grid grid;
+    Site site;
+
+    auto coverage(const shader_coverage field, const float2 uv) const -> float {
+        return grid.count != 0U ? coverage_value(field, grid(uv).x) : covered(field, with<&Site::position>(site, uv * site.bounds.zw), [] { return half4(0.0H); });
+    }
+};
+
+struct Layer_light {
+    Layer_picture source;
+
+    auto coverage(const shader_coverage field, const float2 uv) const -> float { return coverage_value(field, light_coverage(field, source(uv))); }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto prism_sheet(const shader_prism_transition& settings, const bool shown) -> float2 {
+    const float2 extent = metal::ceil(settings.extent);
+    return shown ? float2(metal::max(settings.count.x, extent.x), settings.count.y + extent.y) : settings.count;
+}
+
+static inline auto flipped(const shader_prism_transition& settings, const Transition_location at, const Layer_pair pictures) -> float4 {
+    constexpr uint samples = shader_prism_transition::least_taps;
+    constexpr uint card_columns = uint(M_SQRT2_F) + 1U;
+    const shader_prism_transition card = with<&shader_prism_transition::turn>(settings, M_PI_F);
+    const Prism_form form = Prism_form::of(card, at);
+    const Layer_light light{pictures.first};
+    const auto field = Order_field<Layer_light>::of(settings.order, settings.frame.seed, at, light);
+    const float2 sheet = prism_sheet(settings, pictures.second.shown);
+    const auto delay = [&](const float2 cell, const float2 home) {
+        constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::nearest);
+        const float2 uv = (float2(form.indices(uint2(cell))) + 0.5F) / sheet;
+        return settings.order.coverage.kind == shader_coverage_kind_light ? field.guided(field.outlined(home - field.origin), at.frame_uv(home)) : float(pictures.second.image.sample(nearest, uv).a);
+    };
+    const auto shots = Exposures<shader_prism_transition>::of(settings.frame, at);
+    const auto sample = [&](const uint index, const float4 sum) { return sum + prisms_drawn<card_columns>(card, form, shots(index), pictures, delay); };
+    return fold(Steps<samples>(), float4(0.0F), sample) / float(samples);
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[[stitchable]] half4 transition_prism_delays_view(
+    const float2 position, const device void* const record, const int, const device float* const values, const int count, const float2 grid, const float pixel, const metal::texture2d<half> image) {
+    const device shader_prism_transition& settings = *static_cast<const device shader_prism_transition*>(record);
+    const Transition_location at{float2(0.5F), settings.extent, float2(pixel)};
+    const Delay_picture picture{{values, uint(count), uint2(grid)}, {float4(0.0F, 0.0F, at.extent), float2(0.0F), pixel, metal_display_encoding_linear_srgb, image}};
+    return half4(0.0H, 0.0H, 0.0H, half(prism_delay(settings, at, uint2(position), picture)));
+}
 
 template <typename Transition>
 [[stitchable]] half4 transition_view(const float2 position,
@@ -91,15 +147,28 @@ template <typename Transition>
     const auto shown = [&] {
         const device Transition& settings = *static_cast<const device Transition*>(record);
         const metal_pixel_encoding pixels{swiftui_display_encoding(gray, red), metal_pixel_alpha_premultiplied};
-        const Layer_pair pictures{
-            {layer, bounds, pixels},
-            {image, pixels, settings.frame.surround, fitted_scale(settings.frame.fit, extent, float2(texture_extent(image))), pictured > 0.0F},
-            {values, uint(count), uint2(grid)},
-            pixel
+        const auto destination = [&] {
+            const Image_picture original{image, pixels, settings.frame.surround, fitted_scale(settings.frame.fit, extent, float2(texture_extent(image))), pictured > 0.0F};
+            if constexpr (metal::is_same_v<Transition, shader_prism_transition>) {
+                const float2 sheet = prism_sheet(settings, true);
+                const float4 window(0.0F, settings.count.y / sheet.y, metal::ceil(settings.extent.x) / sheet.x, 1.0F);
+                const bool prepared = settings.stagger > 0.0F && settings.order.coverage.kind != shader_coverage_kind_light && settings.frame.progress > 0.0F && settings.frame.progress < 1.0F;
+                return prepared ? with<&Image_picture::window, &Image_picture::scale>(original, window, fitted_scale(settings.frame.fit, extent, settings.extent)) : original;
+            } else {
+                return original;
+            }
         };
+        const Layer_pair pictures{{layer, bounds, pixels}, destination(), {values, uint(count), uint2(grid)}, pixel};
+        const Transition_location at{uv, extent, float2(pixel)};
         const auto endpoint = [&](const bool incoming) { return float4(incoming ? pictures.second.stored(uv) : layer.sample(position)); };
-        const auto between = [&] { return display_encoded(transitioned(settings.frame, settings, Transition_location{uv, extent, float2(pixel)}, pictures), pixels); };
-        return half4(pair_transition(settings.frame.progress, endpoint, between));
+        const auto between = [&] {
+            if constexpr (metal::is_same_v<Transition, shader_prism_transition>) {
+                return flipped(settings, at, pictures);
+            } else {
+                return transitioned(settings.frame, settings, at, pictures);
+            }
+        };
+        return half4(pair_transition(settings.frame.progress, endpoint, [&] { return display_encoded(between(), pixels); }));
     };
     return record == nullptr || size < int(sizeof(Transition)) ? layer.sample(position) : metal::all(uv == metal::saturate(uv)) ? shown() : half4(0.0H);
 }
@@ -115,9 +184,9 @@ INSTANTIATE_STITCHABLE("transition_page_view", transition_view, shader_page_tran
 [[kernel]] void shard_sites(device float4* const sites [[buffer(0)]],
     constant shader_scatter& placement [[buffer(1)]],
     constant metal_display_encoding& encoding [[buffer(2)]],
-    const metal::texture2d<half> image [[texture(0)]],
-    const uint index [[thread_position_in_grid]],
-    const uint count [[threads_per_grid]]) {
+    constant uint& count [[buffer(3)]],
+    const metal::texture2d<half> image [[texture(0)]]) {
+    const uint index = grid_index().x;
     const metal_scatter_parameters scatter = placement.elements;
     const float spacing = scatter.spacing;
     const uint side = metal::max(1U, uint(metal::rint(1.0F / spacing)));

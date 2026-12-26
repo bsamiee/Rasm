@@ -12,6 +12,7 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Assemblies">
+        <AssemblyMetadata Include="ObjectiveCClasses" Value="true" />
         <WindowsDesktopReference Include="UIAutomationProvider;UIAutomationTypes" />
     </ItemGroup>
 

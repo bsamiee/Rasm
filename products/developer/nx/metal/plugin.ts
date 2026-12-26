@@ -1,48 +1,27 @@
-import { existsSync, globSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { extname, join, posix, relative, resolve } from 'node:path';
+import { globSync, realpathSync, statSync } from 'node:fs';
+import { extname, join, posix, resolve } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
+import { Includes } from '@rasm/nx-cpp/includes';
 import { SwiftPackage } from '@rasm/nx-swift/swift-package';
 import { Plugin } from '@rasm/nx/plugin';
 import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Option, Record, Schema, String, Struct } from 'effect';
+import { Array, Effect, Record, Schema, Struct } from 'effect';
+import { MetalCompiler } from '#/compiler';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const HEADERS = '*.{h,hh,hpp,hxx,h++,hp,H,def,inc,inl,ipp,tpp}';
-const INCLUDE_ENVIRONMENT = ['CPATH', 'CPLUS_INCLUDE_PATH'] as const;
-const CMAKE_MANIFESTS = ['**/CMakeLists.txt'] as const;
-const CMAKE_COMMENT = /#[^\n]*/gv;
-const METALLIB_CALL = /\btarget_metallib\((?<args>[^\)]*)\)/gv;
-const METALLIB_KEYWORDS = new Set(['EMBEDDED_IN', 'INCLUDE_TARGETS', 'INTERFACE', 'OPTIONS', 'SOURCES']);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const metallibOptions = (content: string): Option.Option<readonly string[]> =>
-    Array.match(Array.fromIterable(content.replaceAll(CMAKE_COMMENT, '').matchAll(METALLIB_CALL)), {
-        onEmpty: () => Option.none(),
-        onNonEmpty: (calls) =>
-            Option.some(
-                calls.flatMap(({ groups }) => {
-                    const tokens = (groups?.['args'] ?? '')
-                        .trim()
-                        .split(/\s+/v)
-                        .filter(String.isNonEmpty)
-                        .map((token) => token.replaceAll(/^"|"$/gv, ''));
-                    const start = tokens.indexOf('OPTIONS');
-                    const tail = start === -1 ? [] : tokens.slice(start + 1);
-                    const stop = tail.findIndex((token) => METALLIB_KEYWORDS.has(token));
-                    return (stop === -1 ? tail : tail.slice(0, stop)).filter((token) => !token.includes('${') && !token.includes('$<'));
-                }),
-            ),
-    });
-
-const ancestors = (unit: string) => Array.unfold(Option.some(NxWorkspace.normalizeRoot(posix.dirname(unit))), (folder) => Option.map(folder, (current) => [current, current === '.' ? Option.none<string>() : Option.some(NxWorkspace.normalizeRoot(posix.dirname(current)))] as const));
+const INPUTS = '*.{metal,h,hh,hpp,hxx,h++,hp,H,def,inc,inl,ipp,tpp}';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Options = Schema.Struct({ ...Struct.Record(['includes', 'headers'] as const, NxWorkspace.listOf(Schema.NonEmptyString)), manifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed(['**/Package.swift']))), checks: Schema.Array(Schema.NonEmptyString) });
+const Options = Schema.Struct({
+    ...Struct.Record(['includes', 'headers'] as const, NxWorkspace.listOf(Schema.NonEmptyString)),
+    manifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed(['**/Package.swift']))),
+    checks: Schema.Array(Schema.NonEmptyString),
+    cmakePreset: Schema.optionalKey(Schema.NonEmptyString),
+});
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -52,12 +31,10 @@ const plugin = Plugin({
     options: Options,
     technology: 'metal',
     nodes: Effect.fnUntraced(function* (_missed, context) {
-        const { options, workspaceRoot, glob, executor } = context;
+        const { options, workspaceRoot, glob, executor, targetName } = context;
         const { includes } = options;
-        const [manifestGlobs, shaderGlobs, cmakeGlobs] = yield* Effect.all([glob(options.manifests), glob(options.checks), glob(CMAKE_MANIFESTS)], { concurrency: 'unbounded' });
+        const [manifestGlobs, shaderGlobs] = yield* Effect.all([glob(options.manifests), glob(options.checks)], { concurrency: 'unbounded' });
         const manifests = manifestGlobs.flat();
-        const cmakeFiles = cmakeGlobs.flat();
-        const cmakeByFolder = new Map(cmakeFiles.flatMap((file) => Option.match(metallibOptions(readFileSync(join(workspaceRoot, file), 'utf-8')), { onNone: () => [], onSome: (flags) => [[NxWorkspace.normalizeRoot(posix.dirname(file)), { file, options: flags }] as const] })));
         const reader = yield* SwiftPackage.open(context, manifests);
         const packages = yield* Effect.forEach(reader.manifests, reader.read, { concurrency: 'unbounded' });
         const byRoot = new Map(
@@ -98,43 +75,32 @@ const plugin = Plugin({
                     units: Array.dedupe([...foundShaders, ...declaredShaders]).toSorted(),
                     includes: searchFolders,
                     pkgConfig: Array.dedupe(reachable.flatMap(Struct.get('pkgConfig'))),
-                    options: Array.empty<string>(),
+                    options: Array.dedupe(nativeTargets.flatMap(({ compilerFlags }) => compilerFlags.cxx.filter((flag) => flag.startsWith('-D')))),
                     manifests: reachable.map(Struct.get('file')),
-                    cmakeFiles: Array.empty<string>(),
-                    headers: searchFolders.map((folder) => posix.join(escapeGlob(folder), !ownFolders.has(folder) && ownFolders.values().some((ownFolder) => NxWorkspace.isContained(posix.relative(folder, ownFolder))) ? '' : '**', HEADERS)),
+                    headers: searchFolders.map((folder) => posix.join(escapeGlob(folder), '**', INPUTS)),
                 };
             });
         const empty = libraries.filter(({ units }) => units.length === 0).map(({ name }) => `${name}: applies MetalShaderPlugin and holds no shader to check`);
-        const unownedShaders = [...new Set(shaderGlobs.flat()).difference(new Set(libraries.flatMap(Struct.get('units'))))].toSorted();
-        const unownedGroups = Record.values(
-            Array.groupBy(
-                unownedShaders.map((unit) => {
-                    const [owned] = ancestors(unit).flatMap((folder) => Array.fromNullishOr(cmakeByFolder.get(folder)));
-                    return { unit, options: owned?.options ?? Array.empty<string>(), cmakeFile: owned?.file };
-                }),
-                ({ options: flags }) => flags.join('\0'),
-            ),
-        ).map((items) => ({
-            name: undefined,
-            root: undefined,
-            units: items.map(Struct.get('unit')),
-            includes,
-            pkgConfig: Array.empty<string>(),
-            options: items[0].options,
-            manifests: Array.empty<string>(),
-            cmakeFiles: Array.dedupe(items.flatMap(({ cmakeFile }) => Array.fromNullishOr(cmakeFile))),
-            headers: [...options.headers, ...items.map(({ unit }) => posix.join(escapeGlob(posix.dirname(unit)), '**', HEADERS))],
-        }));
-        const groups = [...libraries, ...unownedGroups].filter(({ units }) => units.length > 0);
-        const redirected = INCLUDE_ENVIRONMENT.some((name) => Option.isSome(context.env(name)));
+        const listed = Array.dedupe(shaderGlobs.flat()).toSorted();
+        const unowned = Array.difference(listed, libraries.flatMap(Struct.get('units')));
+        const native = Array.difference(
+            listed,
+            libraries.flatMap(({ root, units }) => units.filter((unit) => NxWorkspace.isContained(posix.relative(root, unit)))),
+        );
+        const preset = native.length > 0 ? options.cmakePreset : undefined;
+        const loose = { name: undefined, root: undefined, units: unowned, includes, pkgConfig: [], options: [], manifests: [], headers: [...options.headers, ...unowned.map((unit) => posix.join(escapeGlob(posix.dirname(unit)), '**', INPUTS))] };
+        const groups = [...libraries.filter(({ units }) => units.length > 0), ...(unowned.length > 0 || preset !== undefined ? [loose] : [])];
         const checkout = realpathSync(workspaceRoot);
+        const textures = NxWorkspace.relativize(checkout, MetalCompiler.textures);
         return (configFile: string) => {
             const folder = NxWorkspace.normalizeRoot(posix.dirname(configFile));
             const ownerRoot = folder === '.config' ? '.' : folder;
             const projects = Record.map(
                 Array.groupBy(groups, ({ root = ownerRoot }) => root),
-                (members) => {
+                (members, root) => {
                     const name = members.find((group) => group.name !== undefined)?.name;
+                    const cmake = root === ownerRoot && preset !== undefined ? { tree: ownerRoot, preset, units: native } : undefined;
+                    const sources = Array.dedupe([configFile, ...members.flatMap(Struct.get('units')), ...(cmake?.units ?? [])]);
                     return {
                         ...(name !== undefined && { name }),
                         targets: [
@@ -146,21 +112,19 @@ const plugin = Plugin({
                                 target: {
                                     executor: executor('analyze'),
                                     weight: context.parallel,
-                                    cache:
-                                        !redirected &&
-                                        [configFile, ...members.flatMap((group) => [...group.units, ...group.includes])].every((file) => {
-                                            const path = resolve(checkout, file);
-                                            return NxWorkspace.isContained(relative(checkout, existsSync(path) ? realpathSync(path) : path));
-                                        }),
+                                    ...(cmake !== undefined && { dependsOn: [{ target: targetName('configure'), configuration: cmake.preset }] }),
+                                    cache: false,
                                     inputs: [
                                         { runtime: 'xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1' },
-                                        { env: 'MACOSX_DEPLOYMENT_TARGET' },
+                                        ...MetalCompiler.environment.map((env) => ({ env })),
+                                        ...(NxWorkspace.isWorkspacePath(textures) ? [NxWorkspace.fileset(textures, '*')] : []),
                                         ...members.flatMap(({ pkgConfig }) => pkgConfig.map((library) => ({ runtime: ['--modversion', '--cflags'].map((option) => ['pkg-config', option, library].map(quoteShellArg).join(' ')).join(' && ') }))),
-                                        ...[configFile, ...members.flatMap((group) => [...group.units, ...group.cmakeFiles])].map((file) => NxWorkspace.fileset(file)),
+                                        ...sources.map((file) => NxWorkspace.fileset(file)),
+                                        ...(cmake === undefined ? [] : [NxWorkspace.fileset(ownerRoot, '**/{CMakeLists.txt,*.cmake,CMake*Presets.json,vcpkg*.json}')]),
                                         ...[...members.flatMap((group) => group.manifests.flatMap(SwiftPackage.manifestGlobs)), ...members.flatMap(Struct.get('headers')).filter(NxWorkspace.isWorkspacePath)].map((pattern) => posix.join('{workspaceRoot}', pattern)),
                                     ],
-                                    options: { config: configFile, groups: members.map(({ units, includes: groupIncludes, pkgConfig, options: groupOptions }) => ({ units, includes: groupIncludes, pkgConfig, ...(groupOptions.length > 0 && { options: groupOptions }) })) },
-                                    metadata: { description: 'Runs Metal static analysis and LLVM AIR recursion, instruction limit, and out-of-line value ABI checks over shader translation units' },
+                                    options: { config: configFile, groups: members.filter(({ units }) => units.length > 0).map(Struct.pick(['units', 'includes', 'pkgConfig', 'options'])), ...(cmake !== undefined && { cmake }) },
+                                    metadata: { description: 'Runs Metal static analysis and checks LLVM AIR for recursion, instruction limits and oversized values passed to or returned from out-of-line calls' },
                                 },
                             },
                         ],
@@ -170,10 +134,10 @@ const plugin = Plugin({
             return {
                 projects,
                 warnings: [...reader.warnings, ...empty],
-                sources: [escapeGlob(configFile), ...manifests.flatMap(SwiftPackage.manifestGlobs), ...cmakeFiles.map(escapeGlob)],
-                listings: [...options.manifests, ...options.checks, ...CMAKE_MANIFESTS, ...packages.flatMap(Struct.get('listings'))],
+                sources: [escapeGlob(configFile), ...manifests.flatMap(SwiftPackage.manifestGlobs)],
+                listings: [...options.manifests, ...options.checks, ...packages.flatMap(Struct.get('listings'))],
                 installed: reader.installed,
-                environment: [...INCLUDE_ENVIRONMENT, ...SwiftPackage.environment],
+                environment: [...Includes.environment, ...SwiftPackage.environment],
                 executables: reader.executables,
             };
         };

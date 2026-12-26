@@ -101,9 +101,9 @@ public closed record WidgetHost {
         internal IO<Seq<RhinoDoc>> Documents => IO.lift(() => Document.Map(static doc => Seq(doc))
             .IfNone(static () => Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: false))).Filter(static doc => !doc.IsHeadless && !doc.IsClosing)).OnMainThread;
 
-        internal IO<HashSet<(Guid Id, uint View)>> Sites
+        internal IO<HashSet<ViewportIdentity>> Sites
             => Documents.Bind(documents => documents.MapM(doc => Resolve(this, doc)
-                    .Map(static rows => rows.Map(static row => (row.Id, row.View.RuntimeSerialNumber)).Strict()).Bracket()))
+                    .Map(static rows => rows.Choose(static row => row.Identity).Strict()).Bracket()))
                 .Map(static ports => toHashSet(ports.Bind(static ids => ids)));
 
         internal HostEvent<Unit> Changed
@@ -155,18 +155,15 @@ public closed record WidgetHost {
             .Map(views => views.Filter(view => overlay.Includes(view.View) && overlay.Viewports.ForAll(shows => shows(view.View))
                 && overlay.Viewport.ForAll(shows => shows(view))).Strict()).OnMainThread;
 
-    internal IO<Option<bool>> Presentation(Guid viewport, RhinoDoc document, Func<bool> open, Func<uint, bool> adopted)
-        => IO.lift(() => {
-            using RhinoViewport? port = viewport != Guid.Empty && this is not Drawn && open() ? RhinoViewport.FromId(viewport) : null;
-            return port?.ParentView is { Document: { IsClosing: false } owner } view && (this is Overlay overlay
-                ? overlay.Includes(view) : owner.RuntimeSerialNumber == document.RuntimeSerialNumber)
-                ? Some((Document: owner, View: view.RuntimeSerialNumber)) : Option<(RhinoDoc Document, uint View)>.None;
-        }).Bind(site => site.Match(
-            Some: row => this is Overlay { Restricted: true } overlay
-                ? Resolve(overlay, row.Document).Map(ports => ports.Exists(port => port.Id == viewport && port.View.RuntimeSerialNumber == row.View)
-                    && open() ? Some(adopted(row.View)) : Option<bool>.None).Bracket()
-                : IO.pure(open() ? Some(adopted(row.View)) : Option<bool>.None),
-            None: static () => IO.pure(Option<bool>.None))).OnMainThread;
+    internal IO<Option<bool>> Presentation(Guid viewport, Func<bool> open, Func<ViewportIdentity, bool> adopted)
+        => IO.lift(() => viewport != Guid.Empty && this is not Drawn && open()).Bind(active => this switch {
+            Drawn => IO.pure(Option<bool>.None),
+            _ when !active => IO.pure(Option<bool>.None),
+            Overlay { Restricted: true } overlay => overlay.Sites.Map(sites =>
+                sites.Filter(site => site.Id == viewport) is { IsEmpty: false } matching && open()
+                    ? Some(matching.ForAll(adopted)) : Option<bool>.None),
+            Overlay or DocumentObject or Unselectable or Grips => IO.lift(() => Viewports.With(Held, viewport, row => row.Identity.Filter(_ => open()).Map(adopted))),
+        }).OnMainThread;
 
     // --- [MOUNTING]
 

@@ -44,16 +44,17 @@ public sealed class MaterialSurface {
         MaterialControl<TStage, TControl> control, TControl least, TControl most, Option<PixelFrame> image = default, material_field by = default)
         where TStage : unmanaged where TControl : unmanaged {
         TStage stage = default;
+        material_scalar scalar = Type.GetTypeCode(typeof(TControl)) switch {
+            TypeCode.UInt32 => material_scalar.uint32,
+            TypeCode.Int32 => material_scalar.int32,
+            TypeCode.UInt16 => material_scalar.uint16,
+            TypeCode.Byte => material_scalar.uint8,
+            _ => material_scalar.float32,
+        };
         return new(new material_varying {
             offset = (uint)Unsafe.ByteOffset(ref Unsafe.As<TStage, byte>(ref stage), ref Unsafe.As<TControl, byte>(ref control(ref stage))),
-            lanes = (uint)int.Max(Unsafe.SizeOf<TControl>() / sizeof(float), 1),
-            scalar = Type.GetTypeCode(typeof(TControl)) switch {
-                TypeCode.UInt32 => material_scalar.uint32,
-                TypeCode.Int32 => material_scalar.int32,
-                TypeCode.UInt16 => material_scalar.uint16,
-                TypeCode.Byte => material_scalar.uint8,
-                _ => material_scalar.float32,
-            },
+            lanes = (uint)(Unsafe.SizeOf<TControl>() / scalar.Size),
+            scalar = scalar,
             least = Lanes(least),
             most = Lanes(most),
             field = by,
@@ -69,8 +70,8 @@ public sealed class MaterialSurface {
 
     public Seq<MaterialSurface> Ordered => Following([]);
 
-    public MaterialSurface Formed
-        => MaterialListing.Current.Stage(Stage.Name).Filter(static stage => stage.Role is material_role.wear).Bind(_ => Before).Map(static before => before.Formed).IfNone(this);
+    public MaterialSurface Formed(Func<string, Option<MaterialStage>> lookup)
+        => lookup(Stage.Name).Filter(static stage => stage.Role is material_role.wear).Bind(_ => Before).Map(before => before.Formed(lookup)).IfNone(this);
 
     private Seq<MaterialSurface> Following(Seq<MaterialSurface> formed)
         => formed.Exists(held => ReferenceEquals(held, this)) ? formed

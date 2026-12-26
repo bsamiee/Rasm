@@ -17,6 +17,7 @@
         "chestnut": { "outline": "chestnut", "veins": "chestnut", "blade": "chestnut_leaf", "withered": "yellowed_leaf", "wood": "leaf_wood", "thickness": 0.0002, "grading": 0.3, "cushion": 0.0005, "relief": -0.12, "relief_beneath": 0.75, "roughness": 0.38, "roughness_beneath": 0.62 },
         "chestnut_beneath": { "base": "chestnut", "beneath": 1 },
         "chestnut_autumn": { "base": "chestnut", "fading": 0.8, "guard": 0.0012, "mottling": 0.5, "mottle": 0.03, "cushion": 0.0006, "roughness": 0.45, "roughness_beneath": 0.65 },
+        "chestnut_grazed": { "base": "chestnut_autumn", "grazing": 0.12, "bite": 0.006 },
         "laurel": { "outline": "laurel", "veins": "laurel", "blade": "laurel_leaf", "withered": "yellowed_leaf", "wood": "leaf_wood", "thickness": 0.00034, "grading": 0.3, "cushion": 0.0003, "relief": -0.1, "relief_beneath": 0.5, "roughness": 0.16, "roughness_beneath": 0.5 }
     }
 }

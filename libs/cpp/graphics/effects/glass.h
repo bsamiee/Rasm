@@ -251,28 +251,38 @@ static inline auto beveled(const Field_contour contour, const float bezel, const
 
 // --- [RIBS]
 
-[[gnu::always_inline]] static inline auto rib_footprint(const shader_fluted_glass glass, const float phase, const float footprint) -> float2 {
-    const float width = 0.5F * glass.shoulder;
-    const float2 mean(0.0F, metal::mix(1.0F - width, 2.0F / 3.0F, glass.crown));
+[[gnu::always_inline]] static inline auto rib_footprint(const thread shader_fluted_glass& glass, const float phase, const float footprint) -> float3 {
+    const float width = metal::max(0.5F * glass.shoulder, metal::sqrt(FLT_MIN));
+    const float crown = glass.crown;
+    const float shoulders = glass.shoulder > 0.0F ? 1.0F - crown : 0.0F;
+    const float3 reflection(-1.0F, 1.0F, 1.0F);
+    const float energy = (16.0F / 3.0F) * crown * crown + shoulders * (2.4F * shoulders / width + 16.0F * crown * (1.0F - width));
+    const float3 mean(0.0F, (1.0F - crown) - shoulders * width + (2.0F / 3.0F) * crown, energy);
     const auto interval = [&](const float start, const float length) {
         const auto edge = [&](const float inset) {
             const float share = length > 0.0F ? metal::saturate((width - inset) / length) : float(inset < width);
-            const float size = share * length / width;
-            const float middle = metal::saturate(inset / width + 0.5F * size);
-            const float square = size * size;
-            const float height = metal::smoothstep(0.0F, 1.0F, middle) + 0.25F * (1.0F - 2.0F * middle) * square;
-            return share * float2((6.0F * middle * (1.0F - middle) - 0.5F * square) / width, 1.0F - height);
-        };
-        const auto shouldered = [&] {
-            const float2 rise = edge(start);
-            const float2 fall = edge(metal::max(1.0F - start - length, 0.0F));
-            return float2(rise.x - fall.x, 1.0F - rise.y - fall.y);
+            const auto integrated = [&] {
+                const float size = share * length / width;
+                const float middle = metal::saturate(inset / width + 0.5F * size);
+                constexpr float gauss_offset = 0.38729833462F;
+                const float turn = gauss_offset * size;
+                const auto sample = [&](const float position) {
+                    const float slope = (6.0F * shoulders / width) * position * (1.0F - position);
+                    const float height = -shoulders * (1.0F - metal::smoothstep(0.0F, 1.0F, position));
+                    const float crown_slope = 4.0F * crown * (1.0F - 2.0F * width * position);
+                    return float3(slope, height, slope * (slope + 2.0F * crown_slope));
+                };
+                return share * ((5.0F / 18.0F) * (sample(middle - turn) + sample(middle + turn)) + (4.0F / 9.0F) * sample(middle));
+            };
+            return share > 0.0F ? integrated() : float3(0.0F);
         };
         const float middle = start + 0.5F * length;
-        const float2 lens = 4.0F * float2(1.0F - 2.0F * middle, middle * (1.0F - middle) - length * length / 12.0F);
-        return metal::mix(width > 0.0F ? shouldered() : float2(0.0F, 1.0F), lens, glass.crown);
+        const float lean = 1.0F - 2.0F * middle;
+        const float square = length * length / 3.0F;
+        const float3 lens(4.0F * crown * lean, (1.0F - crown) + crown * (4.0F * middle * (1.0F - middle) - square), 16.0F * crown * crown * (lean * lean + square));
+        return shoulders > 0.0F ? lens + edge(start) + reflection * edge(metal::max(1.0F - start - length, 0.0F)) : lens;
     };
-    const float2 filtered = periodic_box_average(phase, metal::abs(footprint), mean, float2(-1.0F, 1.0F), interval);
-    return float2(filtered.x, metal::saturate(filtered.y));
+    const float3 filtered = periodic_box_average(phase, metal::abs(footprint), mean, reflection, interval);
+    return float3(filtered.x, metal::saturate(filtered.y), metal::max(metal::fma(-filtered.x, filtered.x, filtered.z), 0.0F));
 }
 #endif

@@ -61,7 +61,7 @@ internal static class CoreImageRendering {
                 PaletteSource.Mapped mapped => scope.Image(mapped.Lights),
             }
             let colors = (long)entries.Width * (long)entries.Height
-            from held in IO.lift(Fault.Unless(colors <= (long)(dither.Exists(static held => held.GroupLimit.IsSome) ? Palette_limit.cached : Palette_limit.entries), ImagingReason.Range, colors))
+            from held in IO.lift(Fault.Unless(colors <= (long)(dither.Exists(static held => held.Collective.IsSome) ? Palette_limit.cached : Palette_limit.entries), ImagingReason.Range, colors))
             from written in dither.Match(
                 Some: dispatch => scope.Dispatch(dispatch with {
                     WorkUnits = dispatch.WorkUnits + colors * dispatch.Block.Width * dispatch.Block.Height,
@@ -86,7 +86,7 @@ internal static class CoreImageRendering {
            from picked in scope.Execute(new LevelPicks(extent, count), [colors], [seeds])
            from clustered in stored && count <= (int)Palette_limit.clusters
                ? scope.Dispatch(Parameters.Of((uint)ClusterPasses).Called("palette_centroids") with {
-                   GroupLimit = Some(new MTLSize(nint.MaxValue, 1, 1)),
+                   Collective = Some(ThreadgroupShape.AtMost(nint.MaxValue)),
                    Block = (count, 1),
                    WorkUnits = (long)ClusterPasses * extent.Width * extent.Height * count,
                }, means, [colors, seeds])

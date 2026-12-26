@@ -10,6 +10,7 @@ Tags:
     - { Name: material_property, SwiftName: MaterialProperty, EnumKind: CFClosedEnum }
     - { Name: material_scalar, SwiftName: MaterialScalar, EnumKind: CFClosedEnum }
     - { Name: material_field_kind, SwiftName: MaterialFieldKind, EnumKind: CFClosedEnum }
+    - { Name: material_field_space, SwiftName: MaterialFieldSpace, EnumKind: CFClosedEnum }
     - { Name: material_role, SwiftName: MaterialRole, EnumKind: CFClosedEnum }
     - { Name: material_status, SwiftName: MaterialStatus, EnumKind: CFClosedEnum }
     - { Name: material_form, SwiftName: MaterialForm, EnumKind: CFClosedEnum }
@@ -17,6 +18,8 @@ Tags:
     - { Name: material_ray, SwiftName: MaterialRay, EnumKind: CFClosedEnum }
     - { Name: material_view_flags, SwiftName: MaterialViewFlags }
     - { Name: material_tessellation, SwiftName: MaterialTessellation, EnumKind: CFClosedEnum }
+    - { Name: material_decoration_layer, SwiftName: MaterialDecorationLayer, EnumKind: CFClosedEnum }
+    - { Name: material_decoration_symmetry, SwiftName: MaterialDecorationSymmetry, EnumKind: CFClosedEnum }
     - { Name: material_solid_constituent, SwiftName: MaterialSolidConstituent, EnumKind: CFClosedEnum }
     - { Name: material_glass_constituent, SwiftName: MaterialGlassConstituent, EnumKind: CFClosedEnum }
     - { Name: material_photovoltaic_constituent, SwiftName: MaterialPhotovoltaicConstituent, EnumKind: CFClosedEnum }
@@ -42,6 +45,8 @@ Tags:
           - { Name: glint_density, SwiftName: glintDensity }
           - { Name: glint_roughness, SwiftName: glintRoughness }
           - { Name: spread_slope, SwiftName: spreadSlope }
+          - { Name: slope_covariance, SwiftName: slopeCovariance }
+          - { Name: coat_slope_covariance, SwiftName: coatSlopeCovariance }
     - { Name: material_knot, SwiftName: MaterialKnot }
     - { Name: material_curve, SwiftName: MaterialCurve }
     - { Name: material_field, SwiftName: MaterialField }
@@ -141,7 +146,47 @@ Tags:
       SwiftName: MaterialSheet
       Fields:
           - { Name: close_up, SwiftName: closeUp }
+    - Name: material_interface
+      SwiftName: MaterialInterface
+      Fields:
+          - { Name: error_message_read, SwiftName: errorMessageRead }
+          - { Name: error_place_read, SwiftName: errorPlaceRead }
+          - { Name: error_destroy, SwiftName: errorDestroy }
+          - { Name: library_open, SwiftName: libraryOpen }
+          - { Name: library_stages_read, SwiftName: libraryStagesRead }
+          - { Name: library_parts_read, SwiftName: libraryPartsRead }
+          - { Name: library_channels_read, SwiftName: libraryChannelsRead }
+          - { Name: library_usage_read, SwiftName: libraryUsageRead }
+          - { Name: library_destroy, SwiftName: libraryDestroy }
+          - { Name: program_create, SwiftName: programCreate }
+          - { Name: program_create_design, SwiftName: programCreateDesign }
+          - { Name: program_graph_read, SwiftName: programGraphRead }
+          - { Name: program_bake, SwiftName: programBake }
+          - { Name: program_encode, SwiftName: programEncode }
+          - { Name: program_sample, SwiftName: programSample }
+          - { Name: program_destroy, SwiftName: programDestroy }
+          - { Name: design_read, SwiftName: designRead }
+          - { Name: design_create, SwiftName: designCreate }
+          - { Name: design_edit, SwiftName: designEdit }
+          - { Name: design_graph_read, SwiftName: designGraphRead }
+          - { Name: design_text_read, SwiftName: designTextRead }
+          - { Name: design_place_read, SwiftName: designPlaceRead }
+          - { Name: design_images_read, SwiftName: designImagesRead }
+          - { Name: design_destroy, SwiftName: designDestroy }
+          - { Name: studio_create, SwiftName: studioCreate }
+          - { Name: studio_environment_read, SwiftName: studioEnvironmentRead }
+          - { Name: studio_destroy, SwiftName: studioDestroy }
+          - { Name: scene_create, SwiftName: sceneCreate }
+          - { Name: camera_aim, SwiftName: cameraAim }
+          - { Name: scene_light, SwiftName: sceneLight }
+          - { Name: scene_show_supports, SwiftName: sceneShowSupports }
+          - { Name: scene_show, SwiftName: sceneShow }
+          - { Name: maps_show, SwiftName: mapsShow }
+          - { Name: scene_destroy, SwiftName: sceneDestroy }
+          - { Name: sheet_quick_read, SwiftName: sheetQuickRead }
+          - { Name: sheet_preview, SwiftName: sheetPreview }
     - { Name: material_fracture_walls, SwiftName: MaterialFractureWalls }
+    - { Name: material_population, SwiftName: MaterialPopulation }
     - { Name: material_spots, SwiftName: MaterialSpots }
     - { Name: material_matrix, SwiftName: MaterialMatrix }
     - { Name: material_cell_corner, SwiftName: MaterialCellCorner }
@@ -151,6 +196,7 @@ Tags:
     - { Name: material_breaks, SwiftName: MaterialBreaks }
     - { Name: material_edge_section, SwiftName: MaterialEdgeSection }
     - { Name: material_crown, SwiftName: MaterialCrown }
+    - { Name: material_arch, SwiftName: MaterialArch }
     - { Name: material_units, SwiftName: MaterialUnits }
     - Name: material_constituent
       SwiftName: MaterialConstituent
@@ -211,8 +257,6 @@ Tags:
       SwiftName: MaterialConcreteForm
       Fields:
           - { Name: fin_share, SwiftName: finShare }
-          - { Name: knot_spacing, SwiftName: knotSpacing }
-          - { Name: saw_spacing, SwiftName: sawSpacing }
     - Name: material_ties
       SwiftName: MaterialTies
       Fields:
@@ -246,7 +290,9 @@ Tags:
     - { Name: material_rammed_earth, SwiftName: MaterialRammedEarth }
     - { Name: material_terrazzo, SwiftName: MaterialTerrazzo }
     - { Name: material_forming, SwiftName: MaterialForming }
+    - { Name: material_firing_lot, SwiftName: MaterialFiringLot }
     - { Name: material_firing, SwiftName: MaterialFiring }
+    - { Name: material_perforations, SwiftName: MaterialPerforations }
     - { Name: material_brick, SwiftName: MaterialBrick }
     - { Name: material_preference, SwiftName: MaterialPreference }
     - Name: material_sites
@@ -264,6 +310,7 @@ Tags:
     - { Name: material_coating, SwiftName: MaterialCoating }
     - { Name: material_glaze, SwiftName: MaterialGlaze }
     - { Name: material_rosette, SwiftName: MaterialRosette }
+    - { Name: material_motif_stroke, SwiftName: MaterialMotifStroke }
     - { Name: material_motif, SwiftName: MaterialMotif }
     - { Name: material_glazed_tile, SwiftName: MaterialGlazedTile }
     - Name: material_beads
@@ -283,7 +330,9 @@ Tags:
     - { Name: material_matter, SwiftName: MaterialMatter }
     - { Name: material_crust, SwiftName: MaterialCrust }
     - { Name: material_growth, SwiftName: MaterialGrowth }
+    - { Name: material_weathering, SwiftName: MaterialWeathering }
     - { Name: material_scratches, SwiftName: MaterialScratches }
+    - { Name: material_stripping, SwiftName: MaterialStripping }
     - { Name: material_fingerprints, SwiftName: MaterialFingerprints }
     - Name: material_condensation
       SwiftName: MaterialCondensation
@@ -322,8 +371,10 @@ Tags:
       SwiftName: MaterialSpin
       Fields:
           - { Name: ring_pitch, SwiftName: ringPitch }
+          - { Name: striation_pitch, SwiftName: striationPitch }
           - { Name: bullion_radius, SwiftName: bullionRadius }
           - { Name: punty_radius, SwiftName: puntyRadius }
+    - { Name: material_glass_roller, SwiftName: MaterialGlassRoller }
     - Name: material_ribs
       SwiftName: MaterialRibs
       Fields:
@@ -338,6 +389,7 @@ Tags:
     - Name: material_glazing
       SwiftName: MaterialGlazing
       Fields:
+          - { Name: back_wall, SwiftName: backWall }
           - { Name: rim_depth, SwiftName: rimDepth }
     - { Name: material_frost, SwiftName: MaterialFrost }
     - { Name: material_ice, SwiftName: MaterialIce }
@@ -489,11 +541,16 @@ Tags:
       SwiftName: MaterialWeave
       Fields:
           - { Name: distortion_reach, SwiftName: distortionReach }
-    - { Name: material_chips, SwiftName: MaterialChips }
+    - Name: material_chips
+      SwiftName: MaterialChips
+      Fields:
+          - { Name: tow_pitch, SwiftName: towPitch }
+          - { Name: tow_rise, SwiftName: towRise }
     - Name: material_composite
       SwiftName: MaterialComposite
       Fields:
           - { Name: matrix_roughness, SwiftName: matrixRoughness }
+          - { Name: void_size, SwiftName: voidSize }
     - Name: material_polymer
       SwiftName: MaterialPolymer
       Fields:
@@ -511,6 +568,13 @@ Tags:
       SwiftName: MaterialMolding
       Fields:
           - { Name: rib_width, SwiftName: ribWidth }
+          - { Name: seam_center, SwiftName: seamCenter }
+          - { Name: seam_turn, SwiftName: seamTurn }
+          - { Name: seam_length, SwiftName: seamLength }
+          - { Name: weld_width, SwiftName: weldWidth }
+          - { Name: weld_depth, SwiftName: weldDepth }
+          - { Name: yield_strain, SwiftName: yieldStrain }
+    - { Name: material_mold_gate, SwiftName: MaterialMoldGate }
     - { Name: material_printing, SwiftName: MaterialPrinting }
     - { Name: material_granule, SwiftName: MaterialGranule }
     - { Name: material_granules, SwiftName: MaterialGranules }
@@ -531,8 +595,12 @@ Tags:
     - { Name: material_porosity, SwiftName: MaterialPorosity }
     - { Name: material_parting, SwiftName: MaterialParting }
     - { Name: material_mottling, SwiftName: MaterialMottling }
-    - { Name: material_inclusion, SwiftName: MaterialInclusion }
+    - Name: material_inclusion
+      SwiftName: MaterialInclusion
+      Fields:
+          - { Name: rib_depth, SwiftName: ribDepth }
     - { Name: material_rings, SwiftName: MaterialRings }
+    - { Name: material_precipitation, SwiftName: MaterialPrecipitation }
     - { Name: material_banded, SwiftName: MaterialBanded }
     - { Name: material_filling, SwiftName: MaterialFilling }
     - { Name: material_margin, SwiftName: MaterialMargin }
@@ -645,6 +713,8 @@ Tags:
       SwiftName: MaterialStrandBoard
       Fields:
           - { Name: resin_roughness, SwiftName: resinRoughness }
+          - { Name: core_grading, SwiftName: coreGrading }
+    - { Name: material_plywood, SwiftName: MaterialPlywood }
     - { Name: material_gouging, SwiftName: MaterialGouging }
     - { Name: material_tooling, SwiftName: MaterialTooling }
     - { Name: material_charring, SwiftName: MaterialCharring }
@@ -689,6 +759,8 @@ Enumerators:
     - { Name: material_property_coat_height, SwiftName: coatHeight }
     - { Name: material_property_coat_slope, SwiftName: coatSlope }
     - { Name: material_property_coat_slope_variance, SwiftName: coatSlopeVariance }
+    - { Name: material_property_slope_covariance, SwiftName: slopeCovariance }
+    - { Name: material_property_coat_slope_covariance, SwiftName: coatSlopeCovariance }
     - { Name: material_property_edge_distance, SwiftName: edgeDistance }
     - { Name: material_property_glint_density, SwiftName: glintDensity }
     - { Name: material_property_glint_roughness, SwiftName: glintRoughness }

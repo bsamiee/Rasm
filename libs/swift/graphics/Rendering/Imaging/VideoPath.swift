@@ -16,19 +16,20 @@ extension VideoPath {
 
     // --- [PASSES]
 
-    public func passes(from picture: any MTLTexture, into target: any MTLTexture, generations: Int = 1) throws(RenderingError) -> [Pass] {
+    public func passes(from picture: any MTLTexture, secondField: (any MTLTexture)? = nil, into target: any MTLTexture, generations: Int = 1) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireCompatible([picture], target)
-        let shown = try received(picture, generations: generations)
+        let shown = try received(picture, secondField: secondField, generations: generations)
         return shown.passes + [ImageGPU.kernel("cubic_upsample", into: target, reading: [shown.picture])]
     }
 
-    public func received(_ picture: any MTLTexture, generations: Int = 1, samplesPerCycle: Double = 4) throws(RenderingError) -> (picture: any MTLTexture, passes: [Pass]) {
+    public func received(
+        _ picture: any MTLTexture, secondField: (any MTLTexture)? = nil, generations: Int = 1, samplesPerCycle: Double = 4
+    ) throws(RenderingError) -> (picture: any MTLTexture, passes: [Pass]) {
         let raster = standard.raster
         let cycles = Double(standard.carrier.cycles) / Double(standard.carrier.run) * Double(raster.picture) / Double(raster.line)
         let width = Int(exactly: (samplesPerCycle * cycles).rounded(.up)) ?? 0
         let height = Int(raster.active)
-        try RenderingError.require(
-            1...Int(video_sample_limit) ~= width && 1...picture.device.maximumTexture2DExtent ~= height && raster.active <= raster.lines && raster.fields > 0 && standard.gamma > 0, .parameters)
+        try RenderingError.require(1...Int(video_sample_limit) ~= width && 1...picture.device.maximumTexture2DExtent ~= height && raster.active <= raster.lines && standard.gamma > 0, .parameters)
         try RenderingError.require(0...Self.generationLimit ~= generations, .capacity(generations, limit: Self.generationLimit))
         let line = MTLSize(width: Int(video_phase_lanes), height: 1, depth: 1)
         let rows = Pass.Grid.threads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: line)
@@ -43,10 +44,12 @@ extension VideoPath {
         let phase = stage("video_phase", along: self, grid: .threadgroups(MTLSize(width: 1, height: height, depth: 1), threadsPerThreadgroup: line))
         let modulation = standard.carrier.system == .secam && wiring != .component ? [phase] : []
         let reception = ["video_encode", "video_transmit", "video_demodulate", "video_decode", "video_synchronize"].map { kernel in stage(kernel, along: self, grid: rows) }
-        let stages = [[stage("video_scan", along: self)], copies, modulation, reception].flatMap(\.self)
+        let scan: (any MTLTexture, any MTLTexture) -> Pass =
+            secondField.map { later in { input, output in ImageGPU.kernel("video_scan_fields", into: output, reading: [input, later], buffers: [.value(self)]) } } ?? stage("video_scan", along: self)
+        let stages = [[scan], copies, modulation, reception].flatMap(\.self)
         let signals = try (0..<2).map { _ throws(RenderingError) in try ImageGPU.surface(picture, width: width, height: height) }
         let shown = try ImageGPU.surface(picture, width: width, height: height, format: .rgba16Float)
-        try ImageGPU.requireCompatible([picture], shown)
+        try ImageGPU.requireCompatible([picture, secondField].compactMap { $0 }, shown)
         try ImageGPU.requireWork(stages.count * Int(video_tap_limit), into: shown)
         let planes = [picture] + (1..<stages.count).map { index in signals[index % 2] } + [shown]
         return (shown, zip(stages, planes.adjacentPairs()).map { stage, planes in stage(planes.0, planes.1) })

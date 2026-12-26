@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 
 #ifdef __METAL_VERSION__
@@ -72,6 +73,7 @@ typedef struct Transfer_hlg_parameters {
     Transfer_parameters transfer;
     Dynamic_range_parameters range;
     packed_float3 luminance;
+    float black MEANING("Luminance of display black in candela per square meter");
 } Transfer_hlg_parameters;
 
 typedef struct Transfer_log_parameters {
@@ -93,12 +95,14 @@ static_assert(sizeof(Exponent_parameters) == 40U && alignof(Exponent_parameters)
 static_assert(sizeof(Transfer_parameters) == 4U && alignof(Transfer_parameters) == 4U);
 static_assert(sizeof(Transfer_gamma_parameters) == 12U && alignof(Transfer_gamma_parameters) == 4U);
 static_assert(sizeof(Transfer_pq_parameters) == 12U && alignof(Transfer_pq_parameters) == 4U);
-static_assert(sizeof(Transfer_hlg_parameters) == 24U && alignof(Transfer_hlg_parameters) == 4U);
+static_assert(sizeof(Transfer_hlg_parameters) == 28U && alignof(Transfer_hlg_parameters) == 4U);
 static_assert(sizeof(Transfer_log_parameters) == 180U && alignof(Transfer_log_parameters) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+// --- [LOGARITHMIC_AND_POWER]
+
 inline auto log_curve_applied(const Log_curve_parameters curve, const float3 value, const bool inverse) -> float3 {
     const float3 linear_scale(curve.lin_side_slope);
     const float3 linear_offset(curve.lin_side_offset);
@@ -134,6 +138,8 @@ inline auto transfer_gamma_applied(const float3 color, const Transfer_gamma_para
     return power_curve_with_toe(color, float3(parameters.exponent), float3(parameters.offset), parameters.transfer.inverted != 0U);
 }
 
+// --- [PQ]
+
 inline auto pq_encoded(const float3 relative_light) -> float3 {
     const float3 response = metal::powr(metal::saturate(relative_light), st2084_m1);
     const float3 numerator = metal::fma(float3(st2084_c2), response, float3(st2084_c1));
@@ -152,6 +158,8 @@ inline auto transfer_pq_applied(const float3 color, const Transfer_pq_parameters
     return parameters.transfer.inverted != 0U ? pq_decoded(color, parameters.range) : pq_encoded(color, parameters.range);
 }
 
+// --- [HLG]
+
 static inline auto hlg_oetf(const float3 light) -> float3 {
     constexpr float join = 1.0F / 12.0F;
     const float3 high = hlg_a * (metal::log(metal::max(light, join) - hlg_b / 12.0F) + metal::log(12.0F)) + hlg_c;
@@ -163,7 +171,7 @@ static inline auto hlg_inverse_oetf(const float3 code) -> float3 {
     return metal::select(high, code * code / 3.0F, code <= 0.5F);
 }
 
-inline auto hlg_display(const float3 color, const Dynamic_range_parameters range, const float3 weights, const bool decode, const float black = 0.0F) -> float3 {
+inline auto hlg_display(const float3 color, const Dynamic_range_parameters range, const float3 weights, const bool decode, const float black) -> float3 {
     const float relative_peak = range.peak / 1000.0F;
     const float gamma = relative_peak >= 0.4F && relative_peak <= 2.0F ? metal::fma(0.42F, metal::log10(relative_peak), 1.2F) : 1.2F * metal::powr(1.111F, metal::log2(relative_peak));
     const float lift = black > 0.0F ? metal::sqrt(3.0F * metal::powr(black / range.peak, 1.0F / gamma)) : 0.0F;
@@ -176,8 +184,10 @@ inline auto hlg_display(const float3 color, const Dynamic_range_parameters range
 }
 
 inline auto transfer_hlg_applied(const float3 color, const Transfer_hlg_parameters parameters) -> float3 {
-    return hlg_display(color, parameters.range, float3(parameters.luminance), parameters.transfer.inverted != 0U);
+    return hlg_display(color, parameters.range, float3(parameters.luminance), parameters.transfer.inverted != 0U, parameters.black);
 }
+
+// --- [ACES]
 
 inline auto transfer_aces_cc_applied(const float3 color, const Transfer_parameters parameters) -> float3 {
     constexpr float toe = 0x1p-16F;
@@ -194,6 +204,8 @@ inline auto transfer_aces_cc_applied(const float3 color, const Transfer_paramete
     };
     return metal::select(parameters.inverted != 0U ? decoded() : encoded(), color, metal::isnan(color));
 }
+
+// --- [STANDARD_LOG_TRANSFERS]
 
 [[gnu::always_inline]] inline auto transfer_log_applied(const float3 color, const Transfer_log_parameters parameters) -> float3 {
     const bool inverse = parameters.transfer.inverted != 0U;

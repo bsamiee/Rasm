@@ -242,7 +242,9 @@ struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, Solvin
 
 // --- [PARTS]
 
-auto stops_of(const Overlay& overlay, const ON_UUID& viewport) -> std::vector<Part>;
+auto stops_of(const Overlay& overlay, const CRhinoViewport& viewport) -> std::vector<Part>;
+
+auto stops_of(const Overlay& overlay, const ON_UUID& id) -> std::vector<Part>;
 
 template <std::ranges::bidirectional_range Stops, typename Projection = std::identity>
     requires std::ranges::common_range<Stops>

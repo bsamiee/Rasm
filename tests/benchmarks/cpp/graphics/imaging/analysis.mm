@@ -69,11 +69,14 @@ auto palette_labels(const test::metal::Compute_harness& harness, const benchmark
 
 auto tile_tones(const test::metal::Compute_harness& harness, const benchmark::State& state, float low, float high) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     constexpr Extent tiles{.width = 16U, .height = 16U};
+    const auto extent = extent_of(state);
+    const auto pixels = (1U + ((extent.width - 1U) / tiles.width)) * (1U + ((extent.height - 1U) / tiles.height));
+    const auto threads = MTLSizeMake(std::min<std::uint32_t>(pixels, tile_tone_threads), 1U, 1U);
     const Tile_tones_parameters parameters{.luminance = rec709_luminance, .columns = tiles.width, .rows = tiles.height, .low = low, .high = high};
     return lift(
         [&](id<MTLBuffer> settings, id<MTLTexture> output) {
-            return sampled_workload(harness, extent_of(state), output, {.alpha = metal_pixel_alpha_premultiplied}, [&](id<MTLTexture> source) {
-                return kernel({.entry = "tile_tones", .buffers = {{.buffer = settings}}, .threadgroup = MTLSizeMake(16U, 16U, 1U), .threadgroups = tiles.size()}, tiles, output, {source});
+            return sampled_workload(harness, extent, output, {.alpha = metal_pixel_alpha_premultiplied}, [&](id<MTLTexture> source) {
+                return kernel({.entry = "tile_tones", .buffers = {{.buffer = settings}}, .threadgroup = threads, .threadgroups = tiles.size()}, tiles, output, {source});
             });
         },
         harness.upload(std::views::single(parameters)),

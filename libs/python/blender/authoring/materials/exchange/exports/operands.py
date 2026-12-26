@@ -1,7 +1,7 @@
 """Author Blender shader inputs as MaterialX constants and nodes."""
 
 from collections.abc import Callable, Mapping
-from functools import cache
+from functools import cache, partial
 from math import degrees
 from pathlib import PurePosixPath
 from types import MappingProxyType
@@ -12,11 +12,14 @@ import numpy
 import PyOpenColorIO
 
 from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.materials.exchange.arithmetic import SCALAR_OPERATIONS, VECTOR_OPERATIONS
 from rasm.materials.exchange.bindings import gf, sdf, shade
+from rasm.materials.exchange.exports.conventions import normal_recorder, world_direction
 from rasm.materials.exchange.exports.fields import FIELD_OPERATIONS, float_values
 from rasm.materials.exchange.exports.networks import ShaderNetwork
 from rasm.materials.exchange.exports.sources import MaterialExport, socket_inputs
 from rasm.materials.texture_maps.sampling import MATERIALX_ADDRESS
+from rasm.nodes.expressions.terms import TURNS
 from rasm.nodes.trees.traversal import SocketOccurrence
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import materialx_library
@@ -24,7 +27,7 @@ from rasm.textures.materialx.graph import component_count, unwrap
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-MATH_OPERATIONS: Final[Mapping[str, str]] = MappingProxyType({"MINIMUM": "min", "MAXIMUM": "max", "ABSOLUTE": "absval", "ARCTAN2": "atan2"})
+MATH_OPERATIONS: Final[Mapping[str, str]] = MappingProxyType({mode: name for modes in (SCALAR_OPERATIONS, VECTOR_OPERATIONS) for name, mode in modes.items()})
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -43,6 +46,8 @@ def operand_author(export: MaterialExport, /) -> Callable[[SocketOccurrence, str
     The function takes an input and a MaterialX type, and returns a USD constant or the output of the node it authored.
     """
     network, source, sockets, charts = export.network, export.source, export.source.sockets, export.meshes.charts
+    scalar = partial(scalar_operation, network)
+    recorded = normal_recorder(export, native=False)
 
     @cache
     def coordinates(state: SocketOccurrence, /) -> object:
@@ -97,23 +102,65 @@ def operand_author(export: MaterialExport, /) -> Callable[[SocketOccurrence, str
                 return network.materialx("ND_extract_vector3", read("Vector", "vector3"), "XYZ".index(socket.identifier))
             case bpy.types.ShaderNodeCombineColor(mode="RGB") | bpy.types.ShaderNodeCombineXYZ():
                 return network.materialx(f"ND_combine3_{kind}", *(operand(port, "float") for port in held.inputs()[:3]))
-            case bpy.types.ShaderNodeMath(operation=mode, use_clamp=clamped) if (
-                kind == "float" and (declaration := materialx_library().getNodeDef(f"ND_{(name := MATH_OPERATIONS.get(mode, mode.lower()))}_float")) is not None
-            ):
-                result = scalar_operation(network, name, *(operand(port, "float") for port in held.inputs()[: len(declaration.getActiveInputs())]))
-                return scalar_operation(network, "clamp", result, 0.0, 1.0) if clamped else result
+            case bpy.types.ShaderNodeMath(operation=mode, use_clamp=clamped) if kind == "float":
+                terms = tuple(operand(port, "float") for port in held.inputs())
+                match mode, terms:
+                    case "MULTIPLY_ADD", (a, b, c):
+                        result = scalar("add", scalar("multiply", a, b), c)
+                    case ("GREATER_THAN", (a, b)) | ("LESS_THAN", (b, a)):
+                        return network.materialx("ND_ifgreater_float", a, b, 1.0, 0.0)
+                    case _ if materialx_library().getNodeDef(f"ND_{(name := MATH_OPERATIONS.get(mode, mode.lower()))}_float") is not None:
+                        result = scalar(name, *terms)
+                    case _:
+                        raise MaterialXError(held.node.name, mode, "unsupported scalar operation")
+                return scalar("clamp", result, 0.0, 1.0) if clamped else result
+            case bpy.types.ShaderNodeClamp(clamp_type="MINMAX") if kind == "float":
+                return scalar("clamp", *(operand(port, "float") for port in held.inputs()))
+            case bpy.types.ShaderNodeVectorMath(operation="MULTIPLY_ADD"):
+                a, b, c = (operand(port, "vector3") for port in held.inputs())
+                return network.materialx("ND_add_vector3", network.materialx("ND_multiply_vector3", a, b), c)
+            case bpy.types.ShaderNodeVectorMath(operation="SCALE"):
+                return network.materialx("ND_multiply_vector3FA", read("Vector", "vector3"), read("Scale", "float"))
+            case bpy.types.ShaderNodeVectorMath(operation=mode) if (name := MATH_OPERATIONS.get(mode)) is not None:
+                return network.materialx(f"ND_{name}_vector3", *(operand(port, "vector3") for port in held.inputs()))
+            case bpy.types.ShaderNodeVectorRotate(rotation_type=mode, invert=inverted) if mode != "EULER_XYZ":
+                axis = read("Axis", "vector3") if mode == "AXIS_ANGLE" else next(gf.Vec3f(*value) for value, turn in TURNS.items() if turn == mode and isinstance(value, tuple))
+                amount = scalar("multiply", read("Angle", "float"), degrees(1.0 if inverted else -1.0))
+                value, center = (read(name, "vector3") for name in ("Vector", "Center"))
+                if center == gf.Vec3f(0.0):
+                    return network.materialx("ND_rotate3d_vector3", value, amount, axis)
+                offset = network.materialx("ND_subtract_vector3", value, center)
+                return network.materialx("ND_add_vector3", network.materialx("ND_rotate3d_vector3", offset, amount, axis), center)
+            case bpy.types.ShaderNodeMix(blend_type="MIX", data_type=shape, factor_mode=mode, clamp_factor=clamp, clamp_result=clipped) if shape != "ROTATION":
+                factor, back, front = held.inputs()
+                weight = "vector3" if shape == "VECTOR" and mode == "NON_UNIFORM" else "float"
+                gain = operand(factor, weight)
+                if clamp:
+                    gain = scalar("clamp", gain, 0.0, 1.0) if weight == "float" else network.materialx("ND_clamp_vector3FA", gain, 0.0, 1.0)
+                operation = f"ND_mix_{kind}" if weight == "float" else f"ND_mix_{kind}_{weight}"
+                mixed = network.materialx(operation, operand(front, kind), operand(back, kind), gain)
+                return network.materialx(f"ND_clamp_{kind}FA", mixed, 0.0, 1.0) if shape == "RGBA" and clipped else mixed
+            case bpy.types.ShaderNodeAttribute(attribute_type="GEOMETRY", attribute_name=name):
+                if socket.identifier == "Alpha":
+                    return network.materialx("ND_extract_color4", network.materialx("ND_geompropvalue_color4", geomprop=name), 3)
+                return network.materialx(f"ND_geompropvalue_{kind}", geomprop=name)
             case bpy.types.ShaderNodeNormalMap(space="TANGENT", convention=convention) if kind == "vector3":
                 color = read("Color", "vector3")
                 encoded = network.materialx("ND_add_vector3", network.materialx("ND_multiply_vector3", color, gf.Vec3f(1.0, -1.0, 1.0)), gf.Vec3f(0.0, 1.0, 0.0)) if convention == "DIRECTX" else color
-                return network.materialx("ND_normalmap_float", **{"in": encoded, "scale": read("Strength", "float")})
+                return recorded(network.materialx("ND_normalmap_float", **{"in": encoded, "scale": read("Strength", "float")}), held)
             case bpy.types.ShaderNodeBump(invert=inverted) if kind == "vector3":
                 height = network.materialx("ND_heighttonormal_vector3", **{"in": read("Height", "float"), "scale": read("Strength", "float")})
                 distance = read("Distance", "float")
                 scale = scalar_operation(network, "multiply", distance, -1.0) if inverted else distance
                 normal = {"normal": read("Normal", "vector3")} if sockets.outputs(ports["Normal"]) else {}
-                return network.materialx("ND_normalmap_float", **{"in": height, "scale": scale, **normal})
-            case bpy.types.ShaderNodeTangent(direction_type="UV_MAP", uv_map=chart) if kind == "vector3" and (not chart or charts.names.get(chart) == charts.primary):
-                return network.materialx("ND_tangent_vector3", space="world")
+                return recorded(network.materialx("ND_normalmap_float", **{"in": height, "scale": scale, **normal}), held)
+            case bpy.types.ShaderNodeTangent(direction_type="UV_MAP", uv_map=chart) if kind == "vector3":
+                if not chart or charts.names.get(chart) == charts.primary:
+                    return network.materialx("ND_tangent_vector3", space="world")
+                name, _ = export.meshes.tangent_frame(charts.names[chart])
+                tangent = network.materialx("ND_normalize_vector3", world_direction(network, name))
+                shade.Output.GetPrim(tangent).SetCustomDataByKey("blender:tangentChart", charts.names[chart])
+                return tangent
             case bpy.types.ShaderNodeNewGeometry() if socket.identifier in {"Normal", "Position"}:
                 return network.materialx(f"ND_{socket.identifier.lower()}_vector3", space="world")
             case node:

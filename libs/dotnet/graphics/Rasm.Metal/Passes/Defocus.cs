@@ -34,18 +34,25 @@ internal static class Defocus {
     private static double Reach(Defocus_gather aperture)
         => (double)aperture.pupil.iris.circumradius * Widest(aperture.channel_scale) / float.Min(aperture.pupil.iris.squeeze, 1f);
 
-    private static IO<Unit> GatherDirect(Target target, Defocus_gather aperture, MPSImage radii, Option<MPSImage> depth) {
+    private static IO<Unit> GatherDirect(Target target, Defocus_gather aperture, MPSImage radii, Option<MPSImage> depth, Option<MPSImage> foreground = default) {
         float footprint = aperture.limit * Widest(aperture.channel_scale) * aperture.pupil.iris.circumradius + 0.5f;
         float stretch = 1f / aperture.pupil.iris.squeeze;
         bool turn = aperture.pupil.swirl is not 0f && aperture.pupil.iris.squeeze is not 1f;
+        int level = (int)double.Ceiling(double.Log2(1d + double.Min(InternalMetalTypes.defocus_reach_limit, aperture.limit * Reach(aperture))));
+        int acrossLevels = int.Min(level, int.Log2(target.Extent.Width));
+        int downLevels = int.Min(level, int.Log2(target.Extent.Height));
         return (from across in IO.lift(Gaussian.Taps(footprint * (turn ? float.Max(stretch, 1f) : stretch)))
                 from down in IO.lift(Gaussian.Taps(footprint * (turn ? float.Max(stretch, 1f) : 1f)))
-                from extremes in Statistics.Extrema(target.Scope, radii)
-                from gathered in target.Dispatch(
+                from nearest in Resampling.Pyramid(target.Extent, radii, acrossLevels, downLevels,
+                    (finer, extent, _) =>
+                        from coarser in target.Scope.Scratch(extent, 1)
+                        from reduced in target.Scope.Dispatch(Parameters.NoArguments.Called("pyramid_minimum_level", taps: 9L), coarser, [finer])
+                        select (MPSImage)coarser, roundUp: false)
+                from gathered in target.Scope.Dispatch(
                     Parameters.Of(bind => aperture with {
                         depth = depth.Map(plane => bind(plane)).IfNone(default(metal_table_texture)),
-                    }).Called(PixelKernel.DefaultEntry<Defocus_gather>()) with { WorkUnits = (long)(across - 2) * (down - 2) },
-                    [target.Source, radii, extremes])
+                    }).Called(foreground.Match(Some: static _ => "defocus_layers", None: PixelKernel.DefaultEntry<Defocus_gather>)) with { WorkUnits = (long)(across - 2) * (down - 2) },
+                    target.Destination, [target.Source, radii, nearest[^1].Image], additionalDestinations: foreground.ToSeq())
                 select gathered).Bracket();
     }
 
@@ -66,15 +73,16 @@ internal static class Defocus {
                             [held.Color, held.Radii, .. held.Depth.ToSeq()], additionalDestinations: [nextRadius, .. nextDepth.ToSeq()])
                         select (Color: (MPSImage)nextColor, Radii: (MPSImage)nextRadius, Depth: nextDepth),
                     roundUp: false)
+                from foreground in target.Scope.Scratch(pyramid[finer].Extent)
                 from levels in Seq(finer, reduction).Distinct().MapM(level => GatherLevel(pyramid[level], level == reduction
-                    ? aperture.limit : CoarseFootprint * target.Extent.Height / pyramid[level].Extent.Height / Reach(aperture)))
-                from resolved in target.Dispatch(Parameters.Of(scale).Called("defocus_resolve"), [target.Source, radii, levels[0], levels[^1]])
+                    ? aperture.limit : CoarseFootprint * target.Extent.Height / pyramid[level].Extent.Height / Reach(aperture), Some<MPSImage>(foreground).Filter(_ => level == finer)))
+                from resolved in target.Dispatch(Parameters.Of(scale).Called("defocus_resolve"), [target.Source, radii, levels[0], levels[^1], foreground])
                 select resolved).Bracket();
 
-        IO<MPSImage> GatherLevel((PixelExtent Extent, (MPSImage Color, MPSImage Radii, Option<MPSImage> Depth) Image) level, double limit)
+        IO<MPSImage> GatherLevel((PixelExtent Extent, (MPSImage Color, MPSImage Radii, Option<MPSImage> Depth) Image) level, double limit, Option<MPSImage> foreground)
             => from filtered in target.Scope.Scratch(level.Extent)
                from encoded in GatherDirect(target with { Source = level.Image.Color, Destination = filtered, Extent = level.Extent },
-                   aperture with { limit = (float)(double.Min(aperture.limit, limit) * level.Extent.Height / target.Extent.Height) }, level.Image.Radii, level.Image.Depth)
+                   aperture with { limit = (float)(double.Min(aperture.limit, limit) * level.Extent.Height / target.Extent.Height) }, level.Image.Radii, level.Image.Depth, foreground)
                select (MPSImage)filtered;
     }
 

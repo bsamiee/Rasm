@@ -6,8 +6,7 @@ from pathlib import Path
 from typing import Annotated, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, option, Some
-from expression.extra.result import catch
+from expression import Ok, option, Some
 import msgspec
 
 from rasm.addons.commands.calls import Call
@@ -15,22 +14,17 @@ from rasm.addons.commands.file_browser import Open
 from rasm.addons.commands.operators import Operator
 from rasm.addons.commands.results import Answer, Done, ReportEntry, Unchanged
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.rna.conditions import Present
-from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import choices
-from rasm.datablocks.rna.writes import written
 from rasm.materials.shading.presets import material
+from rasm.materials.shading.slots import ACTIVE_OBJECT, assign_material
 from rasm.materials.texture_maps.sets import DisplacementMap, Textured, TextureProjection
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import label
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-ACTIVE: Final = Descriptor.of(bpy.types.ViewLayer, ("objects", "active"), bpy.types.PointerProperty)
-IMAGE_EXTENSIONS: Final[tuple[str, ...]] = tuple(sorted(bpy.path.__dict__["extensions_image"]))
+_IMAGE_EXTENSIONS: Final[tuple[str, ...]] = tuple(sorted(bpy.path.__dict__["extensions_image"]))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -73,7 +67,7 @@ def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, se
     relief.prop(setup, "displacement_midlevel")
 
 
-@Operator.of(TextureImport, condition=Some(Present(descriptor=ACTIVE)), invoke=Some(Open[TextureImport](extensions=lambda _: IMAGE_EXTENSIONS)), draw=Some(_texture_controls))
+@Operator.of(TextureImport, condition=Some(ACTIVE_OBJECT), invoke=Some(Open[TextureImport](extensions=lambda _: _IMAGE_EXTENSIONS)), draw=Some(_texture_controls))
 def import_texture_set(call: Call[TextureImport]) -> Outcome[Answer]:
     """Builds texture set material from chosen files into active object's active slot, noting unmatched files."""
 
@@ -98,7 +92,7 @@ def import_texture_set(call: Call[TextureImport]) -> Outcome[Answer]:
                 option
                 .of_optional(call.context.active_object)
                 .to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active_object"))
-                .bind(lambda item: material(setup, call.identity, Some(rollback)).bind(partial(_assigned, rollback, item)))
+                .bind(lambda item: material(setup, call.identity, Some(rollback)).bind(partial(assign_material, rollback, item)))
                 .map(lambda _: Done(notes=notes)),
                 rollback,
             )
@@ -106,37 +100,6 @@ def import_texture_set(call: Call[TextureImport]) -> Outcome[Answer]:
     return Textured.from_paths(call.paths).bind(lambda found: assigned(*found))
 
 
-def _assigned(scope: ExitStack, item: bpy.types.Object, held: bpy.types.Material, /) -> Outcome[None]:
-    data = item.data
-
-    def active() -> Outcome[None]:
-        slot = item.material_slots[item.active_material_index or 0]
-        linked = written(slot, ("link",), "OBJECT") if data is not None and data.users > 1 else Ok(NOTHING)
-        return (
-            linked
-            .map(lambda prior: prior.map(lambda value: scope.callback(written, slot, ("link",), value)))
-            .bind(lambda _: written(slot, ("material",), IdName.of(held)))
-            .map(lambda prior: prior.map(lambda value: scope.callback(written, slot, ("material",), value)))
-            .map(lambda _: None)
-        )
-
-    if item.material_slots:
-        return active()
-    if data is None:
-        return Error(Fault.of(Reason.ABSENT, item, member="material_slots"))
-
-    def opened(collection: Descriptor[bpy.types.CollectionProperty], /) -> Outcome[None]:
-        slots: bpy.types.IDMaterials = getattr(data, collection.prop.identifier)
-        return (
-            catch(slots.append, exception=RuntimeError)(None)
-            .map_error(partial(Fault.of, HostReason.REFUSED, item, member="material_slots"))
-            .map(lambda _: scope.callback(slots.pop))
-            .bind(lambda _: active())
-        )
-
-    return Descriptor.resolve(data, ("materials",), bpy.types.CollectionProperty).bind(opened)
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ACTIVE", "IMAGE_EXTENSIONS", "TextureImport", "import_texture_set"]
+__all__ = ["TextureImport", "import_texture_set"]

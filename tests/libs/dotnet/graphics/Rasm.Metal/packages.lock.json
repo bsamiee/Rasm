@@ -126,6 +126,11 @@
         "resolved": "2.1.0",
         "contentHash": "Vooz1wbnnqWuS\u002Bu93tADXK5Owxo8vLJhSrZ9Ac\u002BKpgDF3GJq9TybXXTF1TFcWILgEtRThc8AOBENEzB0TQH1JA=="
       },
+      "linq2db.Analyzers": {
+        "type": "Transitive",
+        "resolved": "6.6.0",
+        "contentHash": "0P5SWSs7d2lhYzCQprw/ZxcqWnctypXwoyQc0ecaQm6Hs3jGijXTjxJpe5Sj6NO\u002BMEsVoimP2jIDOD/4dWb/6g=="
+      },
       "Microsoft.ApplicationInsights": {
         "type": "Transitive",
         "resolved": "2.23.0",
@@ -249,6 +254,7 @@
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Skia": "[0.1.0, )",
+          "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "Sep": "[0.19.0, )",
           "SixLabors.ImageSharp": "[4.1.4, )",
@@ -331,6 +337,29 @@
           "UnitsNet": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
+        }
+      },
+      "rasm.storage": {
+        "type": "Project",
+        "dependencies": {
+          "BitFaster.Caching": "[2.6.1, )",
+          "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
+          "LanguageExt.Parsec": "[5.0.0-beta-78, )",
+          "LanguageExt.Streaming": "[5.0.0-beta-78, )",
+          "Nerdbank.MessagePack": "[1.5.70-alpha, )",
+          "NodaTime": "[3.3.7, )",
+          "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
+          "PolyType": "[2.0.0-rc.4, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
+          "SuperLinq": "[6.5.0, )",
+          "System.Formats.Cbor": "[11.0.1, )",
+          "System.IO.Hashing": "[11.0.1, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
+          "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
+          "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
+          "linq2db": "[6.6.0, )"
         }
       },
       "rasm.testing": {
@@ -436,6 +465,16 @@
           "LanguageExt.Core": "5.0.0-beta-77"
         }
       },
+      "LanguageExt.Parsec": {
+        "type": "CentralTransitive",
+        "requested": "[5.0.0-beta-78, )",
+        "resolved": "5.0.0-beta-78",
+        "contentHash": "qV\u002BtyGKMAX/MJGyO3tLknOrw57\u002BP8OyVMh9zcFq0vYZulkttkrmPbgQCVMaieWKPwLT3bN\u002BKu69us9MJWRg\u002Bnw==",
+        "dependencies": {
+          "LanguageExt.Core": "5.0.0-beta-78",
+          "LanguageExt.Streaming": "5.0.0-beta-78"
+        }
+      },
       "LanguageExt.Streaming": {
         "type": "CentralTransitive",
         "requested": "[5.0.0-beta-78, )",
@@ -443,6 +482,15 @@
         "contentHash": "32ZYTd\u002BYP2jyauqxW709EFJ4wj/9RAQVpwH8OGwCQDQr4IBo2P7BoDTv6hcz\u002BG8d/Vkbea/dEZtAPiZeESoaBg==",
         "dependencies": {
           "LanguageExt.Core": "5.0.0-beta-78"
+        }
+      },
+      "linq2db": {
+        "type": "CentralTransitive",
+        "requested": "[6.6.0, )",
+        "resolved": "6.6.0",
+        "contentHash": "sn8qoy0zjMfbvpDebvhtCpMn190PhYj0WBkhTqtqZT0sDadhohaM3/o4TAC3tRwXgbOi5\u002BiK6PpYopffNfapjg==",
+        "dependencies": {
+          "linq2db.Analyzers": "6.6.0"
         }
       },
       "Markdig": {
@@ -559,6 +607,16 @@
         "contentHash": "lCwQ8vmPiBIiNmScBUM8MyYuFTAMrxSKL3wFDqhpk5a7\u002BrgXZFjaGv77g/jsQUdzJK7G8OF760XW/W1dgo6Bpg==",
         "dependencies": {
           "NCalc.Parser": "7.7.0"
+        }
+      },
+      "Nerdbank.MessagePack": {
+        "type": "CentralTransitive",
+        "requested": "[1.5.70-alpha, )",
+        "resolved": "1.5.70-alpha",
+        "contentHash": "3Jo2SVPhNtSJ/u0YMr5Q9zJV30Ye1DYmWfGGQ8uyXqRwzbUkdCkeoPr2yv8ltLO2oLxgv6RioG2AWi2WsumeTQ==",
+        "dependencies": {
+          "Microsoft.VisualStudio.Validation": "17.13.22",
+          "PolyType": "2.0.0-rc.4"
         }
       },
       "NetTopologySuite": {
@@ -732,6 +790,12 @@
           "Svg.SceneGraph": "6.0.0"
         }
       },
+      "System.Formats.Cbor": {
+        "type": "CentralTransitive",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "8trLF3kGan4H65o4\u002BRim1nRKZ7G8asrujlhzaJHtPBsbNYhgZH90c\u002BUvimY7ctoMcXxnc/AjPzc0RB7qortkfA=="
+      },
       "System.IO.Hashing": {
         "type": "CentralTransitive",
         "requested": "[11.0.1, )",
@@ -865,6 +929,15 @@
         "requested": "[15.0.0.100, )",
         "resolved": "15.0.0.100",
         "contentHash": "0\u002BbRoRf/lOApdxtABhwjSX\u002B8PP\u002BNxVVh814Jm9WrGDVGpnz8BRHjfNr2NVWb3NiiNSwg2/zAcU97uSsWZZQU4A=="
+      },
+      "linq2db": {
+        "type": "CentralTransitive",
+        "requested": "[6.6.0, )",
+        "resolved": "6.6.0",
+        "contentHash": "sn8qoy0zjMfbvpDebvhtCpMn190PhYj0WBkhTqtqZT0sDadhohaM3/o4TAC3tRwXgbOi5\u002BiK6PpYopffNfapjg==",
+        "dependencies": {
+          "linq2db.Analyzers": "6.6.0"
+        }
       },
       "SkiaSharp.NativeAssets.Linux": {
         "type": "CentralTransitive",

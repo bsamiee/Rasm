@@ -1,6 +1,9 @@
 #include "graphics/materials/library.hpp"
 
+#include <bit>
 #include <cmath>
+
+#include "graphics/shading/noise.h"
 
 using graphics::scheduling::Cause;
 using graphics::scheduling::each;
@@ -55,69 +58,104 @@ auto each_item(NSDictionary<NSString*, id>* of, NSString* key, std::invocable<NS
 // --- [LISTING]
 
 template <typename Value, std::size_t Count>
-auto coded(const std::array<std::pair<const char*, Value>, Count>& known, const std::string& name) -> Value {
+auto decode_enum(const std::array<std::pair<const char*, Value>, Count>& known, const std::string& name) -> std::optional<Value> {
     const auto* const found = std::ranges::find(known, name, &std::pair<const char*, Value>::first);
-    return found != known.end() ? found->second : known.front().second;
+    return found != known.end() ? std::optional{found->second} : std::nullopt;
 }
 
-auto written(std::span<std::byte> record, const material_parameter& at, const std::array<double, 4U>& values) -> void {
-    std::ranges::for_each(std::views::indices(std::size_t{at.lanes}), [&](std::size_t lane) { store(record.subspan(at.offset + lane * scalar_size(at.scalar)), at.scalar, values[lane]); });
-}
+auto decode_definition(NSDictionary<NSString*, id>* stage, material_role role) -> std::expected<std::unique_ptr<Record_definition>, Failure> {
+    const auto whole = [](NSDictionary<NSString*, id>* of, NSString* key) static { return static_cast<NSNumber*>(of[key]).unsignedIntValue; };
+    auto made = std::make_unique<Record_definition>(
+        Record_definition{.definition = stage, .name = text(stage, @"name"), .size = whole(stage, @"size"), .surfaces = whole(stage, @"surfaces"), .role = role, .width = number(stage[@"width"])});
 
-auto listed(NSDictionary<NSString*, id>* stage) -> std::expected<std::unique_ptr<Listed>, Failure> {
-    const auto whole = [](NSDictionary<NSString*, id>* of, NSString* key) static { return static_cast<std::uint32_t>(number(of[key])); };
-    auto made = std::make_unique<Listed>(
-        Listed{.name = text(stage, @"name"), .size = whole(stage, @"size"), .surfaces = whole(stage, @"surfaces"), .role = coded(role_names, text(stage, @"role")), .width = number(stage[@"width"])});
-    std::string stranger{};
     const auto kept = [&](NSDictionary<NSString*, id>* of, NSString* key) -> const std::string& { return made->text.emplace_back(text(of, key)); };
-    each_item(stage, @"parameters", [&](NSDictionary<NSString*, id>* parameter) {
+    NSArray<NSDictionary<NSString*, id>*>* const controls = stage[@"parameters"];
+    const auto registered = each(std::views::indices(controls.count), [&](std::size_t index) -> std::expected<void, Failure> {
+        auto* const parameter = controls[index];
+        const auto path = text(parameter, @"path");
+        const auto name = text(parameter, @"scalar");
+        const auto scalar = decode_enum(scalar_names, name);
+        const auto offset = whole(parameter, @"offset");
+        const auto lanes = whole(parameter, @"lanes");
         const auto least = number(parameter[@"least"], -INFINITY);
         const auto most = number(parameter[@"most"], INFINITY);
-        auto& cases = made->cases.emplace_back();
-        each_item(parameter, @"cases", [&](NSDictionary<NSString*, id>* choice) { cases.push_back({.name = kept(choice, @"name").c_str(), .value = whole(choice, @"value")}); });
-        made->enumerations.push_back(text(parameter, @"enumeration"));
-        made->parameters.push_back({
-            .path = kept(parameter, @"path").c_str(),
-            .meaning = kept(parameter, @"meaning").c_str(),
-            .code = kept(parameter, @"code").c_str(),
-            .unit = static_cast<parameter_unit>(whole(parameter, @"unit")),
-            .scalar = coded(scalar_names, text(parameter, @"scalar")),
-            .offset = whole(parameter, @"offset"),
-            .lanes = whole(parameter, @"lanes"),
-            .least = least,
-            .most = most,
-            .usual_least = number(parameter[@"usual_least"], least),
-            .usual_most = number(parameter[@"usual_most"], most),
-            .cases = cases.data(),
-            .case_count = cases.size(),
-            .color = whole(parameter, @"color"),
+        const auto add = [&] -> std::expected<void, Failure> {
+            auto& cases = made->cases.emplace_back();
+            each_item(parameter, @"cases", [&](NSDictionary<NSString*, id>* choice) { cases.push_back({.name = kept(choice, @"name").c_str(), .value = whole(choice, @"value")}); });
+            made->enumerations.push_back(text(parameter, @"enumeration"));
+            made->parameters.push_back({
+                .path = kept(parameter, @"path").c_str(),
+                .meaning = kept(parameter, @"meaning").c_str(),
+                .code = kept(parameter, @"code").c_str(),
+                .unit = static_cast<parameter_unit>(whole(parameter, @"unit")),
+                .scalar = *scalar,
+                .offset = offset,
+                .lanes = lanes,
+                .least = least,
+                .most = most,
+                .usual_least = number(parameter[@"usual_least"], least),
+                .usual_most = number(parameter[@"usual_most"], most),
+                .cases = cases.data(),
+                .case_count = cases.size(),
+                .color = static_cast<NSNumber*>(parameter[@"color"]).boolValue ? 1U : 0U,
+            });
+            return {};
+        };
+        return !scalar ? failure(Cause::unsupported, std::format("{}.{} uses the unknown scalar {}", made->name, path, name))
+               : lanes == 0U || lanes > 4U || offset % material_scalar_size(*scalar) != 0U || offset + std::size_t{lanes} * material_scalar_size(*scalar) > made->size
+                   ? failure(Cause::invalid, std::format("{}.{} lies outside its listed record", made->name, path))
+                   : add();
+    });
+    const auto records = [&] {
+        each_item(stage, @"parts", [&](NSDictionary<NSString*, id>* member) {
+            made->members.push_back({.path = kept(member, @"path").c_str(), .part = kept(member, @"part").c_str(), .offset = whole(member, @"offset")});
         });
-    });
-    each_item(stage, @"parts", [&](NSDictionary<NSString*, id>* member) {
-        made->members.push_back({.path = kept(member, @"path").c_str(), .part = kept(member, @"part").c_str(), .offset = whole(member, @"offset")});
-    });
-    each_item(stage, @"presets", [&](NSDictionary<NSString*, id>* preset) {
-        auto& record = made->records.emplace_back(made->size);
-        auto& entries = made->entries.emplace_back();
-        NSDictionary<NSString*, id>* const values = preset[@"values"];
-        NSDictionary<NSString*, id>* const names = preset[@"names"];
-        [values enumerateKeysAndObjectsUsingBlock:[&](NSString* path, id value, BOOL*) {
-            const auto place = std::ranges::find(made->parameters, scheduling::text(path), [](const material_parameter& parameter) static { return std::string_view{parameter.path}; });
-            place != made->parameters.end() ? written(record, *place, numbers<double>(value)) : void(stranger = scheduling::text(path));
-        }];
-        [names enumerateKeysAndObjectsUsingBlock:[&](NSString* place, id name, BOOL*) {
-            entries.push_back({.place = made->text.emplace_back(scheduling::text(place)).c_str(), .name = made->text.emplace_back(scheduling::text(static_cast<NSString*>(name))).c_str()});
-        }];
-        made->presets.push_back({.name = kept(preset, @"name").c_str(), .record = record.data(), .entries = entries.data(), .entry_count = entries.size()});
-    });
-    return stranger.empty() ? std::expected<std::unique_ptr<Listed>, Failure>{std::move(made)} : failure(Cause::invalid, made->name + ": a preset sets " + stranger + ", which is no control");
+        NSArray<NSDictionary<NSString*, id>*>* const presets = stage[@"presets"];
+        return each(std::views::indices(presets.count), [&](std::size_t index) {
+            auto* const preset = presets[index];
+            auto& record = made->records.emplace_back(made->size);
+            auto& entries = made->entries.emplace_back();
+            NSDictionary<NSString*, NSArray<NSNumber*>*>* const values = preset[@"values"];
+            NSDictionary<NSString*, NSString*>* const names = preset[@"names"];
+            NSArray<NSString*>* const paths = values.allKeys;
+            const auto write = [&](std::size_t item) -> std::expected<void, Failure> {
+                NSString* const path = paths[item];
+                const auto at = std::ranges::find(made->parameters, scheduling::text(path), [](const material_parameter& control) static { return std::string_view{control.path}; });
+                NSArray<NSNumber*>* const lanes = values[path];
+                const auto invalid = [&] { return failure(Cause::invalid, std::format("{}.{} cannot set {}", made->name, text(preset, @"name"), scheduling::text(path))); };
+                const auto put = [&](std::size_t lane) -> std::expected<void, Failure> {
+                    const auto value = lanes[lane].doubleValue;
+                    const auto [least, most] = limits_of(at->scalar);
+                    const bool fits = value >= least && value <= most && (at->scalar == material_scalar_float32 || std::is_eq(std::trunc(value) <=> value));
+                    const auto assign = [&] -> std::expected<void, Failure> {
+                        store(std::span{record}.subspan(at->offset + lane * material_scalar_size(at->scalar)), at->scalar, value);
+                        return {};
+                    };
+                    return fits ? assign() : invalid();
+                };
+                return at == made->parameters.end() || at->lanes != lanes.count ? invalid() : each(std::views::indices(lanes.count), put);
+            };
+            return each(std::views::indices(paths.count), write).transform([&] {
+                [names enumerateKeysAndObjectsUsingBlock:[&](NSString* place, NSString* name, BOOL*) {
+                    entries.push_back({.place = made->text.emplace_back(scheduling::text(place)).c_str(), .name = made->text.emplace_back(scheduling::text(name)).c_str()});
+                }];
+                made->presets.push_back(
+                    {.name = kept(preset, @"name").c_str(),
+                        .record = record.data(),
+                        .entries = entries.data(),
+                        .entry_count = entries.size(),
+                        .source = preset[@"source"] != nil ? kept(preset, @"source").c_str() : nullptr});
+            });
+        });
+    };
+    return registered.and_then(records).transform([&] { return std::move(made); });
 }
 
 }
 
 // --- [RECORDS]
 
-auto Listed::preset(std::string_view wanted) const -> std::optional<const material_preset&> {
+auto Record_definition::preset(std::string_view wanted) const -> std::optional<const material_preset&> {
     const auto found = std::ranges::find(presets, wanted, [](const material_preset& held) static { return std::string_view{held.name}; });
     return found != presets.end() ? std::optional<const material_preset&>{*found} : std::nullopt;
 }
@@ -154,31 +192,34 @@ auto store(std::span<std::byte> record, material_scalar scalar, double value) ->
     with_scalar(scalar, [&](auto number) { std::ranges::copy(std::bit_cast<std::array<std::byte, sizeof number>>(static_cast<decltype(number)>(value)), record.begin()); });
 }
 
-auto broken(const Listed& stage, std::span<const std::byte> record, std::span<const material_varying> varying) -> std::optional<const material_parameter&> {
+auto broken(const Record_definition& stage, std::span<const std::byte> record, std::span<const material_varying> varying) -> std::optional<const material_parameter&> {
     const auto absent = [&](const material_parameter& parameter) {
         const std::string_view path{parameter.path};
         const auto part = path.substr(0U, path.ends_with(']') ? path.size() : path.rfind('.') + 1U);
         const auto empty = [&](const material_parameter& other) {
-            const auto end = other.offset + other.lanes * scalar_size(other.scalar);
-            const auto drives = [&](const material_varying& control) { return control.offset < end && other.offset < control.offset + control.lanes * sizeof(float); };
+            const auto drives = [&](const material_varying& control) { return control.offset < end_of(other) && other.offset < end_of(control); };
             return !std::string_view{other.path}.starts_with(part)
                    || (std::ranges::none_of(varying, drives)
-                       && std::ranges::all_of(record.subspan(other.offset, other.lanes * scalar_size(other.scalar)), [](std::byte held) static { return held == std::byte{}; }));
+                       && std::ranges::all_of(record.subspan(other.offset, std::size_t{other.lanes} * material_scalar_size(other.scalar)), [](std::byte held) static { return held == std::byte{}; }));
         };
         return !part.empty() && std::ranges::all_of(stage.parameters, empty);
     };
     const auto outside = [&](const material_parameter& parameter) {
-        const auto limited = [&](double value) { return std::isfinite(value) && value >= double{parameter.least} && value <= double{parameter.most}; };
+        const auto [least, most] = limits_of(parameter.scalar);
+        const auto limited = [&](double value) { return value >= least && value <= most && value >= double{parameter.least} && value <= double{parameter.most}; };
         const auto known = [&](double value) {
             return parameter.case_count == 0U
                    || std::ranges::any_of(viewed(parameter.cases, parameter.case_count), [value](const material_case& held) { return std::is_eq(static_cast<double>(held.value) <=> value); });
         };
-        const auto fixed = std::ranges::all_of(
-            std::views::indices(std::size_t{parameter.lanes}), [&](std::size_t lane) { return limited(loaded(record, parameter, lane)) && known(loaded(record, parameter, lane)); });
+        const auto fixed = std::ranges::all_of(std::views::indices(std::size_t{parameter.lanes}), [&](std::size_t lane) {
+            const auto value = loaded(record, parameter, lane);
+            return limited(value) && known(value);
+        });
         const auto driven = std::ranges::all_of(varying, [&](const material_varying& control) {
             return std::ranges::all_of(std::views::indices(std::size_t{control.lanes}), [&](std::size_t lane) {
-                const auto offset = control.offset + lane * sizeof(float);
-                const bool apart = offset + sizeof(float) <= parameter.offset || offset >= parameter.offset + parameter.lanes * scalar_size(parameter.scalar);
+                const auto size = material_scalar_size(control.scalar);
+                const auto offset = control.offset + lane * size;
+                const bool apart = offset + size <= parameter.offset || offset >= end_of(parameter);
                 return apart || (control.scalar == parameter.scalar && limited(double{control.least[lane]}) && limited(double{control.most[lane]}));
             });
         });
@@ -188,18 +229,54 @@ auto broken(const Listed& stage, std::span<const std::byte> record, std::span<co
     return found != stage.parameters.end() ? std::optional<const material_parameter&>{*found} : std::nullopt;
 }
 
+// --- [TEXTURES]
+
+auto pixel_type(MTLPixelFormat format) -> MTLDataType {
+    constexpr std::array counts{
+        MTLPixelFormatR8Uint,
+        MTLPixelFormatRG8Uint,
+        MTLPixelFormatRGBA8Uint,
+        MTLPixelFormatR16Uint,
+        MTLPixelFormatRG16Uint,
+        MTLPixelFormatRGBA16Uint,
+        MTLPixelFormatR32Uint,
+        MTLPixelFormatRG32Uint,
+        MTLPixelFormatRGBA32Uint,
+        MTLPixelFormatRGB10A2Uint
+    };
+    constexpr std::array integers{
+        MTLPixelFormatR8Sint,
+        MTLPixelFormatRG8Sint,
+        MTLPixelFormatRGBA8Sint,
+        MTLPixelFormatR16Sint,
+        MTLPixelFormatRG16Sint,
+        MTLPixelFormatRGBA16Sint,
+        MTLPixelFormatR32Sint,
+        MTLPixelFormatRG32Sint,
+        MTLPixelFormatRGBA32Sint
+    };
+    constexpr std::array other{MTLPixelFormatInvalid, MTLPixelFormatDepth16Unorm, MTLPixelFormatDepth32Float, MTLPixelFormatStencil8, MTLPixelFormatDepth32Float_Stencil8, MTLPixelFormatX32_Stencil8};
+    return std::ranges::contains(counts, format)     ? MTLDataTypeUInt
+           : std::ranges::contains(integers, format) ? MTLDataTypeInt
+           : std::ranges::contains(other, format)    ? MTLDataTypeNone
+                                                     : MTLDataTypeFloat;
 }
 
-using graphics::materials::each_item;
-using graphics::materials::Listed;
-using graphics::materials::listed;
-using graphics::materials::number;
-using graphics::materials::numbers;
-using graphics::materials::text;
+auto Library::accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value, MTLTextureType type) const -> bool {
+    return texture != nil && texture.device == device() && texture.textureType == type && !texture.framebufferOnly && texture.storageMode != MTLStorageModeMemoryless
+           && pixel_type(texture.pixelFormat) == value && value != MTLDataTypeNone && (texture.usage == MTLTextureUsageUnknown || (texture.usage & usage) == usage);
+}
 
-// --- [LIBRARY] -------------------------------------------------------------------------
+auto Library::rows(id<MTLTexture> _Nullable texture, std::uint32_t mask, MTLTextureUsage usage) const -> bool {
+    return texture == nil
+               ? mask == 0U
+               : mask != 0U && std::bit_width(mask) <= material_texel_rows && accepts(texture, usage, MTLDataTypeFloat, MTLTextureType2DArray)
+                     && (texture.pixelFormat == MTLPixelFormatRGBA32Float || texture.pixelFormat == MTLPixelFormatRGBA16Float) && texture.arrayLength >= static_cast<std::size_t>(std::popcount(mask));
+}
 
-auto material_library::binding(const std::string& kernel, NSUInteger slot) const -> id<MTLBufferBinding> _Nullable {
+// --- [LIBRARY]
+
+auto Library::stride(const std::string& kernel, NSUInteger slot) const -> std::size_t {
     NSString* const name = @(kernel.c_str());
     NSArray<id<MTLBinding>>* const none = @[];
     const id<MTLLibrary> holder = machine->pipelines().library(kernel);
@@ -207,22 +284,15 @@ auto material_library::binding(const std::string& kernel, NSUInteger slot) const
     const auto at = [bindings indexOfObjectPassingTest:^BOOL(id<MTLBinding> held, NSUInteger, BOOL*) {
         return held.type == MTLBindingTypeBuffer && held.index == slot;
     }];
-    return at != NSNotFound ? static_cast<id<MTLBufferBinding>>(bindings[at]) : nil;
+    return at != NSNotFound && at < bindings.count ? static_cast<id<MTLBufferBinding>>(bindings[at]).bufferDataSize : 0U;
 }
 
-auto material_library::open(const material_shaders& source) -> std::expected<void, Failure> {
+auto Library::open(const material_shaders& source) -> std::expected<void, Failure> {
     const auto* const located = source.path;
-    const std::string path{located != nullptr ? located : ""};
-    NSData* const stated = [NSData dataWithBytes:source.listing length:source.listing_size];
-    NSData* const listing = stated.length > 0U || path.empty() ? stated : [NSData dataWithContentsOfURL:graphics::materials::file_at(path.substr(0U, path.find_last_of('.')) + ".json")];
-    const auto staged = [&](NSDictionary<NSString*, id>* stage, NSString* layout) -> std::expected<void, Failure> {
-        const auto name = text(stage, @"name");
-        const id<MTLLibrary> holder = machine->pipelines().library(name);
-        const auto keep = [&] { return listed(stage).transform([&](std::unique_ptr<Listed> made) { listings.push_back(std::move(made)); }); };
-        return holder == nil                                   ? failure(Cause::missing, name + " is in no opened shader library")
-               : ![holder.functionNames containsObject:layout] ? failure(Cause::unsupported, name + ": the listing was made from other headers than the shader library")
-                                                               : keep();
-    };
+    const std::filesystem::path path{located != nullptr ? located : ""};
+    NSData* const stated = source.listing != nullptr ? [NSData dataWithBytes:source.listing length:source.listing_size] : nil;
+    NSData* const listing = stated.length > 0U || path.empty() ? stated : [NSData dataWithContentsOfURL:graphics::materials::file_at(std::filesystem::path{path}.replace_extension(".json").string())];
+    auto& pipelines = machine->pipelines();
     const auto channelled = [&](NSDictionary<NSString*, id>* row) {
         const auto kept = [&](NSString* key) -> const std::string& { return names.emplace_back(text(row, key)); };
         const auto value = [&](NSString* key) { return number(row[key]); };
@@ -240,29 +310,94 @@ auto material_library::open(const material_shaders& source) -> std::expected<voi
             .unformed = std::bit_cast<simd_float4>(numbers<float>(row[@"unformed"])),
         });
     };
-    const auto described = [&](NSDictionary<NSString*, id>* document) {
+    const auto described = [&](id<MTLLibrary> holder, NSDictionary<NSString*, id>* document) {
         NSArray<NSDictionary<NSString*, id>*>* const rows = document[@"stages"];
-        NSArray<NSDictionary<NSString*, id>*>* const held = document[@"parts"];
+        NSArray<NSDictionary<NSString*, id>*>* const members = document[@"parts"];
         NSDictionary<NSString*, NSNumber*>* const named = document[@"interface"][@"cases"][@"material_field_kind"];
+        NSArray<NSDictionary<NSString*, id>*>* const stated_channels = document[@"channels"];
         NSString* const layout = [NSString stringWithFormat:@"layout_%@", document[@"digest"]];
-        each_item(channels.empty() ? document : @{}, @"channels", channelled);
-        [named enumerateKeysAndObjectsUsingBlock:[&](NSString* choice, NSNumber* value, BOOL*) {
-            kinds.emplace(graphics::scheduling::text(choice), static_cast<material_field_kind>(value.unsignedIntValue));
-        }];
-        return each(std::views::indices(held.count), [&](NSUInteger part) {
-            return listed(held[part]).transform([&](std::unique_ptr<Listed> made) { components.push_back(std::move(made)); });
-        }).and_then([&] { return each(std::views::indices(rows.count), [&](NSUInteger row) { return staged(rows[row], layout); }); });
+        const auto register_channels = [&] -> std::expected<void, Failure> {
+            const auto keep = [&] -> std::expected<void, Failure> {
+                channel_definition = stated_channels;
+                each_item(document, @"channels", channelled);
+                return {};
+            };
+            return stated_channels.count == 0U                           ? std::expected<void, Failure>{}
+                   : channel_definition == nil                           ? keep()
+                   : [channel_definition isEqualToArray:stated_channels] ? std::expected<void, Failure>{}
+                                                                         : failure(Cause::unsupported, "shader libraries describe different material channels");
+        };
+        const auto remember = [&](NSDictionary<NSString*, id>* definition, auto& catalog, bool stage) -> std::expected<void, Failure> {
+            NSString* const symbol = definition[@"name"];
+            const auto name = std::string{graphics::scheduling::text(symbol)};
+            const auto held = record(name);
+            const auto role = stage ? graphics::materials::decode_enum(graphics::materials::role_names, text(definition, @"role")) : std::optional{material_role_part};
+            const auto first = stage ? pipelines.library(name) : nil;
+            const auto keep = [&] {
+                return decode_definition(definition, *role).transform([&](std::unique_ptr<Record_definition> made) {
+                    records.emplace(made->name, made.get());
+                    catalog.push_back(std::move(made));
+                });
+            };
+            const auto surfaces = static_cast<NSNumber*>(definition[@"surfaces"]).unsignedIntValue;
+            const bool arity = stage ? surfaces == 1U || surfaces == 2U : surfaces == 0U;
+            return name.empty()                                             ? failure(Cause::invalid, "a material definition needs a name")
+                   : !role                                                  ? failure(Cause::unsupported, name + ": the listing uses an unknown material role")
+                   : !arity                                                 ? failure(Cause::invalid, name + " declares the wrong number of input surfaces")
+                   : stage && ![holder.functionNames containsObject:symbol] ? failure(Cause::missing, name + " is absent from its shader library")
+                   : held                                                   ? [held->definition isEqualToDictionary:definition] && (!stage || [first.functionNames containsObject:layout])
+                                                                                  ? std::expected<void, Failure>{}
+                                                                                  : failure(Cause::invalid, name + " has conflicting material definitions")
+                   : first != nil                                           ? failure(Cause::invalid, name + " already denotes a function in another shader library")
+                                                                            : keep();
+        };
+        const auto named_fields = [&] {
+            NSArray<NSString*>* const keys = named.allKeys;
+            return each(std::views::indices(keys.count), [&](std::size_t index) -> std::expected<void, Failure> {
+                NSString* const key = keys[index];
+                const auto value = static_cast<material_field_kind>(named[key].unsignedIntValue);
+                const auto [known, inserted] = kinds.emplace(graphics::scheduling::text(key), value);
+                return inserted || known->second == value ? std::expected<void, Failure>{} : failure(Cause::invalid, known->first + " denotes conflicting field kinds");
+            });
+        };
+        return rows.count > 0U && ![holder.functionNames containsObject:layout]
+                   ? failure(Cause::unsupported, text(rows.firstObject, @"name") + ": the listing and shader library use different layouts")
+                   : register_channels()
+                         .and_then(named_fields)
+                         .and_then([&] { return each(std::views::indices(members.count), [&](std::size_t part) { return remember(members[part], components, false); }); })
+                         .and_then([&] { return each(std::views::indices(rows.count), [&](std::size_t row) { return remember(rows[row], listings, true); }); });
     };
-    auto& pipelines = machine->pipelines();
-    return (path.empty() ? pipelines.add(viewed(static_cast<const std::byte*>(source.bytes), source.size)) : pipelines.add(graphics::materials::file_at(path))).and_then([&] {
-        NSError* error = nil;
-        NSDictionary<NSString*, id>* const document = listing.length > 0U ? [NSJSONSerialization JSONObjectWithData:listing options:0 error:&error] : @{};
-        return required(document, error, "the listing could not be read").and_then(described);
+    NSError* shader_error = nil;
+    const auto data = viewed(static_cast<const std::byte*>(source.bytes), source.size);
+    const auto shaders = !path.empty()   ? [device() newLibraryWithURL:graphics::materials::file_at(path.string()) error:&shader_error]
+                         : !data.empty() ? [device() newLibraryWithData:dispatch_data_create(data.data(), data.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT) error:&shader_error]
+                                         : nil;
+    return required<id<MTLLibrary>>(shaders, shader_error, path.empty() ? "a shader library held in memory" : path.string(), Cause::missing).and_then([&](id<MTLLibrary> holder) {
+        NSError* listing_error = nil;
+        NSObject* const object = listing.length > 0U ? [NSJSONSerialization JSONObjectWithData:listing options:0 error:&listing_error] : @{};
+        auto* const document = [object isKindOfClass:NSDictionary.class] ? static_cast<NSDictionary<NSString*, id>*>(object) : nil;
+        return required(document, listing_error, "the material listing is not a JSON object", Cause::invalid)
+            .and_then([&](NSDictionary<NSString*, id>* held) { return described(holder, held); })
+            .and_then([&] { return pipelines.add(holder); });
     });
 }
 
-auto material_library::describe() -> void {
+auto Library::describe() -> std::expected<void, Failure> {
+    std::map<std::string_view, bool> resolved{};
+    const auto resolve = [&](this const auto& self, const Record_definition& stage) -> std::expected<void, Failure> {
+        const auto [found, inserted] = resolved.emplace(stage.name, false);
+        const auto member = [&](const material_member& held) -> std::expected<void, Failure> {
+            const auto part = record(held.part);
+            return !part || held.offset > stage.size || part->size > stage.size - held.offset
+                       ? failure(Cause::invalid, std::format("{}.{} has no matching {} record", stage.name, held.path, held.part))
+                       : self(*part);
+        };
+        return inserted        ? each(stage.members, member).transform([&] { found->second = true; })
+               : found->second ? std::expected<void, Failure>{}
+                               : failure(Cause::invalid, stage.name + " contains itself");
+    };
     const auto described = std::views::transform([](const auto& stage) static {
+        stage->definition = nil;
         return material_stage{
             .name = stage->name.c_str(),
             .size = stage->size,
@@ -277,21 +412,72 @@ auto material_library::describe() -> void {
             .width = stage->width,
         };
     });
-    stages.assign_range(listings | described);
-    parts.assign_range(components | described);
+    return each(records | std::views::values, [&](const Record_definition* stage) { return resolve(*stage); }).transform([&] {
+        stages.assign_range(listings | described);
+        parts.assign_range(components | described);
+        channel_definition = nil;
+        state_size = stride("material_placed", 4U);
+        share_size = stride("material_varied", 6U);
+    });
 }
 
-auto material_library::listing(std::string_view name) const -> std::optional<const Listed&> {
-    const auto found = std::ranges::find(listings, name, [](const auto& stage) static -> std::string_view { return stage->name; });
-    return found != listings.end() ? std::optional<const Listed&>{**found} : std::nullopt;
+auto Library::listing(std::string_view name) const -> std::optional<const Record_definition&> {
+    const auto held = record(name);
+    return held && held->surfaces != 0U ? held : std::nullopt;
 }
 
-auto material_library::record(std::string_view name) const -> std::optional<const Listed&> {
-    const auto found = std::ranges::find(components, name, [](const auto& part) static -> std::string_view { return part->name; });
-    return found != components.end() ? std::optional<const Listed&>{**found} : listing(name);
+auto Library::record(std::string_view name) const -> std::optional<const Record_definition&> {
+    const auto found = records.find(name);
+    return found != records.end() ? std::optional<const Record_definition&>{*found->second} : std::nullopt;
 }
 
-auto material_library::lanes(std::uint32_t property) const -> std::uint32_t {
+auto Library::lanes(std::uint32_t property) const -> std::uint32_t {
     const auto found = std::ranges::find(channels, property, [](const material_channel& channel) static { return static_cast<std::uint32_t>(channel.property); });
     return found != channels.end() ? found->lanes : 0U;
+}
+
+auto Library::controls(const Record_definition& stage, std::span<const material_varying> varying) const -> std::expected<void, Failure> {
+    const auto usable = [&](const material_field& field) {
+        switch (field.kind) {
+        case material_field_kind_image:
+            return field.lane <= material_field_lane_luminance && (field.space == material_field_space_raster || field.space == material_field_space_automatic || field.scale > 0.0F);
+        case material_field_kind_noise:
+            return field.scale > 0.0F && field.octaves > 0U && field.octaves <= metal_octaves_limit_count && field.space != material_field_space_raster;
+        case material_field_kind_property:
+            return field.lane < lanes(field.property);
+        case material_field_kind_identity:
+            return field.property == material_property_element || field.property == material_property_constituent || field.property == material_property_part
+                   || field.property == material_property_region;
+        case material_field_kind_cavity:
+        case material_field_kind_curvature:
+            return field.radius > 0.0F && field.lane < sizeof(packed_float4) / sizeof(float);
+        }
+        return false;
+    };
+    const auto stated = [&](std::size_t index) -> std::expected<void, Failure> {
+        const auto& control = varying[index];
+        const auto& field = control.field;
+        const auto accepts = [&](const material_parameter& parameter) {
+            return parameter.scalar == control.scalar && parameter.case_count == 0U && parameter.offset <= control.offset && end_of(control) <= end_of(parameter);
+        };
+        const auto intersects = [&](const material_varying& other) { return other.offset < end_of(control) && control.offset < end_of(other); };
+        const auto knots = std::span{field.curve.knots};
+        const auto curve = [&] {
+            const auto points = knots.first(field.curve.count);
+            return std::ranges::is_sorted(points, {}, &material_knot::share)
+                   && std::ranges::all_of(points, [](const material_knot& knot) static { return knot.share >= 0.0F && knot.share <= 1.0F && knot.taken >= 0.0F && knot.taken <= 1.0F; });
+        };
+        const std::array values{field.scale, field.radius, field.least, field.most, field.offset.x, field.offset.y, field.offset.z};
+        const auto invalid = [&](std::string_view reason) { return failure(Cause::invalid, std::format("{}.varying[{}] {}", stage.name, index, reason)); };
+        return control.lanes == 0U || control.offset % material_scalar_size(control.scalar) != 0U || std::ranges::none_of(stage.parameters, accepts)
+                   ? invalid("does not address lanes of one numeric parameter")
+               : std::ranges::any_of(varying.first(index), intersects) ? invalid("overlaps another varying control")
+               : field.curve.count > knots.size() || !curve()          ? invalid("has a curve outside its domain")
+               : field.space > material_field_space_raster || !usable(field) || !std::ranges::all_of(values, [](float value) static { return std::isfinite(value); })
+                   ? invalid("has an incomplete field")
+                   : std::expected<void, Failure>{};
+    };
+    return varying.size() > material_most_controls ? failure(Cause::invalid, stage.name + " varies more controls than one stage can") : each(std::views::indices(varying.size()), stated);
+}
+
 }

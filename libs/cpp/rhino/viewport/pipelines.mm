@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -49,8 +48,8 @@ struct Pipeline final : Display_registration {
     rhino_pipeline_stage_flags replaced;
     rhino_pipeline_stage_flags observed;
 
-    Pipeline(rhino_pipeline_callbacks held, rhino_pipeline_stage_flags replaces, rhino_pipeline_stage_flags observes)
-        : callbacks{held}, replaced{replaces}, observed{observes} {}
+    Pipeline(values::Registration<rhino_pipeline_callbacks> registration, rhino_pipeline_stage_flags replaces, rhino_pipeline_stage_flags observes)
+        : callbacks{std::move(registration)}, replaced{replaces}, observed{observes} {}
 
     Pipeline(Pipeline&&) = delete;
     auto operator=(Pipeline&&) -> Pipeline& = delete;
@@ -60,17 +59,17 @@ struct Pipeline final : Display_registration {
 
 class Frame_start final : public CRhinoDisplayConduit, public Display_registration {
 public:
-    explicit Frame_start(rhino_frame_start_callbacks callbacks);
+    explicit Frame_start(values::Registration<rhino_frame_start_callbacks> registration);
 
     ~Frame_start() override;
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool& terminate) -> bool override;
 
-    values::Registration<rhino_frame_start_callbacks> registration;
+    values::Registration<rhino_frame_start_callbacks> callbacks;
 };
 
-Frame_start::Frame_start(rhino_frame_start_callbacks callbacks)
-    : CRhinoDisplayConduit{CSupportChannels::SC_INITFRAMEBUFFER}, registration{callbacks} {}
+Frame_start::Frame_start(values::Registration<rhino_frame_start_callbacks> registration)
+    : CRhinoDisplayConduit{CSupportChannels::SC_INITFRAMEBUFFER}, callbacks{std::move(registration)} {}
 
 Frame_start::~Frame_start() {
     values::contain([this] { Disable(); });
@@ -89,9 +88,9 @@ auto Frame_start::ExecConduit(CRhinoDisplayPipeline& pipeline, UINT, bool&) -> b
                 .page_space = shown.View().m_view_type == ON::page_view_type,
                 .reserved = {}
             };
-            return registration.ask(frame) && fill.set && live.load(std::memory_order_acquire) && m_pChannelAttrs == &*channel ? std::optional{fill} : std::nullopt;
+            return callbacks.ask(frame) && fill.set && active() && m_pChannelAttrs == &*channel ? std::optional{fill} : std::nullopt;
         };
-        const auto viewport = channel && live.load(std::memory_order_acquire) ? active_viewport_of(pipeline) : std::nullopt;
+        const auto viewport = channel && active() ? active_viewport_of(pipeline) : std::nullopt;
         std::ranges::for_each(viewport.and_then(fill_of), [&channel](const rhino_frame_fill& fill) {
             channel->m_eFrameBufferFillMode = FBFM_GRADIENT_4_COLOR;
             channel->m_GradTopLeft = values::color_of(fill.top_left);
@@ -175,15 +174,13 @@ private:
                 const auto dispatch = [&](const Pipeline& live) {
                     auto bounds = box.transform([](const ON_BoundingBox& stated) static { return std::bit_cast<rhino_bounding_box>(stated); });
                     return live.callbacks.ask(rhino_pipeline_stage{.pipeline = static_cast<CRhinoDisplayPipeline*>(this), .bounds = bounds ? &*bounds : nullptr, .stage = stage, .reserved = 0U})
-                        .and_then([&] { return values::require(live.live.load(std::memory_order_acquire), values::Rhino_error::missing); })
+                        .and_then([&] { return values::require(live.active(), values::Rhino_error::missing); })
                         .transform([&] { std::ranges::for_each(box, [&bounds](ON_BoundingBox& stated) { stated = std::bit_cast<ON_BoundingBox>(*bounds); }); });
                 };
-                const auto flagged = [&](rhino_pipeline_stage_flags Pipeline::* stages) {
-                    return held && held->live.load(std::memory_order_acquire) && magic_enum::enum_flags_test((*held).*stages, stage);
-                };
+                const auto flagged = [&](rhino_pipeline_stage_flags Pipeline::* stages) { return held && held->active() && magic_enum::enum_flags_test((*held).*stages, stage); };
                 const auto observe = [&] -> Result {
                     const auto observed = boost::scope::make_scope_success(
-                        [&] { values::contain([&] { return values::require(held->live.load(std::memory_order_acquire), values::Rhino_error::missing).and_then([&] { return dispatch(*held); }); }); },
+                        [&] { values::contain([&] { return values::require(held->active(), values::Rhino_error::missing).and_then([&] { return dispatch(*held); }); }); },
                         flagged(&Pipeline::observed));
                     return std::invoke(base);
                 };
@@ -241,14 +238,12 @@ auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino
         [&](const ON_wString& name, rhino_pipeline_stage_flags replaced, rhino_pipeline_stage_flags observed) {
             return displays.registrations.add([&] {
                 const ON_ClassId& identity = identity_of(*slot, static_cast<std::size_t>(std::ranges::distance(Slot::table.begin(), slot)), id);
-                auto held = std::make_shared<Pipeline>(callbacks, replaced, observed);
+                auto held = std::make_shared<Pipeline>(values::Registration{callbacks, displays.closing}, replaced, observed);
                 slot->gate.run([&] { slot->registered = held; });
-                return values::require(RegisterDisplayPipeline(&identity, id, name, pipeline.wireframe, pipeline.shaded), values::Rhino_error::declined).transform([&] {
+                return values::require(RegisterDisplayPipeline(&identity, id, name, pipeline.wireframe, pipeline.shaded), values::Rhino_error::declined).and_then([&] {
                     held->identity = &identity;
                     reset_pipelines();
-                    held->callbacks.adopt();
-                    held->live.store(true, std::memory_order_release);
-                    return held;
+                    return Display_registration::adopt(std::move(held));
                 });
             });
         },
@@ -264,13 +259,9 @@ auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino
 auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
     return values::require_callbacks(callbacks).and_then([&] {
         return displays.registrations.add([&] {
-            auto conduit = std::make_shared<Frame_start>(callbacks);
+            auto conduit = std::make_shared<Frame_start>(values::Registration{callbacks, displays.closing});
             conduit->Enable();
-            return values::require(conduit->IsEnabled(), values::Rhino_error::declined).transform([&] {
-                conduit->registration.adopt();
-                conduit->live.store(true, std::memory_order_release);
-                return std::move(conduit);
-            });
+            return values::require(conduit->IsEnabled(), values::Rhino_error::declined).and_then([&] { return Display_registration::adopt(std::move(conduit)); });
         });
     });
 }

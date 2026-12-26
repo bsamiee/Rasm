@@ -10,7 +10,7 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Grain_passes {
+struct Grain_filter_axes {
     float2 row;
     float2 column;
     float shear;
@@ -18,7 +18,7 @@ struct Grain_passes {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto grain_passes(const Screen_grain grain) -> Grain_passes {
+inline auto grain_filter_axes(const Screen_grain grain) -> Grain_filter_axes {
     const float2 heading = bearing(grain.angle);
     const float long_variance = grain.elongation * grain.elongation;
     const float upright = metal::dot(heading * heading, float2(1.0F, long_variance));
@@ -28,7 +28,7 @@ inline auto grain_passes(const Screen_grain grain) -> Grain_passes {
 }
 
 template <typename Source>
-inline auto spread_along(const Source source, const uint2 position, const float2 step, const float2 sigmas) -> float2 {
+inline auto filter_grain_axis(const Source source, const uint2 position, const float2 step, const float2 sigmas) -> float2 {
     constexpr float support = 3.0F;
     const uint reach = Steps<screen_tile_side / 2U - 1U>(metal::ceil(support * sigmas.y)).count;
     const float4 sums = fold(Steps<screen_tile_side - 1U>(2U * reach + 1U), float4(0.0F), [&](const uint tap, const float4 held) {
@@ -50,7 +50,7 @@ inline auto wrapped(const Source source, const int2 at) -> float4 {
 }
 
 template <typename Source>
-inline auto row_rank(const Source orders, const uint2 position, const float level) -> uint {
+inline auto rank_in_row(const Source orders, const uint2 position, const float level) -> uint {
     return fold(Steps<screen_tile_side>(texture_extent(orders).x), 0U, [&](const uint column, const uint held) {
         const float other = orders.read(uint2(column, position.y)).x;
         return held + uint(other < level || (other == level && column < position.x));
@@ -61,7 +61,7 @@ inline auto row_rank(const Source orders, const uint2 position, const float leve
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-// --- [THRESHOLD_TILES]
+// --- [THRESHOLD_SCREENS]
 
 [[kernel]] void screen_order(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant Print_screen& screen [[buffer(0)]]) {
@@ -80,24 +80,24 @@ inline auto row_rank(const Source orders, const uint2 position, const float leve
 [[kernel]] void grain_rows(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> thresholds [[texture(1)]], constant Print_screen& screen [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const Grain_passes passes = grain_passes(screen.grain);
+    const Grain_filter_axes passes = grain_filter_axes(screen.grain);
     const auto threshold = [&](const int2 at) { return wrapped(thresholds, at).xx; };
-    const float2 spread = metal::is_null_texture(thresholds) ? unit_draws(int4(int2(position), 0, 0), screen.grain.seed).xy : spread_along(threshold, position, float2(1.0F, 0.0F), passes.row);
+    const float2 spread = metal::is_null_texture(thresholds) ? unit_draws(int4(int2(position), 0, 0), screen.grain.seed).xy : filter_grain_axis(threshold, position, float2(1.0F, 0.0F), passes.row);
     output.write(float4(spread, 0.0F, 1.0F), position);
 }
 
 [[kernel]] void grain_order(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> rows [[texture(1)]], constant Print_screen& screen [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const Grain_passes passes = grain_passes(screen.grain);
-    const float2 spread = spread_along([&](const int2 at) { return wrapped(rows, at).xy; }, position, float2(passes.shear, 1.0F), passes.column);
+    const Grain_filter_axes passes = grain_filter_axes(screen.grain);
+    const float2 spread = filter_grain_axis([&](const int2 at) { return wrapped(rows, at).xy; }, position, float2(passes.shear, 1.0F), passes.column);
     output.write(float4(spread.x - spread.y), position);
 }
 
 [[kernel]] void order_rows(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> orders [[texture(1)]]) {
     const uint2 position = grid_position();
     const float level = orders.read(position).x;
-    output.write(float4(level), uint2(row_rank(orders, position, level), position.y));
+    output.write(float4(level), uint2(rank_in_row(orders, position, level), position.y));
 }
 
 [[kernel]] void screen_thresholds(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -120,6 +120,11 @@ inline auto row_rank(const Source orders, const uint2 position, const float leve
 }
 
 // --- [PLATES]
+
+[[kernel]] void plate_bitmap(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> edges [[texture(1)]]) {
+    const uint2 at = grid_position();
+    output.write(float4(edges.read(at) < 0.0F), at);
+}
 
 [[kernel]] void plate_screens(metal::array<metal::texture2d<float, metal::access::write>, 2> output [[texture(0)]],
     metal::array<metal::texture2d<float, metal::access::sample>, 2> separations [[texture(2)]],
@@ -200,7 +205,7 @@ inline auto row_rank(const Source orders, const uint2 position, const float leve
     constexpr uint steps = uint(diffusion_tile_span) + 2U * (uint(diffusion_tile_rows) - 1U);
     const uint2 extent = texture_extent(output);
     const float2 ratio = float2(texture_extent(separation)) / float2(extent);
-    const int2 first = int2(tile * uint2(diffusion_tile_width, diffusion_tile_height));
+    const int2 first = int2(grid_group(tile, uint2(diffusion_tile_rows, 1U)) * uint2(diffusion_tile_width, diffusion_tile_height));
     const int2 last = metal::min(first + int2(diffusion_tile_width, diffusion_tile_height), int2(extent));
     const float sizes = float(metal::max(settings.sizes, 1U));
     const auto down = [&](const float4 level) { return metal::select(float4(0.0F), metal::simd_shuffle_up(level, ushort(1)), lane > 0U); };

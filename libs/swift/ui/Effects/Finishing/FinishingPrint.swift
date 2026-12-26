@@ -148,6 +148,8 @@ extension FinishingEffect {
         public var regions: (any MTLTexture)? = nil
         public var paperRepeat: Float = 1
         public var paperAngle: Angle = .zero
+        public var paperWhite: SIMD3<Float> = .one
+        public var scattering: Float = 0
         public var seed: UInt32 = 0
 
         private static let mostSteps = 512
@@ -159,7 +161,7 @@ extension FinishingEffect {
                     && [unevenness, staining, relief, drying, rim, settling, granulation, bare].allSatisfy { 0...1 ~= $0 } && water >= 0 && paperAngle.radians.isFinite, .parameters)
             return WatercolorParameters(
                 water: water, unevenness: unevenness, wavelength: wavelength, staining: staining, flow: flow, spreading: spreading, relief: relief, drying: drying, rim: rim, settling: settling,
-                granulation: granulation, ending: ending, bare: bare, paperRepeat: paperRepeat, paperAngle: paperAngle.turned, seed: seed)
+                granulation: granulation, ending: ending, bare: bare, paperRepeat: paperRepeat, paperAngle: paperAngle.turned, seed: seed, paperWhite: .init(paperWhite), scattering: scattering)
         }
 
         private var mask: FunctionConstants {
@@ -183,11 +185,11 @@ extension FinishingEffect {
             let (width, height) = (source.width, source.height)
             let planes = try session.resources(of: WatercolorParameters.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
                 try ["Wash.0", "Wash.1", "Settled.0", "Settled.1", "Sheet", "Flat"].map { label throws(RenderingError) in
-                    try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.Watercolor.\(label)")
+                    try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.Watercolor.\(label)")
                 }
             }
             func stage(_ kernel: String, _ textures: [(any MTLTexture)?], constants: FunctionConstants = [:]) -> Pass {
-                Pass(kernel, bindings: Pass.bindings(textures, buffers: kernel == "watercolor_dried" ? [] : [record]), library: .rendering, constants: constants)
+                Pass(kernel, bindings: Pass.bindings(textures, buffers: [record]), library: .rendering, constants: constants)
             }
             try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
                 var flat = ImageKuwahara.flat(radius: 0.5 * flattenRadius)

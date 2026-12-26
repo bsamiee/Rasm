@@ -9,11 +9,7 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record EffectFiles(FileCache<PixelFrame> Images, FileCache<ColorTransform> Luts) {
-    internal static FileRules Picture { get; } = new(FileChoice.Open) {
-        Kinds = [("Image", toSeq(SixLabors.ImageSharp.Configuration.Default.ImageFormatsManager.ImageFormats
-            .SelectMany(static format => format.FileExtensions).Select(static extension => $".{extension}").Append(ImageFile.Exr.Suffix)
-            .Distinct(StringComparer.OrdinalIgnoreCase)).Strict())],
-    };
+    internal static FileRules Picture { get; } = new(FileChoice.Open) { Kinds = [("Image", toSeq(ImageFile.Extensions).Strict())] };
 
     public Func<string, IO<string>> Resolve { get; init; } = static path => IO.pure(path);
 

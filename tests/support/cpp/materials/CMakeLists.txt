@@ -10,7 +10,6 @@ target_compile_definitions(
     PUBLIC "MATERIAL_SHADERS=\"$<TARGET_FILE_DIR:rasm-material-shaders>/rasm-material-shaders.metallib\"" "MATERIAL_REFERENCES=\"${CMAKE_CURRENT_SOURCE_DIR}/references.json\""
 )
 target_frameworks(rasm-test-material PRIVATE ImageIO)
-add_dependencies(rasm-test-material rasm-material-shaders_metallib rasm-material-shaders_listing)
 
 add_executable(material-sheet sheet.mm)
 target_link_libraries(material-sheet PRIVATE rasm-test-material magic_enum::magic_enum)

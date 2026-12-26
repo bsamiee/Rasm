@@ -22,7 +22,6 @@ internal sealed class Desktop : IDisposable {
     private static readonly string s_application = Configured("RhinoApplication");
     private static readonly Version s_sdkBuild = Version.Parse(Configured("RhinoSdkBuild"));
     private static readonly string s_hostFamily = string.Create(CultureInfo.InvariantCulture, $"{s_sdkBuild.Major}.0");
-    private static readonly string[] s_plugIns = ["Arches", "Darkroom"];
     private readonly DirectoryInfo _scratch = Directory.CreateTempSubdirectory("darkroom-");
 
     public Desktop() {
@@ -66,7 +65,7 @@ internal sealed class Desktop : IDisposable {
     private static async Task<string[]> InstallAsync(string home, string support, DirectoryInfo source, Version hostBuild, CancellationToken cancellation) {
         string yak = Path.Combine(s_application, "Contents", "Resources", "bin", "yak");
         string packages = Path.Combine(support, "McNeel", "Rhinoceros", "packages", s_hostFamily);
-        return await s_plugIns.ToAsyncEnumerable().Select(async (name, token) => {
+        return await Configured("PlugIns").Split(',').ToAsyncEnumerable().Select(async (name, token) => {
             string archive = Distribution(name, hostBuild);
             string local = Path.Combine(home, Path.GetFileName(archive));
             File.Copy(archive, local);

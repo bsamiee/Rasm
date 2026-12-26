@@ -14,7 +14,10 @@ struct simulation_particles {
     std::uint32_t capacity{};
     std::uint32_t first{};
     std::array<id<MTLBuffer>, 3> buffers;
+    std::array<id<MTLBuffer>, 3> drafts;
     double owed{};
+    bool ready{};
+    particle_path path{};
 };
 
 #pragma clang assume_nonnull end

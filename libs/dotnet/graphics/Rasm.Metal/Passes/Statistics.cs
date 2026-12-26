@@ -113,9 +113,10 @@ internal static class Statistics {
             Measurement.Tones tones => At(tones.Grid, target =>
                 from ordered in IO.lift(Fault.Unless(tones.Low >= 0f && tones.Low <= tones.High && tones.High <= 1f, ImagingReason.Range, (tones.Low, tones.High)))
                 let pixels = ((target.Extent.Width - 1) / tones.Grid.Width + 1) * ((target.Extent.Height - 1) / tones.Grid.Height + 1)
+                from sampled in IO.lift(Fault.Unless(pixels <= (int)InternalMetalTypes.tile_tone_pixels, MetalReason.Oversize, pixels))
                 from toned in target.Dispatch(Parameters.Of(new Tile_tones_parameters {
                     luminance = tones.Working.Luminance, columns = (uint)target.Destination.Width, rows = (uint)target.Destination.Height, low = tones.Low, high = tones.High,
-                }).Called("tile_tones") with { GroupLimit = Some(new MTLSize(pixels, 1, 1)), WorkUnits = pixels }, [target.Source])
+                }).Called("tile_tones") with { Collective = Some(new ThreadgroupShape(new MTLSize(int.Min(pixels, (int)InternalMetalTypes.tile_tone_threads), 1, 1))), WorkUnits = pixels }, [target.Source])
                 select toned),
             Measurement.Comparison comparison => (target =>
                 target.Scope.Image(comparison.Reference).Bind(reference => target.Scope.Execute(new FrameDifference(target.Extent),

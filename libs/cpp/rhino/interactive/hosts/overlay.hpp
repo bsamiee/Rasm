@@ -237,12 +237,12 @@ public:
 
     auto lists() const {
         const auto snapshot = attached;
-        const auto state = display.lock();
+        const auto state = scene::lock_scene(display);
         return std::views::indices(state && snapshot ? snapshot->size() : 0UZ) | std::views::transform([snapshot, state](std::size_t index) -> std::optional<std::shared_ptr<scene::List>> {
             const auto& held = *(*snapshot)[index];
             const auto registered = [&](rhino_handle host) { return state->hosts.find(host).has_value(); };
             const auto current = [&](const std::shared_ptr<scene::List>& list) { return list == held.list && std::ranges::any_of(held.hosts, registered); };
-            return held.list && state->lists.find(held.list->handle).transform(current).value_or(false) ? std::optional{held.list} : std::nullopt;
+            return held.list && held.list->registration.active() && state->lists.find(held.list->handle).transform(current).value_or(false) ? std::optional{held.list} : std::nullopt;
         }) | std::views::join;
     }
 

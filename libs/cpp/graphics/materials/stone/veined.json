@@ -1,23 +1,27 @@
 {
+    "material_ground": {
+        "carrara": {
+            "foliation": { "laminae": { "thickness": 0.002, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 2.2708 },
+            "grading": { "contrast": 0.4, "coherence": 0.3 },
+            "matrix": { "base": "calcite", "color": [0.85, 0.848, 0.835] },
+            "impurity": { "base": "clouded_calcite", "color": [0.2, 0.21, 0.23] },
+            "grain": { "size": 0.0007, "elongation": 1.0, "shade": 0.04, "polish": 0.1 },
+            "share": 0.07,
+            "clouding": 0.6,
+            "cloud": 0.25,
+            "stretch": 2.5,
+            "straining": 0.7,
+            "clarity": 0.002,
+            "seed": 2
+        }
+    },
+    "material_flecks": { "graphite": { "body": { "base": "clouded_calcite", "color": [0.2, 0.21, 0.23] }, "share": 0.005, "size": 0.006, "least": 0.35, "levels": 2, "elongation": 0.55, "shell": 1.0, "raggedness": 0.6, "hurst": 0.7, "ductility": 0.7, "grading": 0.8, "opacity": 0.5, "seed": 3 } },
     "material_veined": {
         "carrara": {
             "slabs": { "kerf": 0.024 },
             "flow": { "folds": [{ "name": "major", "amplitude": 0.009, "wavelength": 0.16, "hinge": 0.24, "persistence": 0.16, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.09, "width": 0.03, "spread": 0.4, "strain": 1.7, "scatter": 0.8 }, "attitude": { "strike": 0.7, "lean": 0.3 }, "seed": 1 },
-            "ground": {
-                "foliation": { "laminae": { "thickness": 0.002, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 2.2708 },
-                "grading": { "contrast": 0.4, "coherence": 0.3 },
-                "matrix": { "base": "calcite", "color": [0.85, 0.848, 0.835] },
-                "impurity": { "base": "clouded_calcite", "color": [0.2, 0.21, 0.23] },
-                "grain": { "size": 0.0007, "elongation": 1.0, "shade": 0.04, "polish": 0.1 },
-                "share": 0.07,
-                "clouding": 0.6,
-                "cloud": 0.25,
-                "stretch": 2.5,
-                "straining": 0.7,
-                "clarity": 0.002,
-                "seed": 2
-            },
-            "flecks": [{ "name": "graphite", "body": { "base": "clouded_calcite", "color": [0.2, 0.21, 0.23] }, "share": 0.005, "size": 0.006, "least": 0.35, "levels": 2, "elongation": 0.55, "shell": 1.0, "raggedness": 0.6, "hurst": 0.7, "ductility": 0.7, "grading": 0.8, "opacity": 0.5, "seed": 3 }],
+            "ground": "carrara",
+            "flecks": [{ "name": "graphite", "base": "graphite" }],
             "veins": [
                 {
                     "name": "smoke",
@@ -335,6 +339,8 @@
                 "clouding": 1.0,
                 "cloud": 0.5,
                 "stretch": 3.0,
+                "veil": 0.034,
+                "veiling": 0.85,
                 "variety": 0.9,
                 "straining": 0.8,
                 "clarity": 0.006,

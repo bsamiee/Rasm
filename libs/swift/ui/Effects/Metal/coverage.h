@@ -120,13 +120,19 @@ template <typename Color>
         const float2 place = point / field.shape.x + unit_draws(int4(0), branch(seed, 0U)).xy;
         const float2 finest_widest = float2(2.0F * at.pixel / side, field.shape.y * metal::rsqrt(smallest_share)) / field.shape.x;
         const int2 first = int2(metal::floor(place - metal::max(finest_widest.x, finest_widest.y)));
-        return fold(Steps<across * across>(), 0.0F, [&](const uint index, const float held) {
-            const int2 cell = first + int2(uint2(index % across, index / across));
-            const float4 draw = unit_draws(int4(cell, 0, 0), branch(seed, 1U));
-            const float radius = finest_widest.y * metal::sqrt(smallest_share / metal::mix(smallest_share, 1.0F, draw.w));
-            const float seen = metal::max(radius, finest_widest.x);
-            const float cover = (radius * radius) / (seen * seen) * (1.0F - metal::smoothstep(0.0F, seen, metal::distance(place, float2(cell) + draw.xy)));
-            return draw.z < field.shape.z ? held + (1.0F - held) * cover : held;
+        const uint4 columns = as_type<uint>(first.x) + uint4(0U, 1U, 2U, 3U);
+        const uint4 seeds = mixed_word(cell_root(branch(seed, 1U)) + columns);
+        return fold(Steps<across>(), 0.0F, [&](const uint index, const float held) {
+            const uint row = as_type<uint>(first.y) + index;
+            const uint4 mixed = mixed_word(mixed_word(mixed_word(seeds + row)));
+            const auto draw = [&](const int axis) { return unit_draws(cell_word(mixed, axis)); };
+            const float4 x = place.x - (float4(as_type<int4>(columns)) + draw(0));
+            const float4 y = place.y - (float(as_type<int>(row)) + draw(1));
+            const float4 radius = finest_widest.y * metal::sqrt(smallest_share / metal::mix(float4(smallest_share), float4(1.0F), draw(3)));
+            const float4 seen = metal::max(radius, finest_widest.x);
+            const float4 cover = (radius * radius) / (seen * seen) * (1.0F - metal::smoothstep(float4(0.0F), seen, metal::sqrt(x * x + y * y)));
+            const float4 shares = metal::select(float4(0.0F), cover, draw(2) < field.shape.z);
+            return unrolled<0, 4>(held, [&](const int lane, const float sum) { return sum + (1.0F - sum) * shares[lane]; });
         });
     };
     const auto imaged = [&] {

@@ -50,6 +50,8 @@ public closed record ImageFilter {
     public sealed record Film(PixelPass Table, Tone.FilmFrame Frame, PixelExtent Extent) : ImageFilter {
         public bool Printed { get; init; }
         public Point Origin { get; init; }
+        public Tone.FilmExposureSource Exposure { get; init; } = new Tone.FilmExposureSource.Scene();
+        public ColorEncoding Output { get; init; } = ColorMetadata.LinearSrgb.Encoding;
     }
     public sealed record FilmGate(Tone.FilmGate Gate, Tone.FilmFrame Frame, PixelExtent Extent) : ImageFilter {
         public Point Origin { get; init; }
@@ -128,6 +130,8 @@ public closed record ImageFilter {
         [Description("Density under which the paper stays dry")][Range(0f, 1f)] public float Bare { get; init; } = 0.07f;
         public float PaperRepeat { get; init; } = 1f;
         public Angle PaperTurn { get; init; } = Angle.Zero;
+        [Description("Linear reflectance of the unpainted paper")] public Vector3 PaperWhite { get; init; } = Vector3.One;
+        [Description("Pigment scattering at unit absorption density")][Range(0f, 8f)] public float Scattering { get; init; }
         public uint Seed { get; init; }
     }
     public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Strokes, SignalLight Paper) : ImageFilter;

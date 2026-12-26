@@ -24,12 +24,13 @@ typedef struct ROLE(substance, 0.05F) material_winding {
 inline auto material_winding::operator()(const Surface_state held) const -> Surface_state {
     const auto turn = rotation(heading);
     const float flatness = 1.0F - compression;
-    const auto near = [&](const float2 point, const float pixel) {
+    const auto near = [&](const float2 point, const metal::float2x2 footprint) {
         const float2 local = point * turn;
-        const float first = metal::floor(local.y / pitch - 0.5F);
         const auto wound = [&](const uint index) {
             const bool under = index > 1U;
-            const float number = first + float(index % 2U) + 0.5F * float(under);
+            const float phase = 0.5F * float(under);
+            const float first = metal::floor(local.y / pitch - 0.5F - phase);
+            const float number = first + float(index % 2U) + phase;
             const uint key = pcg(uint4(as_type<uint>(int(metal::floor(number))), seed, uint(under), 0U)).x;
             return under && layers <= 0.0F ? Yarn_section{}
                                            : yarn_section(yarn,
@@ -41,16 +42,24 @@ inline auto material_winding::operator()(const Surface_state held) const -> Surf
                                                      .radius = 0.5F * yarn.diameter,
                                                      .crest = 1.0F - float(under),
                                                      .key = key},
-                                                 pixel);
+                                                 footprint);
         };
         const metal::array<Yarn_section, 4> sections{{wound(0U), wound(1U), wound(2U), wound(3U)}};
-        return yarn_layered(sections, [&](const uint index) { return yarn_shaded(yarn, sections[index], float3(yarn.color), pixel); });
+        return composite_yarn_sections(sections, [&](const uint index) {
+            const float gap = -sections[index].path.lift;
+            return with<&Cloth_sample::open>(shade_yarn_section(yarn, sections[index], float3(yarn.color), footprint), 1.0F - fiber_horizon(gap, pitch));
+        });
     };
     const auto far = [&](const float) {
         const float width = yarn.diameter * metal::rsqrt(flatness) / pitch;
-        return yarn_averaged(yarn, float3(yarn.color), turn[0], 0.0F, compression) * (layers > 0.0F ? 1.0F : metal::min(width, 1.0F));
+        const float top = metal::saturate(width);
+        const float under = layers > 0.0F ? metal::min(top, 1.0F - top) : 0.0F;
+        const float gap = (1.0F - layers) * flatness * yarn.diameter;
+        const Cloth_sample mean = average_yarn_appearance(yarn, float3(yarn.color), turn[0], 0.0F, compression);
+        const auto bottom = with<&Cloth_sample::height, &Cloth_sample::open>(mean, -gap, 1.0F - fiber_horizon(gap, pitch));
+        return mean * top + bottom * under;
     };
-    const Cloth_sample laid = cloth_sampled<3U>(held.stock, metal::min(pitch, yarn.diameter), near, far);
+    const Cloth_sample laid = sample_filtered_cloth<3U>(held.stock, metal::min(pitch, yarn.diameter), near, far);
     return hairs(laid.bedded(held));
 }
 

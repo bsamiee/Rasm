@@ -1,9 +1,9 @@
 #include "graphics/effects/simulation/waves.h"
 #include "graphics/shading/numerics/iteration.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Wave_field {
     Grid grid;
@@ -96,9 +96,10 @@ struct Wave_field {
     output.write(float4(held.y > 0.0F ? integrated() : float2(0.0F), 0.0F, 0.0F), index);
 }
 
-[[kernel]] void wave_slopes(Grid_output output [[texture(0)]], const Grid_cells state [[texture(1)]], const Grid_cells faces [[texture(2)]], constant wave_step& step [[buffer(0)]]) {
+[[kernel]] void wave_slopes(
+    Grid_output output [[texture(0)]], const Grid_cells state [[texture(1)]], const Grid_cells faces [[texture(2)]], const Grid_cells depth [[texture(3)]], constant wave_step& step [[buffer(0)]]) {
     const uint3 index = grid_index();
-    const Wave_field field{Grid::of(step.domain, state), state, faces, Grid_cells(), int3(index)};
+    const Wave_field field{Grid::of(step.domain, state), state, faces, depth, int3(index)};
     const float2 held = field.water(int3(0));
-    output.write(float4(held.x, field.slope(held)), index);
+    output.write(held.y > 0.0F ? float4(held.x, field.slope(held)) : float4(0.0F), index);
 }

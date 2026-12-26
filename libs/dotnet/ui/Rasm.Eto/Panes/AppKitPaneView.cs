@@ -48,7 +48,7 @@ internal sealed class AppKitPaneView : NSView {
     private const int MaxDamageRects = 16;
 
     private readonly Option<(AppKitPaneHost Host, Key Key)> _held;
-    private readonly CAMetalLayer _metal = new() { FramebufferOnly = false, Opaque = false, ContentsGravity = CALayer.GravityTopLeft.ToString() };
+    private readonly CAMetalLayer _metal = new() { FramebufferOnly = false, Opaque = false, PresentsWithTransaction = false, ContentsGravity = CALayer.GravityTopLeft.ToString() };
     private readonly CALayer _mask = new() { BackgroundColor = new CGColor(0, 1) };
     private Option<CALayer> _fallbackLayer;
     private Option<(CAMetalDisplayLink Link, DisplayLinkProxy Proxy)> _metalLink;
@@ -141,7 +141,7 @@ internal sealed class AppKitPaneView : NSView {
         base.ViewDidMoveToWindow();
         DetachMetalLink();
         if (Window is not null && !_released && !RasterFallback && OperatingSystem.IsMacOSVersionAtLeast(14, 0))
-            _metalLink = TryAttachMetalLink();
+            _metalLink = GraphiteDevice.Shared.ToOption().Bind(TryAttachMetalLink);
 
         if (Window is null) {
             _wasHidden = true;
@@ -152,10 +152,11 @@ internal sealed class AppKitPaneView : NSView {
     }
 
     [SupportedOSPlatform("macos14.0")]
-    private unsafe Option<(CAMetalDisplayLink Link, DisplayLinkProxy Proxy)> TryAttachMetalLink()
+    private unsafe Option<(CAMetalDisplayLink Link, DisplayLinkProxy Proxy)> TryAttachMetalLink(GraphiteDevice device)
         => Optional(NSRunLoopMode.Common.GetConstant()).Bind(mode => Try.lift(() => {
             NSRunLoop loop = NSRunLoop.Main;
             Selector schedule = new("addToRunLoop:forMode:");
+            _metal.Device = device.Device;
             CAMetalDisplayLink link = new(_metal) { PreferredFrameLatency = 1f, Paused = true };
             DisplayLinkProxy proxy = new(new WeakReference<AppKitPaneView>(this));
             link.Delegate = proxy;
@@ -361,7 +362,6 @@ internal sealed class AppKitPaneView : NSView {
             try {
                 if (!Stale) return None;
                 if (!device.Device.Equals(_metal.Device)) _metal.Device = device.Device;
-                _metal.PresentsWithTransaction = false;
 
                 CGSize expected = _metal.DrawableSize;
                 if (expected.Width <= 0 || expected.Height <= 0) return None;

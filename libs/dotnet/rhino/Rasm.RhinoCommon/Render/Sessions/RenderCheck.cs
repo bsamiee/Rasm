@@ -238,7 +238,7 @@ public sealed partial class StandardCheck {
             static content => Files(content).Distinct().Strict());
 
         Seq<(string Path, Option<Guid> Texture)> Assets(RhinoObject item)
-            => FrameLayers.Materials(item).Bind(paint => files(paint))
+            => Contents.Materials(item).Bind(files)
                 + Seq(Optional(item.GetMaterial(frontMaterial: true)), Optional(item.GetMaterial(frontMaterial: false))).Somes().Distinct().Bind(static paint =>
                     Conversions.Rows(paint.GetTextures()).Choose(static texture => {
                         using (texture)

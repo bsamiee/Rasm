@@ -12,7 +12,6 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/document/holds.hpp"
 #include "rhino/interactive/hosts/attachments.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/formats.hpp"
@@ -46,19 +45,12 @@ struct Idle_work {
 
 // --- [VIEWPORTS]
 
-inline auto captures(const CRhinoDisplayPipeline& pipeline) -> bool { return pipeline.RequiresCompleteDraw(); }
-
 inline constexpr auto serial_of = [](const CRhinoViewport& viewport) static { return viewport.RuntimeSerialNumber(); };
 
 inline auto covers(unsigned int document, const CRhinoViewport& viewport) -> bool { return document == CRhinoDoc::NullRuntimeSerialNumber || document == viewport.DocumentRuntimeSerialNumber(); }
 
 inline auto covers(const CRhinoObject& object, const CRhinoViewport& viewport) -> bool {
     return object.DocumentRuntimeSerialNumber() == viewport.DocumentRuntimeSerialNumber() && object.IsVisible() && object.IsActiveInViewport(viewport);
-}
-
-inline auto bound_viewport(unsigned int document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> {
-    return document == CRhinoDoc::NullRuntimeSerialNumber ? viewport::viewport_of(id).transform([](const CRhinoViewport& view) static { return std::cref(view); })
-                                                          : document::viewport_at(document, id);
 }
 
 // --- [HOSTS]
@@ -92,9 +84,7 @@ auto add(State& state, rhino_handle list, const rhino_host& host, scene::Clock::
 
 auto add_conduit(scene::Scene& display, rhino_handle list, const rhino_conduit& spec) -> std::expected<rhino_handle, values::Rhino_error>;
 
-auto conduit_of(scene::Scene& state) -> std::unique_ptr<CRhinoDisplayConduit>;
-
-auto rebind(const State& state, rhino_handle host, const ON_UUID& from, const ON_UUID& to) -> std::expected<void, values::Rhino_error>;
+auto enable_conduit(scene::Scene& state) -> std::expected<void, values::Rhino_error>;
 
 auto widgets_of(const State& state, const CRhinoObject& object) -> std::vector<rhino_handle>;
 

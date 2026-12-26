@@ -6,9 +6,11 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr metal::sampler curve_row(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
+constexpr metal::sampler curve_sampler(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+// --- [HISTOGRAMS]
 
 [[kernel]] void equalization_curves(metal::texture2d<float, metal::access::write> curves [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
@@ -22,7 +24,7 @@ constexpr metal::sampler curve_row(metal::coord::pixel, metal::filter::linear, m
     threadgroup uint cumulative[equalization_bins];
     const Equalization settings = parameters;
     const Worker worker{index, size.x * size.y};
-    const uint tile = group.y;
+    const uint tile = grid_group(group, size).y;
     const uint2 tiles = metal::max(uint2(settings.columns, settings.rows), 1U);
     const uint2 at(tile % tiles.x, tile / tiles.x);
     const uint2 extent = texture_extent(source);
@@ -48,6 +50,8 @@ constexpr metal::sampler curve_row(metal::coord::pixel, metal::filter::linear, m
     });
 }
 
+// --- [TONE_MAPPING]
+
 [[kernel]] void equalized(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::sample> curves [[texture(2)]],
@@ -55,16 +59,16 @@ constexpr metal::sampler curve_row(metal::coord::pixel, metal::filter::linear, m
     const uint2 position = grid_position();
     const Equalization settings = parameters;
     const float4 color = source.read(position);
-    const auto lifted = [&] {
+    const auto remap_luminance = [&] {
         const float place = equalization_place(unpremultiply_translucent(color).rgb, settings);
         const float2 tiles(settings.columns, settings.rows);
         const float2 tile = metal::clamp(shading::sample_position(position) * tiles / float2(texture_extent(source)) - 0.5F, 0.0F, tiles - 1.0F);
         const float2 near = metal::floor(tile);
         const float2 far = metal::min(near + 1.0F, tiles - 1.0F);
-        const auto curve = [&](const float column, const float row) { return curves.sample(curve_row, float2(place * float(equalization_bins), row * tiles.x + column + 0.5F)).r; };
+        const auto curve = [&](const float column, const float row) { return curves.sample(curve_sampler, float2(place * float(equalization_bins), row * tiles.x + column + 0.5F)).r; };
         const float2 rows = metal::mix(float2(curve(near.x, near.y), curve(near.x, far.y)), float2(curve(far.x, near.y), curve(far.x, far.y)), tile.x - near.x);
         const float change = (metal::mix(rows.x, rows.y, tile.y - near.y) - place) * settings.range;
         return float4(color.rgb * metal::exp2(settings.amount * change), color.a);
     };
-    output.write(color.a > 0.0F && settings.amount != 0.0F ? lifted() : color, position);
+    output.write(color.a > 0.0F && settings.amount != 0.0F ? remap_luminance() : color, position);
 }
