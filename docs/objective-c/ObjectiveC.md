@@ -20,10 +20,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface PCMSeries : NSObject <PCMSamples, NSCopying>
 @property (nonatomic, readonly) NSUInteger count;
-+ (nullable PCMSeries*)seriesWithSamples:(const int16_t* _Nullable)samples count:(NSUInteger)count;
-- (nullable PCMSeries*)appending:(PCMSeries*)tail;
++ (nullable PCMSeries*)seriesWithSamples:(const int16_t* _Nullable NS_NOESCAPE)samples count:(NSUInteger)count;
+- (nullable PCMSeries*)appending:(nullable PCMSeries*)tail;
 - (nullable PCMSeries*)slice:(NSRange)range;
-- (nullable PCMSeries*)objectForKeyedSubscript:(NSValue*)key;
+- (nullable PCMSeries*)objectForKeyedSubscript:(nullable NSValue*)key;
 - (instancetype)init NS_UNAVAILABLE;
 + (instancetype)new NS_UNAVAILABLE;
 @end
@@ -31,7 +31,11 @@ NS_ASSUME_NONNULL_BEGIN
 NS_ASSUME_NONNULL_END
 ```
 
-Passing `NULL` asks for silence of the given length. A supplied buffer holds `count` native `int16_t` values and stays stable through the copy. Keeping every possible sum representable in `NSInteger` gives a bound on the count. The largest magnitude is `−INT16_MIN`. The same bound leaves room for the packed byte length.
+Passing `NULL` asks for silence of the given length. A supplied buffer holds `count` native `int16_t` values and stays stable through the copy. A missing tail or key fails the operation. An empty series is a valid tail.
+
+[`NS_NOESCAPE`](https://clang.llvm.org/docs/AttributeReference.html#noescape) limits the borrow to the call. Extent is a separate promise. On a C parameter with the same contract, [`__counted_by_or_null(count)`](https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/lib/Headers/ptrcheck.h#L44-L68) from `<ptrcheck.h>` admits a null pointer even for a positive count. `__counted_by(count)` would rule out silence. `__sized_by` measures bytes.
+
+Bound the count once so every prefix sum fits in `NSInteger`. Each sample has magnitude at most `−INT16_MIN`. The same bound leaves room for the packed byte length. The public construction operations below preserve it even when no buffer exists.
 
 ```objectivec
 static const NSUInteger capacity = NSIntegerMax / -(NSInteger)INT16_MIN;
@@ -42,7 +46,7 @@ struct Run {
 };
 
 @interface PCMSeries ()
-- (instancetype)initWithCount:(NSUInteger)count;
+- (instancetype)initWithCount:(NSUInteger)count NS_DESIGNATED_INITIALIZER;
 @end
 
 @interface PCMSeries (Runs)
@@ -53,24 +57,29 @@ struct Run {
 @end
 
 @interface PCMPacked : PCMSeries
-- (instancetype)initWithSamples:(const int16_t*)samples count:(NSUInteger)count;
+- (instancetype)initWithSamples:(const int16_t* NS_NOESCAPE)samples count:(NSUInteger)count NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithCount:(NSUInteger)count NS_UNAVAILABLE;
 @end
 
 @interface PCMSlice : PCMSeries
-- (instancetype)initWithSeries:(PCMSeries*)series range:(NSRange)range;
+- (instancetype)initWithSeries:(PCMSeries*)series range:(NSRange)range NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithCount:(NSUInteger)count NS_UNAVAILABLE;
 @end
 
 @interface PCMJoin : PCMSeries
-- (instancetype)initWithLeft:(PCMSeries*)left right:(PCMSeries*)right;
+- (instancetype)initWithLeft:(PCMSeries*)left right:(PCMSeries*)right NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithCount:(NSUInteger)count NS_UNAVAILABLE;
 @end
 ```
 
-`firstRunInRange:` takes a nonempty interval inside the receiver. It returns the value at its start and a positive number of consecutive copies within that interval. A run need not be maximal. A private category declares the primitive for sends through `PCMSeries*`. Each concrete class implements it. The public interface makes `init` and `new` unavailable so callers construct a representation through the factory.
+`firstRunInRange:` takes a nonempty interval inside the receiver. It returns the value at its start and a positive number of consecutive copies within that interval. A run need not be maximal. A private category declares the primitive for sends through `PCMSeries*`. Each concrete class implements it.
+
+A count fully describes silence. Allowing `[[PCMPacked alloc] initWithCount:1]` would leave `_data` nil. The first read would send `getBytes:range:` to nil and use an uninitialized sample. Each class that needs more state makes the inherited initializer unavailable and calls it through `super` from its own designated initializer.
 
 ```objectivec
 @implementation PCMSeries
 
-+ (PCMSeries*)seriesWithSamples:(const int16_t*)samples count:(NSUInteger)count {
++ (PCMSeries*)seriesWithSamples:(const int16_t* NS_NOESCAPE)samples count:(NSUInteger)count {
     if (count > capacity) {
         return nil;
     }
@@ -126,11 +135,8 @@ struct Run {
     if (object == self) {
         return YES;
     }
-    if (![object isKindOfClass:PCMSeries.class]) {
-        return NO;
-    }
     PCMSeries* other = object;
-    if (other.count != _count) {
+    if (![other isKindOfClass:PCMSeries.class] || other.count != _count) {
         return NO;
     }
     for (NSUInteger i = 0; i < _count;) {
@@ -150,7 +156,7 @@ struct Run {
 @end
 ```
 
-The slice checks `location` before subtracting it. Comparing `NSMaxRange(range)` with the count alone would let an overflowing endpoint wrap. The empty slice at `count` is valid, and indexing at `count` returns `nil`. The fold borrows its step for the duration of the call and returns the seed unchanged for an empty interval. Casting the run length before multiplying keeps a negative sample in signed arithmetic.
+The slice checks `location` before subtracting it. Comparing `NSMaxRange(range)` with the count alone would let an overflowing endpoint wrap. The empty slice at `count` is valid, and indexing at `count` returns `nil`. The fold borrows its step for the duration of the call and returns the seed unchanged for an empty interval. Casting the run length before multiplying keeps a negative sample in signed arithmetic. The count bound proves that `sum` fits starting at zero. A different seed or step needs its own bound.
 
 ### [01.1]-[RUN_BOUNDARIES]
 
@@ -169,7 +175,7 @@ Silence answers for the whole request. Packed storage can answer one sample at a
     NSData* _data;
 }
 
-- (instancetype)initWithSamples:(const int16_t*)samples count:(NSUInteger)count {
+- (instancetype)initWithSamples:(const int16_t* NS_NOESCAPE)samples count:(NSUInteger)count {
     self = [super initWithCount:count];
     if (self) {
         _data = [NSData dataWithBytes:samples length:count * sizeof(*samples)];
@@ -247,17 +253,21 @@ PCMSeries* window = joined[key];
 
 `window[0]` is `@5`, `window[3]` is `@0` and `window[4]` is `nil`. Comparing the window with packed `[5, 0, 0, 0]` consumes one zero at a time because only one side guarantees three. Both hashes are `4 ^ 5`, or 1. The permutation `[0, 5, 0, 0]` collides but fails at index zero. [Equal objects must have equal hashes](https://developer.apple.com/documentation/objectivec/nsobjectprotocol/isequal(_:)). A workload with many permutations benefits from an order-sensitive hash.
 
-A reduction independent of storage must give the same answer when a run splits. For an order-sensitive example, `h ↦ 3h + sample` in unsigned arithmetic, starting at zero, gives 135 and 45 for those two permutations. Each run applies an affine map `h ↦ ah + b`. Combining the left map then the right gives `(a₂a₁, a₂b₁ + b₂)`. Repeated squaring computes the map for a million zeros in logarithmically many steps.
+A reduction independent of storage must satisfy `step(s, x, m + n) = step(step(s, x, m), x, n)` for every legal split. Counting calls fails this law. The window would report two runs and its packed copy four. Adding `x × length` satisfies it. Side effects that expose how often the step ran can still reveal the representation.
+
+For an order-sensitive hash, `h ↦ 3h + sample` in unsigned arithmetic, starting at zero, gives 135 and 45 for those two permutations. Each run applies an affine map `h ↦ ah + b`. Combining the left map then the right gives `(a₂a₁, a₂b₁ + b₂)`. Repeated squaring computes the map for a million zeros in logarithmically many steps.
 
 A slice keeps its parent alive. Copy a small, long-lived excerpt into packed storage to release a large parent. Nested slices can refer directly to the original series by adding their checked offsets. Repeated one-sided joins give linear depth. A balanced tree with cached counts bounds each descent logarithmically. For a full traversal, visiting children in order with a shared accumulator avoids descending from the root for every run.
 
 ## [02]-[MESSAGE_DISPATCH]
 
-`id<PCMSamples> samples = window;` gives Clang the declaration of `sum`, including its `NSInteger` result. `[samples sum]` finds the implementation on `PCMSeries`. The sum invokes `foldFrom:step:`, whose `firstRunInRange:` sends reach the actual slice. An erased `id` can leave Clang choosing among incompatible visible declarations. `@selector(sum)` identifies the operation. The declaration supplies its return convention.
+`id<PCMSamples> samples = window;` gives Clang the declaration of `sum`, including its `NSInteger` result. `[samples sum]` finds the implementation on `PCMSeries`. The sum invokes `foldFrom:step:`, whose `firstRunInRange:` sends reach the actual slice. The selector `@selector(sum)` names the operation. The visible declaration determines how to pass arguments, receive the result and balance ownership. The receiver determines which implementation runs.
+
+Two unrelated classes can declare `sum` with results `NSInteger` and `double`. Sending to an unqualified `id` can leave Clang with conflicting declarations. Casting the result of the send is too late. The caller may already have read the wrong register. Give the receiver a type that states the contract before the send.
 
 [Message lookup](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtHowMessagingWorks.html) starts at the receiver's class and can hit a cached inherited method. `[super initWithCount:range.length]` keeps the same receiver and starts lookup at the superclass of the class that defines the calling method. A send to `self` inside that initializer resumes ordinary dispatch. A class message takes a class object as receiver and searches its metaclass.
 
-A [message to `nil`](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocObjectsClasses.html) evaluates its arguments. If `samples` is missing, `samples[0]` returns `nil` and `[samples sum]` returns zero. That loses the difference between a missing series, an empty one and a genuine sum of zero. Establish the receiver before requesting a result that needs this distinction. Aggregate returns depend on the calling convention. A nil send cannot promise a valid `struct Run` or a constructed C++ value.
+A [message to `nil`](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocObjectsClasses.html) evaluates its arguments. With a missing `samples`, `samples[0]` returns `nil` and `[samples sum]` returns zero. Try `[samples foldFrom:7 step:add]` with a valid addition block. An empty series returns 7. A missing receiver returns 0 without entering the method. Even an all-zero aggregate would violate the positive length required of a `Run`. Establish a live receiver before relying on that invariant or on the construction of a C++ result.
 
 ### [02.1]-[BINDING_TIME]
 
@@ -265,6 +275,7 @@ A meter first reports a signed sample. Change it to report magnitude after obtai
 
 ```objectivec
 #import <objc/runtime.h>
+#include <stdlib.h>
 
 @interface PCMMeter : NSObject
 - (NSInteger)reading:(int16_t)sample;
@@ -275,7 +286,7 @@ A meter first reports a signed sample. Change it to report magnitude after obtai
 @end
 
 static NSInteger magnitude(id self, SEL _cmd, int16_t sample) {
-    return sample < 0 ? -(NSInteger)sample : sample;
+    return abs(sample);
 }
 
 static NSArray<NSNumber*>* readings(void) {
@@ -295,11 +306,13 @@ static NSArray<NSNumber*>* readings(void) {
 
 `readings()` returns `@[@(-2), @2]`. Both calls execute after replacement. The saved `IMP` still names the original function. The send looks up `reading:` and reaches `magnitude`. [`method_setImplementation`](https://developer.apple.com/documentation/objectivec/method_setimplementation(_:_:)) returns the displaced implementation. `class_getInstanceMethod` searches ancestors, so replacing a method inherited from a superclass would change that superclass's entry. Install an override on the intended subclass when it inherits the method.
 
-Call a bound implementation only with a live compatible receiver and its selector as `self` and `_cmd`. Match the method's ABI, including its result, arguments, variadic status and calling convention. Preserve [ARC ownership](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#retainable-object-pointers-as-operands-and-arguments), including consumed arguments and retained results. A cast supplies none of the missing facts. The call bypasses nil handling, forwarding and later overrides.
+Call a bound implementation with a live compatible receiver and its selector as `self` and `_cmd`. The function pointer must match the method's ABI, including result, arguments, variadic status and calling convention. Preserve [consumed arguments and retained results](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#consumed-parameters) as well. The call bypasses nil handling, forwarding and later overrides.
+
+`performSelector:withObject:` takes and returns objects. Boxing `-2` would pass an object pointer where `reading:` expects an `int16_t`. An explicit [`objc_msgSend`](https://developer.apple.com/documentation/objectivec/objc_msgsend) call would still need the correct function pointer type and the entry point for the target's return convention. The typed send gives Clang both decisions and keeps lookup dynamic.
 
 ### [02.2]-[MISSING_METHODS]
 
-[Dynamic resolution](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtDynamicResolution.html) gives `+resolveInstanceMethod:` a chance to add a missing method to the class. `+resolveClassMethod:` installs on the metaclass. Even `respondsToSelector:` can trigger resolution. A proxy that redirects `reading:` can supply another receiver from `forwardingTargetForSelector:`. Keep one strong local across a support query and a send to a weak delegate.
+[Dynamic resolution](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtDynamicResolution.html) gives `+resolveInstanceMethod:` a chance to add a missing method to the class. `+resolveClassMethod:` installs on the metaclass. Even `respondsToSelector:` can trigger resolution. A proxy that redirects `reading:` can supply another receiver from `forwardingTargetForSelector:`.
 
 [Full forwarding](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtForwarding.html) needs a stable `methodSignatureForSelector:` so Foundation can construct the `NSInvocation` passed to `forwardInvocation:`. If a proxy obtains the signature from one meter and a replacement expects `double` where the original took `int16_t`, the two can read different registers. Use the declared signature for every target and keep the proxy's support answers consistent with its routing.
 
@@ -307,11 +320,38 @@ Call a bound implementation only with a live compatible receiver and its selecto
 
 `@protocol(PCMSamples)` refers to runtime metadata. Conformance, an implementation in a method list and the ability to forward a selector are separate facts. [`objc_non_runtime_protocol`](https://clang.llvm.org/docs/AttributeReference.html#objc-non-runtime-protocol) allows static qualification but forbids the protocol expression. `objc_getProtocol` cannot find it. Ordinary parent protocols still appear in runtime conformance records.
 
-[`objc_direct`](https://clang.llvm.org/docs/AttributeReference.html#objc-direct) binds a method within the linkage unit. Clang preserves nil handling and class initialization and emits no runtime method entry. A direct method cannot override, be overridden or satisfy a protocol requirement. `firstRunInRange:` needs overriding, `sum` satisfies a protocol and an observed setter must allow interception. All three require dynamic dispatch. `direct` applies to property accessors and `objc_direct_members` to eligible members of a declaration.
+[`objc_direct`](https://clang.llvm.org/docs/AttributeReference.html#objc-direct) binds a method within the linkage unit. Clang preserves nil handling and class initialization and emits no runtime method entry. A direct method cannot override, be overridden, satisfy a protocol requirement or receive a `super` send. `firstRunInRange:` needs overriding, `sum` satisfies a protocol and an observed setter must allow interception. All three require dynamic dispatch. `direct` applies to implicit property accessors. `objc_direct_members` on an implementation leaves earlier ordinary declarations dynamic.
+
+### [02.3]-[AVAILABILITY]
+
+A display may subscribe to a sum without requiring every display to implement it. Give the optional message a signature and ask the particular receiver before doing the work.
+
+```objectivec
+@protocol PCMDisplay <NSObject>
+@optional
+- (void)showSum:(NSInteger)total;
+@end
+
+static void publish(id<PCMDisplay> _Nullable display, id<PCMSamples> _Nullable series) {
+    if (series && [display respondsToSelector:@selector(showSum:)]) {
+        [display showSum:[series sum]];
+    }
+}
+```
+
+Passing a weak property as `publish(self.display, window)` loads it once. The same live display answers the query and receives 5. A missing display or one without the method costs no traversal. A present empty series publishes 0. The protocol gives Clang the signature. The support query alone establishes no argument or result types.
+
+Platform availability answers a different question. `__has_include` tests header visibility and `__has_feature` tests the compiler mode. For an API introduced above the deployment target, propagate its `API_AVAILABLE` requirement to the caller or put the use inside the guarded arm of [`if (@available(…))`](https://clang.llvm.org/docs/LanguageExtensions.html#objective-c-available). The final `*` admits unlisted platforms at their existing deployment targets. It cannot make an `API_UNAVAILABLE` declaration usable.
+
+When `showSum:` itself requires a newer system, put the support query and send inside that arm. [Clang recognizes the availability test](https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/lib/Sema/SemaAvailability.cpp#L1052-L1095) as the condition of the `if`, allowing parentheses and negation. Storing the test in a `BOOL`, combining it with `&&` or using `?:` loses that proof. Keep the two decisions outside the fold. For an independently optional weak-imported C function, test the function address before calling it.
 
 ## [03]-[STATIC_CONTRACTS]
 
-`instancetype` on `initWithCount:` lets the caller keep the allocated subclass type even though initialization can replace the receiver or fail. The cluster factory returns `PCMSeries*` because a send to an arbitrary subclass can select `PCMZeroRun`. A factory returning `instancetype` would promise a related result for that subclass too. A designated initializer initializes through a superclass designated initializer. Convenience initializers delegate within the class. [`NS_DESIGNATED_INITIALIZER` and `NS_REQUIRES_SUPER`](https://clang.llvm.org/docs/AttributeReference.html) let Clang diagnose broken delegation and omitted superclass calls respectively.
+`instancetype` relates the static result to the receiver. `[[PCMZeroRun alloc] initWithCount:4]` has type `PCMZeroRun*` even though an initializer can replace its receiver. The inherited factory call `[PCMPacked seriesWithSamples:NULL count:4]` also produces silence. Here `instancetype` would let a caller use the result as a `PCMPacked*`. Returning `PCMSeries*` allows both representations. Nullability separately describes whether construction can fail.
+
+[`NS_DESIGNATED_INITIALIZER`](https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/test/SemaObjC/attr-designated-init.m#L353-L400) identifies the paths that call a superclass designated initializer. Convenience initializers delegate within their class. A subclass introducing a designated initializer must account for each inherited designated initializer. `NS_REQUIRES_SUPER` requires an override to call the superclass implementation of that method.
+
+`NS_UNAVAILABLE` diagnoses calls through a visible declaration. It leaves runtime lookup intact. Restricting subclassing on the cluster root would also forbid the private representations. An independent implementation can adopt `PCMSamples` without inheriting the cluster's storage assumptions.
 
 `readonly` exposes a getter. The factory's byte copy, the stable members of each view and the absence of writers make the data immutable. Overriding `+accessInstanceVariablesDirectly` closes [key-value coding's fallback to ivars](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/KeyValueCoding/SearchImplementation.html). A copy of a mutable array freezes its membership while sharing its elements. A mutable sample object would still be able to change the sum and invalidate a dictionary key.
 
@@ -325,9 +365,11 @@ A class extension can redeclare a public `readonly` property as `readwrite` for 
 | :-----: | :-------------------------- | :------------------------------------------------------------------------ |
 |  [01]   | `id<PCMSamples, NSCopying>` | Sampling and copying on any conforming object                             |
 |  [02]   | `NSObject<PCMSamples>*`     | The class interface and the sampling protocol                             |
-|  [03]   | `__kindof PCMSeries*`       | A context-selected subclass with no runtime downcast check                |
+|  [03]   | `__kindof PCMSeries*`       | Implicit narrowing to a subclass without a runtime check                  |
 |  [04]   | `NSArray<PCMSeries*>*`      | A typed read that can widen to `NSArray<NSObject*>*` by covariance        |
 |  [05]   | `__contravariant Item`      | A consumer of `NSObject*` wherever a consumer of `PCMSeries*` is required |
+
+`PCMSamples` inherits the `NSObject` protocol, so `id<PCMSamples>` permits `respondsToSelector:`. The [`NSObject` class](https://developer.apple.com/documentation/objectivec/nsobject-swift.class/method(for:)) adds `methodForSelector:`. An `NSObject<PCMSamples>*` promises both interfaces. For a factory passed as a class object, declare its `+` methods in a protocol and qualify `Class` with that protocol. A class object and an instance supply different sets of methods.
 
 Lightweight generics specialize declarations. The runtime class of an array cannot establish the element types of an archive. Decode the elements before treating them as series. A producer can declare `__covariant Item`. A container that both reads and writes needs invariance, since widening a writable array would let a caller insert an arbitrary object among series.
 
@@ -356,7 +398,7 @@ static NSArray<NSNumber*>* selected(NSArray<NSNumber*>* peaks, BOOL (NS_NOESCAPE
 }
 ```
 
-`selected(@[@9, @4, @8], ^BOOL(double value) { return value >= 8; })` selects indexes `{0, 2}` and returns `@[@9, @8]`. The caller supplies a live block. `NS_NOESCAPE` lets `selected` borrow it through the synchronous [predicate search](https://developer.apple.com/documentation/foundation/nsarray/indexesofobjects(passingtest:)). Use `indexOfObjectPassingTest:` to stop at the first match. The `BOOL*` stop slot belongs to its invocation. Write `YES` to stop an enumeration. Concurrent enumeration may have started other invocations already.
+`selected(@[@9, @4, @8], ^BOOL(double value) { return value >= 8; })` selects indexes `{0, 2}` and returns `@[@9, @8]`. The caller supplies a live block. `NS_NOESCAPE` permits a borrow through the [predicate search](https://developer.apple.com/documentation/foundation/nsarray/indexesofobjects(passingtest:)). It promises that no use survives the call. Scheduling and order come from the enumeration API. Use `indexOfObjectPassingTest:` to stop at the first match. The `BOOL*` stop slot belongs to its invocation. Write `YES` to stop an enumeration. Concurrent enumeration may have started other invocations already.
 
 An `NSEnumerator` offers one object per pull. [Fast enumeration](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocFastEnumeration.html) hands out batches. Keep the item buffer, its objects and the mutation marker alive until the consumer finishes the batch. ARC keeps the collection alive and uses unsafe-unretained batch slots. A mutation marker can detect invalidated traversal. It supplies no synchronization for writes to the collection or its elements.
 
@@ -375,8 +417,11 @@ For each frame require a clear clipping flag and either a peak of at least 8 or 
 #include <variant>
 #import <Foundation/Foundation.h>
 
-enum Field : NSUInteger { clipped, peak, rms };
-typedef double (^PCMReadField)(Field);
+typedef NS_CLOSED_ENUM(NSUInteger, PCMField) {
+    PCMFieldClipped, PCMFieldPeak, PCMFieldRMS
+};
+
+typedef double (^PCMReadField)(PCMField);
 typedef BOOL (^PCMTest)(PCMReadField);
 
 struct Predicate {
@@ -384,7 +429,7 @@ struct Predicate {
     PCMTest matches;
 };
 
-static Predicate compare(Field field, BOOL (^ _Nonnull accept)(double)) {
+static Predicate compare(PCMField field, BOOL (^ _Nonnull accept)(double)) {
     return {[NSIndexSet indexSetWithIndex:field],
             [^BOOL(PCMReadField read) { return accept(read(field)); } copy]};
 }
@@ -403,12 +448,14 @@ static Predicate compound(const auto& quantify, const std::same_as<Predicate> au
 }
 ```
 
+Each reader accepts one field. [`NS_CLOSED_ENUM`](https://clang.llvm.org/docs/AttributeReference.html#enum-extensibility) promises that the producer supplies only these cases. Use `NS_ENUM` when a new case can reach an existing consumer. A set of indexes can request fields 0 and 1 together. Bitwise OR would lose field 0 because `0 | 1` is 1. Use `NS_OPTIONS` for independently combinable bits.
+
 Build the query once in the function that will consume the source.
 
 ```objectivecpp
-const auto clear = compare(clipped, ^BOOL(double value) { return value == 0; });
-const auto high = compare(peak, ^BOOL(double value) { return value >= 8; });
-const auto sustained = compare(rms, ^BOOL(double value) { return value >= 3; });
+const auto clear = compare(PCMFieldClipped, ^BOOL(double value) { return value == 0; });
+const auto high = compare(PCMFieldPeak, ^BOOL(double value) { return value >= 8; });
+const auto sustained = compare(PCMFieldRMS, ^BOOL(double value) { return value >= 3; });
 const auto audible = compound(std::ranges::all_of, clear, compound(std::ranges::any_of, high, sustained));
 ```
 
@@ -439,15 +486,13 @@ public:
     const NSUInteger count;
 
     static std::optional<Demand> make(std::integral auto value) {
-        if (!std::in_range<NSUInteger>(value)) {
-            return std::nullopt;
-        }
-        return Demand{static_cast<NSUInteger>(value)};
+        return std::in_range<NSUInteger>(+value)
+            ? std::optional{Demand{static_cast<NSUInteger>(value)}} : std::nullopt;
     }
 };
 
 static std::variant<Source_end, Request_error, Caller_stopped, Limit_reached>
-deliver(id<PCMFrameSource> _Nullable source, const Predicate& selection, Field projection, Demand demand,
+deliver(id<PCMFrameSource> _Nullable source, const Predicate& selection, PCMField projection, Demand demand,
         BOOL (NS_NOESCAPE ^ _Nullable receive)(double)) {
     if (!demand.count) {
         return Limit_reached{};
@@ -482,13 +527,15 @@ deliver(id<PCMFrameSource> _Nullable source, const Predicate& selection, Field p
 }
 ```
 
-[`std::in_range`](https://eel.is/c++draft/utility.intcmp) compares a signed or unsigned integer with the destination range before conversion. `Demand::make(-1)` fails. `Demand::make(0)` succeeds. With zero demand the driver returns `Limit_reached` without pulling, even if the source is absent. With positive demand, a missing source or sink is a request error. A missing reader in a successful frame is malformed input. Calling a null block has undefined behavior.
+[`std::in_range`](https://eel.is/c++draft/utility.intcmp) requires a signed or unsigned integer type. `std::integral` also admits `bool` and plain `char`. [Unary `+`](https://eel.is/c++draft/expr.unary.op) promotes those without narrowing a wide count. Compare before converting to `NSUInteger`. `Demand::make(-1)` fails and `Demand::make(0)` succeeds.
+
+Zero demand returns `Limit_reached` without pulling, even if the source is absent. With positive demand, a missing source or sink is a request error. A missing reader in a successful frame is malformed input. Calling a null block has undefined behavior.
 
 Given `id<PCMFrameSource> source`, project `peak` and request two deliveries. A sink returning `YES` wants another result. The sink below stops after receiving a value of 4 or less. The optional result is empty only for an invalid demand.
 
 ```objectivecpp
 const auto outcome = Demand::make(2).transform([&](Demand demand) {
-    return deliver(source, audible, peak, demand, ^BOOL(double value) { return value > 4; });
+    return deliver(source, audible, PCMFieldPeak, demand, ^BOOL(double value) { return value > 4; });
 });
 ```
 
@@ -513,7 +560,9 @@ A decoder lends six bytes for one callback. The producer may reuse the buffer as
 
 [ARC method families](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#method-families) describe ownership at a call. For eligible object-returning methods, ignore leading underscores in the first selector component. A family name matches at the start if it ends the component or precedes a character outside `a` through `z`. `newSeries` belongs to `new`. `newspaper` uses the ordinary convention. `alloc`, `new`, `copy` and `mutableCopy` return an owned result, written `+1`. An ordinary result such as `[NSData dataWithBytes:bytes length:length]` is `+0`. A strong local can own either result.
 
-`init` consumes the owned receiver and returns an owned, possibly different object or `nil`. Assigning the superclass result back to `self` in the series preserves that replacement. `objc_method_family(none)`, `ns_returns_retained`, `ns_returns_not_retained` and `ns_consumed` can change the operations generated at a call without changing the pointer layout.
+`init` consumes the owned receiver and returns an owned, possibly different object or `nil`. Assigning the superclass result back to `self` preserves that replacement. The immutable series returns `self` from `copyWithZone:`. The identity stays the same, yet the caller acquires an independent `+1`. Changing the selector to `snapshotWithZone:` would change the default ownership convention with the same body.
+
+`objc_method_family(none)` removes an inferred family. `ns_returns_retained` and `ns_returns_not_retained` specify result ownership. A parameter marked [`ns_consumed`](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#consumed-parameters) transfers a `+1` to the callee. Sending to nil with a consumed argument other than `self` has undefined behavior. No callee would balance the transfer. The declaration, every override and any function pointer used to call the method must agree on ownership even when the argument layout is identical.
 
 | [INDEX] | [SLOT]                | [BEHAVIOR]                                                                        |
 | :-----: | :-------------------- | :-------------------------------------------------------------------------------- |
@@ -526,9 +575,11 @@ If the display may disappear, capture a weak reference and load it into one stro
 
 ### [05.2]-[INTERIOR_POINTERS]
 
-`NSData.bytes` is an [interior pointer](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#interior-pointers). An ordinary automatic strong local can release its object after the last use. For `NS_RETURNS_INNER_POINTER`, ARC keeps the receiver alive at least until the calling function's last use of the pointer or its derivatives, or until the autorelease pool is restored, whichever comes first. A direct load from a precise strong slot needs no extra extension. `objc_precise_lifetime` keeps the local's ownership through scope exit.
+[`NSData.bytes`](https://developer.apple.com/documentation/foundation/nsdata/bytes) can be null for empty data. For immutable data the bytes remain valid until deallocation. Mutation of `NSMutableData` can invalidate the pointer earlier, even if a strong reference keeps the object alive.
 
-A worker that runs after the function returns needs its own owner. Capture the immutable snapshot and obtain `bytes` on the worker. Mutating `NSMutableData` can invalidate a pointer even while the object remains alive. Wrapping borrowed memory with a no-copy initializer still requires stable storage through the last read. Copying an already immutable wrapper may simply return that wrapper.
+An ordinary automatic strong local can release its object after its last use. For an [interior pointer](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#interior-pointers) marked `NS_RETURNS_INNER_POINTER`, ARC extends the receiver's lifetime at least to the earlier of two events. One is the last use of the pointer or its derivatives in the calling function. The other is restoration of the autorelease pool. A receiver loaded directly from a strong local marked `objc_precise_lifetime` needs no extra extension because that local keeps its ownership through scope exit.
+
+A worker that runs after the function returns needs its own owner. Capturing `const void* bytes = snapshot.bytes` copies only an address. Capture the immutable snapshot and obtain `bytes` on the worker. Wrapping borrowed memory with a no-copy initializer still requires stable storage through the last read. Copying an already immutable wrapper may simply return that wrapper.
 
 `@autoreleasepool` limits temporary objects on the executing thread. An outer strong reference can keep a reading across a pool drain. Put the pool around one frame's work when a long enumeration creates many temporary objects.
 
@@ -539,7 +590,8 @@ To give another consumer a view into the immutable snapshot, use a [Dispatch dat
 ```objectivec
 #import <dispatch/dispatch.h>
 
-static dispatch_data_t share(NSData* snapshot, dispatch_queue_t disposalQueue) {
+static dispatch_data_t share(NSData* _Nonnull data, dispatch_queue_t _Nonnull disposalQueue) {
+    NSData* snapshot = [data copy];
     if (!snapshot.length) {
         return dispatch_data_empty;
     }
@@ -550,7 +602,7 @@ static dispatch_data_t share(NSData* snapshot, dispatch_queue_t disposalQueue) {
 }
 ```
 
-The empty case creates no ownership obligation. For six bytes the retained bridge supplies one `+1`. Copies of the destructor block copy the raw context address. A subrange can keep the storage alive after the original Dispatch object is gone. The destructor transfers the `+1` back to ARC exactly once. `DISPATCH_DATA_DESTRUCTOR_FREE` would require a buffer suitable for `free`, which the accessor never promised.
+`NSData*` also admits mutable input. Hold it stable during `copy`. The immutable result owns the view that Dispatch will use. Empty data requires no disposal. For six bytes the retained bridge supplies one `+1`. Copies of the destructor block copy the raw context address. A subrange can keep the storage alive after the original Dispatch object is gone. The destructor transfers the `+1` back to ARC exactly once. `DISPATCH_DATA_DESTRUCTOR_FREE` would require a buffer suitable for `free`, which the accessor never promised.
 
 [Core Foundation](https://developer.apple.com/library/archive/documentation/CoreFoundation/Conceptual/CFMemoryMgmt/Concepts/Ownership.html) Get results generally borrow. Create and Copy results confer ownership even when the operation reuses an existing object. `CFBridgingRelease` transfers an owned compatible object to ARC. [`__bridge`](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#bridged-casts) changes the pointer type without changing ownership. Use documented toll-free pairs for calls requiring compatible object representations. A callback registration that accepts a context must specify the final use. A removal request can return before outstanding callbacks finish.
 
@@ -572,7 +624,7 @@ __attribute__((objc_subclassing_restricted))
 - (nullable instancetype)initWithHandler:(PCMHandler)handler NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 + (instancetype)new NS_UNAVAILABLE;
-- (void)completeWithBytes:(const void* _Nullable)bytes length:(NSUInteger)length;
+- (void)completeWithBytes:(const void* _Nullable NS_NOESCAPE)bytes length:(NSUInteger)length;
 - (void)cancel;
 @end
 
@@ -593,17 +645,14 @@ NS_ASSUME_NONNULL_END
     return self;
 }
 
-- (nullable PCMHandler)claim {
+- (nullable PCMHandler)claim __attribute__((objc_direct)) {
     @synchronized (self) {
         return std::exchange(_handler, nullptr);
     }
 }
 
-- (void)completeWithBytes:(const void* _Nullable)bytes length:(NSUInteger)length {
-    if (length && !bytes) {
-        return;
-    }
-    PCMHandler handler = [self claim];
+- (void)completeWithBytes:(const void* _Nullable NS_NOESCAPE)bytes length:(NSUInteger)length {
+    PCMHandler handler = bytes || !length ? [self claim] : nullptr;
     if (!handler) {
         return;
     }
@@ -616,36 +665,82 @@ NS_ASSUME_NONNULL_END
 @end
 ```
 
-`objc_subclassing_restricted` keeps subclasses from overriding the claim. The producer keeps the delivery alive until a terminal event and the buffer stable through `completeWithBytes:length:`. A null address with a positive length leaves the handler available. A valid completion that wins copies exactly `length` bytes outside the lock. The queued block owns both the snapshot and the claimed handler. After the copy the producer can overwrite its buffer. If the handler passes the snapshot to `share`, the Dispatch storage acquires its own lifetime.
+The declaration requires a handler. The initializer also rejects nil from a dynamic caller, so every constructed delivery starts with a copied block. `objc_subclassing_restricted` prevents clients from declaring subclasses. The private [direct method](https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/test/SemaObjC/method-direct-one-definition.m#L17-L36) `claim` needs neither an override nor runtime discovery. Both terminal operations call the same implementation.
+
+The producer keeps the delivery alive until a terminal event and the buffer stable through `completeWithBytes:length:`. A null address with a positive length leaves the handler available. Zero length can claim it and deliver empty data. A valid completion that wins copies exactly `length` bytes outside the lock. The queued block owns both the snapshot and the claimed handler. After the copy the producer can overwrite its buffer. If the handler passes the snapshot to `share`, the Dispatch storage acquires its own lifetime.
 
 Cancellation that claims first discards the handler. A later completion sees a missing block and skips the copy. If completion claims first, cancellation cannot revoke delivery, even in the interval before enqueueing. A handler can reenter `cancel` or `completeWithBytes:length:` because it runs outside the lock and the slot is already empty. A nil Objective-C recipient can absorb a message. A missing block needs the explicit guard.
 
+When the producer holds a `dispatch_data_t` named `regions`, [`dispatch_data_create_map`](https://developer.apple.com/documentation/dispatch/dispatch_data_create_map) supplies a contiguous view for the call.
+
+```objectivecpp
+const void* bytes;
+size_t length;
+NS_VALID_UNTIL_END_OF_SCOPE dispatch_data_t mapping = dispatch_data_create_map(regions, &bytes, &length);
+[delivery completeWithBytes:bytes length:length];
+```
+
+The returned mapping owns the view. Keeping `regions` alone can lose the temporary contiguous storage. `NS_VALID_UNTIL_END_OF_SCOPE` applies `objc_precise_lifetime` to `mapping` so the borrow survives the copy. A consumer that accepts regions directly can avoid mapping altogether.
+
 ### [06.1]-[CAPTURES_AND_QUEUES]
 
-A block copies ordinary captured values. [`__block`](https://clang.llvm.org/docs/Block-ABI-Apple.html) shares a cell that can move to the heap through a forwarding pointer. Sharing gives no synchronization. An Objective-C++ block copies captured C++ values. A [lambda converted to a block](https://clang.llvm.org/docs/LanguageExtensions.html#interoperability-with-c-11-lambdas) copies its closure, including any references that still borrow. An escaping block created inside a lambda needs ownership of the state it will use after the lambda returns.
+A block captures an ordinary local by value. Copying the block for escape preserves strong captures and keeps weak captures weak. [`__block`](https://clang.llvm.org/docs/Block-ABI-Apple.html) shares a cell that can move to the heap through a forwarding pointer. An object in that cell is still strong by default under ARC. Sharing the cell neither breaks a retain cycle nor serializes access.
 
-The `Predicate` aggregate owns its field set and block. Copy and destruction operate on its ARC-qualified members, just as `std::vector<id>` owns its entries. Bytewise copying a live strong slot omits a retain. Moving a weak slot bytewise breaks its address registration. [ARC-qualified aggregate members](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#ownership-qualified-fields-of-structs-and-unions) can make implicit union operations unavailable. A C callback can keep a move-only C++ callable in an owned context and destroy it on final disposal.
+An Objective-C++ block copies captured C++ values. A [lambda converted to a block](https://clang.llvm.org/docs/LanguageExtensions.html#interoperability-with-c-11-lambdas) copies its closure, including any references that still borrow. An escaping block created inside a lambda needs ownership of the state it will use after the lambda returns.
+
+The `Predicate` aggregate owns its field set and block. Copy and destruction operate on its ARC-qualified members, just as `std::vector<id>` owns its entries. Bytewise copying a live strong slot omits a retain. Moving a weak slot bytewise breaks its address registration. [ARC-qualified members](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#ownership-qualified-fields-of-structs-and-unions) can make implicit union operations unavailable.
+
+Returning a [compatible record by value](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#c-c-compatibility-for-structs-and-unions-with-non-trivial-members) transfers ownership of its strong fields to the caller. Passing one by value transfers ownership of the argument's strong fields to the callee. A user-provided C++ destructor would break compatibility with the Objective-C record even if every byte offset stayed the same. A C callback can instead keep a move-only C++ callable in an owned context and destroy it on final disposal.
 
 The main queue isolates display updates. It cannot protect the producer's buffer during the earlier copy. Queues targeting the same serial queue can deadlock on synchronous redispatch despite different names. A barrier orders work submitted to its private concurrent queue. Dispatch sources can coalesce events. A [source cancellation handler](https://developer.apple.com/documentation/dispatch/dispatch_source_set_cancel_handler_f) runs after active event handling finishes, so it can close the descriptor the handler was using.
 
 ### [06.2]-[ASYNC_COMPLETION]
 
-Silent cancellation permits at most one invocation. [Swift async import](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0297-concurrency-objc.md) requires exactly one invocation on every path. An object-returning factory or initializer cannot stand in for the following operation.
+Silent cancellation gives at most one invocation. An [operation imported as Swift `async`](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0297-concurrency-objc.md) owes exactly one completion per call. Discarding the winner would leave a suspended task waiting. Declare a separate read operation.
 
 ```objectivec
-@protocol PCMReader
-- (void)readWithCompletionHandler:(void (^ _Nonnull)(NSData* _Nullable, NSError* _Nullable))completion
-    NS_SWIFT_ASYNC(1);
+typedef void (^PCMReply)(NSData* _Nullable data, NSError* _Nullable error);
+
+@protocol PCMReader <NSObject>
+- (void)readWithCompletionHandler:(nonnull PCMReply)completion;
+- (void)readWithReply:(nonnull PCMReply)reply range:(NSRange)range
+    NS_SWIFT_ASYNC(1) NS_SWIFT_ASYNC_NAME(read(range:));
 @end
 ```
 
-Both the method and the block return `void`. The annotation identifies the first parameter as the completion handler. The nullable error gives the imported `read() async throws -> Data` its throwing behavior. The winner calls `completion(snapshot, nil)` on success or `completion(nil, error)` on failure, including cancellation. Retain the operation until one of these happens. Losing paths make no call. A permitted absent success value needs `_Nullable_result` on the data parameter.
+Both methods and the block return `void`. [Swift recognizes](https://github.com/swiftlang/swift/blob/6228f6664b2322eb531f7f50b416650618600585/lib/ClangImporter/ImportName.cpp#L1374-L1541) the first method's final block from its naming convention. It imports `read() async throws -> Data`. The second method puts the block first. `NS_SWIFT_ASYNC(1)` selects that parameter by its one-based position. `NS_SWIFT_ASYNC_NAME` names the projection `read(range:)` after removing the block. An initializer or a method that also returns a synchronous request token fails the importer's shape requirements even with that annotation.
 
-`NS_SWIFT_SENDABLE` on a block requires captures safe to transfer between isolation domains. `NS_SWIFT_SENDING` requires the promised transfer of an isolated value. A block copy, a queue hop or an atomic property alone establishes neither guarantee.
+The single nullable `NSError*` supplies the throwing path. Swift [removes it from the result](https://github.com/swiftlang/swift/blob/6228f6664b2322eb531f7f50b416650618600585/lib/ClangImporter/ImportType.cpp#L3390-L3425) and expects data on success. For these declarations `reply(nil, nil)` violates the contract. If a successful search can find nothing, mark the data parameter [`_Nullable_result`](https://clang.llvm.org/docs/AttributeReference.html#nullable-result) to import `Data?`. Empty data still carries a present value.
+
+Give each read its own copied `PCMReply`. Retain the operation until success, failure or cancellation claims the reply. After unlocking, the winner calls `reply(snapshot, nil)` or `reply(nil, error)`. Cancellation must deliver its error if it wins. An invalid range must also complete. The exchange prevents a second reply but cannot ensure the first. An event source or a silently cancellable request with a completion-shaped name needs `NS_SWIFT_DISABLE_ASYNC` to prevent inference.
+
+`NS_SWIFT_SENDABLE` on a block asks Swift for a [`@Sendable` closure](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0302-concurrent-value-and-concurrent-closures.md). A parameter of that same block can carry `NS_SWIFT_SENDING` to promise [transfer of a value](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0430-transferring-parameters-and-results.md) whose non-Sendable state the sender relinquishes. Keeping a mutable alias for the next refill breaks that promise. `NS_SWIFT_MAIN_ACTOR` describes isolation to Swift callers. Objective-C code must still arrange execution on the required executor.
 
 ## [07]-[PCM_REGIONS]
 
 The same six bytes can arrive as `[FE] [] [FF 00] [00 02 00]`. Signed 16-bit little-endian pulse-code modulation (PCM) pairs logical offsets `(0, 1)`, `(2, 3)` and `(4, 5)`. A region can start with the high byte of a sample even at an aligned address. A region starting at an odd address can begin with a low byte. Track the number of bytes consumed modulo two.
+
+Give Objective-C and Objective-C++ callers one declaration in `PCMStatistics.h`. A caller can request the error or pass `NULL`. A successful dictionary always includes the count.
+
+```objectivec
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+FOUNDATION_EXPORT NSErrorDomain const PCMErrorDomain;
+
+typedef NS_ERROR_ENUM(PCMErrorDomain, PCMError) {
+    PCMErrorMissingData = 1,
+    PCMErrorIncompleteSample
+};
+
+FOUNDATION_EXPORT NSDictionary<NSString*, NSNumber*>* _Nullable
+PCMStatistics(NSData* _Nullable data, NSError* _Nullable __autoreleasing* _Nullable error);
+
+NS_ASSUME_NONNULL_END
+```
+
+Import the same header before the definitions in `.mm`. `FOUNDATION_EXPORT` gives the function and domain C [language linkage](https://eel.is/c++draft/dcl.link) there. The definitions inherit it. Keep `std::expected`, its value layout and its destruction inside the implementation. The Objective-C++ protocol returning `std::expected` in the frame query likewise belongs among callers that share that C++ ABI.
 
 ### [07.1]-[MERGING_MOMENTS]
 
@@ -659,7 +754,9 @@ Keep a count, a center and `M₂`, the sum of squared distances from the mean. T
 #include <optional>
 #include <ranges>
 #include <span>
-#import <Foundation/Foundation.h>
+#import "PCMStatistics.h"
+
+NSErrorDomain const PCMErrorDomain = @"PCMErrorDomain";
 
 struct Moments {
     std::size_t count{};
@@ -720,13 +817,6 @@ struct Decoder {
     }
 };
 
-NSErrorDomain const PCMErrorDomain = @"PCMErrorDomain";
-
-typedef NS_ERROR_ENUM(PCMErrorDomain, PCMError) {
-    PCMErrorMissingData = 1,
-    PCMErrorIncompleteSample
-};
-
 static std::expected<Moments, PCMError> measure(NSData* _Nullable data) {
     NSData* snapshot = [data copy];
     if (!snapshot) {
@@ -763,8 +853,8 @@ Independent partitions can start at even logical offsets. Split at an odd offset
 Translate the typed failure once at the Objective-C boundary. `NS_ERROR_ENUM` associates the codes with their domain. The dictionary omits unavailable estimates. A missing reading fails the operation.
 
 ```objectivecpp
-static NSDictionary<NSString*, NSNumber*>* _Nullable
-statistics(NSData* _Nullable data, NSError* _Nullable __autoreleasing* _Nullable error) {
+NSDictionary<NSString*, NSNumber*>* _Nullable
+PCMStatistics(NSData* _Nullable data, NSError* _Nullable __autoreleasing* _Nullable error) {
     const auto result = measure(data);
     if (!result) {
         if (error) {
@@ -784,6 +874,20 @@ statistics(NSData* _Nullable data, NSError* _Nullable __autoreleasing* _Nullable
 
 [`optional::transform`](https://eel.is/c++draft/optional.monadic) boxes only a present estimate. Assigning the null fallback through the keyed setter leaves the field absent. Empty input yields `@{@"count": @0}`. A single sample of 2 yields a count of 1 and a mean of 2. Two copies of 2 give a defined `sampleVariance` of `@0.0`. The fragmented reading yields `@{@"count": @3, @"mean": @0.0, @"sampleVariance": @4.0}`.
 
-Passing `&error` from an eligible strong `NSError*` local uses [autoreleasing writeback](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#passing-to-an-out-parameter-by-writeback). ARC supplies a temporary slot and writes the result back on return. The two nullable levels allow both a missing error object and a caller that passes `NULL`. Read the return value first. Success can leave an earlier error unchanged. A later callback needs independent storage. For `[FE]` alone, `statistics` returns `nil` and supplies `PCMErrorIncompleteSample` when the caller provides a slot.
+In `.m`, pass the same local to two calls. Predict what the second call changes.
 
-An `NSError` reports an expected failure. An `NSException` follows Objective-C `@try`, `@catch` and `@finally` rules. [ARC cleanup during exception unwinding](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#exceptions) for automatic strong locals defaults off in `.m` and on in `.mm`. Weak slots have separate cleanup rules. Only the arithmetic and bounded byte reads are `noexcept`. An exception escaping a [nonthrowing C++ function](https://eel.is/c++draft/except.terminate) invokes `std::terminate`. Translate exceptions from fallible native work inside that boundary and before they can unwind through a foreign callback. `extern "C"` specifies [language linkage](https://eel.is/c++draft/dcl.link). A C caller still needs a compatible layout or an opaque handle with paired creation, borrowing and destruction rules.
+```objectivec
+const uint8_t low = 0xfe;
+NSData* fragment = [NSData dataWithBytes:&low length:sizeof(low)];
+NSError* error = nil;
+NSDictionary<NSString*, NSNumber*>* partial = PCMStatistics(fragment, &error);
+NSDictionary<NSString*, NSNumber*>* empty = PCMStatistics([NSData data], &error);
+```
+
+`partial` is nil and `error.code` is `PCMErrorIncompleteSample`. `empty` contains `@{@"count": @0}` and `error` still holds the first failure. Read the return value first. For this function [ARC writeback](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#passing-to-an-out-parameter-by-writeback) starts an `__autoreleasing` temporary with the strong local's current value and assigns it back after the call. The success path never writes the slot. An Objective-C method parameter marked `out` skips the initial copy.
+
+Pass the address of an automatic local for this conversion. An ivar's address cannot substitute for it. A write to the temporary need not be visible through the original variable during the call. An escaping callback needs its own result channel.
+
+An `NSError` reports an expected failure. An `NSException` follows Objective-C `@try`, `@catch` and `@finally` rules. [ARC cleanup during exception unwinding](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#exceptions) for automatic strong locals defaults off in `.m` and on in `.mm`. With exceptions enabled, ARC destroys weak slots as their scopes unwind. Only the arithmetic and bounded byte reads are `noexcept`. An exception escaping a [nonthrowing C++ function](https://eel.is/c++draft/except.terminate) invokes `std::terminate`. Translate exceptions from fallible native work inside that boundary and before they can unwind through a foreign callback.
+
+The Foundation declaration still requires an Objective-C reader. A plain C consumer needs a C representation, such as bytes with a length and an opaque result with a release operation. `extern "C"` alone supplies neither a layout nor an ownership convention. A [Clang module](https://clang.llvm.org/docs/Modules.html) can expose the same declarations through `@import`. `NS_SWIFT_NAME` or [API notes](https://clang.llvm.org/docs/APINotes.html) can change the spelling a Swift caller sees while leaving the linked function and the Objective-C selectors intact.
