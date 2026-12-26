@@ -1,6 +1,7 @@
 #include "graphics/scheduling/pipelines.hpp"
 
 #include <os/log.h>
+#include <uuid/uuid.h>
 
 #include <algorithm>
 #include <limits>
@@ -103,7 +104,10 @@ auto Pipelines::save() -> void {
         std::filesystem::rename(staged_archive_, kept, refused);
         const auto trim = [&] {
             staged_archive_.clear();
-            const auto previous = [&](const Archive_file& file) { return file.path != kept && [[NSUUID alloc] initWithUUIDString:@(file.path.stem().c_str())] != nil; };
+            const auto previous = [&](const Archive_file& file) {
+                uuid_t identifier{};
+                return file.path != kept && uuid_parse(file.path.stem().c_str(), identifier) == 0;
+            };
             std::ranges::for_each(archive_files(folder_) | std::views::filter(previous) | std::views::drop(archive_limit - 1U), [](const Archive_file& file) static {
                 std::error_code ignored{};
                 std::filesystem::remove(file.path, ignored);
