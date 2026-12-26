@@ -29,22 +29,23 @@ local function writes(run: String): CommandSpec = new CommandSpec {
 }
 
 local macOS = platform.current.operatingSystem.name == "macOS"
-local useCheckout = "(\(macOS) || env('BOATPARTY') != '' || exec_ok('test -d node_modules'))"
+local function available(path: String): String =
+  "(\(macOS) || env('BOATPARTY') != '' || exec_ok('test -x \(path)'))"
+
+local node = available("node_modules/.bin")
+local venv = available(".venv/bin/python")
 
 // --- [DEPENDENCY_FOLDERS]
 
-local dependent: Mapping<String, Step> = new {
-  // --- [WEB]
-
+local web: Mapping<String, Step> = new {
   ["oxfmt"] = (Builtins.oxfmt) {
-    glob = "**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx,json,jsonc,json5}"
+    glob = List("**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx,json,jsonc,json5}")
     depends = List("ast-grep", "oxlint", "stylelint")
     check_diff = null
   }
 
   ["infra-sdks"] = new Step {
-    glob = "infra/**/*.ts"
-    condition = "!exec_ok('test -d infra/sdks')"
+    glob = List("infra/**/*.ts")
     env { ["NX_ENABLED_PLUGINS"] = "pulumi" }
     check = writes("nx codegen @rasm/infra")
   }
@@ -64,12 +65,12 @@ local dependent: Mapping<String, Step> = new {
   }
 
   ["dprint"] = (Builtins.dprint) {
-    glob = "**/*.{css,html}"
+    glob = List("**/*.{css,html}")
     depends = "stylelint"
   }
+}
 
-  // --- [PYTHON]
-
+local python: Mapping<String, Step> = new {
   local scripts = new Step {
     glob = List("**/*.py", "**/*.py.lock")
     shell = bash
@@ -137,11 +138,20 @@ local dependent: Mapping<String, Step> = new {
   }
 
   ["vulture"] = new Step {
-    glob = "**/*.py"
+    glob = List("**/*.py")
     workspace_indicator = "pyproject.toml"
     check = reads(#"[ "{{workspace}}" != . ] || vulture {{files}}"#)
     diagnostic_format = "gcc"
   }
+}
+
+local function remote(steps: Map<String, Step>, missing: String): Step = new Step {
+  glob = steps.values.flatMap((step) -> step.glob).distinct
+  condition = missing
+  exclusive = true
+  local nested = "navgan run hk check \(steps.keys.map((name) -> "--step \(name)").join(" "))"
+  check = reads("\(nested) --check {{files}}")
+  fix = writes("\(nested) {{files}}")
 }
 
 // --- [CONFIGURED]
@@ -149,10 +159,11 @@ local dependent: Mapping<String, Step> = new {
 local configured: Mapping<String, Step> = new {
   local cFamily = "c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp"
 
-  for (name, step in dependent) {
-    [name] = (step) {
-      condition = List(useCheckout, step.condition).filter((clause) -> clause != null).join(" && ")
-    }
+  for (name, step in web) {
+    [name] = (step) { condition = node }
+  }
+  for (name, step in python) {
+    [name] = (step) { condition = venv }
   }
 
   // --- [FILES]
@@ -394,20 +405,9 @@ local configured: Mapping<String, Step> = new {
 
   // --- [DEPENDENCY_FOLDERS]
 
-  ["dependencies"] = new Step {
-    glob =
-      dependent
-        .toMap()
-        .values
-        .flatMap((step) -> if (step.glob is List) step.glob else List(step.glob))
-        .distinct
-    condition = "!\(useCheckout)"
-    exclusive = true
-    local nested =
-      "navgan run hk check \(dependent.toMap().keys.map((name) -> "--step \(name)").join(" "))"
-    check = reads("\(nested) --check {{files}}")
-    fix = writes("\(nested) {{files}}")
-  }
+  ["dependencies"] = remote(web.toMap() + python.toMap(), "!\(node) && !\(venv)")
+  ["web-dependencies"] = remote(web.toMap(), "!\(node) && \(venv)")
+  ["python-dependencies"] = remote(python.toMap(), "\(node) && !\(venv)")
 }
 
 // --- [HOOKS]
