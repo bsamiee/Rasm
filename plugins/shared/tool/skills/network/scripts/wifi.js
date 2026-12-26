@@ -9,21 +9,25 @@ ObjC.import('unistd');
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const modes = ['none', 'station', 'ibss', 'hostAP'];
 const protocols = ['none', '802.11a', '802.11b', '802.11g', '802.11n', '802.11ac', '802.11ax', '802.11be'];
 const securities = ['none', 'wep', 'wpaPersonal', 'wpaPersonalMixed', 'wpa2Personal', 'personal', 'dynamicWEP', 'wpaEnterprise', 'wpaEnterpriseMixed', 'wpa2Enterprise', 'enterprise', 'wpa3Personal', 'wpa3Enterprise', 'wpa3Transition', 'owe', 'oweTransition'];
 const widths = [0, 20, 40, 80, 160];
-const severity = ['none', 'low', 'moderate', 'high', 'severe'];
+const severities = ['none', 'low', 'moderate', 'high', 'severe'];
+const levels = [
+    { peak: -82, total: -82 },
+    { peak: -72, total: -72 },
+    { peak: -62, total: -58 },
+];
 const unii = [
-    { low: 36, high: 64 },
-    { low: 100, high: 144 },
-    { low: 149, high: 177 },
+    [36, 64],
+    [100, 144],
+    [149, 177],
 ];
 const blocks = new Map(
     widths.slice(2).map((width) => {
         const step = width / 5;
-        const ranges = unii.flatMap(({ low, high }) => Array.from({ length: (high - low + 4) / step }, (_, index) => low + index * step));
-        return [width, ranges.map((first) => [first, first + step - 4])];
+        const ranges = unii.flatMap(([low, high]) => Array.from({ length: (high - low + 4) / step }, (_, index) => [low + index * step, low + (index + 1) * step - 4]));
+        return [width, ranges];
     }),
 );
 
@@ -35,53 +39,48 @@ const fields = (source) => ({ band: Number(source.channelBand), number: Number(s
 const same = (left, right) => left.band === right?.band && left.number === right.number && left.widthMHz === right.widthMHz;
 const overlaps = (left, right) => left.band === right.band && (left.number === right.number || (left.spanLow <= right.spanHigh && right.spanLow <= left.spanHigh));
 
+const spread = (center, radius) => [Math.max(1, center - radius), Math.min(14, center + radius)];
+const adjacent = (number, offset) => {
+    const secondary = [
+        { code: 1, first: 1, last: 4, shift: 2 },
+        { code: 3, first: 10, last: 14, shift: -2 },
+    ].find(({ code, first, last }) => code === offset || (!present(offset) && first <= number && number <= last));
+    return spread(number + secondary?.shift, 4);
+};
+const bonded = (name, range) => ({ name, channels: new Map([[20, (number) => [number, number]], ...widths.slice(2).map((width) => [width, range(width)])]) });
 const bands = [
     { name: 'unknown' },
     {
         name: '2.4GHz',
-        span: (number, width, offset) => {
-            const secondary = [
-                { code: 1, first: 1, last: 4, delta: 4 },
-                { code: 3, first: 10, last: 14, delta: -4 },
-            ].find(({ code, first, last }) => code === offset || (!present(offset) && first <= number && number <= last));
-            const other = { 20: number, 40: number + secondary?.delta }[width];
-            return [Math.max(1, Math.min(number, other) - 2), Math.min(14, Math.max(number, other) + 2)];
-        },
+        channels: new Map([
+            [20, (number) => spread(number, 2)],
+            [40, adjacent],
+        ]),
     },
-    { name: '5GHz', span: (number, width) => blocks.get(width)?.find(([low, high]) => low <= number && number <= high) ?? { 20: [number, number] }[width] },
-    {
-        name: '6GHz',
-        span: (number, width) => {
-            const low = number - ((number - 1) % (width / 5));
-            return [low, low + width / 5 - 4];
-        },
-    },
+    bonded('5GHz', (width) => (number) => blocks.get(width).find(([low, high]) => low <= number && number <= high)),
+    bonded('6GHz', (width) => (number) => {
+        const low = number - ((number - 1) % (width / 5));
+        return [low, low + width / 5 - 4];
+    }),
 ];
 
 const present = (value) => value !== undefined && value !== null;
 const compact = (object) => {
-    const keys = Object.keys(object)
-        .sort()
-        .filter((key) => present(object[key]) && (typeof object[key] !== 'number' || Number.isFinite(object[key])));
-    return Object.fromEntries(keys.map((key) => [key, object[key]]));
+    const keys = Object.keys(object).filter((key) => present(object[key]) && (typeof object[key] !== 'number' || Number.isFinite(object[key])));
+    return Object.fromEntries(keys.sort().map((key) => [key, object[key]]));
 };
 
 const describe = ({ band, number, widthMHz }, offset) => {
-    const { name, span } = bands[band] ?? bands[0];
-    const [spanLow, spanHigh] = span?.(number, widthMHz, offset) ?? [];
+    const { name, channels } = bands[band] ?? bands[0];
+    const [spanLow, spanHigh] = channels?.get(widthMHz)?.(number, offset) ?? [];
     return compact({ band: name, number, widthMHz, spanLow, spanHigh, dfs: band === 2 && (spanLow ?? number) <= 144 && (spanHigh ?? number) >= 52 });
 };
 
 // --- [SPECTRUM]
 
 const interference = (neighbors) => {
-    const strongestOverlapRssi = neighbors.reduce((peak, { rssi }) => Math.max(peak, rssi), -Infinity);
-    const aggregateOverlapRssi = Math.round(10 * Math.log10(Math.sumPrecise(neighbors.values().map(({ rssi }) => 10 ** (rssi / 10)))));
-    const levels = [
-        { peak: -82, total: -82 },
-        { peak: -72, total: -72 },
-        { peak: -62, total: -58 },
-    ];
+    const strongestOverlapRssi = neighbors.reduce((peak, [{ rssi }]) => Math.max(peak, rssi), -Infinity);
+    const aggregateOverlapRssi = Math.round(10 * Math.log10(Math.sumPrecise(neighbors.values().map(([, power]) => power))));
     const rank = Math.sign(neighbors.length) + levels.filter(({ peak, total }) => strongestOverlapRssi >= peak || aggregateOverlapRssi >= total).length;
     return { rank, overlappingCount: neighbors.length, strongestOverlapRssi, aggregateOverlapRssi };
 };
@@ -89,66 +88,59 @@ const interference = (neighbors) => {
 const alternatives = (available, neighbors) => {
     const choices = [
         { band: 1, widthMHz: 20, numbers: [1, 6, 11], slots: { ghz24Width20: false } },
-        { band: 2, widthMHz: 80, numbers: blocks.get(80).map(([first]) => first), slots: { ghz5NonDfsWidth80: false, ghz5DfsWidth80: true } },
-        { band: 2, widthMHz: 160, numbers: blocks.get(160).map(([first]) => first), slots: { ghz5NonDfsWidth160: false, ghz5DfsWidth160: true } },
+        ...[80, 160].map((widthMHz) => ({ band: 2, widthMHz, numbers: blocks.get(widthMHz).map(([first]) => first), slots: { [`ghz5NonDfsWidth${widthMHz}`]: false, [`ghz5DfsWidth${widthMHz}`]: true } })),
         { band: 3, widthMHz: 160, numbers: Array.from({ length: 7 }, (_, index) => 5 + index * 32), slots: { ghz6Width160: false } },
     ];
+    const supported = Map.groupBy(available, (channel) => channel.band);
     const evaluate = ({ band, widthMHz, numbers, slots }) => {
-        const matching = available.filter((item) => item.band === band && item.widthMHz === widthMHz);
-        const supported = new Set(matching.map((item) => item.number));
-        return numbers
-            .filter((number) => supported.has(number))
-            .map((number) => {
-                const block = describe({ band, number, widthMHz });
-                const { rank, ...load } = interference(neighbors.filter((item) => overlaps(item.channel, block)));
-                const slot = Object.keys(slots).find((key) => slots[key] === block.dfs);
-                return { band, slot, rank, load, block };
-            });
+        const channels = (supported.get(band) ?? []).filter((item) => item.widthMHz === widthMHz);
+        const primaries = new Set(channels.map((item) => item.number));
+        const nearby = neighbors.get(bands[band].name) ?? [];
+        const candidate = (number) => {
+            const channel = describe({ band, number, widthMHz });
+            const slot = Object.keys(slots).find((key) => slots[key] === channel.dfs);
+            return { band, channel, slot, ...interference(nearby.filter(([network]) => overlaps(network.channel, channel))) };
+        };
+        return numbers.filter((number) => primaries.has(number)).map(candidate);
     };
-    const ranked = choices.flatMap(evaluate).sort((a, b) => a.band - b.band || a.rank - b.rank || a.load.aggregateOverlapRssi - b.load.aggregateOverlapRssi || a.load.overlappingCount - b.load.overlappingCount || a.block.dfs - b.block.dfs || b.block.widthMHz - a.block.widthMHz || a.block.number - b.block.number);
-    const candidates = ranked.map(({ rank, load, block }) => compact({ channel: block, ...load, severity: severity[rank] }));
-    const first = Map.groupBy(ranked.keys(), (index) => ranked[index].slot);
-    const recommendations = Object.fromEntries(first.entries().map(([slot, [index]]) => [slot, candidates[index]]));
+    const ranked = choices.flatMap(evaluate).sort((a, b) => a.band - b.band || a.rank - b.rank || a.aggregateOverlapRssi - b.aggregateOverlapRssi || a.overlappingCount - b.overlappingCount || a.channel.dfs - b.channel.dfs || b.channel.widthMHz - a.channel.widthMHz || a.channel.number - b.channel.number);
+    const candidates = ranked.map(({ rank, channel, overlappingCount, strongestOverlapRssi, aggregateOverlapRssi }) => compact({ channel, overlappingCount, strongestOverlapRssi, aggregateOverlapRssi, severity: severities[rank] }));
+    const slots = Map.groupBy(ranked.keys(), (index) => ranked[index].slot);
+    const recommendations = Object.fromEntries(slots.entries().map(([slot, [index]]) => [slot, candidates[index]]));
     return { candidates, recommendations: compact(recommendations) };
 };
 
 const spectrum = (cells, match, current, available) => {
-    const networks = cells.map(({ network, ssid, channel, rssi, noise, beacon }) => {
-        const matchesCurrent = network === match?.network;
+    const networks = cells.map(({ source, ssid, channel, rssi, noise, beacon }) => {
+        const matchesCurrent = source === match?.source;
         const ownNetwork = matchesCurrent || (current.ssid !== undefined && current.ssid === ssid);
         const overlapsCurrent = !ownNetwork && current.channel !== undefined && overlaps(current.channel, channel);
         const coPrimaryCurrent = overlapsCurrent && current.channel.number === channel.number;
-        const phyMode = protocols[[7, 6, 5, 4, 3, 1, 2].find((code) => network.supportsPHYMode(code)) ?? 0];
-        const security = securities[[12, 11, 14, 9, 4, 7, 2, 6, 1, 0].find((code) => network.supportsSecurity(code))] ?? 'unknown';
+        const phyMode = protocols[[7, 6, 5, 4, 3, 1, 2].find((code) => source.supportsPHYMode(code)) ?? 0];
+        const security = securities[[12, 11, 14, 9, 4, 7, 2, 6, 1, 0].find((code) => source.supportsSecurity(code))] ?? 'unknown';
         return compact({ ssid, channel, rssi, noise, phyMode, security, matchesCurrent, ownNetwork, overlapsCurrent, coPrimaryCurrent, ...beacon });
     });
-    const neighbors = networks.filter((item) => !item.ownNetwork);
-    const nearby = neighbors.filter((item) => item.overlapsCurrent);
+    const foreign = networks.filter((network) => !network.ownNetwork).map((network) => [network, 10 ** (network.rssi / 10)]);
+    const neighbors = Map.groupBy(foreign, ([network]) => network.channel.band);
+    const nearby = (neighbors.get(current.channel?.band) ?? []).filter(([network]) => network.overlapsCurrent);
     const { rank, ...load } = interference(nearby);
-    const roamCandidates = networks.filter((item) => item.ownNetwork && !item.matchesCurrent).map(({ channel, rssi, phyMode, channelUtilPct, stationCount, bssColor, roam }) => compact({ channel, rssi, rssiDelta: rssi - current.rssi, phyMode, channelUtilPct, stationCount, bssColor, roam }));
-    return compact({
-        ...load,
-        ...alternatives(available, neighbors),
-        scanCount: networks.length,
-        overlapSeverity: severity[rank],
-        coPrimaryCount: nearby.filter((item) => item.coPrimaryCurrent).length,
-        bssColorCollisionCount: nearby.filter(({ bssColor }) => bssColor !== undefined && bssColor === current.bssColor).length,
-        roamCandidates,
-        networks,
-    });
+    const roamCandidates = networks.filter((network) => network.ownNetwork && !network.matchesCurrent).map(({ channel, rssi, phyMode, channelUtilPct, stationCount, bssColor, roam }) => compact({ channel, rssi, rssiDelta: rssi - current.rssi, phyMode, channelUtilPct, stationCount, bssColor, roam }));
+    const coPrimaryCount = nearby.filter(([network]) => network.coPrimaryCurrent).length;
+    const bssColorCollisionCount = nearby.filter(([{ bssColor }]) => bssColor !== undefined && bssColor === current.bssColor).length;
+    return compact({ ...load, ...alternatives(available, neighbors), scanCount: networks.length, overlapSeverity: severities[rank], coPrimaryCount, bssColorCollisionCount, roamCandidates, networks });
 };
 
 // --- [OBSERVATIONS]
 
 const observe = (cell) => {
-    const record = ObjC.deepUnwrap(cell.network.scanRecord) ?? {};
+    const record = ObjC.deepUnwrap(cell.source.scanRecord) ?? {};
     const load = record.QBSS_LOAD_IE;
     const he = record.HE_OP_IE;
     const roam = Object.entries({ k: record.CAPABILITIES & (1 << 12), v: record.EXT_CAPS?.BSS_TRANS_MGMT, r: present(record.MOBILITY_DOMAIN_IE) })
         .filter(([, enabled]) => enabled)
         .map(([name]) => name);
     const neighbors = record.RNR_IE?.NEIGHBOR_AP_INFO_LIST ?? [];
-    const rnrChannels = [...new Set(neighbors.map(({ CHANNEL }) => Number(CHANNEL)).filter((number) => number > 0))].toSorted((a, b) => a - b);
+    const rnrChannels = [...new Set(neighbors.map(({ CHANNEL }) => Number(CHANNEL)).filter((number) => number > 0))].sort((a, b) => a - b);
     const features = { roam, rnrChannels, mlo: Boolean(record.MLO_CONNECTION) || present(record.EHT_OP_IE) || present(record.EHT_OP), emlsr: Boolean(record.EMLSR_CONNECTION) };
     const readings = [
         { key: 'channelUtilPct', value: Number(load?.QBSS_CHAN_UTIL), low: 0, high: 255, convert: (v) => Math.round((v * 100) / 255) },
@@ -161,15 +153,17 @@ const observe = (cell) => {
     return { ...cell, channel: describe(cell, record.HT_IE?.HT_SECONDARY_CHAN_OFFSET), beacon };
 };
 
+const strongest = (cells) => cells.toSorted((a, b) => b.rssi - a.rssi);
 const distinct = (cells, direct) => {
-    const named = cells.filter(({ ssid }) => ssid).toSorted((a, b) => (a === direct) - (b === direct) || Boolean(a.noise) - Boolean(b.noise) || a.rssi - b.rssi);
-    const groups = [({ ssid }) => ssid, ({ band }) => band, ({ number }) => number, ({ widthMHz }) => widthMHz].reduce((buckets, key) => buckets.flatMap((bucket) => Map.groupBy(bucket, key).values()), Iterator.from([named]));
-    return groups.map((group) => group.at(-1)).toArray();
+    const networks = new Map();
+    const bucket = () => new Map();
+    const named = cells.filter((cell) => cell.ssid).sort((a, b) => (a === direct) - (b === direct) || Boolean(a.noise) - Boolean(b.noise) || a.rssi - b.rssi);
+    return Array.from(new Map(named.values().map((cell) => [networks.getOrInsertComputed(cell.ssid, bucket).getOrInsertComputed(cell.band, bucket).getOrInsertComputed(cell.number, bucket).getOrInsert(cell.widthMHz, cell), cell])).values());
 };
 
 const closest = (cells, { ssid, security, phy, rssi }) => {
     const distance = (item) => Math.abs(item.rssi - (rssi ?? item.rssi));
-    const compatible = (item) => distance(item) <= 15 && (!securities[security] || item.network.supportsSecurity(security)) && (!phy || item.network.supportsPHYMode(phy));
+    const compatible = (item) => distance(item) <= 15 && (!securities[security] || item.source.supportsSecurity(security)) && (!phy || item.source.supportsPHYMode(phy));
     const exact = cells.find((item) => present(item.ssid) && item.ssid === ssid);
     const inferred = () =>
         cells
@@ -179,47 +173,33 @@ const closest = (cells, { ssid, security, phy, rssi }) => {
     return exact ?? inferred();
 };
 
-const scan = (iface, link, { read, select, report }) => {
-    const networks = read(iface);
-    const cells = networks
-        .values()
-        .map((network) => ({ network, radio: network.wlanChannel }))
-        .filter(({ radio }) => !radio.isNil())
-        .map(({ network, radio }) => ({ network, ...fields(radio), ssid: network.ssid.js, noise: Number(network.noiseMeasurement) || undefined, rssi: Number(network.rssiValue) }))
-        .toArray();
-    const direct = cells.find((item) => link?.bssid && same(item, link) && item.network.bssid.js?.toLowerCase() === link.bssid.toLowerCase());
-    const selected = select(cells, direct);
-    const matches = selected.filter((item) => same(item, link));
-    return report(selected, matches.find((item) => item === direct) ?? closest(matches, link ?? {}));
+const scan = (iface, link, { read, scope, order, report }) => {
+    const paired = read(iface)
+        .map((source) => ({ source, channel: source.wlanChannel }))
+        .filter(({ channel }) => !channel.isNil());
+    const tuned = paired.map(({ source, channel }) => ({ source, ...fields(channel) }));
+    const compatible = (cell) => same(cell, link);
+    const cells = (scope?.(tuned, compatible) ?? tuned).map((cell) => ({ ...cell, ssid: cell.source.ssid.js, noise: Number(cell.source.noiseMeasurement) || undefined, rssi: Number(cell.source.rssiValue) }));
+    const target = link?.bssid?.toLowerCase();
+    const direct = cells.find((cell) => target && compatible(cell) && cell.source.bssid.js?.toLowerCase() === target);
+    const selected = order?.(cells, direct) ?? cells;
+    const matches = selected.filter(compatible);
+    const match = matches.find((cell) => cell === direct) ?? closest(matches, link ?? {});
+    return report(selected, match);
 };
 
 const survey = (cells, match) => {
     const observations = cells.map(observe);
-    return { cells: observations, match: observations.find((item) => item.network === match?.network) };
-};
-
-const cached = (iface) => iface.cachedScanResults.allObjects?.js ?? [];
-const strongest = (cells) => cells.sort((left, right) => right.rssi - left.rssi);
-const radio = { mode: 'none', source: 'cacheMatch', read: cached, select: (cells) => cells, report: (_, match) => ({ match: match && observe(match) }) };
-const cache = { mode: 'cached', source: radio.source, read: cached, select: (cells, direct) => strongest(distinct(cells, direct)), report: survey };
-const active = {
-    mode: 'active',
-    source: 'scanMatch',
-    select: strongest,
-    report: survey,
-    read: (iface) => {
-        const error = $();
-        const result = iface.scanForNetworksWithNameError($(), error);
-        return result.allObjects?.js ?? fail(1, `${iface.interfaceName.js}: scan failed: ${error.localizedDescription?.js ?? 'scan failed'}`);
-    },
+    return { cells: observations, match: observations[cells.indexOf(match)] };
 };
 
 // --- [RADIO]
 
 const reports = (iface, name, policy) => {
+    const modes = ['none', 'station', 'ibss', 'hostAP'];
     const hardwareAddress = iface.hardwareAddress.js;
-    const available = (iface.supportedWLANChannels.allObjects?.js ?? []).map(fields);
-    const supports6GHz = available.some(({ band }) => band === 3);
+    const available = iface.supportedWLANChannels?.allObjects?.js ?? [];
+    const supports6GHz = available.some((channel) => Number(channel.channelBand) === 3);
     const defaults = $.NSUserDefaults.alloc.initWithSuiteName('com.apple.sharingd');
     const store = $.SCDynamicStoreCreate(null, $('wifi.js'), null, null);
     const keys = [name, 'awdl0'].map((target) => ObjC.castRefToObject($.SCDynamicStoreKeyCreateNetworkInterfaceEntity(null, $.kSCDynamicStoreDomainState, $(target), $.kSCEntNetAirPort)));
@@ -229,17 +209,14 @@ const reports = (iface, name, policy) => {
         const state = ObjC.deepUnwrap(ObjC.castRefToObject($.SCDynamicStoreCopyMultiple(store, interfaces, null))) ?? {};
         const [station, awdl] = names.map((key) => state[key] ?? {});
         const { powerOn } = iface;
-        const scanMode = (powerOn && policy) || radio;
-        const interfaceMode = Number(iface.interfaceMode);
-        const phy = Number(iface.activePHYMode);
-        const security = Number(iface.security);
+        const scanMode = [policy, radio].find((item) => powerOn || !item.requiresPower);
+        const [interfaceMode, phy, security] = [iface.interfaceMode, iface.activePHYMode, iface.security].map(Number);
         const ssid = iface.ssid.js;
         const bssid = iface.bssid.js;
         const tuned = iface.wlanChannel;
         const currentChannel = tuned.channelNumber && fields(tuned);
-        const associated = powerOn && interfaceMode !== 0 && currentChannel !== undefined;
-        const rssi = Number(iface.rssiValue) || undefined;
-        const noise = Number(iface.noiseMeasurement) || undefined;
+        const associated = powerOn && interfaceMode !== 0 && Boolean(currentChannel);
+        const [rssi, noise] = [iface.rssiValue, iface.noiseMeasurement].map((value) => Number(value) || undefined);
         const link = associated && { ...currentChannel, bssid, ssid, phy, security, rssi };
         const identity = [link.band, link.number, link.widthMHz, station.AutoJoinTimestamp?.valueOf(), bssid, ssid, security, phy];
         const prior = previous?.identity.every((value, index) => identity[index] === value) && previous;
@@ -250,25 +227,9 @@ const reports = (iface, name, policy) => {
             { ssid, ssidSource: 'direct' },
             { ssid: match?.ssid, ssidSource: scanMode.source },
         ].find((item) => present(item.ssid));
-        const current = compact({
-            name,
-            powerOn,
-            serviceActive: iface.serviceActive,
-            mode: modes[interfaceMode] ?? 'unknown',
-            ssid: origin?.ssid,
-            ssidSource: origin?.ssidSource ?? 'unavailable',
-            ssidRedacted: associated && !present(ssid),
-            bssid,
-            hardwareAddress,
-            countryCode: iface.countryCode.js,
-            phyMode: protocols[phy] ?? 'unknown',
-            security: securities[security] ?? 'unknown',
-            ...(powerOn && { powerSave: iface.powerSaveModeEnabled }),
-            supports6GHz,
-            channel: match?.channel ?? (currentChannel && describe(currentChannel)),
-            ...(associated && { ...metrics, rssi, noise, snr: rssi - noise, mcsIndex: Number(iface.mcsIndex) }),
-            ...match?.beacon,
-        });
+        const device = { name, hardwareAddress, serviceActive: iface.serviceActive, supports6GHz, countryCode: iface.countryCode.js, mode: modes[interfaceMode] ?? 'unknown', phyMode: protocols[phy] ?? 'unknown', security: securities[security] ?? 'unknown' };
+        const connection = { bssid, ssid: origin?.ssid, ssidSource: origin?.ssidSource ?? 'unavailable', ssidRedacted: associated && !present(ssid), channel: match?.channel ?? (currentChannel && describe(currentChannel)) };
+        const current = compact({ ...device, ...connection, powerOn, ...(powerOn && { powerSave: iface.powerSaveModeEnabled }), ...(associated && { ...metrics, rssi, noise, snr: rssi - noise, mcsIndex: Number(iface.mcsIndex) }), ...match?.beacon });
         const coexistence = compact({
             airDropMode: defaults.stringForKey('DiscoverableMode').js,
             awdlRealTimeMode: awdl.AWDLRealTimeMode ?? station.AWDLRealTimeMode,
@@ -277,7 +238,7 @@ const reports = (iface, name, policy) => {
             bluetoothPaging: station['BluetoothPagingInProgress '] ?? station.BluetoothPagingInProgress,
             ccaDesenseUsbPresence: station.SmartCCADesenseUSBPresence,
         });
-        return { identity, match, report: { coexistence, current, scanMode: scanMode.mode, spectrum: cells && spectrum(cells, match, current, available) } };
+        return { identity, match, report: { coexistence, current, scanMode: scanMode.mode, spectrum: cells && spectrum(cells, match, current, available.map(fields)) } };
     };
 };
 
@@ -302,14 +263,18 @@ const watch = (milliseconds) => (snapshot) => {
     signals.forEach((signal) => {
         $.signal(signal, 1);
     });
-    const queue = $.kqueue();
+    const queue = Number($.kqueue());
+    const requireEvent = (result, message) => Number(result) >= 0 || fail(1, message);
     const wait = () => {
         const count = $.kevent(queue, null, 0, received.mutableBytes, 1, timeout.bytes);
-        return { done: count > 0 || (count < 0 && fail(1, 'cannot wait for Wi-Fi watch signals')) };
+        requireEvent(count, 'cannot wait for Wi-Fi watch signals');
+        return { done: count > 0 };
     };
+    requireEvent(queue, 'cannot create Wi-Fi watch queue');
     try {
-        const initial = (queue >= 0 && ($.kevent(queue, changes.bytes, signals.length, null, 0, null) >= 0 || fail(1, 'cannot register Wi-Fi watch signals'))) || fail(1, 'cannot create Wi-Fi watch queue');
-        return Iterator.concat([initial], Iterator.from({ next: wait })).reduce((previous) => {
+        const initial = requireEvent($.kevent(queue, changes.bytes, signals.length, null, 0, null), 'cannot register Wi-Fi watch signals');
+        const ticks = Iterator.concat([initial], Iterator.from({ next: wait }));
+        return ticks.reduce((previous) => {
             const frame = snapshot(previous);
             return (write(output, JSON.stringify(frame.report)) && frame) || $.exit(0);
         }, undefined);
@@ -348,6 +313,24 @@ const options = (argv) => {
         ['--help', help],
     ]);
     return args.reduce((settings, flag) => (flags.get(flag) ?? fail(2, `unknown option ${flag}`))(flag, settings), { policy: active, run: (snapshot) => write($.NSFileHandle.fileHandleWithStandardOutput, JSON.stringify(snapshot().report, null, 2)) });
+};
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const cached = (iface) => iface.cachedScanResults?.allObjects?.js ?? [];
+
+const radio = { mode: 'none', source: 'cacheMatch', read: cached, scope: (cells, compatible) => cells.filter(compatible), report: (_, match) => ({ match: match && observe(match) }) };
+const cache = { mode: 'cached', source: radio.source, read: cached, requiresPower: true, order: (cells, direct) => strongest(distinct(cells, direct)), report: survey };
+const active = {
+    ...cache,
+    mode: 'active',
+    source: 'scanMatch',
+    order: strongest,
+    read: (iface) => {
+        const error = $();
+        const result = iface.scanForNetworksWithNameError($(), error);
+        return result?.allObjects?.js ?? fail(1, `${iface.interfaceName.js}: scan failed: ${error.localizedDescription?.js ?? 'scan failed'}`);
+    },
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

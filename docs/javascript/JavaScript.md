@@ -329,7 +329,7 @@ const report = ([input, zone]) => JSON.stringify(dailyReadings(JSON.parse(input)
 export { report };
 ```
 
-`$(text)` boxes a string as `NSString`. JXA sends a zero-argument selector by property access. Selectors with arguments use camel-cased names formed from selector parts. `ObjC.unwrap` converts the native string, and `ObjC.deepUnwrap` recursively converts collections. A boxed native nil exposes `isNil()`. For an `NSError **` out argument, pass a boxed nil or a `Ref()` as appropriate and interpret the returned status under that method's contract. [Apple bridge calls and values](https://developer.apple.com/library/archive/releasenotes/InterapplicationCommunication/RN-JavaScriptForAutomation/Articles/OSX10-10.html)
+`$(text)` boxes a string as `NSString`. JXA sends a zero-argument selector by property access. Selectors with arguments use camel-cased names formed from selector parts. `ObjC.unwrap` converts the native string, and `ObjC.deepUnwrap` recursively converts collections. A boxed native nil exposes `isNil()`. For an `NSError **` argument, create `const error = $()` for the call. Read `error.localizedDescription?.js` on failure. The return value determines success. On this host a failed URL reachability query and a malformed property list both returned diagnostics with a boxed nil. Reading those out arguments through `Ref()[0]` terminated the process. [Apple bridge calls and values](https://developer.apple.com/library/archive/releasenotes/InterapplicationCommunication/RN-JavaScriptForAutomation/Articles/OSX10-10.html)
 
 Install `core-js`, `@js-temporal/polyfill` and `esbuild` in the package containing `report.js`. Build with the newest syntax target accepted by the installed JXA. The selected JXA accepts the ESNext output of this bundle.
 
