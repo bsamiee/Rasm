@@ -43,8 +43,7 @@ Workspace configuration and operations for Nx plugins.
 - Each of those calls runs, and the whole one ends with the status of a call that failed
 - Other rows of such a system are listed with the command that runs them, dependencies of a named target included
 - Calls whose own targets ran keep their status where the other machine gave no result, and take the status of a row that failed there
-- Nx processes drop `BOATPARTY_ROUTE` as `@rasm/nx/workspace` loads, so each tool they start runs on their own machine
-- Kept in place, each driver a plugin calls on an agent's host would go to a sandbox as a run of its own
+- `@rasm/nx/workspace` drops `BOATPARTY_ROUTE` so non-interactive child processes stay with Nx. See [Compute](Compute.md#021-linked_programs) for how the top-level call is placed
 - `install` of `@rasm/nx/delivery/install` hands a build output it places outside the checkout to a caller of the sandbox's own system
 - Executors of `local` rows pass `host` their effect on this machine and the command line a sandbox hands a caller of its own system
 - Handed-back commands run at the caller's checkout root, with each checkout path they name written under that root

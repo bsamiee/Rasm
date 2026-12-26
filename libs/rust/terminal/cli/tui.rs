@@ -17,6 +17,7 @@ use futures_channel::mpsc::{SendError, UnboundedSender};
 use futures_core::Stream;
 use futures_core::stream::{BoxStream, LocalBoxStream};
 use nonempty_collections::NEVec;
+use rasm_processes::signals::Signal;
 use rasm_telemetry::process::Layer;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -26,7 +27,7 @@ use tracing_log::AsLog as _;
 use tui_logger::TuiTracingSubscriberLayer;
 
 use self::session::Held;
-use crate::command::{self, Failure, Invocation, Signal};
+use crate::command::{self, Failure, Invocation};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -146,7 +147,7 @@ where
     };
 
     command::run(telemetry, subscriber, TuiTracingSubscriberLayer.and_then(layer), runtime, async move |invocation, signals| {
-        crate::worker::blocking(move || interact(invocation, signals)).await.map_err(|source| NEVec::new(P::Error::from(ScreenError::Worker(source))))?
+        rasm_processes::blocking(move || interact(invocation, signals)).await.map_err(|source| NEVec::new(P::Error::from(ScreenError::Worker(source))))?
     })
 }
 

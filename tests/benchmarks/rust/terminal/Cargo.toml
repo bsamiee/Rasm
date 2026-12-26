@@ -52,7 +52,8 @@ bench = false
 clap               = { workspace = true }
 crossterm          = { workspace = true }
 futures            = { workspace = true }
-rasm-cli           = { workspace = true, features = ["console", "process", "tui"] }
+rasm-cli           = { workspace = true, features = ["console", "tui"] }
+rasm-processes     = { workspace = true, features = ["streams", "supervision"] }
 rasm-telemetry     = { workspace = true, features = ["process"] }
 ratatui            = { workspace = true }
 serde              = { workspace = true }

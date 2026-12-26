@@ -24,6 +24,7 @@ use futures_core::stream::BoxStream;
 use itertools::Itertools as _;
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
+use rasm_processes::signals::Signal;
 use rasm_telemetry::process::Filter;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Layout};
@@ -32,7 +33,7 @@ use ratatui::widgets::{Block, Cell, Row, Table};
 use ratatui::{DefaultTerminal, Terminal};
 use ratatui_core::style::Style;
 #[cfg(unix)]
-use rustix::process::{Signal, kill_current_process_group};
+use rustix::process;
 use tokio::time::{self, MissedTickBehavior};
 use tokio_stream::wrappers::IntervalStream;
 use tracing_log::AsTrace as _;
@@ -41,7 +42,6 @@ use validated::Validated;
 
 use super::keymap::{self, Action, Pane};
 use super::{Effects, Input, Mode, Operation, Program, ScreenError};
-use crate::command;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -63,7 +63,7 @@ impl Held {
         self: &Arc<Self>,
         program: P,
         items: impl Stream<Item = Result<P::Item, P::Error>>,
-        signals: BoxStream<'static, command::Signal>,
+        signals: BoxStream<'static, Signal>,
         filter: &Filter,
         level: LevelFilter,
         styles: Styles,
@@ -314,10 +314,9 @@ impl<P: Program> Session<'_, P> {
             Some(Action::Quit) => ControlFlow::Break(()),
             #[cfg(unix)]
             Some(Action::Suspend) => {
-                let resumed = self
-                    .held
-                    .release()
-                    .and_then(|()| kill_current_process_group(Signal::TSTP).map_err(io::Error::from).and_then(|()| self.held.enter()).and_then(|()| self.terminal.clear()).map_err(NEVec::new));
+                let resumed = self.held.release().and_then(|()| {
+                    process::kill_current_process_group(process::Signal::TSTP).map_err(io::Error::from).and_then(|()| self.held.enter()).and_then(|()| self.terminal.clear()).map_err(NEVec::new)
+                });
                 resumed.map_or_else(|sources| self.ended(Operation::Suspend, sources), |()| ControlFlow::Continue(()))
             }
             Some(Action::Toggle(pane)) => {

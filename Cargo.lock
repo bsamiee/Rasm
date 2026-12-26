@@ -2810,6 +2810,7 @@ dependencies = [
  "opentelemetry-semantic-conventions",
  "rasm-cli",
  "rasm-mcp",
+ "rasm-processes",
  "rasm-telemetry",
  "reqwest",
  "rmcp",
@@ -7250,6 +7251,7 @@ dependencies = [
  "percent-encoding",
  "rasm-cli",
  "rasm-mcp",
+ "rasm-processes",
  "rasm-telemetry",
  "rmcp",
  "serde",
@@ -7282,6 +7284,7 @@ dependencies = [
  "opentelemetry-semantic-conventions",
  "rasm-cli",
  "rasm-mcp",
+ "rasm-processes",
  "rasm-telemetry",
  "rasm-testing",
  "reqwest",
@@ -8085,6 +8088,72 @@ checksum = "b9a513473dce7dc00c7e7c318481ca4494034e76997218d8dad51bd9f007a815"
 dependencies = [
  "nano-gemm-codegen",
  "nano-gemm-core",
+]
+
+[[package]]
+name = "navgan"
+version = "0.8.0"
+dependencies = [
+ "backon",
+ "bytes",
+ "bytesize",
+ "clap",
+ "data-encoding",
+ "derive_more",
+ "enum-map",
+ "etcetera",
+ "fs-err",
+ "futures",
+ "itertools 0.16.0",
+ "jiff 1.1.1",
+ "memchr",
+ "num-traits",
+ "nutype",
+ "opentelemetry",
+ "opentelemetry-semantic-conventions",
+ "opentelemetry_sdk",
+ "rasm-boat",
+ "rasm-files",
+ "rasm-processes",
+ "rasm-settings",
+ "rasm-ssh",
+ "rasm-telemetry",
+ "rasm-worktrees",
+ "reqwest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "serde_with",
+ "shlex 2.0.1",
+ "strum 0.28.0",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "url",
+ "uuid",
+ "which",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "navgan-tests"
+version = "0.0.0"
+dependencies = [
+ "backon",
+ "derive_more",
+ "fs-err",
+ "jiff 1.1.1",
+ "navgan",
+ "rasm-testing",
+ "rstest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "wiremock",
 ]
 
 [[package]]
@@ -10936,6 +11005,7 @@ dependencies = [
  "rand 0.10.5",
  "rasm-bench",
  "rasm-cli",
+ "rasm-processes",
  "rasm-telemetry",
  "rasm-testing",
  "ratatui",
@@ -10952,13 +11022,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "rasm-boat"
+version = "0.1.0"
+dependencies = [
+ "derive_more",
+ "fs-err",
+ "itertools 0.16.0",
+ "jiff 1.1.1",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "strum 0.28.0",
+ "thiserror 2.0.24",
+ "url",
+]
+
+[[package]]
 name = "rasm-cli"
 version = "0.1.0"
 dependencies = [
- "annotate-snippets",
  "anstream",
  "anstyle",
- "bstr",
  "camino",
  "clap",
  "clap_builder",
@@ -10980,11 +11064,10 @@ dependencies = [
  "inquire",
  "itertools 0.16.0",
  "minus",
- "nix",
  "nonempty-collections",
  "opentelemetry",
  "opentelemetry-semantic-conventions",
- "process-wrap",
+ "rasm-processes",
  "rasm-telemetry",
  "ratatui",
  "ratatui-core",
@@ -10993,23 +11076,17 @@ dependencies = [
  "serde-content",
  "serde_core",
  "serde_json",
- "serde_path_to_error",
- "socket2",
  "strum 0.28.0",
  "sysexits",
  "thiserror 2.0.24",
  "tokio",
  "tokio-stream",
- "tokio-util",
- "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-indicatif",
  "tracing-log",
  "tracing-subscriber",
  "tui-logger",
  "validated",
- "windows 0.101.0",
- "yoke",
 ]
 
 [[package]]
@@ -11028,6 +11105,7 @@ dependencies = [
  "nonempty-collections",
  "proptest",
  "rasm-cli",
+ "rasm-processes",
  "rasm-telemetry",
  "rasm-testing",
  "ratatui",
@@ -11039,7 +11117,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
  "tokio",
- "tokio-test",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
@@ -11253,6 +11330,14 @@ dependencies = [
  "rasm-testing",
  "rstest",
  "uom",
+]
+
+[[package]]
+name = "rasm-files"
+version = "0.1.0"
+dependencies = [
+ "fs-err",
+ "tempfile",
 ]
 
 [[package]]
@@ -11477,7 +11562,7 @@ dependencies = [
  "opentelemetry",
  "opentelemetry-semantic-conventions",
  "percent-encoding",
- "rasm-cli",
+ "rasm-processes",
  "rasm-telemetry",
  "rmcp",
  "serde",
@@ -11786,6 +11871,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "rasm-processes"
+version = "0.1.0"
+dependencies = [
+ "bstr",
+ "derive_more",
+ "fs-err",
+ "futures",
+ "futures-core",
+ "memchr",
+ "nix",
+ "opentelemetry-semantic-conventions",
+ "process-wrap",
+ "rustix",
+ "socket2",
+ "strum 0.28.0",
+ "sysinfo",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "rasm-processes-tests"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "derive_more",
+ "fs-err",
+ "futures",
+ "nix",
+ "proptest",
+ "rasm-processes",
+ "rasm-testing",
+ "rstest",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-test",
+]
+
+[[package]]
 name = "rasm-proximity"
 version = "0.1.0"
 dependencies = [
@@ -11821,6 +11949,42 @@ dependencies = [
  "rayon",
  "rstest",
  "typed_floats",
+]
+
+[[package]]
+name = "rasm-settings"
+version = "0.1.0"
+dependencies = [
+ "annotate-snippets",
+ "fs-err",
+ "futures",
+ "itertools 0.16.0",
+ "nonempty-collections",
+ "rasm-files",
+ "serde_core",
+ "serde_path_to_error",
+ "thiserror 2.0.24",
+ "toml 1.2.3+spec-1.1.0",
+ "yoke",
+]
+
+[[package]]
+name = "rasm-settings-tests"
+version = "0.0.0"
+dependencies = [
+ "derive_more",
+ "fs-err",
+ "insta",
+ "nonempty-collections",
+ "proptest",
+ "rasm-files",
+ "rasm-settings",
+ "rasm-testing",
+ "rstest",
+ "serde",
+ "serde_path_to_error",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
@@ -11918,6 +12082,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rasm-ssh"
+version = "0.1.0"
+dependencies = [
+ "backon",
+ "derive_more",
+ "fs-err",
+ "rasm-files",
+ "rasm-processes",
+ "rustix",
+ "serde",
+ "serde_with",
+ "tempfile",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "rasm-stats"
 version = "0.1.0"
 dependencies = [
@@ -11988,6 +12168,7 @@ dependencies = [
  "jiff 1.1.1",
  "libproc",
  "log",
+ "memchr",
  "nix",
  "nonempty-collections",
  "nutype",
@@ -12050,6 +12231,7 @@ name = "rasm-testing"
 version = "0.0.0"
 dependencies = [
  "futures",
+ "nix",
  "spin 0.12.3",
  "tempfile",
  "thiserror 2.0.24",
@@ -12233,6 +12415,22 @@ dependencies = [
  "secrecy",
  "serde",
  "umya-spreadsheet",
+]
+
+[[package]]
+name = "rasm-worktrees"
+version = "0.1.0"
+dependencies = [
+ "bstr",
+ "etcetera",
+ "fs-err",
+ "itertools 0.16.0",
+ "rasm-files",
+ "rasm-processes",
+ "serde",
+ "strum 0.28.0",
+ "tempfile",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -12685,6 +12883,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",

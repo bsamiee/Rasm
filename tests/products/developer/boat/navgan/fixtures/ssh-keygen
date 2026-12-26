@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+echo private >"${*: -1}"
+echo 'ssh-ed25519 AAAAfakekey boatparty' >"${*: -1}.pub"

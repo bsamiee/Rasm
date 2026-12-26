@@ -113,6 +113,7 @@ wait $!
 - Batch renames evaluate `${|printf -v REPLY 'mv -- %q\n' *.a && REPLY=${REPLY//.a/'.{a,b}'};}` where paths hold one `.a`, braces writing both names
 - `mapfile -s` drops, `-n` takes, `-d ''` splits on NUL, and `-C f -c 1` calls `f index line` per record, a failing `f` exiting under errexit
 - `lastpipe` keeps a `producer | mapfile` array in the shell, `wait $!` reads a `< <(producer)` status, and both give 141 if `mapfile -n` stops early
+- A live wait can use `until` with `sleep`, `wait` or a timed `read`. A framed stream can stop at its terminator or read a fixed byte count without consuming the payload after it
 - Function recursion grows the C stack until the shell segfaults, and `FUNCNEST` turns runaway depth into a fatal error
 
 ## [06]-[FAILURE]

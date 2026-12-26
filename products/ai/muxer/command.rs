@@ -20,7 +20,7 @@ use http::{HeaderName, StatusCode};
 use jiff::Timestamp;
 use jiff::fmt::friendly::{SpanParser, SpanPrinter};
 use percent_encoding::percent_decode_str;
-use rasm_cli::process::{Group, ProgramError};
+use rasm_processes::{Group, ProgramError};
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::task;
@@ -109,7 +109,7 @@ impl Command {
         deadline: Instant,
     ) -> Result<(Group, impl AsyncRead + Send + Unpin + 'static + use<>, impl AsyncWrite + Send + Unpin + 'static + use<>), LaunchError> {
         const BUFFER: NonZero<usize> = NonZero::new(256 << 10).unwrap();
-        let login = rasm_cli::process::environment::login(&self.directory, &self.home, deadline.saturating_duration_since(Instant::now()), GRACE).await?;
+        let login = rasm_processes::environment::login(&self.directory, &self.home, deadline.saturating_duration_since(Instant::now()), GRACE).await?;
         let environment = login.iter().map(|(name, value)| (name.as_os_str(), value.as_os_str())).chain(self.environment.iter().map(|(name, value)| (OsStr::new(name), OsStr::new(value))));
         let search = environment
             .clone()

@@ -174,11 +174,11 @@ async fn connect(session: &Arc<Core>, transport: Transport) -> Result<(usize, Co
             let mut command = invocation.command(environment);
             command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
             let refused = |source: io::Error| Fault::Tool { invocation: Box::new(invocation.clone()), folder: environment.folder.clone(), source };
-            let mut child = rasm_cli::process::Group::spawn(command, GRACE).map_err(refused)?;
+            let mut child = rasm_processes::Group::spawn(command, GRACE).map_err(refused)?;
             let (pipes, stderr) = (child.stdin().take().zip(child.stdout().take()), child.stderr().take());
             let (owner, adapter) = (session.clone(), Origin { label: Some("adapter".to_owned()), quiet: true, .. });
             let record_stderr = move |line: &str| owner.state.send_modify(|held| held.output.record(adapter.clone(), &format!("{line}\n")));
-            let printing = OptionFuture::from(stderr.map(|stderr| rasm_cli::process::lines(stderr, 65_536, record_stderr)));
+            let printing = OptionFuture::from(stderr.map(|stderr| rasm_processes::streams::lines(stderr, 65_536, record_stderr)));
             let (announcement, temporary) = server.unzip();
             let limit = announcement.map_or(GRACE, |_| Duration::ZERO);
             let reaped = child.reap(GRACE, session.quit.clone().cancelled_owned().map(move |()| limit), printing).map_ok(drop);

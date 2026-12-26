@@ -1,0 +1,183 @@
+use std::collections::BTreeMap;
+
+use itertools::Itertools as _;
+use rasm_boat::HostedPort;
+use rasm_worktrees::PatchOutcome;
+use serde::Serialize;
+
+use super::{Ran, Run};
+use crate::cli::ServeArgs;
+use crate::commands::runner_host;
+use crate::commands::session::Connection;
+use crate::output::{Named, Seconds};
+use crate::runner::{Finished, Resources};
+use crate::runs::{Allocation, Call, Outcome, Phases, Record, StepRun};
+use crate::state::Member;
+use crate::stream::Stream;
+use crate::sync::{self, FetchedPatch, PackRoute, RunEnd};
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub(super) enum CopyBack {
+    None,
+    Failed {
+        error: String,
+    },
+    #[serde(untagged)]
+    Returned {
+        #[serde(flatten)]
+        changes: PatchOutcome,
+        route: PackRoute,
+    },
+}
+
+impl CopyBack {
+    pub(super) fn unapplied(&self, committed: bool) -> bool {
+        match self {
+            Self::Returned { changes: PatchOutcome::Kept { .. }, .. } => !committed,
+            Self::Returned { changes: PatchOutcome::Conflict { .. }, .. } | Self::Failed { .. } => true,
+            Self::None | Self::Returned { changes: PatchOutcome::Applied { .. }, .. } => false,
+        }
+    }
+
+    pub(super) fn status(&self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Failed { .. } => "failed",
+            Self::Returned { changes, .. } => changes.into(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Report<'run> {
+    #[serde(flatten)]
+    call: &'run Call,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commit: Option<&'run Option<String>>,
+    exit_code: u8,
+    command_exit_code: Option<i32>,
+    seconds: Seconds,
+    #[serde(flatten)]
+    sandbox: Option<&'run Allocation>,
+    #[serde(flatten, with = "crate::runs::seconds")]
+    phases: Phases,
+    steps: &'run BTreeMap<String, StepRun>,
+    base_warning: Option<&'run str>,
+    #[serde(flatten)]
+    outcome: &'run Outcome,
+    #[serde(flatten)]
+    mirrored: &'run sync::Outcome<RunEnd>,
+    git_identity: Option<bool>,
+    github_token: Option<bool>,
+    copy_back: &'run CopyBack,
+    #[serde(flatten)]
+    serve: Option<&'run ServeArgs>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exposed: Option<&'run [HostedPort]>,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn copied_back(run: &mut Run<'_>, connection: &Connection<'_>, ran: &Ran) -> CopyBack {
+    run.stream.close();
+    match (ran.finished(), ran.outcome.cancelled) {
+        (Some(Finished { exit_code, patch_bytes: bytes @ 1.., resources, .. }), false) => {
+            let killed = killed(*exit_code, resources);
+            let host = runner_host(&connection.taken.target, &connection.taken.member, None, None);
+            let fetched = sync::fetch_patch(&host, &connection.pool.project.name, &ran.mirrored.nonce, *bytes).and_then(|FetchedPatch { patch, route, fallback }| {
+                fallback.iter().for_each(|reason| run.stream.note(format_args!("the signed download of the command's changes failed ({reason}); fetched them over SSH instead")));
+                let changes = match (&run.commit, &killed) {
+                    (None, None) => sync::STORAGE.apply(&ran.info, &patch),
+                    _ => sync::STORAGE.retain(&ran.info, &patch),
+                }?;
+                Ok((changes, route))
+            });
+            let applied = |stream: &mut Stream, files: &[String]| (!files.is_empty()).then(|| stream.note(format_args!("applied the command's changes locally: {}", files.iter().format(", "))));
+            match &fetched {
+                Ok((PatchOutcome::Applied { files }, _)) => _ = applied(&mut run.stream, files),
+                Ok((PatchOutcome::Conflict { files, applied: written, kept, reason }, _)) => {
+                    applied(&mut run.stream, written);
+                    run.stream.note(format_args!(
+                        "CONFLICT: the command changed {} but the local copy changed too; those files were left as they are and the patch is kept at {} ({reason})",
+                        files.iter().format(", "),
+                        kept.display()
+                    ));
+                }
+                Ok((PatchOutcome::Kept { files, kept }, _)) => run.stream.note(format_args!(
+                    "the command {}, so its changes to {} were not applied; they are kept at {}",
+                    killed.map_or_else(|| "ran on a commit".to_owned(), |how| format!("was killed ({how})")),
+                    files.iter().format(", "),
+                    kept.display()
+                )),
+                Err(error) => run.stream.note(format_args!("warning: could not bring the command's changes back: {error}")),
+            }
+            fetched.map_or_else(|error| CopyBack::Failed { error: error.message().to_owned() }, |(changes, route)| CopyBack::Returned { changes, route })
+        }
+        _ => CopyBack::None,
+    }
+}
+
+pub(super) fn report(run: &mut Run<'_>, member: &Member, ran: &Ran, exit_code: u8, copy_back: &CopyBack) {
+    let (seconds, record, status) = (Seconds::since(run.began), &run.record, ran.finished().map(|finished| finished.exit_code));
+    match run.stream.json {
+        true => run.stream.result(Report {
+            call: &record.call,
+            commit: run.serve.is_none().then_some(&record.commit),
+            exit_code,
+            command_exit_code: status,
+            seconds,
+            sandbox: record.sandbox.as_ref(),
+            phases: record.phases,
+            steps: &record.steps,
+            base_warning: run.base_warning.as_deref(),
+            outcome: &ran.outcome,
+            mirrored: &ran.mirrored,
+            git_identity: record.git_identity,
+            github_token: record.github_token,
+            copy_back,
+            serve: run.serve.as_ref(),
+            exposed: run.serve.as_ref().map(|_| run.exposed.as_slice()),
+        }),
+        false => {
+            let status = core::fmt::from_fn(|out| match (status, ran.outcome.cancelled) {
+                (Some(code), false) => write!(out, "exit {code}"),
+                (Some(code), true) => write!(out, "cancelled (command exit {code})"),
+                (None, _) => out.write_str("cancelled"),
+            });
+            run.stream.note(format_args!("{} {status} in {seconds} ({})", Named::from(member), details(record, ran).into_iter().flatten().format(", ")));
+        }
+    }
+}
+
+fn details(record: &Record, ran: &Ran) -> [Option<String>; 12] {
+    let Ran { outcome, mirrored: sync::Outcome { upload_fallback, pack_route, .. }, .. } = ran;
+    let Resources { memory_peak_bytes, memory_total_bytes, oom_kills_since_last_run, disk_free_bytes, .. } = outcome.resources;
+    let gigabytes = |bytes: u64| bytes as f64 / 1.0e9;
+    let start = record.sandbox.as_ref().map(|sandbox| &sandbox.start).filter(|start| start.member);
+    let spent = |seconds| Some(seconds).filter(|seconds| *seconds != Seconds::default());
+    [
+        spent(record.phases.waited).filter(|waited| *waited >= Seconds::from(1.0)).map(|waited| format!("waited {waited} for a sandbox")),
+        outcome.prep_seconds.map(|prep| format!("prep {prep}")),
+        outcome.cpu_steal_percent.map(|percent| format!("{percent}% CPU steal")),
+        memory_peak_bytes.zip(memory_total_bytes).map(|(peak, total)| format!("mem peak {:.1}/{:.1} GB", gigabytes(peak), gigabytes(total))),
+        oom_kills_since_last_run.filter(|kills| *kills > 0).map(|kills| format!("{kills} OOM kills since last run")),
+        disk_free_bytes.map(|free| format!("disk {:.1} GB free", gigabytes(free))),
+        start.map(|_| "started the sandbox".to_owned()),
+        outcome.retried.then(|| "ran again after a lost connection".to_owned()),
+        (*pack_route == PackRoute::SignedUrl).then(|| "pack sent by signed upload".to_owned()),
+        upload_fallback.as_ref().map(|reason| format!("signed upload failed ({reason}), pack sent over SSH")),
+        outcome.failed_step.as_ref().map(|step| format!("the {step} step failed, so the command did not run")),
+        outcome.served.as_ref().filter(|served| served.capped).map(|_| "stopped by the time cap".to_owned()),
+    ]
+}
+
+fn killed(exit_code: i32, resources: &Resources) -> Option<String> {
+    match (exit_code, resources.oom_kills_since_last_run) {
+        (129..=192, _) => Some(format!("signal {}", exit_code - 128)),
+        (_, Some(kills @ 1..)) => Some(format!("{kills} out-of-memory kills")),
+        _ => None,
+    }
+}

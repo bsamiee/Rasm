@@ -12,6 +12,7 @@ use inquire::InquireError;
 use inquire::error::InquireResult;
 use minus::MinusError;
 use nonempty_collections::NEVec;
+use rasm_processes::signals::Signal;
 use rasm_telemetry::process::{Layer, Program};
 use tokio::runtime::Builder;
 use tokio::task::JoinError;
@@ -20,7 +21,7 @@ use tracing_indicatif::{IndicatifLayer, suspend_tracing_indicatif};
 use tracing_subscriber::fmt::format::DefaultFields;
 use validated::Validated;
 
-use crate::command::{self, Augmented, Failure, Invocation, Signal};
+use crate::command::{self, Augmented, Failure, Invocation};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -82,7 +83,7 @@ where E: From<OutputError>
 
 pub async fn prompt<T>(ask: impl FnOnce() -> InquireResult<T> + Send + 'static) -> Result<T, OutputError>
 where T: Send + 'static {
-    crate::worker::blocking(move || suspend_tracing_indicatif(ask)).await.map_err(OutputError::Worker)?.map_err(OutputError::Prompt)
+    rasm_processes::blocking(move || suspend_tracing_indicatif(ask)).await.map_err(OutputError::Worker)?.map_err(OutputError::Prompt)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -109,7 +110,7 @@ where
         async move |invocation, signals| {
             let Augmented { options, args } = invocation.args;
             let invocation = Invocation { args, ..invocation };
-            crate::worker::blocking(move || {
+            rasm_processes::blocking(move || {
                 let _restore_prompts = DropGuard::new(inquire::Text::new("").render_config, inquire::set_global_render_config);
                 inquire::set_global_render_config(theme::prompts(&invocation.styles, AutoStream::choice(&io::stderr())));
                 let initial_raw = terminal::is_raw_mode_enabled().ok();

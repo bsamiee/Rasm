@@ -11,7 +11,7 @@ use backon::{ConstantBuilder, Retryable as _};
 use camino::{FromPathBufError, Utf8PathBuf};
 use futures::{FutureExt as _, TryStreamExt as _};
 use opentelemetry_semantic_conventions::attribute::SERVER_PORT;
-use rasm_cli::process::Group;
+use rasm_processes::Group;
 use rasm_testing::process::isolated;
 use rasm_testing::scope::{Scope, scoped};
 use rmcp::model::ProtocolVersion;

@@ -3,8 +3,6 @@ use core::str::FromStr as _;
 use core::{convert, iter};
 use std::error::Report;
 use std::ffi::{OsStr, OsString};
-#[cfg(windows)]
-use std::os::windows::process::ExitCodeExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Termination};
 use std::sync::{Arc, OnceLock};
@@ -18,22 +16,14 @@ use clap::{Arg, ArgMatches, Args, Command, CommandFactory, FromArgMatches, Parse
 use clap_complete::CompleteEnv;
 use enum_map::EnumMap;
 use etcetera::base_strategy::{BaseStrategy, Xdg, choose_native_strategy};
-use futures::stream::{self, StreamExt};
 use futures_core::stream::BoxStream;
 use heck::ToShoutySnakeCase as _;
 use itertools::{Either, Itertools as _};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
+use rasm_processes::signals::{Signal, subscribe};
 use rasm_telemetry::process::{self, Filter, Layer, Lenient, MakeWriter, Program, Refusal, Variable};
 use strum::VariantArray as _;
 use tokio::runtime::Builder;
-#[cfg(unix)]
-use tokio::signal::unix::{SignalKind, signal};
-#[cfg(windows)]
-use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown};
-#[cfg(unix)]
-use tokio_stream::wrappers::SignalStream;
-#[cfg(windows)]
-use windows::Win32::Foundation::STATUS_CONTROL_C_EXIT;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -53,75 +43,6 @@ impl Default for ExitStatus {
 }
 
 impl CommandExt for ExitStatus {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, derive_more::Display, strum::VariantArray)]
-#[display(rename_all = "lowercase")]
-pub enum Signal {
-    Interrupt,
-    #[cfg(unix)]
-    Terminate,
-    #[cfg(unix)]
-    Hangup,
-    #[cfg(windows)]
-    Break,
-    #[cfg(windows)]
-    Close,
-    #[cfg(windows)]
-    Logoff,
-    #[cfg(windows)]
-    Shutdown,
-}
-
-impl Signal {
-    #[must_use]
-    pub const fn status(self) -> i32 {
-        cfg_select! {
-            unix => 128 + self.kind().as_raw_value(),
-            windows => match self {
-                Self::Interrupt | Self::Break | Self::Close | Self::Logoff | Self::Shutdown => STATUS_CONTROL_C_EXIT.0,
-            },
-        }
-    }
-
-    #[cfg(unix)]
-    const fn kind(self) -> SignalKind {
-        match self {
-            Self::Interrupt => SignalKind::interrupt(),
-            Self::Terminate => SignalKind::terminate(),
-            Self::Hangup => SignalKind::hangup(),
-        }
-    }
-
-    fn arrivals(self) -> io::Result<BoxStream<'static, Self>> {
-        cfg_select! {
-            unix => signal(self.kind()).map(|arrivals| SignalStream::new(arrivals).map(move |()| self).boxed()),
-            windows => {{
-                macro_rules! arrivals {
-                    ($kind:ident) => {{
-                        let mut arrivals = $kind()?;
-                        Ok(stream::poll_fn(move |context| arrivals.poll_recv(context)).map(move |()| self).boxed())
-                    }};
-                }
-                match self {
-                    Self::Interrupt => arrivals!(ctrl_c),
-                    Self::Break => arrivals!(ctrl_break),
-                    Self::Close => arrivals!(ctrl_close),
-                    Self::Logoff => arrivals!(ctrl_logoff),
-                    Self::Shutdown => arrivals!(ctrl_shutdown),
-                }
-            }},
-        }
-    }
-}
-
-impl Termination for Signal {
-    fn report(self) -> ExitCode {
-        cfg_select! {
-            unix => u8::try_from(self.status()).map_or(ExitCode::FAILURE, ExitCode::from),
-            windows => ExitCode::from_raw(self.status().cast_unsigned()),
-        }
-    }
-}
 
 // --- [FOLDERS]
 
@@ -463,7 +384,7 @@ where
         let (log, styles) = (folders[Folder::Output(Artifact::Log)].clone(), command.get_styles().clone());
         let program = Program { refused: program.refused.into_iter().chain(chosen.into_values().filter_map(Result::err)).collect(), ..program };
         runtime.block_on(async {
-            match Signal::VARIANTS.iter().copied().map(Signal::arrivals).collect::<Result<stream::SelectAll<_>, _>>().map(StreamExt::boxed) {
+            match subscribe(Signal::VARIANTS.iter().copied()) {
                 Ok(signals) => telemetry
                     .instrumented(&command, program, log, stderr, layer, async |filter, parent| work(Invocation { args, executable, styles, folders, filter, parent, settings, export }, signals).await)
                     .await

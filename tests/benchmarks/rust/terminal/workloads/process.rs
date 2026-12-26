@@ -29,7 +29,7 @@ const SEED: u64 = 0x6C69_6E65_7370_6C69;
 async fn echoed(folder: &Path, payload: &[u8]) -> io::Result<(ExitStatus, Option<io::Result<Vec<u8>>>)> {
     let mut command = rasm_testing::process::isolated(env!("CARGO_BIN_EXE_echo-peer"), folder)?;
     command.stderr(Stdio::null());
-    let (child, mut reader, mut writer) = rasm_cli::process::Group::connected(command, const { NonZero::new(4096).unwrap() }, GRACE).map_err(io::Error::other)?;
+    let (child, mut reader, mut writer) = rasm_processes::Group::connected(command, const { NonZero::new(4096).unwrap() }, GRACE).map_err(io::Error::other)?;
 
     let sending = async move {
         writer.write_all(payload).await?;
@@ -104,7 +104,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
         },
         async |(text, _): &(Vec<u8>, Tally)| {
             let tally = Cell::new(Tally::default());
-            rasm_cli::process::lines(text.as_slice(), LIMIT, |line| tally.update(|count| count.counted(line.as_bytes()))).await;
+            rasm_processes::streams::lines(text.as_slice(), LIMIT, |line| tally.update(|count| count.counted(line.as_bytes()))).await;
             tally.into_inner()
         },
         |(_, expected), tally| {

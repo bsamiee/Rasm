@@ -1,0 +1,86 @@
+cargo-features = ["public-dependency"]
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name                 = "rasm-processes"
+version              = "0.1.0"
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
+publish              = false
+description          = "Command capture, process supervision, termination signals, and standard streams"
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
+
+# --- [FEATURES] -------------------------------------------------------------------------
+
+[features]
+default     = ["capture", "signals", "stdio", "streams", "supervision"]
+capture     = ["dep:futures", "tokio/io-util", "tokio/process", "tokio/time"]
+identity    = ["dep:sysinfo"]
+signals     = ["dep:derive_more", "dep:futures", "dep:futures-core", "dep:strum", "dep:windows", "tokio/signal", "windows/Win32_Foundation"]
+stdio       = ["dep:nix", "dep:rustix", "dep:tokio-util", "nix/fs", "nix/ioctl", "tokio/io-std", "tokio/net"]
+streams     = ["dep:bstr", "dep:futures", "dep:memchr", "dep:opentelemetry-semantic-conventions", "dep:tracing", "tokio/io-util"]
+supervision = [
+    "dep:bstr",
+    "dep:futures",
+    "dep:nix",
+    "dep:opentelemetry-semantic-conventions",
+    "dep:process-wrap",
+    "dep:rustix",
+    "dep:socket2",
+    "dep:thiserror",
+    "dep:tracing",
+    "dep:windows",
+    "nix/event",
+    "nix/poll",
+    "nix/signal",
+    "tokio/io-util",
+    "tokio/macros",
+    "tokio/net",
+    "tokio/process",
+    "tokio/sync",
+    "tokio/time",
+    "windows/Win32_Foundation",
+    "windows/Win32_Security",
+    "windows/Win32_System_Environment",
+    "windows/Win32_System_Threading",
+]
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+bstr                               = { workspace = true, optional = true, features = ["alloc"] }
+derive_more                        = { workspace = true, optional = true }
+futures                            = { workspace = true, optional = true }
+futures-core                       = { workspace = true, optional = true, public = true }
+memchr                             = { workspace = true, optional = true }
+opentelemetry-semantic-conventions = { workspace = true, optional = true }
+process-wrap                       = { workspace = true, optional = true, public = true }
+strum                              = { workspace = true, optional = true, public = true }
+sysinfo                            = { workspace = true, optional = true }
+thiserror                          = { workspace = true, optional = true }
+tokio                              = { workspace = true, public = true, features = ["rt"] }
+tracing                            = { workspace = true, optional = true }
+
+[target."cfg(unix)".dependencies]
+fs-err     = { workspace = true }
+nix        = { workspace = true, optional = true }
+rustix     = { workspace = true, optional = true }
+socket2    = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
+
+[target."cfg(windows)".dependencies]
+windows = { workspace = true, optional = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

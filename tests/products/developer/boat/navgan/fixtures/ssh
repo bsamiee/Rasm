@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+sandbox=${SANDBOX:?}
+printf 'ssh %s\n' "$*" >>"${CALLS:?}"
+case " $* " in
+*' -O check '*) [[ -e ${sandbox}.master ]] && exit ;;&
+*' -O exit '*) rm -f "${sandbox}.master" && exit ;;&
+*' -O '*) exit 1 ;;
+*' ControlMaster=no '*) ;;
+*) touch "${sandbox}.master" ;;
+esac
+remote=${*: -1}
+case ${remote} in
+"python3 -c 'import hashlib,timeit;"*)
+    printf '2048\n'
+    exit
+    ;;
+esac
+exec setsid -w sh -c "${remote//\/home\/user\//"${sandbox}/"}"

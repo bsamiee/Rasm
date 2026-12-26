@@ -124,6 +124,25 @@ fn rotation_shifts_surviving_backup_across_gap() -> Result<(), Failure> {
     assert_contents(path, &[("fixture.log", "bbb\n"), ("fixture.log.1", "aaa\n"), ("fixture.log.4", "older\n")])
 }
 
+#[rstest]
+#[case::limited(NonZero::new(1), &[&b"hit hit latest"[..], &b"hit preceding"[..]])]
+#[case::unlimited(None, &[&b"hit hit latest"[..], &b"hit preceding"[..], &b"hit older"[..]])]
+fn matching_lines_read_the_open_generation_across_rotation(#[case] files: Option<NonZero<usize>>, #[case] expected: &[&[u8]]) -> Result<(), Failure> {
+    let folder = directory()?;
+    let path = utf8(&folder)?.join("fixture.log");
+    let (previous, older, replacement) = (path.with_added_extension("1"), path.with_added_extension("3"), path.with_added_extension("new"));
+    let rotation = Rotation { files, age: None, .. };
+    let mut journal = RotatingFile::open(path.clone(), rotation)?;
+    journal.write_all(b"noise\nhit hit latest\n")?;
+    fs_err::write(&previous, b"hit preceding\n")?;
+    fs_err::write(&older, b"hit older\n")?;
+    fs_err::write(&replacement, b"hit concurrent\n")?;
+    let mut replace = Some(|| fs_err::rename(&replacement, &previous));
+    let rows = rotation.matching_lines(path.as_std_path(), b"hit", |line| Some(replace.take().map(|move_file| move_file()).transpose().map(|_| line.to_vec())))?;
+    assert_eq!(rows.into_iter().collect::<io::Result<Vec<_>>>()?, expected);
+    Ok(())
+}
+
 // --- [WRITERS]
 
 #[test]

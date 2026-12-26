@@ -21,7 +21,7 @@ mod proxy;
 
 fn main() -> ExitCode {
     rasm_cli::command::run(
-        Program { scopes: Vec::from([env!("CARGO_CRATE_NAME"), rasm_mcp::telemetry::TARGET, rasm_cli::process::TARGET].map(|scope| (scope, None))), .. },
+        Program { scopes: Vec::from([env!("CARGO_CRATE_NAME"), rasm_mcp::telemetry::TARGET, rasm_processes::TARGET].map(|scope| (scope, None))), .. },
         io::stderr,
         Identity::new(),
         |_: &Cli| Builder::new_current_thread(),

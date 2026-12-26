@@ -13,8 +13,8 @@ use futures::stream::BoxStream;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use jiff::fmt::friendly::SpanParser;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use rasm_cli::command::Signal;
 use rasm_mcp::errors::{fail, refuse};
+use rasm_processes::signals::Signal;
 use rmcp::handler::server::tool::{InputResponses, IntoCallToolResult as _, ToolRouter};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
@@ -105,7 +105,7 @@ struct Fixture {
 impl Fixture {
     async fn run(self, mut signals: BoxStream<'static, Signal>, linger: Duration) -> io::Result<()> {
         let transport = cfg_select! {
-            unix => rasm_cli::stdio::streams()?,
+            unix => rasm_processes::stdio::streams()?,
             windows => rmcp::transport::stdio(),
         };
         let running = self.serve(transport).await.map_err(io::Error::other)?;

@@ -1,0 +1,40 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "navgan-tests"
+edition.workspace = true
+description       = "Navgan sandbox lifecycle, routing and worktree transfer suite"
+
+[package.metadata.nx]
+platforms = ["linux"]
+
+[package.metadata.cargo-shear]
+ignored = ["navgan"]
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[test]]
+name = "navgan"
+path = "navgan.rs"
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dev-dependencies]
+backon       = { workspace = true, features = ["std-blocking-sleep"] }
+navgan       = { workspace = true }
+derive_more  = { workspace = true }
+fs-err       = { workspace = true }
+jiff         = { workspace = true }
+rasm-testing = { workspace = true }
+rstest       = { workspace = true }
+serde        = { workspace = true, features = ["derive"] }
+serde_json   = { workspace = true }
+tempfile     = { workspace = true }
+thiserror    = { workspace = true }
+tokio        = { workspace = true, features = ["rt", "time"] }
+wiremock     = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

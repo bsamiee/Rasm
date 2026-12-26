@@ -24,12 +24,6 @@ test  = false
 bench = false
 
 [[bin]]
-name  = "proc-peer"
-path  = "process/peer.rs"
-test  = false
-bench = false
-
-[[bin]]
 name  = "tui-fixture"
 path  = "tui/fixture.rs"
 test  = false
@@ -48,7 +42,8 @@ crossterm            = { workspace = true }
 derive_more          = { workspace = true }
 futures              = { workspace = true }
 nonempty-collections = { workspace = true }
-rasm-cli             = { workspace = true, features = ["console", "process", "settings", "stdio", "tui"] }
+rasm-cli             = { workspace = true, features = ["console", "settings", "tui"] }
+rasm-processes       = { workspace = true, features = ["signals"] }
 rasm-telemetry       = { workspace = true, features = ["process"] }
 ratatui              = { workspace = true }
 serde                = { workspace = true, features = ["rc"] }
@@ -69,7 +64,6 @@ rstest              = { workspace = true }
 serde_path_to_error = { workspace = true }
 tempfile            = { workspace = true }
 tokio               = { workspace = true, features = ["net", "sync"] }
-tokio-test          = { workspace = true }
 toml                = { workspace = true }
 
 [target."cfg(unix)".dependencies]

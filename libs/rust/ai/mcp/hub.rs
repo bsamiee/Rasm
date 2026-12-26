@@ -534,8 +534,8 @@ async fn serve_stdio(connection: Connection, stopping: CancellationToken) -> Res
     let streams = cfg_select! {
         unix => {{
             let attached = |attachment| move |source| StdioError::Attachment { attachment, source };
-            rasm_cli::stdio::detach().map_err(attached(Attachment::Terminal))?;
-            rasm_cli::stdio::streams().map_err(attached(Attachment::Streams))?
+            rasm_processes::stdio::detach().map_err(attached(Attachment::Terminal))?;
+            rasm_processes::stdio::streams().map_err(attached(Attachment::Streams))?
         }}
         windows => rmcp::transport::stdio(),
     };

@@ -10,7 +10,8 @@ Folders name categories down to a project, the first folder holding a manifest, 
 Rasm/
 ├── products/
 │   ├── apps/                 # Projects based on other vendors' applications
-│   ├── developer/            # Nx plugins and taraz checkers, by host
+│   ├── developer/            # Developer tools and plugins by host or service
+│   │   └── boat/             # Navgan checkout execution
 │   ├── ai/
 │   ├── macos/
 │   ├── cli/
@@ -232,8 +233,8 @@ Build and test `refurb-taraz` in a separate uv workspace before consumers pin th
 ## [08]-[MACHINES]
 
 Pulumi programs in `infra/` declare repository settings, cloud resources, and local containers with untracked generated SDKs, and Forge declares the NixOS hosts:
-- Docker clients connect directly to Docker Engine on Linux, and container suites typed on a Mac run on their sandbox's engine
+- Container suites use the Docker engine on the machine running the suite, including the sandbox engine when Nx runs on Boat
 - Tests that depend on a Docker client receive `DOCKER_*` and `TESTCONTAINERS_*` through the `containers` channel
-- Use `docs/Compute.md` for where a checkout's commands run, sandboxes, shared stores, and machine capacity
+- Use [Compute](docs/Compute.md) for Navgan, sandbox configuration, linked commands and shared stores
 - Use `docs/Infrastructure.md` for machine roles, secrets, networking, and reinstall procedures
 - Use `docs/Automation.md` for Rasad and Atelier architecture, and `docs/Icons.md` for iconography standards

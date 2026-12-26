@@ -7,10 +7,12 @@ exclude  = [".cache"]                           # Keeps unpacked Python source d
 members  = [
     "libs/rust/*/*",
     "products/ai/*",
+    "products/developer/boat/*",
     "products/developer/dylint/*",
     "tests/benchmarks/rust/*",
     "tests/libs/rust/*/*",
     "tests/products/ai/*",
+    "tests/products/developer/boat/*",
     "tests/products/developer/dylint/*",
     "tests/products/developer/dylint/*/stable",
     "tests/support/rust/*",
@@ -225,14 +227,17 @@ uom          = { version = "0.38.0", features = ["use_serde"] }
 
 derang                  = { path = "products/ai/derang", artifact = "bin" }
 mcp-muxer               = { path = "products/ai/muxer", artifact = "bin" }
+navgan                  = { path = "products/developer/boat/navgan", artifact = "bin" }
 rasm-arrow              = { path = "libs/rust/data/arrow", version = "0.1.0" }
 rasm-bcf                = { path = "libs/rust/interchange/bcf", version = "0.1.0" }
 rasm-bench              = { path = "tests/support/rust/bench" }
+rasm-boat               = { path = "libs/rust/network/boat", version = "0.1.0" }
 rasm-cli                = { path = "libs/rust/terminal/cli", version = "0.1.0", default-features = false }
 rasm-drafting           = { path = "libs/rust/graphics/drafting", version = "0.1.0" }
 rasm-drawing            = { path = "libs/rust/graphics/drawing", version = "0.1.0" }
 rasm-dwg                = { path = "libs/rust/interchange/dwg", version = "0.1.0" }
 rasm-dynamic-simulation = { path = "libs/rust/mathematics/dynamic-simulation", version = "0.1.0" }
+rasm-files              = { path = "libs/rust/system/files", version = "0.1.0" }
 rasm-form-finding       = { path = "libs/rust/geometry/form-finding", version = "0.1.0" }
 rasm-graphs             = { path = "libs/rust/mathematics/graphs", version = "0.1.0", default-features = false }
 rasm-ifc                = { path = "libs/rust/interchange/ifc", version = "0.1.0" }
@@ -243,15 +248,19 @@ rasm-numerical-analysis = { path = "libs/rust/mathematics/numerical-analysis", v
 rasm-optimization       = { path = "libs/rust/mathematics/optimization", version = "0.1.0", default-features = false }
 rasm-pdf                = { path = "libs/rust/documents/pdf", version = "0.1.0" }
 rasm-planar-geometry    = { path = "libs/rust/geometry/planar-geometry", version = "0.1.0" }
+rasm-processes          = { path = "libs/rust/system/processes", version = "0.1.0", default-features = false }
 rasm-proximity          = { path = "libs/rust/geometry/proximity", version = "0.1.0" }
+rasm-settings           = { path = "libs/rust/system/settings", version = "0.1.0" }
 rasm-signal-processing  = { path = "libs/rust/mathematics/signal-processing", version = "0.1.0" }
 rasm-site               = { path = "libs/rust/geospatial/site", version = "0.1.0" }
+rasm-ssh                = { path = "libs/rust/network/ssh", version = "0.1.0" }
 rasm-stats              = { path = "libs/rust/mathematics/stats", version = "0.1.0" }
 rasm-telemetry          = { path = "libs/rust/observability/telemetry", version = "0.1.0" }
 rasm-testing            = { path = "tests/support/rust/testing" }
 rasm-typst              = { path = "libs/rust/documents/typst", version = "0.1.0" }
 rasm-weather            = { path = "libs/rust/geospatial/weather", version = "0.1.0" }
 rasm-workbooks          = { path = "libs/rust/documents/workbooks", version = "0.1.0" }
+rasm-worktrees          = { path = "libs/rust/developer/worktrees", version = "0.1.0" }
 taraz-auxiliary         = { path = "tests/products/developer/dylint/taraz/auxiliary" }
 
 # --- [NEWTYPES]
@@ -375,6 +384,7 @@ object                = { version = "0.41.1", default-features = false, features
 perf-event2           = "0.7.4"
 process-wrap          = { version = "11.1.0", features = ["tokio1"] }
 rustix                = { version = "1.1.7", features = ["fs", "process"] }
+shlex                 = "2.0.1"
 socket2               = "0.6.7"
 which                 = "8.0.7"
 windows               = "0.101.0"

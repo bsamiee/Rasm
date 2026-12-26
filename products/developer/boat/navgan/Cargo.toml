@@ -1,0 +1,71 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name                 = "navgan"
+version              = "0.8.0"
+edition.workspace    = true
+repository.workspace = true
+license              = "Apache-2.0"
+publish              = false
+description          = "Run a Git checkout on Boat, stream the command and bring its changes back"
+
+[package.metadata.nx]
+platforms = ["darwin", "linux"]
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[bin]]
+name  = "navgan"
+path  = "main.rs"
+test  = false
+bench = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+backon                             = { workspace = true }
+bytes                              = { workspace = true }
+bytesize                           = { workspace = true }
+clap                               = { workspace = true }
+data-encoding                      = { workspace = true }
+derive_more                        = { workspace = true }
+enum-map                           = { workspace = true }
+etcetera                           = { workspace = true }
+fs-err                             = { workspace = true }
+futures                            = { workspace = true }
+itertools                          = { workspace = true }
+jiff                               = { workspace = true }
+memchr                             = { workspace = true }
+num-traits                         = { workspace = true }
+nutype                             = { workspace = true, features = ["derive_unchecked"] }
+opentelemetry                      = { workspace = true }
+opentelemetry-semantic-conventions = { workspace = true }
+opentelemetry_sdk                  = { workspace = true }
+rasm-boat                          = { workspace = true }
+rasm-files                         = { workspace = true }
+rasm-processes                     = { workspace = true, features = ["capture", "identity", "signals", "stdio", "streams", "supervision"] }
+rasm-settings                      = { workspace = true }
+rasm-ssh                           = { workspace = true }
+rasm-telemetry                     = { workspace = true, features = ["export", "rotation"] }
+rasm-worktrees                     = { workspace = true }
+reqwest                            = { workspace = true }
+rustix                             = { workspace = true }
+serde                              = { workspace = true }
+serde_json                         = { workspace = true }
+serde_with                         = { workspace = true }
+shlex                              = { workspace = true }
+strum                              = { workspace = true }
+tempfile                           = { workspace = true }
+thiserror                          = { workspace = true }
+tokio                              = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream                       = { workspace = true, features = ["io-util"] }
+tokio-util                         = { workspace = true, features = ["io", "rt"] }
+url                                = { workspace = true }
+uuid                               = { workspace = true }
+which                              = { workspace = true }
+xxhash-rust                        = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true
