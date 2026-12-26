@@ -204,8 +204,8 @@ struct Baking {
         };
     }
 
-    static auto pass(
-        Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const Material_region& constants) -> Pass {
+    static auto pass(Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const Material_region& constants)
+        -> Pass {
         std::vector<Argument> arguments{{.slot = 2U, .value = bytes(constants)}};
         std::ranges::for_each(
             buffers, [&](const auto& bound) { arguments.insert(arguments.end(), bound.second != nil ? 1U : 0U, Argument{.slot = bound.first, .value = Range{.buffer = bound.second}}); });
@@ -291,8 +291,8 @@ struct Baking {
         settings.led = std::ranges::contains(controls, 0U, &material_varying::offset) ? 1U : 0U;
         auto forming = pass(stage_kernel(node.stage, !controls.empty()), tile, {}, {{0U, records[index]}, {3U, before}, {4U, after}, {5U, second}, {6U, shares}, {7U, values}}, settings);
         forming.group = bake.domain.positions == nullptr && tile.height >= 4U && tile.width >= 8U ? std::optional{MTLSizeMake(8U, 4U, 1U)}
-                        : tile.width >= 32U                                                     ? std::optional{MTLSizeMake(32U, 1U, 1U)}
-                                                                                                : std::nullopt;
+                        : tile.width >= 32U                                                       ? std::optional{MTLSizeMake(32U, 1U, 1U)}
+                                                                                                  : std::nullopt;
         forming.arguments.insert(forming.arguments.end(), controls.empty() ? 0U : 1U, Argument{.slot = 1U, .value = std::as_bytes(std::span{controls}) | std::ranges::to<std::vector>()});
         add(forming);
     }

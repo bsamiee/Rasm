@@ -271,8 +271,8 @@ static inline auto particle_frame(const uint key, const float alignment) -> meta
     const float3 local = particle.shape * (at - particle.center);
     const metal::float2x3 along(rising * local, falling * local);
     const auto cut_rise = [&] {
-        const metal::float4x3 cuts = metal::transpose(
-            metal::float3x4(metal::unpack_unorm4x8_to_float(particle.faces.x), metal::unpack_unorm4x8_to_float(particle.faces.y), metal::unpack_unorm4x8_to_float(particle.faces.z)));
+        const metal::float4x3 cuts =
+            metal::transpose(metal::float3x4(metal::unpack_unorm4x8_to_float(particle.faces.x), metal::unpack_unorm4x8_to_float(particle.faces.y), metal::unpack_unorm4x8_to_float(particle.faces.z)));
         const auto risen = [&](const float3 height_along, const float3 below, const float3 above) {
             return metal::abs(height_along) / metal::max(1.0F - metal::select(below, above, height_along > 0.0F), particle_least);
         };
@@ -299,8 +299,8 @@ static inline auto particle_frame(const uint key, const float alignment) -> meta
     constexpr metal::float3x3 falling(float3(-1.0F, 0.0F, golden) * unit, float3(golden, -1.0F, 0.0F) * unit, float3(0.0F, golden, -1.0F) * unit);
     const float3 local = particle.shape * (at - particle.center);
     const metal::float2x3 along(rising * local, falling * local);
-    const metal::float4x3 cuts = metal::transpose(
-        metal::float3x4(metal::unpack_unorm4x8_to_float(particle.faces.x), metal::unpack_unorm4x8_to_float(particle.faces.y), metal::unpack_unorm4x8_to_float(particle.faces.z)));
+    const metal::float4x3 cuts =
+        metal::transpose(metal::float3x4(metal::unpack_unorm4x8_to_float(particle.faces.x), metal::unpack_unorm4x8_to_float(particle.faces.y), metal::unpack_unorm4x8_to_float(particle.faces.z)));
     const auto risen = [&](const float3 height_along, const float3 below, const float3 above) {
         return metal::abs(height_along) / metal::max(1.0F - metal::select(below, above, height_along > 0.0F), particle_least);
     };
@@ -486,10 +486,9 @@ struct Surface_column {
                     const float next_low_slope = rises ? so.low_slope : rate;
                     const float next_high_slope = rises ? rate : so.high_slope;
                     const bool both = metal::isfinite(next_low_slope) && metal::isfinite(next_high_slope) && next_high_slope > next_low_slope;
-                    const float cut_min = both
-                                              ? (next_low_val * next_high_slope - next_high_val * next_low_slope + next_low_slope * next_high_slope * (next_high - next_low))
-                                                    / (next_high_slope - next_low_slope)
-                                              : at.value - (rises ? rate * (next - next_low) : -rate * (next_high - next));
+                    const float cut_min =
+                        both ? (next_low_val * next_high_slope - next_high_val * next_low_slope + next_low_slope * next_high_slope * (next_high - next_low)) / (next_high_slope - next_low_slope)
+                             : at.value - (rises ? rate * (next - next_low) : -rate * (next_high - next));
                     const bool cleared = cut_min - 1.0F >= threshold;
                     return {
                         next_low,
@@ -683,9 +682,7 @@ struct Particle_window {
         finish(out, stock, positioned);
     }
 
-    auto mapped_cell(const uint3 pos) const -> float3 {
-        return first + float3(center_out(pos.x, count.x, anchor.x), center_out(pos.y, count.y, anchor.y), center_out(pos.z, count.z, anchor.z));
-    }
+    auto mapped_cell(const uint3 pos) const -> float3 { return first + float3(center_out(pos.x, count.x, anchor.x), center_out(pos.y, count.y, anchor.y), center_out(pos.z, count.z, anchor.z)); }
 
     auto cell(const uint visit) const -> float3 {
         const uint xy = count.x * count.y;
@@ -707,14 +704,9 @@ struct Particle_window {
                 const float dist_sq = target.offset_squared(center);
                 return dist_sq < max_reach * max_reach && (found.w >= richness.x || sized(dist_sq));
             };
-            return found.w < richness.y
-                   && metal::dot(center - face, column.normal) < 0.0F
-                   && metal::dot(column.top - center, column.normal) < max_below
-                   && near_center();
+            return found.w < richness.y && metal::dot(center - face, column.normal) < 0.0F && metal::dot(column.top - center, column.normal) < max_below && near_center();
         };
-        return metal::dot(middle - face, column.normal) < half_diagonal
-               && metal::dot(column.top - middle, column.normal) < max_below + half_diagonal
-               && target.offset_squared(middle) < limit_sq
+        return metal::dot(middle - face, column.normal) < half_diagonal && metal::dot(column.top - middle, column.normal) < max_below + half_diagonal && target.offset_squared(middle) < limit_sq
                && sampled();
     }
 
@@ -901,12 +893,10 @@ static inline auto searched(const thread material_packing& stock,
                                             return fold(
                                                 Steps<Hits>(),
                                                 Folded{hit_mask, cur.state},
-                                                [&](const uint, const Folded at) __attribute__((always_inline)) {
-                                                    return Folded{at.bits & (at.bits - 1U), step(at.state, body, visit, metal::ctz(at.bits))};
-                                                },
-                                                [](const Folded at) {
-                                                    return at.bits != 0U;
-                                                }).state;
+                                                [&](const uint, const Folded at)
+                                                    __attribute__((always_inline)) { return Folded{at.bits & (at.bits - 1U), step(at.state, body, visit, metal::ctz(at.bits))}; },
+                                                [](const Folded at) { return at.bits != 0U; })
+                                                .state;
                                         };
                                         return hit_mask != 0U ? applied() : cur.state;
                                     };
@@ -1022,7 +1012,8 @@ template <typename Recess, typename Obstacle>
         float loosened = 0.0F;
     };
 
-    const auto hit = [&](const thread Particle& body, const uint visit, const float nearest, const float nearest_outline, const float loose, const thread Hit& coarser) __attribute__((always_inline)) -> Contact {
+    const auto hit = [&](const thread Particle& body, const uint visit, const float nearest, const float nearest_outline, const float loose, const thread Hit& coarser)
+                         __attribute__((always_inline)) -> Contact {
         const float seat = loose == 1.0F ? column.depth : nearest;
         const float outline = loose == 1.0F && column.depth != nearest ? body.gauge_value(column.below(column.depth)).field() : nearest_outline;
         const bool standing = loose < 1.0F && outline < 0.0F && column.depth > 0.0F;
@@ -1069,9 +1060,8 @@ template <typename Recess, typename Obstacle>
         const float nz = metal::abs(normal.z);
         const float min_dot = metal::max(nz * min_cos - metal::sqrt(metal::max(1.0F - nz * nz, 0.0F) * metal::max(1.0F - min_cos * min_cos, 0.0F)), 0.0F);
         const float max_flat = shape.flatness + shape.flatness_spread;
-        const float max_vert = max_flat >= window.grade.longest
-                                   ? max_flat
-                                   : metal::sqrt(window.grade.longest * window.grade.longest * (1.0F - min_dot * min_dot) + max_flat * max_flat * min_dot * min_dot);
+        const float max_vert =
+            max_flat >= window.grade.longest ? max_flat : metal::sqrt(window.grade.longest * window.grade.longest * (1.0F - min_dot * min_dot) + max_flat * max_flat * min_dot * min_dot);
         const auto standing = [&](const Contact found) { return found.distance < margins[index] && found.order < held.first.order ? found.order : INFINITY; };
         const Best gathered = searched<particle_visits, 1U, 1U>(
             *this,
@@ -1196,9 +1186,7 @@ template <typename Recess, typename Obstacle>
         });
 
         const auto known_blocks = [&](const Falling fall) __attribute__((always_inline)) {
-            const auto hits_known = [&](const thread Hit& known) __attribute__((always_inline)) {
-                return known.distance < INFINITY && !fall.path.clears(known.body, fall.margin);
-            };
+            const auto hits_known = [&](const thread Hit& known) __attribute__((always_inline)) { return known.distance < INFINITY && !fall.path.clears(known.body, fall.margin); };
             return index > 0U && (hits_known(held.first) || hits_known(held.beside) || hits_known(held.coarser));
         };
 
@@ -1295,8 +1283,7 @@ template <typename Recess, typename Obstacle>
                             const float t = fall.path.depth > 0.0F ? metal::clamp(safe_div(metal::dot(start, step), step_sq), 0.0F, fall.path.depth) : 0.0F;
                             return (metal::length(start - t * step) - 1.0F) * min_scale < fall.margin;
                         };
-                        return mask
-                               | uint(open && dz < swell_bound * positioned.height + fall.margin && fall.path.offset_squared(positioned.center) < limit * limit && ellipsoid_may_hit()) << rank;
+                        return mask | uint(open && dz < swell_bound * positioned.height + fall.margin && fall.path.offset_squared(positioned.center) < limit * limit && ellipsoid_may_hit()) << rank;
                     });
                 },
                 [&](const uint blocked, const thread Particle& body, const uint, const uint rank) __attribute__((always_inline)) {

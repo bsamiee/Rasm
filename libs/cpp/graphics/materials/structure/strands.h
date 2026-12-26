@@ -187,8 +187,7 @@ static inline auto strand_within_y(const float excess, const float half_len, con
     return rem <= 0.0F || rem * rem < y_base * y_base * (1.0F + arch_bound * arch_bound);
 }
 
-[[gnu::noinline]] static void emit_strand_into(
-    thread Strand_sample& acc, const thread Strand_emit& ctx, const uint4 scrambled, const uint3 words, const float4 geom, const float bent) {
+[[gnu::noinline]] static void emit_strand_into(thread Strand_sample& acc, const thread Strand_emit& ctx, const uint4 scrambled, const uint3 words, const float4 geom, const float bent) {
     constexpr float finest = 0x1p-6F;
     const float sites = geom.x;
     const float drop = geom.y;
@@ -334,12 +333,14 @@ inline auto material_strands::drawn(const Strand_guide guide) const -> Strand_sa
         const float min_len_ratio = metal::exp2(-2.0F * length_spread) * 0.99F;
         const float zero_t = curvature_spread > 0.0F ? metal::clamp(-curvature / curvature_spread, -1.0F, 1.0F) : 0.0F;
         const float zero_u = 0.5F + 0.5F * metal::copysign(metal::abs(zero_t) * (2.0F - metal::abs(zero_t)), zero_t);
-        const uint hi_pos_min = curvature_spread > 0.0F
-                                    ? (curvature >= curvature_spread ? 0U : curvature <= -curvature_spread ? 65536U : uint(metal::max(metal::floor(zero_u * 65536.0F) - 4.0F, 0.0F)))
-                                    : (curvature > 0.0F ? 0U : 65536U);
-        const uint hi_neg_end = curvature_spread > 0.0F
-                                    ? (curvature <= -curvature_spread ? 65536U : curvature >= curvature_spread ? 0U : uint(metal::min(metal::ceil(zero_u * 65536.0F) + 4.0F, 65536.0F)))
-                                    : (curvature < 0.0F ? 65536U : 0U);
+        const uint hi_pos_min = curvature_spread > 0.0F ? (curvature >= curvature_spread       ? 0U
+                                                              : curvature <= -curvature_spread ? 65536U
+                                                                                               : uint(metal::max(metal::floor(zero_u * 65536.0F) - 4.0F, 0.0F)))
+                                                        : (curvature > 0.0F ? 0U : 65536U);
+        const uint hi_neg_end = curvature_spread > 0.0F ? (curvature <= -curvature_spread     ? 65536U
+                                                              : curvature >= curvature_spread ? 0U
+                                                                                              : uint(metal::min(metal::ceil(zero_u * 65536.0F) + 4.0F, 65536.0F)))
+                                                        : (curvature < 0.0F ? 65536U : 0U);
 
         const auto bundle_value = [&](const int column, const int bundle, const uint key) __attribute__((always_inline)) {
             return metal::fast::exp2(density_spread * (bounded_draw(unit_draws(pcg(uint3(as_type<uint2>(int2(column, bundle)), ~key))).x) - 1.0F)) * richest;
@@ -475,92 +476,65 @@ inline auto material_strands::drawn(const Strand_guide guide) const -> Strand_sa
                         const uint2 cut_pair = density_spread > 0.0F ? uint2(rich_limit(bundle_value(base_site, bundle, key)), rich_limit(bundle_value(base_site + 1, bundle, key))) : uint2(65536U);
                         const float boundary = float(bundle + 1);
                         const int guess = density_spread > 0.0F ? metal::max(row_cur + 1, int(metal::ceil(boundary / bundle_step - 0.5F))) : row_limit;
-                        const int r_end = density_spread == 0.0F                                                     ? row_limit
+                        const int r_end = density_spread == 0.0F                                                       ? row_limit
                                           : guess - 1 > row_cur && (float(guess - 1) + 0.5F) * bundle_step >= boundary ? guess - 1
                                           : (float(guess) + 0.5F) * bundle_step >= boundary                            ? guess
                                                                                                                        : guess + 1;
                         const uint item_end = metal::min(count, uint(metal::min(row_limit, r_end) - lowest_int) * 2U);
                         const uint span_items = item_end - chunk.item;
                         const uint batch_count = (span_items + 31U) >> 5U;
-                        const Strand_sample next = fold(Steps<(Candidates + 31U) / 32U>(batch_count), chunk.acc, [&](const uint batch, const Strand_sample batch_acc) __attribute__((always_inline)) -> Strand_sample {
-                            struct Scan {
-                                uint mask;
-                                uint ry;
-                                uint2 x;
-                            };
+                        const Strand_sample next =
+                            fold(Steps<(Candidates + 31U) / 32U>(batch_count), chunk.acc, [&](const uint batch, const Strand_sample batch_acc) __attribute__((always_inline)) -> Strand_sample {
+                                struct Scan {
+                                    uint mask;
+                                    uint ry;
+                                    uint2 x;
+                                };
 
-                            struct Drain {
-                                uint bits;
-                                Strand_sample acc;
-                            };
+                                struct Drain {
+                                    uint bits;
+                                    Strand_sample acc;
+                                };
 
-                            const uint base = batch << 5U;
-                            const uint take = metal::min(32U, span_items - base);
-                            const uint take_rows = (take + 1U) >> 1U;
-                            const int batch_row = row_cur + int(base >> 1U);
-                            const float drop_hi = lattice.y - float(batch_row) * level.spacing;
-                            const float drop_lo = lattice.y - float(batch_row + int(take_rows)) * level.spacing;
-                            const float min_abs_dy = drop_lo > 0.0F ? drop_lo : drop_hi < 0.0F ? -drop_hi : 0.0F;
-                            const float max_abs_dy = metal::min(beyond, metal::max(metal::abs(drop_lo), metal::abs(drop_hi)));
-                            const float side_bent = drop_lo > 0.0F ? metal::max(0.0F, curv_s + curv_spread_s) : drop_hi < 0.0F ? metal::max(0.0F, curv_spread_s - curv_s) : max_abs_bent;
-                            const float rhs = min_abs_dy * bin_arc.x - y_pad_max;
-                            const float s_term = max_abs_dy * bin_arc.y;
-                            const float c_term = rhs + bin_arc.y * s_term;
-                            const float denom = bin_arc.y + metal::sqrt(bin_arc.y * bin_arc.y + 2.0F * side_bent * metal::max(c_term, 0.0F));
-                            const float min_abs_dx = rhs <= 0.0F ? 0.0F : denom > 0.0F ? metal::max(0.0F, 2.0F * c_term / denom - s_term) * 0.998F : INFINITY;
-                            const bool batch_skip = min_abs_dx >= shift_limit * level.columns
-                                                    || min_abs_dy * bin_arc.x - shift_limit * level.columns * bin_arc.y - 0.5F * side_bent * half_col * half_col >= y_pad_max;
-                            const auto run_batch = [&]() __attribute__((always_inline)) -> Strand_sample {
-                                const float min_shift = min_abs_dx / level.columns;
-                                const float2 hole_lo_f = min_shift > 0.0F ? metal::clamp(metal::ceil((base_pair - min_shift) * 65536.0F), 0.0F, 65536.0F) : float2(0.0F);
-                                const float2 hole_hi_f = min_shift > 0.0F ? metal::clamp(metal::floor((base_pair + min_shift) * 65536.0F - 1.0F), 0.0F, 65536.0F) : float2(0.0F);
-                                const uint2 hole_lo = uint2(hole_lo_f);
-                                const uint2 hole_span = uint2(metal::max(hole_hi_f - hole_lo_f, 0.0F));
-                                const uint ry_start = as_type<uint>(batch_row) * 1664525U + 1013904223U;
-                                const uint mask = fold(Steps<16U>(take_rows), Scan{0U, ry_start, col_lcg + ry_start * 1013904223U}, [&](const uint j, const Scan so) __attribute__((always_inline)) -> Scan {
-                                    const uint2 y = so.ry + key_lcg * so.x;
-                                    const uint2 z = key_lcg + so.x * y;
-                                    const uint2 w = 1013904223U + y * z;
-                                    const uint2 wx = (so.x ^ (so.x >> 16U)) + (y ^ (y >> 16U)) * (w ^ (w >> 16U));
-                                    const uint2 u = wx & 0xFFFFU;
-                                    const bool2 ok = (wx >> 16U) < cut_pair && (u - shift_lo) < shift_span && (u - hole_lo) >= hole_span;
-                                    const uint bits = uint(ok.x) | (uint(ok.y && (2U * j + 1U < take)) << 1U);
-                                    return {so.mask | (bits << (2U * j)), so.ry + 1664525U, so.x + x_row_step};
-                                }).mask;
-                                const uint survivors = fold(
-                                    Steps<32U>(),
-                                    uint2(mask, 0U),
-                                    [&](const uint, const uint2 cur) __attribute__((always_inline)) -> uint2 {
-                                        const uint bit = metal::ctz(cur.x);
-                                        const int row = batch_row + int(bit >> 1U);
-                                        const uint lane = bit & 1U;
-                                        const uint4 mixed = pcg_round(uint4(lane == 0U ? col_lcg.x : col_lcg.y, ry_start + (bit >> 1U) * 1664525U, key_lcg, 1013904223U));
-                                        const uint4 scrambled = mixed ^ (mixed >> 16U);
-                                        const uint word_x = scrambled.x + scrambled.y * scrambled.w;
-                                        const uint word_y = scrambled.y + scrambled.z * word_x;
-                                        const uint word_z = scrambled.z + word_x * word_y;
-                                        const float drop = lattice.y - (float(row) + scalar_unit_draw(word_y << 16U)) * level.spacing;
-                                        const float abs_dy = metal::abs(drop);
-                                        const float abs_dx = metal::abs(base_shift - float(lane) - scalar_unit_draw(word_x << 16U)) * level.columns;
-                                        const float half_cap = (word_z & 0x8000U) == 0U ? mid_half_col : half_col;
-                                        const float x_lower = abs_dx * bin_arc.x - abs_dy * bin_arc.y;
-                                        const float y_lower = abs_dy * bin_arc.x - abs_dx * bin_arc.y;
-                                        const uint hi_curv = word_z >> 16U;
-                                        const float curv_cap = (hi_curv - 16384U) < 32768U ? mid_abs_bent : max_abs_bent;
-                                        const bool same_sign = (drop > 0.0F && hi_curv >= hi_pos_min) || (drop < 0.0F && hi_curv < hi_neg_end);
-                                        const float tight_x = metal::min(half_cap, abs_dx + abs_dy * bin_arc.y);
-                                        const float sag_cap = same_sign ? 0.5F * curv_cap * tight_x * tight_x : 0.0F;
-                                        const bool keep = abs_dy < beyond && x_lower < half_cap && (y_lower - sag_cap) < y_pad_max;
-                                        return {cur.x & (cur.x - 1U), cur.y | (uint(keep) << bit)};
-                                    },
-                                    [](const uint2 cur) { return cur.x != 0U; }).y;
-                                const auto drained = [&]() __attribute__((always_inline)) -> Strand_sample {
-                                    const Strand_emit emit_ctx = make_emit();
-                                    return fold(
+                                const uint base = batch << 5U;
+                                const uint take = metal::min(32U, span_items - base);
+                                const uint take_rows = (take + 1U) >> 1U;
+                                const int batch_row = row_cur + int(base >> 1U);
+                                const float drop_hi = lattice.y - float(batch_row) * level.spacing;
+                                const float drop_lo = lattice.y - float(batch_row + int(take_rows)) * level.spacing;
+                                const float min_abs_dy = drop_lo > 0.0F ? drop_lo : drop_hi < 0.0F ? -drop_hi : 0.0F;
+                                const float max_abs_dy = metal::min(beyond, metal::max(metal::abs(drop_lo), metal::abs(drop_hi)));
+                                const float side_bent = drop_lo > 0.0F ? metal::max(0.0F, curv_s + curv_spread_s) : drop_hi < 0.0F ? metal::max(0.0F, curv_spread_s - curv_s) : max_abs_bent;
+                                const float rhs = min_abs_dy * bin_arc.x - y_pad_max;
+                                const float s_term = max_abs_dy * bin_arc.y;
+                                const float c_term = rhs + bin_arc.y * s_term;
+                                const float denom = bin_arc.y + metal::sqrt(bin_arc.y * bin_arc.y + 2.0F * side_bent * metal::max(c_term, 0.0F));
+                                const float min_abs_dx = rhs <= 0.0F ? 0.0F : denom > 0.0F ? metal::max(0.0F, 2.0F * c_term / denom - s_term) * 0.998F : INFINITY;
+                                const bool batch_skip =
+                                    min_abs_dx >= shift_limit * level.columns || min_abs_dy * bin_arc.x - shift_limit * level.columns * bin_arc.y - 0.5F * side_bent * half_col * half_col >= y_pad_max;
+                                const auto run_batch = [&]() __attribute__((always_inline)) -> Strand_sample {
+                                    const float min_shift = min_abs_dx / level.columns;
+                                    const float2 hole_lo_f = min_shift > 0.0F ? metal::clamp(metal::ceil((base_pair - min_shift) * 65536.0F), 0.0F, 65536.0F) : float2(0.0F);
+                                    const float2 hole_hi_f = min_shift > 0.0F ? metal::clamp(metal::floor((base_pair + min_shift) * 65536.0F - 1.0F), 0.0F, 65536.0F) : float2(0.0F);
+                                    const uint2 hole_lo = uint2(hole_lo_f);
+                                    const uint2 hole_span = uint2(metal::max(hole_hi_f - hole_lo_f, 0.0F));
+                                    const uint ry_start = as_type<uint>(batch_row) * 1664525U + 1013904223U;
+                                    const uint mask =
+                                        fold(Steps<16U>(take_rows), Scan{0U, ry_start, col_lcg + ry_start * 1013904223U}, [&](const uint j, const Scan so) __attribute__((always_inline)) -> Scan {
+                                            const uint2 y = so.ry + key_lcg * so.x;
+                                            const uint2 z = key_lcg + so.x * y;
+                                            const uint2 w = 1013904223U + y * z;
+                                            const uint2 wx = (so.x ^ (so.x >> 16U)) + (y ^ (y >> 16U)) * (w ^ (w >> 16U));
+                                            const uint2 u = wx & 0xFFFFU;
+                                            const bool2 ok = (wx >> 16U) < cut_pair && (u - shift_lo) < shift_span && (u - hole_lo) >= hole_span;
+                                            const uint bits = uint(ok.x) | (uint(ok.y && (2U * j + 1U < take)) << 1U);
+                                            return {so.mask | (bits << (2U * j)), so.ry + 1664525U, so.x + x_row_step};
+                                        }).mask;
+                                    const uint survivors = fold(
                                         Steps<32U>(),
-                                        Drain{survivors, batch_acc},
-                                        [&](const uint, const Drain cur) __attribute__((always_inline)) -> Drain {
-                                            const uint bit = metal::ctz(cur.bits);
+                                        uint2(mask, 0U),
+                                        [&](const uint, const uint2 cur) __attribute__((always_inline)) -> uint2 {
+                                            const uint bit = metal::ctz(cur.x);
                                             const int row = batch_row + int(bit >> 1U);
                                             const uint lane = bit & 1U;
                                             const uint4 mixed = pcg_round(uint4(lane == 0U ? col_lcg.x : col_lcg.y, ry_start + (bit >> 1U) * 1664525U, key_lcg, 1013904223U));
@@ -570,40 +544,71 @@ inline auto material_strands::drawn(const Strand_guide guide) const -> Strand_sa
                                             const uint word_z = scrambled.z + word_x * word_y;
                                             const float drop = lattice.y - (float(row) + scalar_unit_draw(word_y << 16U)) * level.spacing;
                                             const float abs_dy = metal::abs(drop);
-                                            const float shift = base_shift - float(lane) - scalar_unit_draw(word_x << 16U);
-                                            const float abs_dx = metal::abs(shift * level.columns);
+                                            const float abs_dx = metal::abs(base_shift - float(lane) - scalar_unit_draw(word_x << 16U)) * level.columns;
+                                            const float half_cap = (word_z & 0x8000U) == 0U ? mid_half_col : half_col;
                                             const float x_lower = abs_dx * bin_arc.x - abs_dy * bin_arc.y;
                                             const float y_lower = abs_dy * bin_arc.x - abs_dx * bin_arc.y;
-                                            const float bent = curv_s + curv_spread_s * bounded_draw(scalar_unit_draw(word_z & 0xFFFF0000U));
-                                            const float abs_bent = metal::abs(bent);
-                                            const float tight_x0 = metal::min(half_col, abs_dx + abs_dy * bin_arc.y);
-                                            const float tight_sag0 = drop * bent > 0.0F ? 0.5F * abs_bent * tight_x0 * tight_x0 : 0.0F;
-                                            const float rem0 = (y_lower - tight_sag0) * (1.0F / 1.01F) - abs_bent * bend_pad;
-                                            const float arch0 = abs_bent * tight_x0;
-                                            const auto emitted = [&]() __attribute__((always_inline)) -> Strand_sample {
-                                                const float half_len = half_col * metal::fast::exp2(length_spread * (bounded_draw(scalar_unit_draw(word_z << 16U)) - 1.0F));
-                                                const auto applied = [&]() __attribute__((always_inline)) -> Strand_sample {
-                                                    const float tight_x = metal::min(half_len, abs_dx + abs_dy * bin_arc.y);
-                                                    const float tight_sag = drop * bent > 0.0F ? 0.5F * abs_bent * tight_x * tight_x : 0.0F;
-                                                    const auto committed = [&]() __attribute__((always_inline)) -> Strand_sample {
-                                                        Strand_sample updated = cur.acc;
-                                                        emit_strand_into(updated, emit_ctx, scrambled, uint3(word_x, word_y, word_z), float4(0.0F, drop, shift, half_len), bent);
-                                                        return updated;
-                                                    };
-                                                    return strand_within_y(y_lower - tight_sag, half_len, abs_bent * tight_x, abs_bent, widest_scaled, metric_bound) ? committed() : cur.acc;
-                                                };
-                                                return x_lower < half_len ? applied() : cur.acc;
-                                            };
-                                            const Strand_sample next_acc = rem0 <= 0.0F || rem0 * rem0 < y_base0_sq * (1.0F + arch0 * arch0) ? emitted() : cur.acc;
-                                            return {cur.bits & (cur.bits - 1U), next_acc};
+                                            const uint hi_curv = word_z >> 16U;
+                                            const float curv_cap = (hi_curv - 16384U) < 32768U ? mid_abs_bent : max_abs_bent;
+                                            const bool same_sign = (drop > 0.0F && hi_curv >= hi_pos_min) || (drop < 0.0F && hi_curv < hi_neg_end);
+                                            const float tight_x = metal::min(half_cap, abs_dx + abs_dy * bin_arc.y);
+                                            const float sag_cap = same_sign ? 0.5F * curv_cap * tight_x * tight_x : 0.0F;
+                                            const bool keep = abs_dy < beyond && x_lower < half_cap && (y_lower - sag_cap) < y_pad_max;
+                                            return {cur.x & (cur.x - 1U), cur.y | (uint(keep) << bit)};
                                         },
-                                        [](const Drain cur) { return cur.bits != 0U; })
-                                        .acc;
+                                        [](const uint2 cur) {
+                                            return cur.x != 0U;
+                                        }).y;
+                                    const auto drained = [&]() __attribute__((always_inline)) -> Strand_sample {
+                                        const Strand_emit emit_ctx = make_emit();
+                                        return fold(
+                                            Steps<32U>(),
+                                            Drain{survivors, batch_acc},
+                                            [&](const uint, const Drain cur) __attribute__((always_inline)) -> Drain {
+                                                const uint bit = metal::ctz(cur.bits);
+                                                const int row = batch_row + int(bit >> 1U);
+                                                const uint lane = bit & 1U;
+                                                const uint4 mixed = pcg_round(uint4(lane == 0U ? col_lcg.x : col_lcg.y, ry_start + (bit >> 1U) * 1664525U, key_lcg, 1013904223U));
+                                                const uint4 scrambled = mixed ^ (mixed >> 16U);
+                                                const uint word_x = scrambled.x + scrambled.y * scrambled.w;
+                                                const uint word_y = scrambled.y + scrambled.z * word_x;
+                                                const uint word_z = scrambled.z + word_x * word_y;
+                                                const float drop = lattice.y - (float(row) + scalar_unit_draw(word_y << 16U)) * level.spacing;
+                                                const float abs_dy = metal::abs(drop);
+                                                const float shift = base_shift - float(lane) - scalar_unit_draw(word_x << 16U);
+                                                const float abs_dx = metal::abs(shift * level.columns);
+                                                const float x_lower = abs_dx * bin_arc.x - abs_dy * bin_arc.y;
+                                                const float y_lower = abs_dy * bin_arc.x - abs_dx * bin_arc.y;
+                                                const float bent = curv_s + curv_spread_s * bounded_draw(scalar_unit_draw(word_z & 0xFFFF0000U));
+                                                const float abs_bent = metal::abs(bent);
+                                                const float tight_x0 = metal::min(half_col, abs_dx + abs_dy * bin_arc.y);
+                                                const float tight_sag0 = drop * bent > 0.0F ? 0.5F * abs_bent * tight_x0 * tight_x0 : 0.0F;
+                                                const float rem0 = (y_lower - tight_sag0) * (1.0F / 1.01F) - abs_bent * bend_pad;
+                                                const float arch0 = abs_bent * tight_x0;
+                                                const auto emitted = [&]() __attribute__((always_inline)) -> Strand_sample {
+                                                    const float half_len = half_col * metal::fast::exp2(length_spread * (bounded_draw(scalar_unit_draw(word_z << 16U)) - 1.0F));
+                                                    const auto applied = [&]() __attribute__((always_inline)) -> Strand_sample {
+                                                        const float tight_x = metal::min(half_len, abs_dx + abs_dy * bin_arc.y);
+                                                        const float tight_sag = drop * bent > 0.0F ? 0.5F * abs_bent * tight_x * tight_x : 0.0F;
+                                                        const auto committed = [&]() __attribute__((always_inline)) -> Strand_sample {
+                                                            Strand_sample updated = cur.acc;
+                                                            emit_strand_into(updated, emit_ctx, scrambled, uint3(word_x, word_y, word_z), float4(0.0F, drop, shift, half_len), bent);
+                                                            return updated;
+                                                        };
+                                                        return strand_within_y(y_lower - tight_sag, half_len, abs_bent * tight_x, abs_bent, widest_scaled, metric_bound) ? committed() : cur.acc;
+                                                    };
+                                                    return x_lower < half_len ? applied() : cur.acc;
+                                                };
+                                                const Strand_sample next_acc = rem0 <= 0.0F || rem0 * rem0 < y_base0_sq * (1.0F + arch0 * arch0) ? emitted() : cur.acc;
+                                                return {cur.bits & (cur.bits - 1U), next_acc};
+                                            },
+                                            [](const Drain cur) { return cur.bits != 0U; })
+                                            .acc;
+                                    };
+                                    return survivors != 0U ? drained() : batch_acc;
                                 };
-                                return survivors != 0U ? drained() : batch_acc;
-                            };
-                            return batch_skip ? batch_acc : run_batch();
-                        });
+                                return batch_skip ? batch_acc : run_batch();
+                            });
                         return {item_end, next};
                     },
                     [&](const Chunk chunk) { return chunk.item < count; })
