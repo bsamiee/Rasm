@@ -38,7 +38,7 @@ local venv = available(".venv/bin/python")
 // --- [DEPENDENCY_FOLDERS]
 
 local generators =
-  Map("codegen.ts", "typescript", "cloudflare.config.ts", "typescript", "Pulumi.json", "pulumi")
+  Map("codegen.ts", "", "cloudflare.config.ts", "", "Pulumi.json", " --exclude-task-dependencies")
 
 local web: Mapping<String, Step> = new {
   ["oxfmt"] = (Builtins.oxfmt) {
@@ -47,12 +47,14 @@ local web: Mapping<String, Step> = new {
     check_diff = null
   }
 
-  for (marker, plugin in generators) {
+  for (marker, options in generators) {
     [marker] = new Step {
       glob = Builtins.ox_lint.glob
       workspace_indicator = marker
-      env { ["NX_ENABLED_PLUGINS"] = plugin }
-      check = writes(#"nx run-many -t codegen --projects="directory:{{workspace}}""#)
+      check =
+        writes(
+          #"cd "{{workspace}}" && (jq -e .os package.json >/dev/null || nx codegen\#(options))"#,
+        )
     }
   }
 

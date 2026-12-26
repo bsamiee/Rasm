@@ -511,6 +511,15 @@
           };
           ensure = [
             {
+              name = "codegen";
+              key_files = [
+                "infra/Pulumi.json"
+                "**/codegen.ts"
+              ];
+              timeout_seconds = 1800;
+              run = "NX_ENABLED_PLUGINS=typescript,pulumi flakenv exec -- nx run-many -t codegen -p 'tag:npm:*' --output-style=static || echo 'codegen failed, so type-aware rules of `hk` read the sources generated before' >&2";
+            }
+            {
               name = "assets";
               check = "test -e ../Rasm-Assets/fonts/perso-arabic/corpus.toml";
               run = ''
