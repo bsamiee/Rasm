@@ -14,7 +14,7 @@ use rasm_telemetry::export::{self, Providers, Signal};
 
 use crate::SERVICE;
 use crate::output::Seconds;
-use crate::runs::{Call, Local, Record, Removed, Supplied};
+use crate::runs::{Call, Local, Record, Removed, Started, Supplied};
 use crate::state::LeaseKind;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -156,7 +156,10 @@ pub(crate) fn emit_supply(supplied: &Supplied<'_>, started: Timestamp, elapsed: 
         let error = supplied.error.as_deref();
         Event {
             name: "boatparty.supply",
-            start: if supplied.start.member { "created" } else { "none" },
+            start: match supplied.start {
+                Started { member: true, .. } => "created",
+                Started { member: false, .. } => "none",
+            },
             outcome: error.map_or(Outcome::Success, |_| Outcome::EngineFailed),
             project: Some(supplied.project),
             error,

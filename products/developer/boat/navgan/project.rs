@@ -18,7 +18,6 @@ use crate::config::{Config, SettingsError};
 use crate::errors::AppError;
 use crate::paths::Paths;
 use crate::runner::REMOTE_HOME;
-use crate::sync::TokenSource;
 use crate::transport::{TransferError, shell_quote};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -90,8 +89,6 @@ impl Definition {
         let content = blob(root, revision, Path::new(DEFINITION))?;
         Ok(Self { revision: content.as_ref().map(|_| revision.to_owned()), ..Self::load(root, content, account::load(paths)?)? })
     }
-
-    pub(crate) const fn run_token_source(&self) -> TokenSource { if self.config.run.github_token { TokenSource::Gh } else { TokenSource::None } }
 
     pub(crate) fn passed_env(&self) -> Vec<(String, String)> {
         env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?))).filter(|(name, _)| self.config.run.passes(name)).sorted().collect()

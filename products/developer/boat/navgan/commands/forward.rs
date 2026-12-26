@@ -106,12 +106,12 @@ fn hold_forwards(ctx: &Context, held: &Connection<'_>, interrupts: &Interrupts, 
                 Ok(Break(EXIT_TOOL_FAILURE))
             }
             Continue(_) => {
-                let (mut attempts, lost_at) = if ready {
+                let lost = ready.then(Instant::now);
+                let mut attempts = lost.map_or(attempts, |_| {
                     output::note(format_args!("the forward's SSH connection to {name} ended ({ended}); reconnecting"));
-                    (pauses(), Instant::now())
-                } else {
-                    (attempts, lost_at)
-                };
+                    pauses()
+                });
+                let lost_at = lost.unwrap_or(lost_at);
                 let (failures, pause) = attempts.next().unwrap_or_default();
                 (failures > 0 && failures.is_multiple_of(3)).then(|| bring_up_again(held)).transpose()?;
                 Ok(match executor.block_on(time::timeout(pause, interrupts.raised_status())) {

@@ -11,33 +11,6 @@ use crate::transport::{output, text};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TokenSource {
-    None,
-    Gh,
-}
-
-impl TokenSource {
-    #[must_use]
-    fn fetch(self) -> Option<String> {
-        match self {
-            Self::None => None,
-            Self::Gh => {
-                let mut gh = Command::new("gh");
-                gh.args(["auth", "token", "--hostname", "github.com"]);
-                match output(gh, &[], "reading the GitHub token", Duration::from_secs(10)) {
-                    Ok(ran) => ran.status.success().then(|| text(&ran.stdout)),
-                    Err(error) => {
-                        tracing::debug!(error = %Report::new(&error), "GitHub credentials unavailable");
-                        None
-                    }
-                }
-            }
-        }
-        .filter(|token| usable(token))
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RunCredentials {
     git_name: Option<String>,
@@ -48,12 +21,27 @@ pub(crate) struct RunCredentials {
 
 impl RunCredentials {
     #[must_use]
-    pub(crate) fn gather(root: &Path, token: TokenSource, passed: Vec<(String, String)>) -> Self {
+    pub(crate) fn gather(root: &Path, run: &crate::config::Run, passed: Vec<(String, String)>) -> Self {
         let [git_name, git_email] = identity(root).unwrap_or_else(|error| {
             tracing::debug!(error = %Report::new(&error), "Git identity unavailable");
             [None, None]
         });
-        Self { git_name, git_email, github_token: token.fetch(), passed }
+        let github_token = run
+            .github_token
+            .then(|| {
+                let mut gh = Command::new("gh");
+                gh.args(["auth", "token", "--hostname", "github.com"]);
+                match output(gh, &[], "reading the GitHub token", Duration::from_secs(10)) {
+                    Ok(ran) => ran.status.success().then(|| text(&ran.stdout)),
+                    Err(error) => {
+                        tracing::debug!(error = %Report::new(&error), "GitHub credentials unavailable");
+                        None
+                    }
+                }
+            })
+            .flatten()
+            .filter(|token| usable(token));
+        Self { git_name, git_email, github_token, passed }
     }
 
     #[must_use]

@@ -23,7 +23,7 @@ use crate::runner::{Finished, RouteError, Spec};
 use crate::runs::{self, Allocation, Call, End, Outcome, Phases, Record, Started};
 use crate::state::{Lease, LeaseKind, ServiceSpec};
 use crate::stream::Stream;
-use crate::sync::{self, Caller, Held, RunCredentials, TokenSource};
+use crate::sync::{self, Caller, Held, RunCredentials};
 use crate::transport::{TransferError, shell_quote};
 use crate::{Context, system, telemetry};
 
@@ -163,9 +163,8 @@ impl Run<'_> {
         let renewed = env::renewed(connection, &pool);
         renewed.into_iter().for_each(|note| self.stream.note(format_args!("{}: {note}", member.name)));
 
-        let source = project.run_token_source();
-        let credentials = RunCredentials::gather(&workspace.root, source, project.passed_env());
-        let lacks_token = source != TokenSource::None && credentials.github_token.is_none();
+        let credentials = RunCredentials::gather(&workspace.root, &project.config.run, project.passed_env());
+        let lacks_token = project.config.run.github_token && credentials.github_token.is_none();
         lacks_token.then(|| self.stream.note("[run] github_token is on but no GitHub token was found (set GH_TOKEN or run `gh auth login`); the command runs without one"));
         self.record.passed_env = credentials.passed.iter().map(|(variable, _)| variable.clone()).collect();
         self.record.git_identity = Some(credentials.has_identity());

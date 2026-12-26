@@ -48,6 +48,6 @@ pub(crate) fn invoke(host: &Host, args: &[String], input: &[u8], limit: Duration
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-pub(crate) use credentials::{RunCredentials, TokenSource};
+pub(crate) use credentials::RunCredentials;
 pub(crate) use exchange::{CancelProbe, CancelState, Event, Sink, Timing};
 pub(crate) use mirror::{Caller, FetchedPatch, LogSink, MirrorRequest, Outcome, PackRoute, Reconnect, RunEnd, RunInput, RunMode, fetch_patch, mirror, run_command};

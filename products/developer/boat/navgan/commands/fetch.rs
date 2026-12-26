@@ -187,7 +187,10 @@ fn transfer(target: &Target, signed: Option<&SignedUpload>, source: &str, dest: 
         .map_err(TransferError::io("reading the staging folder"))?
         .ok_or_else(|| CommandError::NoSource { path: source.to_owned() })?;
     let local = directory.map_or_else(|| dest.to_owned(), |_| dest.join(entry.file_name()));
-    let kind = if entry.file_type().map_err(inspect())?.is_dir() { EntryKind::Directory } else { EntryKind::File };
+    let kind = match entry.file_type().map_err(inspect())? {
+        kind if kind.is_dir() => EntryKind::Directory,
+        _ => EntryKind::File,
+    };
     match (existing(fs_err::symlink_metadata(&local)).map_err(inspect())?, &kind) {
         (None, _) => Ok(()),
         (Some(held), EntryKind::File) if !held.is_dir() => Ok(()),

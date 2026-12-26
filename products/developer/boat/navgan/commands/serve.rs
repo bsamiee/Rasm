@@ -29,7 +29,10 @@ use crate::{Context, system};
 
 impl ServeArgs {
     pub(super) fn exposed(&self, held: &Connection<'_>) -> Result<Vec<HostedPort>, AppError> {
-        let bind = if self.localhost { "localhost" } else { "0.0.0.0" };
+        let bind = match self {
+            Self { localhost: true, .. } => "localhost",
+            Self { localhost: false, .. } => "0.0.0.0",
+        };
         self.expose
             .iter()
             .map(|&port| {

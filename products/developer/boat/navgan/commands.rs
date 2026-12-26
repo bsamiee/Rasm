@@ -95,7 +95,7 @@ fn supplied(ctx: &Context, project: &str, revision: Option<&str>, alone: std::fs
     match pool.project.name.as_str() {
         name if name == project => {
             env::expected_version(&pool)?;
-            revision.is_none().then(|| base::refresh::start(&pool)).transpose().map(drop).unwrap_or_else(|error| output::note(format_args!("warning: could not look at the base: {error}")));
+            revision.is_none().then(|| base::refresh::start(&pool)).transpose().map_or_else(|error| output::note(format_args!("warning: could not look at the base: {error}")), drop);
             crate::pool::supply::replenish(&pool, alone)
         }
         _ => Ok(()),

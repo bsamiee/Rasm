@@ -39,7 +39,7 @@ fn prepare(pool: &Pool<'_>, up: &Provisioned, commit: &str, interrupts: &Interru
     let command = project.config.base.warm.as_deref().unwrap_or("true");
     let info = Worktree::read(&pool.workspace.root)?.at_commit(commit.to_owned());
     let snapshot = Snapshot::committed(&info)?;
-    let credentials = RunCredentials::gather(&info.root, project.run_token_source(), Vec::new());
+    let credentials = RunCredentials::gather(&info.root, &project.config.run, Vec::new());
     let request = MirrorRequest { project: &project.name, info: &info, snapshot: &snapshot, history: project.config.sync.history, held: &up.member.sync };
     let spec = Spec::new(project);
     let settle = ["settle".to_owned(), project.name.clone(), format!("spec={}", spec.hash)];

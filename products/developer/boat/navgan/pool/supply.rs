@@ -157,8 +157,11 @@ fn swept(pool: &Pool<'_>, state: &mut ProjectState, listed: &BTreeMap<&str, &San
     let history = (!candidates.is_empty())
         .then(|| runs::past(pool.paths, &pool.project.name, |entry| candidates.iter().any(|sandbox| entry.ran_on(&sandbox.id) || entry.removed(&sandbox.id))))
         .transpose()
-        .inspect_err(|error| output::note(format_args!("could not recover run history for {}: {error}", pool.project.name)));
-    let records = history.as_ref().ok().and_then(|entries| entries.as_deref());
+        .unwrap_or_else(|error| {
+            output::note(format_args!("could not recover run history for {}: {error}", pool.project.name));
+            None
+        });
+    let records = history.as_deref();
     let record = |sandbox: &Sandbox| {
         let ran = records.into_iter().flatten().filter(|entry| entry.ran_on(&sandbox.id));
         Member {

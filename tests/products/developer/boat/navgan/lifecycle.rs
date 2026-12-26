@@ -131,7 +131,7 @@ fn only_requested_workers_start_and_only_used_spares_survive_until_release() -> 
     let prepared = |id: &str| fs_err::read_to_string(disks.join(id).join("prepared"));
     assert_eq!([prepared(ID)?, prepared("bx_1")?, prepared("bx_3")?], ["ready\n", "one\n", "ready\n"]);
     let ids = ids();
-    assert_eq!(ids, ["bx_3", ID]);
+    assert_eq!(ids, [ID, "bx_3"]);
 
     let file = setup.state_file();
     let supply = |starts_free_at: Option<i64>, stop_time: Option<u64>, offset: usize| -> Result<usize, Failure> {
@@ -173,6 +173,6 @@ fn only_requested_workers_start_and_only_used_spares_survive_until_release() -> 
         })
         .collect::<Result<Vec<_>, _>>()?;
     removals.sort_unstable();
-    assert_eq!(removals, [("bx_1".to_owned(), 0), ("bx_2".to_owned(), 0), ("bx_3".to_owned(), 2), (ID.to_owned(), 1)]);
+    assert_eq!(removals, [("bx_1".to_owned(), 0), ("bx_2".to_owned(), 0), (ID.to_owned(), 1), ("bx_3".to_owned(), 2)]);
     Ok(())
 }
