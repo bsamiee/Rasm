@@ -65,7 +65,7 @@ jobs:
                   tags="$(git tag --points-at HEAD --list '*@*' | sed 's/@[^@]*$//')"
                   nx graph --print | jq -r --arg tags "${tags}" '
                       def channel: .targets["nx-release-publish"].metadata.technologies[0];
-                      def linux: (.metadata.platforms // ["linux"]) | index("linux") != null;
+                      def linux: (.targets.pack.metadata.configurations.release.platforms // .metadata.platforms // ["linux"]) | index("linux") != null;
                       def native: (.targets.pack.metadata.technologies // []) | index("cpp") != null;
                       .graph.nodes as $nodes
                       | [$tags | split("\n")[] | $nodes[.].data | select(.targets.attach or .targets["nx-release-publish"])]

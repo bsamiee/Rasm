@@ -11,7 +11,6 @@ import { NxWorkspace } from '#/workspace';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FILES = PathFilter.select(['**', PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })], { dot: true });
-const MARK = '.gitignore';
 const STAGING = /^\.nx-install-(?<owner>\d+)-/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -31,7 +30,7 @@ const makeFoldersWritable = (folder: string) => makeWritable(folder, (entry) => 
 
 const discard = Effect.fnUntraced(function* (folder: string) {
     const [fs, { join }] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    yield* Effect.when(Effect.andThen(makeFoldersWritable(folder), fs.remove(folder, { recursive: true, force: true })), fs.exists(join(folder, MARK)));
+    yield* Effect.when(Effect.andThen(makeFoldersWritable(folder), fs.remove(folder, { recursive: true, force: true })), fs.exists(join(folder, 'next')));
 });
 
 const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readonly (readonly [from: string | undefined, to: string])[], prepare?: (staged: string, to: string) => Effect.Effect<unknown, E, R>) {
@@ -68,7 +67,6 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         targets,
         Effect.fnUntraced(function* ({ from, to: { path, directory }, destination }) {
             const folder = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: `.nx-install-${pid}-` }), (staging) => Effect.orDie(discard(staging)));
-            yield* fs.writeFileString(join(folder, MARK), '*\n');
             const artifact = join(folder, 'next', basename(path));
             yield* fs.makeDirectory(dirname(artifact));
             const copied = Option.map(
@@ -90,7 +88,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         Effect.fnUntraced(function* ({ path, folder, artifact, previous, artifactStats }) {
             const restore = fs.remove(path, { recursive: true, force: true }).pipe(
                 Effect.andThen(Effect.when(fs.rename(previous, path), fs.exists(previous))),
-                Effect.catch((error) => fs.remove(join(folder, MARK)).pipe(Effect.andThen(Effect.die(new Error(`Could not restore ${path}. Previous installation remains at ${previous}`, { cause: error }))))),
+                Effect.catch((error) => fs.rename(dirname(artifact), join(folder, 'failed')).pipe(Effect.andThen(Effect.die(new Error(`Could not restore ${path}. Previous installation remains at ${previous}`, { cause: error }))))),
                 Effect.orDie,
             );
             const moveAside = fs.rename(path, previous);

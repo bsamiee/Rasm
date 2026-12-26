@@ -622,7 +622,7 @@ const plugin = Plugin({
                     ]),
                     folders,
                     listings: [...listings, SOLUTION, ...Array.fromNullishOr(context.options.stylelintConfig).map(escapeGlob), ...own.listings, ...Option.toArray(harnessEntry).map((entry) => escapeGlob(posix.join(root, entry)))],
-                    installed: Array.dedupe([...own.installed, ...stylelintParts.flatMap(Struct.get('installed')), ...Array.fromNullishOr(publint)]),
+                    installed: Array.dedupe([...own.installed, ...stylelintParts.flatMap(Struct.get('installed')), ...generatedParts.flatMap(Struct.get('installed')), ...Array.fromNullishOr(publint)]),
                 };
             }),
         };

@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { runProcess } from '@rasm/process/run';
-import { Effect, Record } from 'effect';
+import { Effect, FileSystem, Record } from 'effect';
 import { PulumiProject } from '#/project';
 
 // --- [EXPORTS] -------------------------------------------------------------------------
@@ -10,10 +10,13 @@ export default ({ packages }: { readonly packages: typeof PulumiProject.Packages
         make: (_: object, stage: string) =>
             Effect.forEach(
                 Record.toEntries(packages),
-                ([name, { source, version, parameters = [] }]) => {
+                Effect.fnUntraced(function* ([name, { source, version, parameters = [] }]) {
                     const output = join(stage, PulumiProject.sdks, name);
-                    return Effect.andThen(runProcess(['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', PulumiProject.language, '--local', '--out', output, '--', ...parameters], { cwd: stage }), runProcess(['node', '--run', 'postinstall'], { cwd: join(output, PulumiProject.language) }));
-                },
+                    const sdk = join(output, PulumiProject.language);
+                    yield* runProcess(['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', PulumiProject.language, '--local', '--out', output, '--', ...parameters], { cwd: stage });
+                    yield* runProcess(['node', '--run', 'postinstall'], { cwd: sdk });
+                    yield* FileSystem.FileSystem.use((fs) => fs.remove(join(sdk, '.gitignore'), { force: true }));
+                }),
                 { concurrency: 'unbounded', discard: true },
             ),
     },

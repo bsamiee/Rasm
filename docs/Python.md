@@ -317,6 +317,8 @@ Release rules:
 - First PyPI release of a project needs a pending trusted publisher registered under its name
 - `@rasm/nx-blender` version actions write `version` in `blender_manifest.toml`, and `BLENDER_EXTENSIONS_TOKEN` authenticates the upload
 - Library wheels carry importable sources and `py.typed`. Native stub wheels carry generated `.pyi` files
+- A native Hatch hook names its CMake projects, configuration and host platform in `pyproject.toml`. Nx schedules those builds on that host and Hatch includes the resulting binaries in its distribution
+- `uv build --no-create-gitignore` leaves the archive directory to the root ignore rules
 
 Extension archives of `pack`:
 - `pack` exports the owning lock to a pylock, omitting packages in the lock's `constraint-dependencies`, which Blender bundles
@@ -325,7 +327,8 @@ Extension archives of `pack`:
 - Packages without a fitting wheel stop `pack`, as Blender builds no sdist
 - `vendored.py` stages first-party wheel portions under the extension's private package, out of site-packages, and rewrites `import` statements
 - `pack` keeps member `pyproject.toml` and `uv.lock` out of the stage and writes `platforms` and `wheels` into the staged manifest
-- `pack` builds for the running system's platform, or every platform where the lock lacks it, and `-c release` for every platform
+- `pack` builds for the running platform, or every supported platform when the lock omits the host. `-c release` builds every supported platform
+- A release that needs a native wheel runs on the wheel producer's host. Pure Python extensions can package all their archives on one supported host
 - `--split-platforms` writes one archive per platform of an extension bundling wheels, and other extensions get one archive
 - Outputs of `pack` name archives of its version and platforms, as a cache hit leaves other files. State `outputs` beside another `platforms`
 - `vendored.py` rewrites archives with fixed member order, times, and modes, so equal inputs give equal bytes

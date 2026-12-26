@@ -34,11 +34,11 @@ const Options = Schema.Struct({
 const relativeFrom = (base: string, path: string) => posix.relative(base, path) || '.';
 const when = <A, B>(selected: readonly A[], make: (rows: Array.NonEmptyReadonlyArray<A>) => B) => Array.match(selected, { onEmpty: Array.empty<B>, onNonEmpty: (rows) => [make(rows)] });
 const describe = (description: string, command: string, ...args: string[]) => ({ description, help: Plugin.help(command, ...args) });
-const configurationsOf = <R extends { readonly name: string }, O extends Record.ReadonlyRecord<string, unknown>>(rows: Array.NonEmptyReadonlyArray<R>, optionsOf: (row: R) => O) => ({
-    options: optionsOf(rows[0]),
-    configurations: Record.fromIterableWith(rows, (row) => [row.name, optionsOf(row)] as const),
-    defaultConfiguration: rows[0].name,
-});
+const configurationsOf = <R extends { readonly name: string }, O extends Record.ReadonlyRecord<string, unknown>>(rows: Array.NonEmptyReadonlyArray<R>, optionsOf: (row: R) => O) => {
+    const entries = Array.map(rows, (row) => [row.name, optionsOf(row)] as const);
+    const [[defaultConfiguration, options]] = entries;
+    return { options, configurations: Record.fromEntries(entries), defaultConfiguration };
+};
 
 const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin<typeof Options.Type>['Context'], cmakeLists: ReturnType<typeof CMakeLists.read>) {
     const { workspaceRoot, options, cores, parallel, glob, targetName } = context;
@@ -49,14 +49,14 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
 
     // --- [PRESETS]
 
+    const workflowsBySystem = Record.fromIterableWith(presets.platforms, (system) => [system, presets.workflows(system)]);
     const buildTrees = yield* Effect.forEach(
-        Array.dedupe(presets.platforms.flatMap((system) => presets.workflows(system).map(Struct.get('configure')))),
+        Array.dedupe(Record.values(workflowsBySystem).flatMap((workflows) => workflows.map(Struct.get('configure')))),
         (configure) => Effect.map(Effect.all({ vcpkg: presets.vcpkg(configure), compileJobs: presets.compileJobs(configure) }, UNBOUNDED), (settings) => ({ ...settings, configure, folder: NxWorkspace.relativize(workspaceRoot, presets.binaryDir(configure)), tidy: presets.tidy(configure) })),
         UNBOUNDED,
     );
-    const visibleWorkflows = (system: NodeJS.Platform) => presets.platforms.filter((supportedSystem) => supportedSystem === system).flatMap((supportedSystem) => presets.workflows(supportedSystem));
-    const workflowsOf = (system: NodeJS.Platform) =>
-        visibleWorkflows(system)
+    const plansOf = (workflows: ReturnType<typeof presets.workflows>) =>
+        workflows
             .flatMap((plan) => buildTrees.filter(({ configure, folder }) => configure === plan.configure && NxWorkspace.isContained(folder)).map((layout) => ({ ...plan, ...layout })))
             .map((plan) => ({ ...plan, step: { configure: plan.configure, build: plan.build === undefined ? [relativeFrom(tree, plan.folder)] : ['--preset', plan.build] }, jobs: Math.min(plan.compileJobs ?? parallel, presets.buildJobs(plan.build) ?? parallel) }));
 
@@ -87,7 +87,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
             .map((path) => NxWorkspace.fileset(path));
     const shared = cmakeLists.files.filter((path) => owner(path) === tree);
     const treeInputs = [...presets.inputs, ...filesets(shared), ...cmakeLists.modulePath.filter(NxWorkspace.isContained).map((folder) => NxWorkspace.fileset(folder, '*.cmake')), context.platformInput];
-    const toolchains = (selected: readonly ReturnType<typeof workflowsOf>[number][]) => filesets(selected.flatMap(({ vcpkg }) => vcpkg.sources));
+    const toolchains = (selected: readonly ReturnType<typeof plansOf>[number][]) => filesets(selected.flatMap(({ vcpkg }) => vcpkg.sources));
     const hosts = [...Record.collect(options.hostLinks, (pattern, name) => ({ name, regex: new RegExp(pattern, 'u') })), ...Record.collect({ ...DEFAULT_HOST_PACKAGES, ...options.hostPackages }, (namespace, name) => ({ name, regex: new RegExp(`^${RegExp.escape(namespace)}::`, 'u') }))];
     const hostOf = (words: readonly string[]) => hosts.find(({ regex }) => words.some((word) => regex.test(word)))?.name;
     const buildWeight = (rows: readonly { readonly jobs: number }[]) => rows.reduce((peak, { jobs }) => Math.max(peak, jobs), 1);
@@ -98,7 +98,8 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
 
     const views = new Map<NodeJS.Platform, ReturnType<typeof inferPlatform>>();
     const inferPlatform = (system: NodeJS.Platform) => {
-        const plans = workflowsOf(system);
+        const visible = workflowsBySystem[system] ?? [];
+        const plans = plansOf(visible);
         const compiling = plans.filter(({ tidy }) => tidy.length === 0);
         const applying = plans.filter(({ tidy }) => tidy.some(({ fixes }) => fixes));
         const linting = Array.difference(plans, [...compiling, ...applying]);
@@ -152,7 +153,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
             (root) => (dependenciesByRoot[root] ?? []).filter((dependency) => installs.has(dependency)),
         );
         return {
-            linking,
+            linking: Array.groupBy(linking, Struct.get('source')),
             projectOf: (member: (typeof members)[number]) => {
                 const { root, binaryDir } = member;
                 const name = root === tree ? title : member.name;
@@ -267,30 +268,25 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
                             { local: true },
                         );
                     }),
-                    ...when(packed, (workflows) =>
-                        rowOf(
+                    ...when(packed, (workflows) => {
+                        const packageOptions = ({ archive, step, folder }: (typeof workflows)[number]) => {
+                            const archives = outputAt(folder, 'packages', 'cpack');
+                            return {
+                                tree,
+                                steps: [step],
+                                commands: [
+                                    ['cmake', '-E', 'rm', '-rf', relativeFrom(tree, archives)],
+                                    ['cpack', '--preset', archive, '--config', relativeFrom(folder, posix.join(directory(folder), 'CPackConfig.cmake')), '-B', relativeFrom(folder, directory(folder)), '-D', `CPACK_OUTPUT_FILE_PREFIX=${relativeFrom(folder, archives)}`],
+                                ],
+                                outputs: [NxWorkspace.fileset(archives)],
+                            };
+                        };
+                        return rowOf(
                             'pack',
-                            {
-                                weight: buildWeight(workflows),
-                                cache: true,
-                                ...configurationsOf(workflows, ({ archive, step, folder }) => {
-                                    const archives = outputAt(folder, 'packages', 'cpack');
-                                    return {
-                                        tree,
-                                        steps: [step],
-                                        commands: [
-                                            ['cmake', '-E', 'rm', '-rf', relativeFrom(tree, archives)],
-                                            ['cpack', '--preset', archive, '--config', relativeFrom(folder, posix.join(directory(folder), 'CPackConfig.cmake')), '-B', relativeFrom(folder, directory(folder)), '-D', `CPACK_OUTPUT_FILE_PREFIX=${relativeFrom(folder, archives)}`],
-                                        ],
-                                        outputs: [NxWorkspace.fileset(archives)],
-                                    };
-                                }),
-                                inputs: scopedInputs(workflows),
-                                metadata: describe(`Packages ${name} with CPack`, 'cpack --help', '--verbose'),
-                            },
+                            { weight: buildWeight(workflows), cache: true, ...(workflows.length === 1 ? { options: packageOptions(workflows[0]) } : configurationsOf(workflows, packageOptions)), inputs: scopedInputs(workflows), metadata: describe(`Packages ${name} with CPack`, 'cpack --help', '--verbose') },
                             versioned.has(root) ? { release: true } : undefined,
-                        ),
-                    ),
+                        );
+                    }),
                 ];
                 return { name, host, memberInputs, rows };
             },
@@ -305,7 +301,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
                             metadata: describe(`Installs vcpkg port ${name} by configuring a CMake tree with cmake --preset`, 'cmake --help'),
                         }),
                 ),
-            configure: when(visibleWorkflows(system), (workflows) =>
+            configure: when(visible, (workflows) =>
                 rowOf('configure', { weight: cores, inputs: ['default', ...treeInputs, ...toolchains(plans)], ...configurationsOf(workflows, ({ configure }) => ({ tree, steps: [{ configure }] })), metadata: describe(`Configures one CMake preset tree of ${title}, as each task does for its own`, 'cmake --help') }),
             ),
             clangd: when(existsSync(join(workspaceRoot, clangd)) && members.every(({ conditions }) => conditions.every((condition) => CMakeLists.supports(system, condition))) ? linting : [], ([{ configure, folder }]) =>
@@ -336,17 +332,16 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
         };
     };
     const inferenceOf = (system: NodeJS.Platform) => views.getOrInsertComputed(system, inferPlatform);
-    const preferredInference = (platforms: readonly NodeJS.Platform[]) => inferenceOf(platforms.find((system) => system === platform) ?? platforms[0] ?? platform);
-    const projects = Record.fromIterableWith(members, (member) => {
+    const inferred = members.map((member) => {
         const platforms = systems(member.conditions);
-        const { name, host, memberInputs } = preferredInference(platforms).projectOf(member);
-        const rows = platforms.flatMap((system) =>
-            inferenceOf(system)
-                .projectOf(member)
-                .rows.map((row) => ({ ...row, platforms: [system] })),
-        );
-        return [member.root, { name, metadata: { platforms, ...(host !== undefined && { host }) }, ...(rows.some(({ release }) => release === true) && { release: {} }), namedInputs: { default: [...defaults, ...memberInputs] }, targets: rows }];
+        const preferred = platforms.find((system) => system === platform) ?? platforms[0] ?? platform;
+        const { linking, projectOf } = inferenceOf(preferred);
+        const project = projectOf(member);
+        const { name, host, memberInputs } = project;
+        const rows = platforms.flatMap((system) => (system === preferred ? project : inferenceOf(system).projectOf(member)).rows.map((row) => ({ ...row, platforms: [system] })));
+        return { root: member.root, edges: linking[member.root] ?? [], project: { name, metadata: { platforms, ...(host !== undefined && { host }) }, ...(rows.some(({ release }) => release === true) && { release: {} }), namedInputs: { default: [...defaults, ...memberInputs] }, targets: rows } };
     });
+    const projects = Record.fromIterableWith(inferred, ({ root, project }) => [root, project]);
     const disposable = [...buildTrees.map(Struct.get('folder')), ...buildTrees.flatMap(({ vcpkg }) => vcpkg.caches)].filter((folder) => NxWorkspace.isContained(folder) && !NxWorkspace.ancestorsOrSelf(tree).includes(folder));
     const manifests = Array.dedupeWith(
         buildTrees.flatMap(({ vcpkg }) => vcpkg.manifests.map((manifest) => ({ manifest, installed: vcpkg.installed }))),
@@ -402,7 +397,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
         listings: Array.dedupe([...buildTrees.flatMap(({ vcpkg }) => vcpkg.overlays).map((folder) => `${escapeGlob(folder)}/*/{vcpkg.json,CONTROL}`), lists]),
         installed: [...presets.installed, join(workspaceRoot, clangd)],
         environment: presets.environment,
-        edges: [...required, ...members.flatMap((member) => preferredInference(systems(member.conditions)).linking.filter(({ source }) => source === member.root))],
+        edges: [...required, ...inferred.flatMap(Struct.get('edges'))],
     };
 });
 

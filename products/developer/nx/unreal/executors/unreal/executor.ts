@@ -51,9 +51,8 @@ const resolveEditors = Effect.fnUntraced(function* (root: string, projects: read
 });
 
 const installPrefix = Effect.fnUntraced(function* (root: string, project: ProjectGraphProjectNode, { tree, configuration, folder }: typeof Prefix.Type, engine: UnrealEngine) {
-    const [fs, { CMakeTree }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('@rasm/nx-cpp/cmake-tree'))]);
+    const { CMakeTree } = yield* Effect.promise(() => import('@rasm/nx-cpp/cmake-tree'));
     const { prefix, staged } = yield* new CMakeTree({ workspaceRoot: root, tree, environment: { UNREAL_ENGINE_ROOT: engine.root } }).stage(project, { configure: configuration, build: ['--preset', configuration] }, ['--prefix', resolve(root, folder, engine.version)]);
-    yield* fs.writeFileString(join(staged, '.gitignore'), '*\n');
     yield* install([[staged, prefix]]);
 }, Effect.scoped);
 
@@ -100,9 +99,8 @@ const packageFab = Effect.fnUntraced(function* (root: string, descriptor: string
     );
     const { FilterPlugin } = yield* decodeFilter(sources.includes('Config/FilterPlugin.ini') ? UnrealDescriptor.parseIni(yield* fs.readFileString(join(dir, 'Config', 'FilterPlugin.ini'))) : {});
     const folders = Record.keys(manifest.nx.packages);
-    const ignoredFiles = new Set(folders.flatMap((folder) => Record.values(UnrealEngine.hosts).map((host) => posix.join(name, folder, host.name, '.gitignore'))));
     const place = (from: string, folder = '') => Array.map((file: string) => [posix.join(name, folder, file), join(from, folder, file)] as const);
-    const keepEntry = ([file]: readonly [string, string]) => !ignoredFiles.has(file) && extname(file) !== '.map';
+    const keepEntry = ([file]: readonly [string, string]) => extname(file) !== '.map';
     const checkPaths = (archivedFiles: readonly string[]) => {
         const segments = archivedFiles.map((file) => file.split('/'));
         return [
@@ -204,10 +202,7 @@ const unrealExecutor = executor(Options, function* (options, { host, root, proje
     yield* descriptor !== undefined && (options.checkFab === true || archive !== undefined) ? packageFab(root, descriptor, plugin, options, engines) : Effect.void;
     const enablingProjects = new Set(options.enablingProjects.map((path) => resolve(root, path)));
     const placements = editors.filter((editor) => enablingProjects.has(editor.project)).map((editor) => [resolve(root, options.packageFolder, editor.version, name), join(dirname(editor.project), 'Plugins', name)] as const);
-    yield* host(
-        install(placements, (staged) => fs.writeFileString(join(staged, '.gitignore'), '*\n')),
-        Effect.succeed({ command: ['sh', '-ec', 'while [ $# -gt 0 ]; do mkdir -p "${2%/*}"; rm -rf "$2"; cp -R "$1" "$2"; echo "*" > "$2/.gitignore"; shift 2; done', 'sh', ...placements.flat()] }),
-    );
+    yield* host(install(placements), Effect.succeed({ command: ['sh', '-ec', 'while [ $# -gt 0 ]; do mkdir -p "${2%/*}"; rm -rf "$2"; cp -R "$1" "$2"; shift 2; done', 'sh', ...placements.flat()] }));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

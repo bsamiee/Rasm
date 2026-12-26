@@ -5,7 +5,7 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "conformance/page-validation"
+        "conformance/page-validation/dist"
     ],
     "type": "module",
     "sideEffects": [

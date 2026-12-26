@@ -36,7 +36,7 @@ describe('install', () => {
         expect([failure, readFileSync(pathOf('dest/tool.sh'), 'utf-8'), statSync(pathOf('dest/tool.sh')).mode & 0o777]).toStrictEqual([undefined, '#!/bin/sh\necho 2\n', 0o551]);
     });
 
-    test.for(['previous', 'next', '.gitignore'])('replaces a file named %s, which its own staging folder holds too, and leaves no folder behind', async (name, { workspace, installed: { pathOf, read, run } }) => {
+    test.for(['previous', 'next'])('replaces a file named %s, which its own staging folder holds too, and leaves no folder behind', async (name, { workspace, installed: { pathOf, read, run } }) => {
         workspace.write({ [`src/${name}`]: 'new', [`dest/${name}`]: 'old' });
 
         const failure = await run([[pathOf(`src/${name}`), pathOf(`dest/${name}`)]]);
@@ -137,7 +137,7 @@ describe('install', () => {
     test('removes the staging folders of ended installs, leaving those of running ones and one holding what could not be restored', async ({ workspace, installed: { pathOf, run } }) => {
         const ended = execFileSync(execPath, ['--print', 'process.pid'], { encoding: 'utf-8' }).trim();
         const [abandoned, running, foreign, retained] = [`${ended}-a`, `${pid}-b`, '1-c', `${ended}-d`].map((name) => `.nx-install-${name}`);
-        workspace.write({ 'src/tool.txt': 'new', [`dest/${abandoned}/.gitignore`]: '*', [`dest/${running}/.gitignore`]: '*', [`dest/${foreign}/.gitignore`]: '*', [`dest/${retained}/previous`]: 'old' });
+        workspace.write({ 'src/tool.txt': 'new', [`dest/${abandoned}/next/tool.txt`]: 'new', [`dest/${running}/next/tool.txt`]: 'new', [`dest/${foreign}/next/tool.txt`]: 'new', [`dest/${retained}/previous`]: 'old' });
 
         const failure = await run([[pathOf('src/tool.txt'), pathOf('dest/tool.txt')]]);
 

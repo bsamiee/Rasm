@@ -12,9 +12,10 @@ const encodeUsage = Schema.encodeEffect(Schema.fromJsonString(Usage));
 const catalog = Effect.fnUntraced(function* ({ exports }: { readonly exports: string }) {
     const { release, programs } = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(exports)).pipe(Effect.flatMap(decodeExports));
     const rows = yield* Effect.forEach(
-        Record.toEntries(programs),
+        Record.toEntries(programs).filter(([name]) => Record.has(release.completers, name)),
         Effect.fnUntraced(function* ([name, usage]) {
-            const entry = (yield* Effect.all([encodeKey(name), encodeUsage(usage)])).join(':');
+            const command = Carapace.supplement(usage, Record.get(programs, `${name}@unix`));
+            const entry = (yield* Effect.all([encodeKey(name), encodeUsage(command)])).join(':');
             return { name, entry, bytes: ByteSize.bytes(Buffer.byteLength(entry) + 1) };
         }),
     );
@@ -28,7 +29,7 @@ const catalog = Effect.fnUntraced(function* ({ exports }: { readonly exports: st
     const chunks = Record.map(Array.groupBy(catalogRows, Struct.get('file')), (entries) => `{${entries.map(Struct.get('entry')).join(',')}}`);
     const files = Record.keys(chunks);
     const manifest = [
-        ...files.map((file) => `import ${file} from ${Codegen.literal(`#/programs/catalog/${file}.json`)} with { type: 'json' };`),
+        ...files.map((file) => `import ${file} from ${Codegen.literal(`#/generated/${file}.json`)} with { type: 'json' };`),
         '',
         `const chunks: { readonly [chunk in ${files.map(Codegen.literal).join(' | ')}]: { readonly [program: string]: unknown } } = { ${files.join(', ')} };`,
         'const programs: { readonly [program: string]: keyof typeof chunks } = {',
@@ -44,4 +45,4 @@ const catalog = Effect.fnUntraced(function* ({ exports }: { readonly exports: st
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default { 'programs/catalog': { sources: { exports: { package: 'carapace-exports', inputs: ['flake'] } }, make: catalog } };
+export default { generated: { sources: { exports: { package: 'carapace-exports', inputs: ['flake'] } }, make: catalog } };

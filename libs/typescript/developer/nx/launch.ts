@@ -38,7 +38,7 @@ const deriveSeed = Effect.fnUntraced(function* (id: string, context: ExecutorCon
 
 const makeSpawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.Type)[], seeded: Record.ReadonlyRecord<string, string>, toolchain: typeof Toolchain.Type | undefined) {
     const [fs, inherited] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner]);
-    const tmp = yield* fs.makeTempDirectoryScoped();
+    const tmp = yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath);
     const home = join(tmp, 'home');
     yield* Effect.forEach(platform === 'darwin' ? ['Library/Application Support', 'Documents', 'Downloads'] : ['.'], (folder) => fs.makeDirectory(join(home, folder), { recursive: true }), { concurrency: 'unbounded', discard: true });
     yield* UndefinedOr.match(toolchain, {

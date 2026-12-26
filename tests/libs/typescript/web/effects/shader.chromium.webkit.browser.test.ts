@@ -380,7 +380,7 @@ layer(Layer.merge(RenderingContext.layer, unlimitedRates), { excludeTestServices
             const canvas = yield* Effect.fromNullishOr(page.querySelector('canvas'));
             yield* until(() => 'drawn' in canvas.dataset);
             const painter = yield* Effect.fromNullishOr(canvas.getContext('2d'));
-            assert.deepStrictEqual([...painter.getImageData(canvas.width - 1, canvas.height - 1, 1, 1).data], [255, 0, 0, 255]);
+            assert.deepStrictEqual([...painter.getImageData(canvas.width - 1, canvas.height - 1, 1, 1, { colorSpace: 'srgb' }).data], [255, 0, 0, 255]);
         }),
     );
 

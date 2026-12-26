@@ -1619,6 +1619,9 @@ importers:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
+      '@adobe/cc-ext-uxp-types':
+        specifier: 'catalog:'
+        version: 7.3.1
       '@rasm/adobe-installation':
         specifier: workspace:*
         version: link:../../platform/installation

@@ -1,6 +1,6 @@
 import { Array, Cache, Cause, Context, Effect, Equal, Function, Layer, MutableRef, Predicate, RcRef, Record, Schedule, Stream } from 'effect';
 import { type ProgramInfo, bindFramebufferInfo, createFramebufferInfo, createProgramInfoFromProgram, createTexture, setUniforms } from 'twgl.js';
-import { ToneMap } from '#/programs/tone-map';
+import { ToneMap } from '#/generated/tone-map';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -66,8 +66,9 @@ const open = Effect.gen(function* () {
     const canvas = new OffscreenCanvas(1, 1);
     const gl = yield* Effect.acquireRelease(Effect.fromNullishOr(canvas.getContext('webgl2', { antialias: false, depth: false, powerPreference: 'low-power' })), (context) => Effect.sync(() => context.getExtension('WEBGL_lose_context')?.loseContext()));
     yield* Effect.fromNullishOr(gl.getExtension('EXT_color_buffer_half_float') ?? gl.getExtension('EXT_color_buffer_float'));
-    const colorSpace: PredefinedColorSpace = matchMedia('(color-gamut: p3)').matches ? 'display-p3' : 'srgb';
-    Object.assign(gl, { drawingBufferColorSpace: colorSpace, unpackColorSpace: colorSpace });
+    const supportsP3 = 'drawingBufferColorSpace' in gl && 'unpackColorSpace' in gl && matchMedia('(color-gamut: p3)').matches;
+    const colorSpace: PredefinedColorSpace = supportsP3 ? 'display-p3' : 'srgb';
+    Object.assign(gl, supportsP3 && { drawingBufferColorSpace: colorSpace, unpackColorSpace: colorSpace });
 
     const parallel = gl.getExtension('KHR_parallel_shader_compile');
 

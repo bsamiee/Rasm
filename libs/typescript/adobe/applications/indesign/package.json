@@ -34,6 +34,7 @@
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@adobe/cc-ext-uxp-types": "catalog:",
         "@rasm/adobe-installation": "workspace:*",
         "@rasm/extendscript": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
@@ -64,6 +65,21 @@
         },
         "parse5": {
             "optional": true
+        }
+    },
+    "nx": {
+        "targets": {
+            "codegen": {
+                "inputs": [
+                    "...",
+                    {
+                        "externalDependencies": [
+                            "@adobe/cc-ext-uxp-types",
+                            "indesign-uxp-types"
+                        ]
+                    }
+                ]
+            }
         }
     }
 }

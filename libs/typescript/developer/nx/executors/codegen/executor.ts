@@ -9,6 +9,7 @@ import { install } from '#/delivery/install';
 import { NxError } from '#/errors';
 import { executor } from '#/executor';
 import { ExecutorCommand } from '#/executor-command';
+import { NxWorkspace } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -18,13 +19,13 @@ const decodeBuild = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Arra
 
 const buildPackages = Effect.fnUntraced(function* (root: string, attributes: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
-    const build = Effect.fnUntraced(function* (subset: readonly string[]) {
+    const build = Effect.fnUntraced(function* (subset: Array.NonEmptyReadonlyArray<string>) {
         const link = join(yield* fs.makeTempDirectoryScoped(), 'package');
         const flake = `git+${pathToFileURL(root).href}`;
-        const results = yield* subset.length === 0 ? Effect.succeed([]) : runProcess(['nix', 'build', '--json', '--no-update-lock-file', '--out-link', link, ...subset.map((attribute) => `${flake}#${attribute}`)], { cwd: root }).pipe(Effect.flatMap(({ stdout }) => decodeBuild(stdout)));
+        const results = yield* runProcess(['nix', 'build', '--json', '--no-update-lock-file', '--out-link', link, ...subset.map((attribute) => `${flake}#${attribute}`)], { cwd: root }).pipe(Effect.flatMap(({ stdout }) => decodeBuild(stdout)));
         return yield* Effect.all(Record.fromIterableWith(subset.entries(), ([index, attribute]) => [attribute, Effect.fromNullishOr(results[index]?.outputs.out)]));
     });
-    return yield* build(attributes).pipe(
+    return yield* Array.match(attributes, { onEmpty: () => Effect.succeed(Record.empty<string, string>()), onNonEmpty: build }).pipe(
         Effect.map(Record.map(Effect.succeed)),
         Effect.catch((error) =>
             Effect.forEach(attributes, (attribute) =>
@@ -72,45 +73,58 @@ const codegenExecutor = executor.batch(
                     ),
                     Match.orElse(({ project: name }) => Effect.map(node(name), ({ data }) => join(root, data.root))),
                 );
-                const installed = yield* Effect.filter(Array.dedupe(Array.scan(home.split('/'), '.', (folder, name) => join(folder, name)).map((folder) => join(folder, 'node_modules'))), (folder) => fs.exists(join(root, folder)));
+                const installed = yield* Effect.cached(
+                    Effect.suspend(() =>
+                        Effect.filter(
+                            NxWorkspace.ancestorsOrSelf(home).map((folder) => join(folder, 'node_modules')),
+                            (folder) => fs.exists(join(root, folder)),
+                        ),
+                    ),
+                );
+                const prepare = Effect.fnUntraced(function* (destination: string, tree?: string) {
+                    const workspace = join(yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath), 'workspace');
+                    const stage = join(workspace, home);
+                    yield* tree === undefined ? fs.makeDirectory(stage, { recursive: true }) : install([[tree, stage]], install.writable);
+                    yield* Effect.forEach(
+                        yield* installed,
+                        (folder) => {
+                            const link = join(workspace, folder);
+                            return Effect.promise(() => symlink(join(root, folder), link, 'junction')).pipe(Effect.when(Effect.map(fs.exists(link), Boolean.not)));
+                        },
+                        { discard: true },
+                    );
+                    return { stage, path: join(workspace, destination) };
+                });
                 const placements = yield* Effect.forEach(
                     Record.toEntries(yield* producers),
                     ([output, producer]) =>
                         Effect.gen(function* () {
                             const destination = interpolate(CodegenModule.template(output), { projectRoot: home, projectName: project.name });
-                            const workspace = join(yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath), 'workspace');
-                            const stage = join(workspace, home);
-                            const link = Effect.forEach(
-                                installed,
-                                (folder) => Effect.andThen(fs.makeDirectory(dirname(join(workspace, folder)), { recursive: true }), Effect.promise(() => symlink(join(root, folder), join(workspace, folder), 'junction')).pipe(Effect.when(Effect.map(fs.exists(join(workspace, folder)), Boolean.not)))),
-                                { discard: true },
-                            );
                             const artifact = yield* 'source' in producer
                                 ? Effect.flatMap(locate(producer.source), (tree) =>
                                       Array.match(producer.commands, {
                                           onEmpty: () => Effect.succeed(join(tree, output)),
-                                          onNonEmpty: (commands) =>
-                                              install([[tree, stage]], install.writable).pipe(
-                                                  Effect.andThen(link),
-                                                  Effect.andThen(Effect.forEach(commands, (command) => ExecutorCommand.run(ExecutorCommand.make({ command }), { root: stage, __unparsed__: [] }), { discard: true })),
-                                                  Effect.as(join(workspace, destination)),
-                                              ),
+                                          onNonEmpty: Effect.fnUntraced(function* (commands) {
+                                              const { stage, path } = yield* prepare(destination, tree);
+                                              yield* Effect.forEach(commands, (command) => ExecutorCommand.run(ExecutorCommand.make({ command }), { root: stage, __unparsed__: [] }), { discard: true });
+                                              return path;
+                                          }),
                                       }),
                                   )
                                 : Effect.gen(function* () {
                                       const located = yield* Effect.all(Record.map(producer.sources, locate));
-                                      yield* Effect.andThen(fs.makeDirectory(stage, { recursive: true }), link);
+                                      const { stage, path } = yield* prepare(destination);
                                       const contents = yield* producer.make(located, stage);
                                       const files = Predicate.isString(contents) || contents instanceof Uint8Array ? { '.': contents } : (contents ?? {});
                                       yield* Effect.forEach(
                                           Record.toEntries<string, string | Uint8Array>(files),
                                           ([name, content]) => {
-                                              const file = join(workspace, destination, name);
+                                              const file = join(path, name);
                                               return Effect.andThen(fs.makeDirectory(dirname(file), { recursive: true }), Predicate.isString(content) ? fs.writeFileString(file, content) : fs.writeFile(file, content));
                                           },
                                           { concurrency: 'unbounded', discard: true },
                                       );
-                                      return join(workspace, destination);
+                                      return path;
                                   });
                             return [artifact, resolve(root, destination)] as const;
                         }).pipe(slots.withPermit),

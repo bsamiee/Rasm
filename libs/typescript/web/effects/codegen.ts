@@ -20,12 +20,12 @@ const programs = Effect.fnUntraced(function* ({ shaders }: { readonly shaders: s
     const files = yield* FileSystem.FileSystem.use((fs) => fs.readDirectory(shaders));
     const printed = yield* Effect.forEach(files, (file) =>
         Effect.promise((): Promise<Readonly<Record<string, object>>> => import(pathToFileURL(join(shaders, file)).href)).pipe(
-            Effect.map((module) => Record.toEntries(Record.filter(module, Predicate.hasProperty('params'))).map(([name, program]) => [`${basename(file, '.gpu.ts')}.ts`, `export const ${name} = ${print(program)};\n`] as const)),
+            Effect.map((module) => [`${basename(file, '.gpu.ts')}.ts`, Record.collect(Record.filter(module, Predicate.hasProperty('params')), (name, program) => `export const ${name} = ${print(program)};\n`).join('')] as const),
         ),
     );
-    return Record.fromEntries(printed.flat());
+    return Record.fromEntries(printed.filter(([, source]) => source.length > 0));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default { programs: { sources: { shaders: { file: 'shaders' } }, make: programs } };
+export default { generated: { sources: { shaders: { file: 'shaders' } }, make: programs } };

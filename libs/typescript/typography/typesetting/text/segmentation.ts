@@ -1,7 +1,7 @@
 import { CodePointMapData8, type DataProvider, LineBreak, LineBreakStrictness, LineBreakWordOption, LineSegmenter, Locale, LocaleFallbacker, LocaleFallbackPriority, WordSegmenter } from '@rasm/icu/icu4x';
 import { Array, Data, Effect, Equal, Function, Option, Order, Predicate, Record, Struct } from 'effect';
 import { createHyphenator } from 'justif/hyphenate/liang';
-import { languages } from '#/hyphenation/languages';
+import { languages } from '#/generated/languages';
 import { ParagraphStyle } from '#/style/paragraph';
 import { ScriptRun } from '#/text/script-run';
 import { Span } from '#/text/span';

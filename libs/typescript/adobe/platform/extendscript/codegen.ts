@@ -4,16 +4,20 @@ import { bundleScript } from '#/bundle-script';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const bundleScripts = Effect.fnUntraced(function* () {
-    const scripts = yield* Effect.all({ scriptRuntime: bundleScript([fileURLToPath(import.meta.resolve('#/script-runtime.es5'))], 'runtime'), polyfills: bundleScript([fileURLToPath(import.meta.resolve('es5-shim')), fileURLToPath(import.meta.resolve('es5-shim/es5-sham.js'))]) }, { concurrency: 'unbounded' });
+const bundleScripts = Effect.fnUntraced(function* ({ runtime }: { readonly runtime: string }) {
+    const scripts = yield* Effect.all({ scriptRuntime: bundleScript([runtime], 'runtime'), polyfills: bundleScript([fileURLToPath(import.meta.resolve('es5-shim')), fileURLToPath(import.meta.resolve('es5-shim/es5-sham.js'))]) }, { concurrency: 'unbounded' });
     return Record.fromEntries(
-        Record.toEntries(scripts).flatMap(([name, script]) => [
-            [`${String.kebabCase(name)}.js`, `const ${name} = ${Codegen.literal(script)};\n\nexport { ${name} };\n`],
-            [`${String.kebabCase(name)}.d.ts`, `declare const ${name}: string;\n\nexport { ${name} };\n`],
-        ]),
+        Record.keys(scripts).flatMap((name) => {
+            const file = String.kebabCase(name);
+            const exports = `\n\nexport { ${name} };\n`;
+            return [
+                [`${file}.js`, `const ${name} = ${Codegen.literal(scripts[name])};${exports}`],
+                [`${file}.d.ts`, `declare const ${name}: string;${exports}`],
+            ];
+        }),
     );
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default { dist: { sources: { runtime: { file: 'script-runtime.es5.ts' }, encoding: { project: '@rasm/object-model' } }, make: bundleScripts } };
+export default { dist: { sources: { runtime: { file: 'script-runtime.es5.ts' } }, make: bundleScripts } };

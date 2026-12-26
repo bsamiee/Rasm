@@ -43,7 +43,7 @@ const decodeHeader = Schema.decodeUnknownEffect(Header);
 const decodeCodeMapping = Schema.decodeUnknownEffect(CodeMapping);
 const encodePattern = Schema.encodeEffect(PatternJson);
 
-const hyphenation = Effect.fnUntraced(function* ({ data }: { readonly data: string }) {
+const hyphenation = Effect.fnUntraced(function* (data: string) {
     const fs = yield* FileSystem.FileSystem;
     const pathOf = (kind: keyof typeof HYPHENATION.folders, ...name: readonly string[]) => join(data, 'tex-hyphen', HYPHENATION.folders[kind], ...name);
     const tags = Array.sort(
@@ -110,10 +110,11 @@ const hyphenation = Effect.fnUntraced(function* ({ data }: { readonly data: stri
         const targets = Array.dedupe(group.map(Struct.get('target')));
         return Predicate.isTupleOf(targets, 1) ? Effect.succeed({ key, target: targets[0] }) : Effect.fail(new Cause.UnknownError(group, `${key} names ${targets.join(' and ')}`));
     });
-    const tables = yield* Effect.forEach(primarySources, ({ key, hyphens }) => Effect.map(encodePattern(hyphens), (json) => [`tables/${key}.json`, json] as const));
+    const tablePath = (key: string) => `tables/${key}.json`;
+    const tables = yield* Effect.all(Record.fromIterableWith(primarySources, ({ key, hyphens }) => [tablePath(key), encodePattern(hyphens)]));
     const languages = render([
         Codegen.code`const languages = {\n${Codegen.join(
-            Array.sortWith([...primarySources.map(({ key }) => ({ key, target: key })), ...aliases], Struct.get('key'), Order.String).map(({ key, target }) => Codegen.code`    ${Codegen.propertyKey(key)}: () => import(${Codegen.literal(`#/hyphenation/tables/${target}.json`)}, { with: { type: 'json' } }),`),
+            Array.sortWith([...primarySources.map(({ key }) => ({ key, target: key })), ...aliases], Struct.get('key'), Order.String).map(({ key, target }) => Codegen.code`    ${Codegen.propertyKey(key)}: () => import(${Codegen.literal(`#/generated/${tablePath(target)}`)}, { with: { type: 'json' } }),`),
             '\n',
         )}\n} as const;`,
         'export { languages };',
@@ -124,7 +125,7 @@ const hyphenation = Effect.fnUntraced(function* ({ data }: { readonly data: stri
         dropped: Array.difference(tags, primarySources.map(Struct.get('tag'))),
         locales: primarySources.flatMap(({ hyphens }) => (Predicate.hasProperty(hyphens, 'locale') ? [hyphens.locale] : [])),
     });
-    return { ...Record.fromEntries(tables), 'languages.ts': languages };
+    return { ...tables, 'languages.ts': languages };
 });
 
 // --- [UNICODE]
@@ -157,7 +158,7 @@ const table = <Fields extends Schema.Struct.Fields>(data: string, file: string, 
         Effect.flatMap(({ names, rows }) => Effect.forEach(rows, (cells) => Schema.decodeUnknownEffect(row)(Record.fromEntries(Array.zip(names, cells))))),
     );
 
-const operatorDictionary = Effect.fnUntraced(function* ({ data }: { readonly data: string }) {
+const operatorDictionary = Effect.fnUntraced(function* (data: string) {
     const [entries, categories, inline] = yield* Effect.all([table(data, 'operator-dictionary.html', Operator), table(data, 'operator-dictionary-compact.html', Category), read(data, 'mathml-core', 'tables', 'inline-axis-operators.txt')], { concurrency: 'unbounded' });
     const fallback = entry(yield* Effect.fromOption(Array.findFirst(categories, ({ category }) => category === 'Default')));
     const record = (fields: typeof fallback) =>
@@ -185,12 +186,12 @@ const operatorDictionary = Effect.fnUntraced(function* ({ data }: { readonly dat
     ]);
 });
 
-const italicMappings = Effect.fnUntraced(function* ({ data }: { readonly data: string }) {
+const italicMappings = Effect.fnUntraced(function* (data: string) {
     const italic = yield* table(data, 'mathvariants-italic.html', Mapping);
     return render([`const ItalicMappings: ReadonlyMap<string, string> = new Map([\n${italic.map((row) => `    [${Codegen.literal(character(row.original))}, ${Codegen.literal(character(row.italic))}],`).join('\n')}\n]);`, 'export { ItalicMappings };']);
 });
 
-const macEncodings = Effect.fnUntraced(function* ({ data }: { readonly data: string }) {
+const macEncodings = Effect.fnUntraced(function* (data: string) {
     const mappings = join(data, 'apple-mappings');
     const scripts = yield* FileSystem.FileSystem.use((fs) => fs.readDirectory(mappings)).pipe(Effect.map(Array.sort(Order.String)), Effect.flatMap(Effect.forEach((file) => Effect.map(read(mappings, file), (mapping) => ({ name: parse(file).name, mapping })), { concurrency: 'unbounded' })));
     return render([
@@ -211,6 +212,11 @@ const macEncodings = Effect.fnUntraced(function* ({ data }: { readonly data: str
     ]);
 });
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const generate = ({ data }: { readonly data: string }) =>
+    Effect.all({ patterns: hyphenation(data), 'operator-dictionary.ts': operatorDictionary(data), 'mac-encodings.ts': macEncodings(data), 'italic-mappings.ts': italicMappings(data) }, { concurrency: 'unbounded' }).pipe(Effect.map(({ patterns, ...unicode }) => ({ ...patterns, ...unicode })));
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default Record.map({ hyphenation, 'composition/operator-dictionary.ts': operatorDictionary, 'font/mac-encodings.ts': macEncodings, 'text/italic-mappings.ts': italicMappings }, (make) => ({ sources: { data: { package: 'typesetting-data', inputs: ['flake'], system: 'x86_64-linux' } }, make }));
+export default { generated: { sources: { data: { package: 'typesetting-data', inputs: ['flake'], system: 'x86_64-linux' } }, make: generate } };

@@ -1,8 +1,8 @@
 import { Cache, Combiner, Effect, Equal, type FileSystem, Option, Record, Schema } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
 import { ShellError } from '#/errors';
+import { manifest } from '#/generated/manifest';
 import { Carapace } from '#/programs/carapace';
-import { manifest } from '#/programs/catalog/manifest';
 import { Usage } from '#/programs/usage';
 import { usageOverrides } from '#/programs/usage-overrides';
 
@@ -34,7 +34,7 @@ const makeUsageLookup = Effect.fnUntraced(function* (rows: readonly (typeof Usag
                 () => [],
             );
             const isCarried = Option.exists(release, ({ isBundled }) => isBundled) || variants.every(({ group }) => group === 'bridge');
-            const described = yield* isCarried ? Effect.succeedNone : Carapace.describe(program);
+            const described = yield* isCarried ? Effect.succeedNone : Carapace.describe(program, variants);
             const builtin = yield* Option.match(described, { onNone: () => readBundled(program), onSome: Effect.succeedSome });
             const userSpecs = yield* Carapace.userSpecs(variants);
             return usageReducer.combineAll([builtin, ...userSpecs.map(Option.some), ...(usagesByName.get(program) ?? []).map(({ usage }) => Option.some(usage))]);

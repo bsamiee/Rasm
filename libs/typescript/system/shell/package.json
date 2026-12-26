@@ -5,7 +5,7 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "programs/catalog/*.json"
+        "generated/*.json"
     ],
     "type": "module",
     "sideEffects": false,
@@ -23,7 +23,7 @@
         "./evaluation/origin": "./evaluation/origin.ts",
         "./evaluation/parameter": "./evaluation/parameter.ts",
         "./evaluation/scope": "./evaluation/scope.ts",
-        "./programs/catalog/manifest": "./programs/catalog/manifest.ts",
+        "./programs/catalog/manifest": "./generated/manifest.ts",
         "./programs/usage": "./programs/usage.ts",
         "./shell": "./shell.ts",
         "./syntax/dialect": "./syntax/dialect.ts",

@@ -5,13 +5,13 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "hyphenation/tables/*.json"
+        "generated/tables/*.json"
     ],
     "type": "module",
     "sideEffects": false,
     "imports": {
         "#/*": "./*.ts",
-        "#/hyphenation/tables/*.json": "./hyphenation/tables/*.json"
+        "#/generated/tables/*.json": "./generated/tables/*.json"
     },
     "exports": {
         "./composition/decoration": "./composition/decoration.ts",

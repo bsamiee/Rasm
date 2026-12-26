@@ -2,57 +2,47 @@
 
 node_modules/
 .venv
-
-# --- [NESTED_REPOS] ---------------------------------------------------------------------
-
 /assets
 
 # --- [TOOL_WRITES] ----------------------------------------------------------------------
-
-# --- [STATE]
 
 **/xcshareddata/swiftpm/configuration/
 .cache
 .git/
 .mypy_worker.*.json
 .nx
+.nx-install-*/
 *.tsbuildinfo
 .swiftpm/configuration/registries.json
 .swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
 test-results/.last-run.json
 __pycache__/
 
-# --- [OUTPUTS]
+# --- [OUTPUTS] --------------------------------------------------------------------------
 
 .artifacts/
 .bdn/
 .build/
 .build.lock
 .cloudflare/
-/navgan.toml
 TestResults/
 dist/
-
-# --- [SNAPSHOTS]
-
+/infra/sdks/
+/libs/typescript/**/generated/
+/libs/typescript/macos/darwin/native/
+/libs/typescript/typography/harfbuzz/engine/
 *.pending-snap
 *.snap.new
 
 # --- [HOST_WRITES] ----------------------------------------------------------------------
-
-# --- [DOCUMENTS]
 
 *.3dmbak
 *.blend@
 *.blend[0-9]*
 *.rhl
 
-# --- [EDITORS]
-
 .vs/
 xcuserdata/
-
-# --- [UNREAL]
 
 /products/apps/unreal/**/Binaries/
 /products/apps/unreal/**/DerivedDataCache/
@@ -60,9 +50,7 @@ xcuserdata/
 /products/apps/unreal/**/Saved/
 /products/apps/unreal/**/compile_commands.json
 
-# --- [SECRETS] --------------------------------------------------------------------------
-
-# --- [ENV]
+# --- [LOCAL_FILES] ----------------------------------------------------------------------
 
 .env
 .env.*.local
@@ -70,8 +58,6 @@ xcuserdata/
 .env.local
 .env.production
 .secrets
-
-# --- [KEYS]
 
 *.cert
 *.crt
@@ -81,33 +67,22 @@ xcuserdata/
 credentials.json
 gha-creds-*.json
 
-# --- [LOGS] -----------------------------------------------------------------------------
-
 *.binlog
 *.log
 
-# --- [MACHINE] --------------------------------------------------------------------------
-
-# --- [LOCAL_CONFIG]
-
 *.user
+/navgan.toml
 CMakeUserPresets.json
-
-# --- [OS]
 
 .AppleDouble
 .DS_Store
 .LSOverride
 Thumbs.db
 
-# --- [SCRATCH]
-
 *.orig
 .archive/
 .tmp/
 evals/
-
-# --- [CLAUDE_CODE] ----------------------------------------------------------------------
 
 .claude/agent-memory-local/
 .claude/settings.local.json

@@ -241,7 +241,8 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
         'states that $source deletes $deletes on $host',
         Effect.fnUntraced(function* ({ source, host, deletes }) {
             const { parse } = yield* Shell;
-            const calls = yield* Effect.flatMap(parse(source, { dialect: Dialect.of('bash', { environment: { APP: '/app' } }), cwd: '/tmp' }), Struct.get('invocations'));
+            const cwd = '/tmp';
+            const calls = yield* Effect.flatMap(parse(source, { dialect: Dialect.of('bash', { environment: { APP: '/app', PWD: cwd } }), cwd }), Struct.get('invocations'));
             assert.deepStrictEqual(
                 calls.filter((call) => call.runs('rm')).map((call) => [call.host._tag === 'Remote' ? call.host.name.toString() : undefined, call.deletes.map((path) => path.toString())]),
                 [[host, deletes]],

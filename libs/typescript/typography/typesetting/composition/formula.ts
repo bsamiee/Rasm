@@ -2,11 +2,11 @@ import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Array, Effect, Match, Number, Option, Order, Predicate, Record, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
-import { OperatorDictionary } from '#/composition/operator-dictionary';
 import { Drawing } from '#/drawing';
 import { TypesettingError } from '#/errors';
 import type { FontFace } from '#/font/face';
 import type { MathTable } from '#/font/math-table';
+import { OperatorDictionary } from '#/generated/operator-dictionary';
 import { CharacterStyle } from '#/style/character';
 import { TextDirection } from '#/text/direction';
 

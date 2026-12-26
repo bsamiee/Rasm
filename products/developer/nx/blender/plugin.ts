@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
+import { wheelPlatforms } from '@rasm/nx-python';
 import { UvWorkspace } from '@rasm/nx-python/uv-workspace';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -34,6 +35,7 @@ const Options = Schema.Struct({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const globIn = (dir: string, name: string) => posix.join(escapeGlob(dir), name);
+const systems = (targets: readonly string[]) => Array.dedupe(Array.getSomes(targets.map(NxWorkspace.platform)));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -77,12 +79,15 @@ const plugin = Plugin({
             const closure = owner === undefined ? [] : (workspaces.get(owner)?.localDependencies(root) ?? []);
             const lock = yield* BlenderManifest.readLock(workspaceRoot, owner);
             const { platforms: supportedPlatforms } = declared.requiredPlatforms(lock);
-            const platforms = Array.dedupe(Array.getSomes(supportedPlatforms.map(NxWorkspace.platform)));
+            const platforms = systems(supportedPlatforms);
             const runningPlatforms = Option.match(
                 Option.filter(BlenderManifest.runningPlatform, (running) => supportedPlatforms.includes(running)),
                 { onNone: () => supportedPlatforms, onSome: Array.of },
             );
             const splitPack = runningPlatforms.length < supportedPlatforms.length;
+            const releasePack = !isProbe && splitPack;
+            const wheels = releasePack && closure.length > 0 ? yield* wheelPlatforms(context, closure, file) : [];
+            const releasePlatforms = systems(Array.intersection(supportedPlatforms, Array.getSomes(wheels.map(BlenderManifest.platform))));
             const outputPath = resolveOutput(options.outputPath, root, projectName);
             const archives = (selected: readonly string[]) => ['', ...Array.match(selected, { onEmpty: () => ['-*'], onNonEmpty: Array.map((each) => `-${each.replaceAll('-', '_')}`) })].map((suffix) => globIn(outputPath, `${escapeGlob(`${declared.id}-${declared.version}`)}${suffix}.zip`));
             const wheelStore = UndefinedOr.map(options.wheelStore, (path) => resolveOutput(path, root, projectName));
@@ -126,13 +131,14 @@ const plugin = Plugin({
                             {
                                 verb: 'pack',
                                 release: !isProbe,
+                                ...(releasePlatforms.length > 0 && { configurations: { release: releasePlatforms } }),
                                 target: {
                                     executor: executor('pack'),
                                     cache: true,
                                     ...(closure.length > 0 && { dependsOn: [{ projects: closure.map(NxWorkspace.projectSelector), target: targetName('build') }] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl' }, '{projectRoot}/**/*', ...Array.fromNullishOr(owner).flatMap(lockInputs), { runtime: 'uv --color never --project . self version --short' }, NxWorkspace.fileset('LICENSE')],
                                     options: { outputPath, outputs: archives(runningPlatforms), ...(wheelStore !== undefined && { wheelStore }), ...(owner !== undefined && { workspace: owner }), ...(splitPack && { platforms: runningPlatforms }), ...(builderIdentity !== undefined && { builderIdentity }) },
-                                    ...(!isProbe && splitPack && { configurations: { release: { platforms: supportedPlatforms, outputs: archives(supportedPlatforms) } } }),
+                                    ...(releasePack && { configurations: { release: { platforms: supportedPlatforms, outputs: archives(supportedPlatforms) } } }),
                                     metadata: { description: `Packs ${file} archives through blender_ext.py build`, help: Plugin.help('blender_ext.py build --help') },
                                 } satisfies TargetConfiguration,
                             },
@@ -189,7 +195,7 @@ const plugin = Plugin({
                         ({ dir, suiteName, targets }) => [dir, { name: suiteName, implicitDependencies: [ownerRef], ...hostMetadata(targets), clean: { cachePatterns: [escapeGlob(environments(dir, suiteName))] }, targets }],
                     ),
                 },
-                sources: Array.dedupe([...lockFiles.map((lockFile) => escapeGlob(lockFile)), ...[...owners.keys(), root, ...extraSuites].map((dir) => globIn(dir, Pyproject.file))]),
+                sources: Array.dedupe([...lockFiles.map((lockFile) => escapeGlob(lockFile)), ...[...owners.keys(), root, ...closure, ...extraSuites].map((dir) => globIn(dir, Pyproject.file))]),
                 listings: Array.dedupe([globs[0], ...[root, ...extraSuites].map((dir) => globIn(dir, PATTERNS))]),
                 environment: ['UV_*'],
                 executables: ['uv', 'blender_ext.py'],

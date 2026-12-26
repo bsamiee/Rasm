@@ -350,6 +350,9 @@
             variables = {
               PLAYWRIGHT_TRANSFORM_CACHE_DIR = "$PRJ_ROOT/.cache/.build/playwright/transform";
             }
+            // lib.optionalAttrs isDarwin {
+              PLAYWRIGHT_BROWSERS_PATH = "\${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}";
+            }
             // lib.mergeAttrsList (map (package: package.variables) loader);
             setup.browsers = {
               needs = [ "pnpm" ];
@@ -358,7 +361,7 @@
                   stamp = lib.concatStringsSep ":" (map lib.getExe loader);
                 in
                 ''
-                  browsers="''${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}"
+                  browsers="$PLAYWRIGHT_BROWSERS_PATH"
                   stamp_file="$browsers/.stamp"
                   key="$(playwright --version):${stamp}"
                   ${lib.optionalString isLinux ''test -e "$browsers/nix-ld" && ''}test "$(cat "$stamp_file" 2>/dev/null || true)" = "$key" && exit 0
@@ -379,6 +382,10 @@
             pkgs.regctl
             pkgs.dash
             pkgs.zsh
+          ]
+          ++ lib.optionals isDarwin [
+            pkgs.coreutils
+            pkgs.findutils
           ]
           ++ lib.optional isLinux pkgs.lsof;
         };

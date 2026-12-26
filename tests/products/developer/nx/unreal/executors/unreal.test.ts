@@ -8,7 +8,7 @@ import plugin from '@rasm/nx-unreal';
 import { unrealExecutor } from '@rasm/nx-unreal/executors/unreal/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record, Schema } from 'effect';
+import { Formatter, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -67,7 +67,7 @@ describe('build', () => {
         const { success } = await running('install--unreal-5.6', native('second'), 'native_lib');
 
         expect(success).toBe(true);
-        expect(readdirSync(join(workspace.root, prefix), { encoding: 'utf-8', recursive: true }).toSorted()).toStrictEqual(['.gitignore', 'lib', 'lib/second.a']);
+        expect(readdirSync(join(workspace.root, prefix), { encoding: 'utf-8', recursive: true }).toSorted()).toStrictEqual(['lib', 'lib/second.a']);
         expect(readFileSync(join(workspace.root, prefix, 'lib/second.a'), 'utf-8')).toBe(Formatter.formatJson(ENGINE));
     });
 
@@ -124,8 +124,8 @@ describe('check', () => {
 });
 
 describe('pack', () => {
-    it('archives the plug-in per engine with the native libraries it packaged, EngineVersion set to that engine, and no generated .gitignore', async ({ workspace, running }) => {
-        await running('pack', { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson(NATIVE), 'Plugins/Marker/Source/ThirdParty/Native/Mac/.gitignore': '*\n', [join(packaged, 'Source/ThirdParty/Native/Mac/lib/native.a')]: 'lib', [join(packaged, 'Source/ThirdParty/Native/Mac/.gitignore')]: '*\n' });
+    it('archives the plug-in per engine with the native libraries it packaged and EngineVersion set to that engine', async ({ workspace, running }) => {
+        await running('pack', { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson(NATIVE), [join(packaged, 'Source/ThirdParty/Native/Mac/lib/native.a')]: 'lib' });
 
         using opened = ZipFile.openSync(join(workspace.root, output('Marker', 'archive', 'Marker-5.6.zip')));
         const archived = [[...opened.keys()].toSorted(), decodeDescriptor(opened.getSync('Marker/Marker.uplugin').contentSync().toString('utf-8')).EngineVersion];
@@ -146,7 +146,7 @@ describe('install', () => {
         expect([...workspace.files('.artifacts')].filter((file) => file.includes('Marker.dylib')).toSorted()).toStrictEqual(['Present/Plugins/Marker/Binaries/Mac/Marker.dylib']);
     });
 
-    it('hands a caller of its own system the commands that place the package in the checkout there, out of Git', async ({ workspace, running }) => {
+    it('hands a caller of its own system the commands that place the package in its checkout', async ({ workspace, running }) => {
         const commands = join(workspace.root, 'hand-back');
         vi.stubEnv('CALLER_PLATFORM', platform);
         vi.stubEnv('BOATPARTY_HAND_BACK', commands);
@@ -157,11 +157,7 @@ describe('install', () => {
         workspace.committed();
         execFileSync(...workspace.spawned('sh', [commands]));
 
-        expect({ isUntouched, placed: Record.map({ library: 'Binaries/Mac/Marker.dylib', ignored: '.gitignore' }, (file) => readFileSync(join(workspace.root, 'Game/Plugins/Marker', file), 'utf-8')), removed: existsSync(join(workspace.root, 'Game/Plugins/Marker/Removed.txt')) }).toStrictEqual({
-            isUntouched: true,
-            placed: { library: 'fetched', ignored: '*\n' },
-            removed: false,
-        });
+        expect({ isUntouched, placed: readFileSync(join(workspace.root, 'Game/Plugins/Marker/Binaries/Mac/Marker.dylib'), 'utf-8'), removed: existsSync(join(workspace.root, 'Game/Plugins/Marker/Removed.txt')) }).toStrictEqual({ isUntouched: true, placed: 'fetched', removed: false });
     });
 });
 

@@ -68,5 +68,19 @@
     },
     "peerDependencies": {
         "effect": "catalog:peers"
+    },
+    "nx": {
+        "targets": {
+            "codegen": {
+                "inputs": [
+                    "...",
+                    {
+                        "externalDependencies": [
+                            "@typescript/native"
+                        ]
+                    }
+                ]
+            }
+        }
     }
 }

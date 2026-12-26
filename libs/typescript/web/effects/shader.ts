@@ -2,11 +2,11 @@ import { Array, Cause, Effect, Function, Match, Number, Option, Predicate, RcRef
 import { Component, Mount, type View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Decoration } from '#/decoration';
+import { Domain } from '#/generated/domain';
+import { Influence } from '#/generated/influence';
+import { ToneMap } from '#/generated/tone-map';
 import { Pacing } from '#/pacing';
 import { Paint } from '#/paint';
-import { Domain } from '#/programs/domain';
-import { Influence } from '#/programs/influence';
-import { ToneMap } from '#/programs/tone-map';
 import { Quantity } from '#/quantity';
 import { RenderingContext } from '#/rendering-context';
 

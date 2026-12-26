@@ -49,8 +49,28 @@ class Carapace extends Schema.Opaque<Carapace>()(Schema.Struct({ version: Schema
         Effect.mapError(ShellError.from({ _tag: 'Unavailable' }, CommandLine.display(['carapace', '--version', '--list']))),
     );
 
-    static readonly describe = (program: string) =>
+    static readonly #export = (program: string) =>
         Carapace.#run([program, 'export'], { XDG_CONFIG_HOME: '/' }).pipe(Effect.flatMap(flow(String.trim, Option.liftPredicate(String.isNonEmpty), Option.map(decodeExport), Effect.transposeOption)), Effect.mapError(ShellError.from({ _tag: 'Unavailable' }, CommandLine.display(['carapace', program, 'export']))));
+
+    static readonly describe = (program: string, variants: Carapace['completers'][string] = []) => {
+        const groups = variants.filter(({ group, spec }) => group !== 'bridge' && spec === undefined);
+        const unix = groups.slice(1).some(({ group }) => group === 'unix') ? Carapace.#export(`${program}@unix`) : Effect.succeedNone;
+        return Effect.all([Carapace.#export(program), unix], { concurrency: 'unbounded' }).pipe(Effect.map(([primary, shared]) => Option.map(primary, (usage) => Carapace.supplement(usage, shared))));
+    };
+
+    static readonly supplement = (usage: Usage, unix: Option.Option<Usage>) =>
+        Option.match(unix, {
+            onNone: () => usage,
+            onSome: ({ flags }) => {
+                const additions = flags.flatMap(({ spellings, arity }) =>
+                    flagsOf(
+                        spellings.filter((spelling) => !Option.exists(usage.flag(spelling), (host) => host.arity !== arity || host.spellings.some((name) => !spellings.includes(name)))),
+                        arity,
+                    ),
+                );
+                return Usage.from({ ...usage, flags: [...additions, ...usage.flags] });
+            },
+        });
 
     static readonly userSpecs = (variants: Carapace['completers'][string]) =>
         Effect.forEach(Array.dedupe(variants.flatMap(({ overlay, spec }) => [...Array.fromNullishOr(spec), ...Array.fromNullishOr(overlay)])), (path) =>

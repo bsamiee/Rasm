@@ -74,5 +74,19 @@
         "vite": {
             "optional": true
         }
+    },
+    "nx": {
+        "targets": {
+            "codegen": {
+                "inputs": [
+                    "...",
+                    {
+                        "externalDependencies": [
+                            "es5-shim"
+                        ]
+                    }
+                ]
+            }
+        }
     }
 }
