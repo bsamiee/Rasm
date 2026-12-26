@@ -122,38 +122,23 @@ auto view(simd_float2 shift = {0, 0}) -> vector_viewport {
 }
 
 struct Bench {
-    explicit Bench(id<MTLDevice> owner = MTLCreateSystemDefaultDevice())
-        : device{owner}, queue{[owner newCommandQueue]}, library{made<vector_library, vector_library_destroy>([&](auto value, auto error) {
-              const vector_shaders shaders{.path = VECTOR_SHADERS, .bytes = nullptr, .size = 0U};
-              return vector_library_open(vector_interface_digest(), (__bridge void*)owner, &shaders, nullptr, scheduling_pace_shared, value, error);
-          })} {}
-
-    id<MTLDevice> device;
-    id<MTLCommandQueue> queue;
-    std::unique_ptr<vector_library, std::constant_wrapper<vector_library_destroy>> library;
+    test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open({}));
+    id<MTLCommandQueue> queue = [gpu.device() newCommandQueue];
+    std::unique_ptr<vector_library, std::constant_wrapper<vector_library_destroy>> library = made<vector_library, vector_library_destroy>([this](auto value, auto error) {
+        const vector_shaders shaders{.path = VECTOR_SHADERS, .bytes = nullptr, .size = 0U};
+        return vector_library_open(vector_interface_digest(), (__bridge void*)gpu.device(), &shaders, nullptr, scheduling_pace_shared, value, error);
+    });
 
     auto picture(const Sketch& sketch) const -> std::unique_ptr<vector_picture, std::constant_wrapper<vector_picture_destroy>> {
         const auto drawing = sketch.drawing();
         return made<vector_picture, vector_picture_destroy>([&](auto value, auto error) { return vector_picture_create(library.get(), &drawing, value, error); });
     }
 
-    auto target(MTLTextureUsage usage, NSUInteger samples = 1U) const -> id<MTLTexture> {
-        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:side height:side mipmapped:NO];
-        descriptor.usage = usage;
-        descriptor.textureType = samples > 1U ? MTLTextureType2DMultisample : MTLTextureType2D;
-        descriptor.sampleCount = samples;
-        descriptor.storageMode = samples > 1U ? MTLStorageModePrivate : MTLStorageModeShared;
-        return checked(present([device newTextureWithDescriptor:descriptor], Compute_failure::texture, "target"));
+    auto target(MTLTextureUsage usage, std::span<const std::byte> texels = {}) const -> id<MTLTexture> {
+        return checked(gpu.texture(MTLSizeMake(side, side, 1U), MTLPixelFormatRGBA32Float, usage, texels));
     }
 
-    static auto pixels(id<MTLTexture> texture) -> std::vector<std::array<float, 4>> {
-        std::vector<std::array<float, 4>> values(texture.width * texture.height);
-        [texture getBytes:values.data()
-              bytesPerRow:texture.width * sizeof(std::vector<std::array<float, 4>>::value_type)
-               fromRegion:MTLRegionMake2D(0, 0, texture.width, texture.height)
-              mipmapLevel:0];
-        return values;
-    }
+    auto pixels(id<MTLTexture> texture) const -> std::vector<std::array<float, 4>> { return checked(gpu.read_texture<std::array<float, 4>>(texture)); }
 
     auto drawn(vector_picture& picture, const vector_viewport& seen, MTLTextureUsage usage) const -> std::vector<std::array<float, 4>> {
         const auto output = target(usage);
@@ -171,14 +156,18 @@ struct Bench {
 
     auto framed(vector_picture& picture, const vector_viewport& seen, NSUInteger samples) const -> std::vector<std::array<float, 4>> {
         const auto output = target(MTLTextureUsageRenderTarget);
-        const auto sampled = samples > 1U ? target(MTLTextureUsageRenderTarget, samples) : output;
+        MTLTextureDescriptor* const samplings = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:output.pixelFormat width:side height:side mipmapped:NO];
+        samplings.usage = output.usage;
+        samplings.textureType = MTLTextureType2DMultisample;
+        samplings.sampleCount = samples;
+        samplings.storageMode = MTLStorageModePrivate;
         const vector_attachments attachments{.color_formats = {MTLPixelFormatRGBA32Float}, .depth_format = 0U, .stencil_format = 0U, .sample_count = static_cast<std::uint32_t>(samples)};
         const id<MTLCommandBuffer> before = [queue commandBuffer];
         done([&](auto error) { return vector_picture_prepare(&picture, &seen, (__bridge void*)before, error); });
         [before commit];
         committed([&](id<MTLCommandBuffer> commands) {
             MTLRenderPassDescriptor* const descriptor = [MTLRenderPassDescriptor renderPassDescriptor];
-            descriptor.colorAttachments[0].texture = sampled;
+            descriptor.colorAttachments[0].texture = samples > 1U ? [gpu.device() newTextureWithDescriptor:samplings] : output;
             descriptor.colorAttachments[0].resolveTexture = samples > 1U ? output : nil;
             descriptor.colorAttachments[0].loadAction = MTLLoadActionClear;
             descriptor.colorAttachments[0].storeAction = samples > 1U ? MTLStoreActionMultisampleResolve : MTLStoreActionStore;
@@ -203,11 +192,11 @@ struct Bench {
 
     auto written_fourth(vector_picture& picture, const vector_viewport& seen) const -> std::vector<std::array<float, 4>> {
         const auto output = target(MTLTextureUsageShaderWrite);
-        const id<MTL4CommandQueue> fourth = [device newMTL4CommandQueue];
-        const auto allocator = checked(present([device newCommandAllocator], Compute_failure::command, "command allocator"));
-        const id<MTL4CommandBuffer> commands = [device newCommandBuffer];
-        const auto event = checked(present([device newSharedEvent], Compute_failure::queue, "shared event"));
-        const auto resident = checked(present([device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:nil], Compute_failure::command, "residency set"));
+        const id<MTL4CommandQueue> fourth = [gpu.device() newMTL4CommandQueue];
+        const auto allocator = checked(present([gpu.device() newCommandAllocator], Compute_failure::command, "command allocator"));
+        const id<MTL4CommandBuffer> commands = [gpu.device() newCommandBuffer];
+        const auto event = checked(present([gpu.device() newSharedEvent], Compute_failure::queue, "shared event"));
+        const auto resident = checked(present([gpu.device() newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:nil], Compute_failure::command, "residency set"));
         [resident addAllocation:output];
         [resident commit];
         done([&](auto error) { return vector_picture_prepare(&picture, &seen, nullptr, error); });
@@ -259,7 +248,7 @@ auto close(Tolerance tolerance) {
 
 TEST_CASE("A picture has the exact area of its outline in every pixel by every route into a target", "[gpu][vector][pictures]") {
     @autoreleasepool {
-        const Bench bench{};
+        const Bench bench;
         const auto held = bench.picture(Sketch{}.add(square(), {1, 0, 0, 1}));
         const auto seen = view();
         const auto stored = bench.drawn(*held, seen, MTLTextureUsageShaderWrite);
@@ -274,7 +263,7 @@ TEST_CASE("A picture has the exact area of its outline in every pixel by every r
 
 TEST_CASE("A picture never drawn before follows its view in the frame of a host", "[gpu][vector][pictures]") {
     @autoreleasepool {
-        const Bench bench{};
+        const Bench bench;
         const auto held = bench.picture(Sketch{}.add(square(), {1, 0, 0, 1}));
         std::ranges::for_each(std::array{simd_double2{0, 0}, simd_double2{4.5, -3.25}, simd_double2{-20, 12}, simd_double2{200, 0}}, [&](simd_double2 shift) {
             CAPTURE(shift.x, shift.y);
@@ -285,7 +274,7 @@ TEST_CASE("A picture never drawn before follows its view in the frame of a host"
 
 TEST_CASE("New paint shows without a new outline", "[gpu][vector][pictures]") {
     @autoreleasepool {
-        const Bench bench{};
+        const Bench bench;
         auto sketch = Sketch{}.add(square(), {0, 1, 0, 1});
         const auto held = bench.picture(sketch);
         REQUIRE_FALSE(std::ranges::equal(bench.drawn(*held, view(), MTLTextureUsageShaderWrite), red_over_blue(), close(exact)));
@@ -298,7 +287,7 @@ TEST_CASE("New paint shows without a new outline", "[gpu][vector][pictures]") {
 
 TEST_CASE("Distances to a square are those of its nearest edge or corner", "[gpu][vector][pictures]") {
     @autoreleasepool {
-        const Bench bench{};
+        const Bench bench;
         const auto held = bench.picture(Sketch{}.add(square(), {1, 0, 0, 1}));
         const auto output = bench.target(MTLTextureUsageShaderWrite);
         const auto seen = view();
@@ -309,7 +298,7 @@ TEST_CASE("Distances to a square are those of its nearest edge or corner", "[gpu
             const simd_double2 beyond = simd_max(box.xy - at, at - box.zw);
             return simd_length(simd_max(beyond, simd_double2{0, 0})) + std::min(simd_reduce_max(beyond), 0.0);
         });
-        CHECK_THAT(Bench::pixels(output) | std::views::transform([](const auto& texel) static { return static_cast<double>(texel[0]); }), Catch::Matchers::RangeEquals(expected, exact));
+        CHECK_THAT(bench.pixels(output) | std::views::transform([](const auto& texel) static { return static_cast<double>(texel[0]); }), Catch::Matchers::RangeEquals(expected, exact));
     }
 }
 
@@ -317,14 +306,13 @@ TEST_CASE("Contours of a cone fill the disks of its levels", "[gpu][vector][pict
     constexpr simd_double2 center{24.2, 23.6};
     constexpr std::array levels{5.0F, 12.25F, 19.0F};
     @autoreleasepool {
-        const Bench bench{};
-        const auto source = bench.target(MTLTextureUsageShaderRead);
+        const Bench bench;
         const auto cone = std::views::indices(side * side) | std::views::transform([](std::uint32_t pixel) {
             const auto row = pixel / side;
             const simd_double2 at{pixel % side + 0.5, row + 0.5};
             return std::array{static_cast<float>(simd_distance(at, center)), 0.0F, 0.0F, 0.0F};
         }) | std::ranges::to<std::vector>();
-        [source replaceRegion:MTLRegionMake2D(0, 0, side, side) mipmapLevel:0 withBytes:cone.data() bytesPerRow:side * sizeof(std::vector<std::array<float, 4>>::value_type)];
+        const auto source = bench.target(MTLTextureUsageShaderRead, std::as_bytes(std::span{cone}));
         vector_field field{};
         field.texture = (__bridge void*)source;
         field.levels = levels.data();
@@ -358,7 +346,7 @@ TEST_CASE("Contours of a cone fill the disks of its levels", "[gpu][vector][pict
 
 TEST_CASE("A drawing or view that cannot be drawn is refused with its reason", "[gpu][vector][pictures]") {
     @autoreleasepool {
-        const Bench bench{};
+        const Bench bench;
         const auto refused = [&](std::invocable<Sketch&> auto change) {
             auto sketch = Sketch{}.add(square(), {1, 0, 0, 1});
             change(sketch);

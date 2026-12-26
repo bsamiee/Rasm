@@ -54,21 +54,18 @@ public enum GlassEffect: Sendable {
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let halfSide = Float(max(0, min(size.width, size.height))) / 2
             let halfLength = Float(max(0, max(size.width, size.height))) / 2
-            let optics: (glass: LensGlass, thickness: Float, lift: Float, bezel: Float, dome: Float) =
+            let optics: (glass: LensGlass, thickness: Float, pull: Float?, dome: Float) =
                 switch refraction {
-                case .dome(let bend, let height, let glass):
-                    (glass.held, min(abs(Float(bend)) * halfLength, halfSide), 0, 0, max(0, height.map { Float($0) } ?? (halfSide * abs(Float(bend)) * 4)))
-                case .rim(let pull, let depth, let glass):
-                    { rise in
-                        (glass.held, rise, glass.held.steepest > 0 ? min(Float(max(0, pull)), halfSide - rise / 2) / glass.held.steepest : 0, rise, 0)
-                    }(min(Float(max(0, depth)), halfSide))
+                case .dome(let bend, let height, let glass): (glass.held, min(abs(Float(bend)) * halfLength, halfSide), nil, max(0, height.map { Float($0) } ?? (halfSide * abs(Float(bend)) * 4)))
+                case .rim(let pull, let depth, let glass): (glass.held, min(Float(max(0, depth)), halfSide), Float(max(0, pull)), 0)
                 }
+            let lift = optics.glass.steepest > 0 ? min(optics.pull ?? 0, halfSide - optics.thickness / 2) / optics.glass.steepest : 0
             let body = lighting.glass(
-                in: context, lens: optics.glass, reflectance: SIMD2(0, Float(max(0, specularStrength))), transmission: transmission, thickness: optics.thickness, lift: optics.lift,
+                in: context, lens: optics.glass, reflectance: SIMD2(0, Float(max(0, specularStrength))), transmission: transmission, thickness: optics.thickness, lift: lift,
                 frost: context.reduceTransparency ? 0 : Float(max(0, frost)), rim: Float(max(0, rimWidth)))
             let record = GlassPanel(
-                glass: body.record, radii: cornerRadii ?? SIMD4(repeating: context.theme.cornerRadius), center: SIMD2(repeating: 0.5), bezel: SIMD2(optics.bezel, 0), dome: optics.dome,
-                feather: Float(max(0, feather)), band: .zero, continuous: continuousCorners ? 1 : 0)
+                glass: body.record, radii: cornerRadii ?? SIMD4(repeating: context.theme.cornerRadius), center: SIMD2(repeating: 0.5), bezel: SIMD2(optics.pull == nil ? 0 : optics.thickness, 0),
+                dome: optics.dome, feather: Float(max(0, feather)), band: .zero, continuous: continuousCorners ? 1 : 0)
             return EffectDraw(
                 GlassFunction.panel, record, payload: body.lamps, colors: context.glassColors(tint: tint, tintOpacity, rim: rimColor, rimOpacity, recess: transmission.recess),
                 reach: body.reach(rising: record.dome))
@@ -129,8 +126,8 @@ public enum GlassEffect: Sendable {
                 in: context, lens: glass.held, reflectance: SIMD2(0, Float(max(0, fresnelStrength))), transmission: transmission, thickness: Float(max(0, thickness)),
                 rim: 1.5 * Float(context.pixelLength))
             let record = GlassPanel(
-                glass: body.record, radii: SIMD4(repeating: max(0, cornerRadius.map { Float($0) } ?? context.theme.cornerRadius)), center: SIMD2(Float(place.x), Float(place.y)), bezel: SIMD2(shoulder, 1),
-                dome: Float(max(0, domeHeight)), feather: 0, band: SIMD2(Float(bandAngle.radians), Float(max(0.02, bandWidth))), continuous: continuousCorners ? 1 : 0)
+                glass: body.record, radii: SIMD4(repeating: max(0, cornerRadius.map { Float($0) } ?? context.theme.cornerRadius)), center: SIMD2(Float(place.x), Float(place.y)),
+                bezel: SIMD2(shoulder, 1), dome: Float(max(0, domeHeight)), feather: 0, band: SIMD2(Float(bandAngle.radians), Float(max(0.02, bandWidth))), continuous: continuousCorners ? 1 : 0)
             return EffectDraw(
                 GlassFunction.panel, record, payload: body.lamps, colors: context.glassColors(tint: tint, tintOpacity, rim: rimColor, rimOpacity, recess: transmission.recess),
                 reach: body.reach(rising: record.dome))

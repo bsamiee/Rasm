@@ -46,13 +46,7 @@ struct Build {
     NSString* layout;
     std::uint64_t digest{};
 
-    auto library() const -> NSURL* {
-        NSURL* const program = NSBundle.mainBundle.executableURL;
-        return test::metal::checked(
-            test::metal::present([program.URLByDeletingLastPathComponent URLByAppendingPathComponent:[NSString stringWithFormat:@"%@-%@.metallib", program.lastPathComponent, layout]],
-                test::metal::Compute_failure::library,
-                "a library beside the suite"));
-    }
+    auto library() const -> NSURL* { return [NSURL fileURLWithPath:[NSString stringWithFormat:@"%@-%@.metallib", NSBundle.mainBundle.executablePath, layout]]; }
 };
 
 auto work(Schedule& schedule) -> std::expected<void, Failure> {

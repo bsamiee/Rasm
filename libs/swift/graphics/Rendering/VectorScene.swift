@@ -276,9 +276,7 @@ public struct VectorSceneBuffers: Sendable {
         [paint.view, paint.shapes, outlines.placements, outlines.tiles, outlines.segments, paint.bins, paint.references, paint.paints, paint.stops, paint.meshPoints, paint.meshHulls, paint.areas]
     }
 
-    public var reads: [PassResourceUsage] {
-        resolveBuffers.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } + scene.imageReads
-    }
+    public var reads: [PassResourceUsage] { resolveBuffers.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } + scene.imageReads }
 
     public var colors: any MTLBuffer { paint.colors }
 
@@ -469,9 +467,7 @@ actor VectorPreparation {
         let shared: [Pass.Binding: Pass.Argument] = [
             .buffer(0): .buffer(buffers.view), .buffer(1): .buffer(buffers.shapes), .buffer(2): .buffer(outlines.placements), .buffer(8): .buffer(rows), .buffer(9): .buffer(rowShapes)
         ]
-        let tiled: [Pass.Binding: Pass.Argument] = [
-            .buffer(3): .buffer(outlines.tiles), .buffer(5): .buffer(buffers.bins), .buffer(6): .buffer(buffers.references), .buffer(7): painted
-        ]
+        let tiled: [Pass.Binding: Pass.Argument] = [.buffer(3): .buffer(outlines.tiles), .buffer(5): .buffer(buffers.bins), .buffer(6): .buffer(buffers.references), .buffer(7): painted]
         let mixing: [Pass.Binding: Pass.Argument] = [
             .buffer(0): .buffer(buffers.view), .buffer(7): painted, .buffer(8): .buffer(try device.buffer(copying: tables.stops.span, label: "VectorStatedStops")),
             .buffer(9): .buffer(try device.buffer(copying: tables.meshPoints.span, label: "VectorStatedMeshPoints")), .buffer(10): .buffer(buffers.meshHulls), .buffer(11): .buffer(buffers.stops),

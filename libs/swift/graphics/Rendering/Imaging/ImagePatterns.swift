@@ -125,9 +125,9 @@ extension StarfieldLayer: ImageKernel {
         func magnitude(_ value: Float) -> Float { value.isFinite ? max(0, value) : 0 }
         let low = Self.unit(dustBand.lowerBound)
         self.init(
-            stars: stars, nebula: nebula, frame: frame, within: within, starColorCount: starColorCount, nebulaDensity: nebulaDensity, nebulaGain: nebulaGain, nebulaPower: nebulaPower.isFinite ? max(Float.ulpOfOne, nebulaPower) : 2, dust: dust, dimming: dimming,
-            dustNoise: dustNoise ?? nebula, nebulaMask: .init(), dustMask: .init(), dustBand: SIMD2(low, max(low, Self.unit(dustBand.upperBound))),
-            extinction: .init(x: magnitude(extinction.x), y: magnitude(extinction.y), z: magnitude(extinction.z)),
+            stars: stars, nebula: nebula, frame: frame, within: within, starColorCount: starColorCount, nebulaDensity: nebulaDensity, nebulaGain: nebulaGain,
+            nebulaPower: nebulaPower.isFinite ? max(Float.ulpOfOne, nebulaPower) : 2, dust: dust, dimming: dimming, dustNoise: dustNoise ?? nebula, nebulaMask: .init(), dustMask: .init(),
+            dustBand: SIMD2(low, max(low, Self.unit(dustBand.upperBound))), extinction: .init(x: magnitude(extinction.x), y: magnitude(extinction.y), z: magnitude(extinction.z)),
             nebulaAlignment: Self.unit(densityAlignment.nebula), dustAlignment: Self.unit(densityAlignment.dust), reserved: 0)
     }
 

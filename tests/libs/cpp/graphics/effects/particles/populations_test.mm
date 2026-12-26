@@ -12,9 +12,7 @@
 #include <numeric>
 #include <ranges>
 #include <span>
-#include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "metal/image.hpp"
@@ -61,10 +59,7 @@ auto emitted(const imaging::Image& image, const metal_population_parameters& pop
     const auto grid = MTLSizeMake(tiles, tiles, (population.elements.levels * population.elements.layers) + 1);
     const auto threads = grid.width * grid.height * grid.depth;
     const auto ranks = test::metal::checked(image.gpu.buffer((threads + 1) * sizeof(std::uint32_t)));
-    const auto run = [&](std::string_view entry, MTLSize size, std::vector<test::metal::Buffer_binding> buffers) {
-        const std::vector<test::metal::Step> steps{test::metal::Dispatch{.entry = std::string{entry}, .grid = size, .buffers = std::move(buffers)}};
-        test::metal::checked(image.gpu.run(steps).transform([](const auto&) static {}));
-    };
+    const auto run = [&](std::string_view entry, MTLSize size, const std::vector<test::metal::Buffer_binding>& buffers) { test::metal::checked(image.gpu.dispatch(entry, size, buffers)); };
     run("population_count", grid, {{.index = 0, .buffer = ranks}, {.index = 1, .buffer = emission}});
     const auto counts = test::metal::buffer_span<std::uint32_t>(ranks);
     counts.back() = 0;

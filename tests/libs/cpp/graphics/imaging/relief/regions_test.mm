@@ -54,7 +54,7 @@ auto noise() -> Field {
     std::mt19937 engine{7U};
     std::uniform_real_distribution<float> draw{0.0F, 1.0F};
     auto field = drawn(width, height, [&](int, int) { return draw(engine); });
-    std::ranges::generate(field.elements, [at = 0]() mutable { return static_cast<std::uint32_t>(at++ / 5 % 3 == 0); });
+    field.elements = std::views::indices(width * height) | std::views::transform([](int at) static { return at / 5 % 3 == 0 ? 1U : 0U; }) | std::ranges::to<std::vector<std::uint32_t>>();
     return field;
 }
 

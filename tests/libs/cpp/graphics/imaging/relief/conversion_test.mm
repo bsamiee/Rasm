@@ -12,6 +12,7 @@
 #include <limits>
 #include <numbers>
 #include <ranges>
+#include <utility>
 #include <vector>
 
 #include "catch2/tolerance.hpp"

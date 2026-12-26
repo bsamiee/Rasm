@@ -27,11 +27,11 @@ using graphics::scheduling::Range;
 using graphics::scheduling::Shape;
 using graphics::scheduling::target_of;
 using graphics::scheduling::texture;
+using graphics::scheduling::viewed;
 using graphics::simulation::borrowed;
 using graphics::simulation::extent;
 using graphics::simulation::reported;
 using graphics::simulation::valid;
-using graphics::simulation::viewed;
 using graphics::simulation::volume;
 using graphics::simulation::volumes;
 using graphics::simulation::within;
@@ -236,15 +236,14 @@ auto simulation_atmosphere_draw(simulation_library* library, const simulation_at
     return reported(target_of(error), [&] {
         const auto& scene = atmosphere->scene;
         const auto& lens = scene.view.camera.lens;
-        const auto image = [](void* _Nullable held) static { return borrowed<id<MTLTexture>>(held); };
         const Pictures wanted{
-            .sky = image(atmosphere->sky),
-            .clouds = image(atmosphere->clouds),
-            .radiance = image(atmosphere->radiance),
-            .transmission = image(atmosphere->transmission),
-            .sunlight = image(atmosphere->sunlight),
-            .panorama = image(atmosphere->panorama),
-            .depth = image(atmosphere->depth)
+            .sky = borrowed<>(atmosphere->sky),
+            .clouds = borrowed<>(atmosphere->clouds),
+            .radiance = borrowed<>(atmosphere->radiance),
+            .transmission = borrowed<>(atmosphere->transmission),
+            .sunlight = borrowed<>(atmosphere->sunlight),
+            .panorama = borrowed<>(atmosphere->panorama),
+            .depth = borrowed<>(atmosphere->depth)
         };
         const auto fits = [&](id<MTLTexture> _Nullable held) { return held == nil || (held.width == lens.width && held.height == lens.height && held.textureType == MTLTextureType2D); };
         const std::array layers{wanted.radiance, wanted.transmission, wanted.sunlight};
@@ -272,8 +271,13 @@ auto simulation_fog_draw(simulation_library* library, const simulation_fog* fog,
     return reported(target_of(error), [&] {
         const auto& layer = fog->fog.layer;
         const auto& lens = layer.view.camera.lens;
-        const auto image = [](void* _Nullable held) static { return borrowed<id<MTLTexture>>(held); };
-        const Fog_pictures held{.density = image(fog->density), .depth = image(fog->depth), .sunward = image(fog->sunward), .radiance = image(fog->radiance), .transmission = image(fog->transmission)};
+        const Fog_pictures held{
+            .density = borrowed<>(fog->density),
+            .depth = borrowed<>(fog->depth),
+            .sunward = borrowed<>(fog->sunward),
+            .radiance = borrowed<>(fog->radiance),
+            .transmission = borrowed<>(fog->transmission)
+        };
         const auto fits = [&](id<MTLTexture> _Nullable picture) { return picture == nil || (picture.width == lens.width && picture.height == lens.height && picture.textureType == MTLTextureType2D); };
         const auto& [lower, upper] = std::pair{layer.density.lower, layer.density.upper};
         return valid({

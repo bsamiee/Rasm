@@ -115,8 +115,8 @@ static inline auto active_time(const fluid_source source, const float time, cons
     return metal::max(metal::min(source.active.y, time + interval) - metal::max(source.active.x, time), 0.0F);
 }
 
-static inline auto supplied(const fluid_source source, const float3 point, const float width, const float time) -> float {
-    const float share = occupied(source.shape, point, width);
+static inline auto supplied(const fluid_source source, const float3 point, const float width, const float time, const float active) -> float {
+    const float share = active > 0.0F ? occupied(source.shape, point, width) : 0.0F;
     const auto patchy = [&] { return metal::saturate(1.0F - source.variation * (0.5F - gradient_noise(float4(point / source.patch, time / source.patch_life), source.seed))); };
     return share > 0.0F && source.variation > 0.0F ? share * patchy() : share;
 }

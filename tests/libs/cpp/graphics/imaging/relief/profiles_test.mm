@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <ranges>
 #include <vector>
 
 #include "passes.hpp"
@@ -60,17 +61,19 @@ TEST_CASE("Distances reach a disc's edge through the nearest tile seam, inside a
         };
         const auto observed = image.read(distances, steps);
         const auto coarse = std::max(texel[0], texel[1]);
-        std::vector<double> errors;
+        const auto expected = [&](std::size_t x, std::size_t y) {
+            const auto [u, v] = from(x, y);
+            return std::hypot(u, v) - radius;
+        };
         image.each_pixel(observed, [&](std::size_t x, std::size_t y, const auto& found) {
             const auto [u, v] = from(x, y);
-            const double reach = std::hypot(u, v);
-            const double expected = reach - radius;
             const bool seam = (0.5 * width * texel[0]) - std::abs(u) < 2.0 * coarse || (0.5 * height * texel[1]) - std::abs(v) < 2.0 * coarse;
-            CAPTURE(x, y, across, level, expected);
-            CHECK(errors.emplace_back(std::abs(double{found[0]} - expected)) < 0.5 * coarse);
+            CAPTURE(x, y, across, level, expected(x, y));
+            CHECK(std::abs(double{found[0]} - expected(x, y)) < 0.5 * coarse);
             CHECK((seam || std::abs(std::hypot(u - (double{found[0]} * double{found[1]}), v - (double{found[0]} * double{found[2]})) - radius) < 0.25 * coarse));
         });
-        CHECK(std::ranges::fold_left(errors, 0.0, std::plus{}) < 0.05 * coarse * static_cast<double>(errors.size()));
+        const auto errors = std::views::indices(observed.size()) | std::views::transform([&](std::size_t at) { return std::abs(double{observed[at][0]} - expected(at % width, at / width)); });
+        CHECK(std::ranges::fold_left(errors, 0.0, std::plus{}) < 0.05 * coarse * static_cast<double>(observed.size()));
     });
 }
 

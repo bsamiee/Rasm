@@ -7,12 +7,12 @@ using graphics::scheduling::bytes;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::target_of;
+using graphics::scheduling::viewed;
 using graphics::simulation::bounded;
 using graphics::simulation::reported;
 using graphics::simulation::Shapes;
 using graphics::simulation::shapes;
 using graphics::simulation::valid;
-using graphics::simulation::viewed;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

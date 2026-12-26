@@ -139,7 +139,7 @@ struct Compute_harness::State {
     std::array<Slot, ring_depth> slots;
     id<MTLSharedEvent> _Nonnull written;
     id<MTLBuffer> _Nonnull origin;
-    std::size_t submitted{};
+    std::size_t submitted{1U};
     std::mutex encoding{};
     std::mutex compilation{};
     std::map<Compute_program, Pipeline_entry<id<MTLComputePipelineState>, MTL4ComputePipelineDescriptor*>> pipelines{};
@@ -248,20 +248,15 @@ auto load_library(id<MTLDevice> _Nonnull device, const std::filesystem::path& pa
     });
 }
 
-}
-
-namespace {
-
-auto answers(id<MTL4CommandQueue> _Nonnull queue, id<MTL4CommandAllocator> _Nonnull allocator, id<MTL4CommandBuffer> _Nonnull empty) -> std::expected<void, Compute_error> {
+auto answers(id<MTL4CommandQueue> _Nonnull queue, id<MTLSharedEvent> _Nonnull written, id<MTL4CommandAllocator> _Nonnull allocator, id<MTL4CommandBuffer> _Nonnull empty)
+    -> std::expected<void, Compute_error> {
     [empty beginCommandBufferWithAllocator:allocator];
     [empty endCommandBuffer];
     [queue commit:&empty count:1U];
-    return present([queue.device newSharedEvent], Compute_failure::queue, "Cannot create the shared event that ends an empty command").and_then([&](id<MTLSharedEvent> _Nonnull landed) {
-        [queue signalEvent:landed value:1U];
-        return require([landed waitUntilSignaledValue:1U timeoutMS:static_cast<std::uint64_t>(std::chrono::milliseconds{patience}.count())],
-            Compute_failure::command,
-            std::format("The GPU answered no empty command within {}, so no work was sent. A command of some program may hold it", patience));
-    });
+    [queue signalEvent:written value:1U];
+    return require([written waitUntilSignaledValue:1U timeoutMS:static_cast<std::uint64_t>(std::chrono::milliseconds{patience}.count())],
+        Compute_failure::command,
+        std::format("The GPU answered no empty command within {}, so no work was sent. A command of some program may hold it", patience));
 }
 
 }
@@ -307,7 +302,7 @@ auto Compute_harness::open(const std::filesystem::path& library_path, id<MTLDevi
                     return require(std::ranges::all_of(slots, [](const State::Slot& slot) static { return slot.allocator != nil && slot.command != nil; }),
                         Compute_failure::command,
                         "Cannot create Metal 4 command allocators and command buffers")
-                        .and_then([&] { return answers(*queue, slots.front().allocator, slots.front().command); })
+                        .and_then([&] { return answers(*queue, *written, slots.front().allocator, slots.front().command); })
                         .transform([&] {
                             return Compute_harness{std::make_shared<State>(device, *queue, *library, *compiler, *compute_table, *vertex_table, *fragment_table, std::move(slots), *written, first)};
                         });
@@ -445,11 +440,7 @@ auto required_bindings(
                             : std::expected<void, Compute_error>{failure(Compute_failure::binding, std::format("{} needs whole {} at slot {}", entry, refused.name.UTF8String, refused.index))};
 }
 
-}
-
 // --- [PIPELINES]
-
-namespace {
 
 auto specialized(MTL4LibraryFunctionDescriptor* _Nonnull base, std::span<const Function_constant> constants) -> MTL4FunctionDescriptor* _Nonnull {
     MTLFunctionConstantValues* const values = [MTLFunctionConstantValues new];
@@ -775,11 +766,7 @@ auto encode_compute(id<MTL4CommandBuffer> _Nonnull command_buffer, id<MTL4Argume
     }).transform([&] { std::ranges::for_each(blit_start, [&](NSUInteger slot) { stamp_blit(slot + 1U); }); });
 }
 
-}
-
 // --- [SUBMISSION]
-
-namespace {
 
 auto resolved_spans(const Timeline& timeline, id<MTLDevice> _Nonnull device) -> std::expected<std::vector<Pass_timing>, Compute_error> {
     const auto frequency_hz = static_cast<double>([device queryTimestampFrequency]);

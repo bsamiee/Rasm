@@ -38,9 +38,8 @@ if(CMAKE_CXX_CLANG_TIDY)
     foreach(language IN ITEMS C CXX OBJC OBJCXX)
         list(APPEND CMAKE_${language}_CLANG_TIDY "--extra-arg=-DCLANG_TIDY_CONFIG=${digest}")
     endforeach()
-    foreach(language IN ITEMS CXX OBJCXX)
-        list(APPEND CMAKE_${language}_CLANG_TIDY "--exclude-header-filter=[.]h$")
-    endforeach()
+    list(APPEND CMAKE_CXX_CLANG_TIDY "--exclude-header-filter=[.]h$")
+    list(APPEND CMAKE_OBJCXX_CLANG_TIDY "--exclude-header-filter=[.]h$")
 endif()
 
 # --- [OVERLAYS]

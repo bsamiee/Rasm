@@ -80,15 +80,8 @@ struct Shapes {
 
 // --- [BOUNDARY]
 
-template <typename Object>
+template <typename Object = id<MTLTexture>>
 inline constexpr auto borrowed = [](void* _Nullable object) static { return (__bridge Object)object; };
-
-template <typename Item>
-auto viewed(Item* _Nullable first [[clang::lifetimebound]], std::size_t length) -> std::span<Item> {
-#pragma clang unsafe_buffer_usage begin
-    return {first, first != nullptr ? length : 0U};
-#pragma clang unsafe_buffer_usage end
-}
 
 inline auto valid(std::initializer_list<Rule> rules) -> std::expected<void, scheduling::Failure> {
     const auto* const broken = std::ranges::find(rules, false, &Rule::holds);
@@ -156,17 +149,17 @@ constexpr auto within(std::uint32_t count, std::uint32_t most) -> bool { return 
 
 constexpr auto volume(MTLPixelFormat format, MTLSize cells) -> scheduling::Shape { return {.format = format, .extent = cells, .type = MTLTextureType3D}; }
 
-inline auto held_by(std::span<const scheduling::Shape> shapes) -> std::expected<void, scheduling::Failure> {
-    const auto longest =
-        std::ranges::max(shapes | std::views::transform([](const scheduling::Shape& shape) static { return std::max({shape.extent.width, shape.extent.height, shape.extent.depth}); }));
-    return valid({{.holds = longest <= simulation_most_side, .reason = std::format("a grid takes at most {} cells along an axis", +simulation_most_side)}});
+template <std::size_t Count>
+auto textures(id<MTLDevice> device, const std::array<scheduling::Shape, Count>& wanted) -> std::expected<std::array<id<MTLTexture>, Count>, scheduling::Failure> {
+    std::array<id<MTLTexture>, Count> made{};
+    const auto filled = [&](std::size_t at) { return scheduling::texture(device, wanted[at]).transform([&](id<MTLTexture> texture) { made[at] = texture; }); };
+    return scheduling::each(std::views::indices(Count), filled).transform([&] { return made; });
 }
 
 template <std::size_t Count>
 auto volumes(id<MTLDevice> device, const std::array<scheduling::Shape, Count>& wanted) -> std::expected<std::array<id<MTLTexture>, Count>, scheduling::Failure> {
-    std::array<id<MTLTexture>, Count> made{};
-    const auto filled = [&](std::size_t at) { return scheduling::texture(device, wanted[at]).transform([&](id<MTLTexture> texture) { made[at] = texture; }); };
-    return held_by(wanted).and_then([&] { return scheduling::each(std::views::indices(Count), filled); }).transform([&] { return made; });
+    const bool holds = std::ranges::all_of(wanted, [](const scheduling::Shape& shape) static { return longest_of(shape.extent) <= simulation_most_side; });
+    return valid({{.holds = holds, .reason = std::format("a grid takes at most {} cells along an axis", +simulation_most_side)}}).and_then([&] { return textures(device, wanted); });
 }
 
 // --- [SHAPES]
@@ -175,7 +168,7 @@ template <typename Record>
 auto shapes(std::span<const Record> records) -> std::expected<Shapes, scheduling::Failure> {
     constexpr std::size_t most = std::same_as<Record, fluid_source> ? fluid_most_sources : fluid_most_obstacles;
     const auto field = [](const simulation_shape& shape) static->id<MTLTexture> _Nullable {
-        return shape.kind != simulation_shape_kind_solid ? borrowed<id<MTLTexture>>(std::bit_cast<void*>(shape.field.handle)) : nil;
+        return shape.kind != simulation_shape_kind_solid ? borrowed<>(std::bit_cast<void*>(shape.field.handle)) : nil;
     };
     const auto stated = [&](const Record& record) {
         return record.shape.kind == simulation_shape_kind_solid || (record.shape.kind <= simulation_shape_kind_picture && field(record.shape).textureType == MTLTextureType3D);

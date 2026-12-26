@@ -661,16 +661,10 @@ TEST_CASE("Radial gradients take the larger circle through each point, focus ins
         const auto row = index / 40UZ;
         const simd_double2 at = (simd_double2{static_cast<double>(index % 40UZ), static_cast<double>(row)} + 0.5) * 0.0625 - 1.25;
         const auto outside = [&](double t) { return simd_distance(at, simd_double(focus) * (1 - t)) - (focus_radius + t * (1 - focus_radius)); };
-        const auto level_at = [&](simd_int2 pixel) {
-            const simd_int2 held = simd_clamp(pixel, 0, 39);
-            return static_cast<double>(pixels[static_cast<std::size_t>(held.y) * 40UZ + static_cast<std::size_t>(held.x)][0]);
-        };
-        const simd_int2 pixel{static_cast<int>(index % 40UZ), static_cast<int>(row)};
-        const auto level = level_at(pixel);
-        const auto steepest = [&](simd_int2 step) { return std::max(std::abs(level_at(pixel + step) - level), std::abs(level - level_at(pixel - step))); };
-        const auto reach = 1e-5 + 0.5 * (steepest(simd_int2{1, 0}) + steepest(simd_int2{0, 1}));
-        CAPTURE(index, level, reach);
-        CHECK((pixels[index][3] < 0.999F || level <= reach || level >= 1.0 - reach || std::abs(outside(level)) < 0.01));
+        const auto level = static_cast<double>(pixels[index][0]);
+        const bool crosses_an_end = std::min(std::abs(outside(0)), std::abs(outside(1))) < 0.0625;
+        CAPTURE(index, level);
+        CHECK((pixels[index][3] < 0.999F || crosses_an_end || level <= 1e-5 || level >= 1 - 1e-5 || std::abs(outside(level)) < 0.01));
     });
 }
 

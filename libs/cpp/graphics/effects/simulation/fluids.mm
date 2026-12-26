@@ -25,6 +25,7 @@ using graphics::scheduling::target_of;
 using graphics::scheduling::texture;
 using graphics::scheduling::Transient;
 using graphics::scheduling::Transients;
+using graphics::scheduling::viewed;
 using graphics::simulation::along;
 using graphics::simulation::borrowed;
 using graphics::simulation::bounded;
@@ -46,7 +47,6 @@ using graphics::simulation::Scene;
 using graphics::simulation::Shapes;
 using graphics::simulation::shapes;
 using graphics::simulation::valid;
-using graphics::simulation::viewed;
 using graphics::simulation::volume;
 using graphics::simulation::volumes;
 using graphics::simulation::walled;
@@ -86,8 +86,8 @@ auto drives(const fluid_parameters& fluid, float frame, std::span<const fluid_so
 
 auto simulation_fluid::change(const simulation_scene& next) -> std::expected<void, Failure> {
     const auto& [flow, air, _, sources, source_count, obstacles, obstacle_count, fuel, force] = next;
-    const auto pushing = borrowed<id<MTLTexture>>(force);
-    const auto fed = viewed(sources, std::min<std::size_t>(source_count, fluid_most_sources));
+    const auto pushing = borrowed<>(force);
+    const auto fed = viewed(sources, source_count);
     const auto patchy = [](const fluid_source& source) static { return !(source.variation > 0.0F) || (source.patch > 0.0F && source.patch_life > 0.0F); };
     return valid({
                      {.holds = force == nullptr || (pushing.textureType == MTLTextureType3D && flow.density > 0.0F), .reason = "a force is a volume texture on a fluid with density"},
@@ -96,7 +96,7 @@ auto simulation_fluid::change(const simulation_scene& next) -> std::expected<voi
                      {.holds = fuel == nullptr || (fuel->heat_capacity > 0.0F && fuel->ignition > 0.0F && air.temperature > 0.0F && air.density > 0.0F && air.oxygen > 0.0F),
                          .reason = "fuel burns with a heat capacity and an ignition temperature, in air with temperature, density and oxygen"},
                  })
-        .and_then([&] { return shapes(viewed(sources, source_count)); })
+        .and_then([&] { return shapes(fed); })
         .and_then([&](Shapes feeding) {
             return shapes(viewed(obstacles, obstacle_count)).and_then([&](Shapes standing) {
                 const bool solvable = resolution.solver != simulation_solver_transform || direct(standing);

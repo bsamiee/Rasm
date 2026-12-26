@@ -10,10 +10,10 @@ using graphics::scheduling::Machine;
 using graphics::scheduling::Pipelines;
 using graphics::scheduling::required;
 using graphics::scheduling::target_of;
+using graphics::scheduling::viewed;
 using graphics::simulation::borrowed;
 using graphics::simulation::reported;
 using graphics::simulation::valid;
-using graphics::simulation::viewed;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

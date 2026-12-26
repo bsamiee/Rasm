@@ -231,9 +231,8 @@ Toolchain flags:
 
 Member options from `package.cmake`:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
-- Lint trees compile each header once through CMake's `VERIFY_<SCOPE>_HEADER_SETS`, `.h` as C and the rest in the target's language
+- Lint trees check each header once through CMake's `VERIFY_<SCOPE>_HEADER_SETS`, `.hpp` in the target's language and `.h` as C alone
 - Header units skip file sets `msl_headers` and `clang_module`, which no C-family compiler reads
-- C++ and Objective-C++ units leave `.h` headers out of clang-tidy, as each `.h` is linted once in its own unit as C
 - Root `CMakeLists.txt` passes the hash of `.clang-tidy` to clang-tidy, so a config change lints every unit again
 - Apple shared libraries write a fresh dSYM after each link outside lint trees
 
@@ -448,9 +447,8 @@ Cases that cost sessions time:
 - `clang-tidy` parsing the SDK's libc++ -> use the lint tree’s `compile_commands.json` and the compiler named in each command
 - Custom check missing from the editor -> run `nx check <project>`, since clangd loads no custom check
 - Editor errors on a file no database holds -> add its folder to a `.clangd` route and configure that preset, or list a `.hpp` in a file set
-- Editor misses `interface_digest.h`, a `.metallib` or generated cases -> run `dev-setup clangd`, which builds the lint tree's `codegen` target
+- Editor misses every header, `interface_digest.h`, a `.metallib` or generated cases -> run `dev-setup clangd`, which prepares the lint tree
 - New `add_custom_command` whose output a source includes -> mark it `CODEGEN`, so configuring a lint preset writes it
-- Every C++ file of an editor misses its headers -> run `dev-setup clangd`, as the checkout has no `.cache/.build/cmake/lint/compile_commands.json`
 - Metal source errors -> use metal-analyzer for shader bodies and clangd for the C2y view of the shared `math.metal` fixture
 - `unreal` absent from `cmake --list-presets` -> set `UNREAL_ENGINE_ROOT`, which `@rasm/nx-unreal` sets for its runs
 - Moved native outputs or ports -> update `NativeOutputRoot` or `NativeTreeRoot` in `Directory.Build.props` and the affected `NativeAsset` rows

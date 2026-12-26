@@ -306,11 +306,7 @@ struct metal_denoiser {
             const bool landed = dispatch_group_wait(flying, dispatch_time(DISPATCH_TIME_NOW, prior == Submission::endless ? 0 : patience)) == 0;
             return landed ? settle(prior) : failure(Cause::endless, "the GPU has not finished denoising. Another program may hold it");
         };
-        return submission == Submission::idle ? std::expected<void, Failure>{} : contain(wait);
-    }
-
-    auto drained() -> std::expected<void, Failure> {
-        return complete().transform_error([&](Failure cause) {
+        return (submission == Submission::idle ? std::expected<void, Failure>{} : contain(wait)).transform_error([&](Failure cause) {
             completion_error = std::move(completion_error).or_else([&] { return submission == Submission::endless ? std::nullopt : std::optional{cause}; });
             return cause;
         });
@@ -333,10 +329,10 @@ struct metal_denoiser {
         };
         const auto recover = [&](Failure cause) {
             submission = Submission::invalidated;
-            return drained().transform([&] { return cause; }).value_or(cause);
+            return complete().transform([&] { return cause; }).value_or(cause);
         };
         const bool wait = submission == Submission::pending ? !filter.committed || !request.same_model(*filter.committed) : submission != Submission::idle;
-        return (wait ? drained() : std::expected<void, Failure>{}).and_then([&] {
+        return (wait ? complete() : std::expected<void, Failure>{}).and_then([&] {
             return contain([&] {
                 reap_copies(std::ranges::find_if(copies, [](id<MTLCommandBuffer> commands) static { return commands.status < MTLCommandBufferStatusCompleted; }));
                 return record_snapshot(request).and_then(dispatch);

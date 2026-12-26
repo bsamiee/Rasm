@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -14,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -105,7 +107,7 @@ struct material_library {
     std::vector<material_stage> parts{};
     std::vector<material_channel> channels{};
     std::deque<std::string> names{};
-    std::map<std::string, std::map<std::string, std::uint32_t>> cases{};
+    std::map<std::string, material_field_kind> kinds{};
 
     auto device() const -> id<MTLDevice> { return machine->device(); }
 
@@ -126,25 +128,25 @@ struct material_library {
 
 namespace graphics::materials {
 
-template <typename Item>
-auto viewed(const Item* _Nullable first, std::size_t length) -> std::span<const Item> {
-#pragma clang unsafe_buffer_usage begin
-    return {first, first != nullptr ? length : 0U};
-#pragma clang unsafe_buffer_usage end
+template <typename Visit>
+constexpr auto with_scalar(material_scalar scalar, Visit visit) -> std::invoke_result_t<Visit, float> {
+    switch (scalar) {
+    case material_scalar_float32:
+        return std::invoke(visit, float{});
+    case material_scalar_uint32:
+        return std::invoke(visit, std::uint32_t{});
+    case material_scalar_int32:
+        return std::invoke(visit, std::int32_t{});
+    case material_scalar_uint16:
+        return std::invoke(visit, std::uint16_t{});
+    case material_scalar_uint8:
+        return std::invoke(visit, std::uint8_t{});
+    }
+    __builtin_verbose_trap("material_scalar", "the scalar is no enumerator");
 }
 
 constexpr auto scalar_size(material_scalar scalar) -> std::size_t {
-    switch (scalar) {
-    case material_scalar_uint8:
-        return sizeof(std::uint8_t);
-    case material_scalar_uint16:
-        return sizeof(std::uint16_t);
-    case material_scalar_float32:
-    case material_scalar_uint32:
-    case material_scalar_int32:
-        return sizeof(float);
-    }
-    __builtin_verbose_trap("material_scalar", "the scalar is no enumerator");
+    return with_scalar(scalar, [](auto number) static { return sizeof number; });
 }
 
 auto named(std::span<const material_entry> entries) -> std::map<std::string, std::string>;
@@ -163,6 +165,10 @@ inline auto file_at(const std::string& path) -> NSURL* {
 }
 
 inline constexpr auto borrowed = [](void* _Nullable texture) static->id<MTLTexture> _Nullable { return (__bridge id<MTLTexture>)texture; };
+
+inline auto levels_of(id<MTLTexture> _Nullable texture, std::size_t first, std::size_t count = 1U) -> id<MTLTexture> _Nullable {
+    return [texture newTextureViewWithPixelFormat:texture.pixelFormat textureType:MTLTextureType2D levels:NSMakeRange(first, count) slices:NSMakeRange(0U, 1U)];
+}
 
 auto library_of(const material_program& program) -> material_library&;
 

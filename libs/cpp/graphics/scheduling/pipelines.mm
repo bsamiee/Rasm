@@ -44,19 +44,6 @@ auto reflected(id<MTLComputePipelineState> state) -> Pipeline {
     return made;
 }
 
-auto compiled(id<MTL4Compiler> compiler, MTL4ComputePipelineDescriptor* descriptor, dispatch_group_t compiling) -> std::shared_ptr<Task> {
-    const auto task = std::make_shared<Task>(Task{.compiled = true});
-    dispatch_group_enter(compiling);
-    [compiler newComputePipelineStateWithDescriptor:descriptor
-                                compilerTaskOptions:nil
-                                  completionHandler:^(id<MTLComputePipelineState> made, NSError* error) {
-                                      task->state = made;
-                                      task->error = error;
-                                      dispatch_group_leave(compiling);
-                                  }];
-    return task;
-}
-
 }
 
 // --- [LIFECYCLE] -----------------------------------------------------------------------
@@ -87,7 +74,7 @@ auto Pipelines::open(id<MTLDevice> device, std::filesystem::path archives, std::
 
 auto Pipelines::save() -> void {
     const std::unique_lock held{lock_};
-    const auto write = [&] -> std::expected<void, Failure> {
+    const auto write = [&] -> std::optional<Failure> {
         const auto kept = folder_ / std::format("{}{}", text([NSUUID UUID].UUIDString), archive_suffix);
         const auto staged = std::filesystem::path{kept} += ".new";
         std::error_code refused{};
@@ -98,13 +85,10 @@ auto Pipelines::save() -> void {
             std::filesystem::rename(staged, kept, refused);
             return !refused;
         };
-        return written && moved() ? std::expected<void, Failure>{} : failure(error, std::format("compiled pipelines were not stored in {}: {}", folder_.string(), refused.message()));
+        return written && moved() ? std::nullopt : std::optional{failure(error, std::format("compiled pipelines were not stored in {}: {}", folder_.string(), refused.message())).error()};
     };
-    const auto stored = std::exchange(unsaved_, false) && !folder_.empty() ? write() : std::expected<void, Failure>{};
-    std::ignore = stored.or_else([](const Failure& cause) static -> std::expected<void, Failure> {
-        os_log_error(OS_LOG_DEFAULT, "%{public}s", cause.message.c_str());
-        return {};
-    });
+    const auto refusal = std::exchange(unsaved_, false) && !folder_.empty() ? write() : std::nullopt;
+    std::ranges::for_each(refusal, [](const Failure& cause) static { os_log_error(OS_LOG_DEFAULT, "%{public}s", cause.message.c_str()); });
 }
 
 // --- [LIBRARIES] -----------------------------------------------------------------------
@@ -171,7 +155,14 @@ auto Pipelines::prepare(std::span<const Kernel> kernels) -> std::expected<void, 
             return found != nil ? found : [archive newComputePipelineStateWithDescriptor:descriptor error:nil];
         };
         const auto found = std::ranges::fold_left(archives_, id<MTLComputePipelineState>{nil}, stored);
-        tasks.push_back(found != nil ? std::make_shared<Task>(Task{.state = found}) : compiled(compiler_, descriptor, compiling));
+        const auto task = tasks.emplace_back(std::make_shared<Task>(Task{.compiled = found == nil}));
+        const auto finish = ^(id<MTLComputePipelineState> _Nullable made, NSError* _Nullable error) {
+            task->state = made;
+            task->error = error;
+            dispatch_group_leave(compiling);
+        };
+        dispatch_group_enter(compiling);
+        found != nil ? finish(found, nil) : void([compiler_ newComputePipelineStateWithDescriptor:descriptor compilerTaskOptions:nil completionHandler:finish]);
     };
     const auto keep = [&](const auto& pair) {
         const auto& [kernel, task] = pair;

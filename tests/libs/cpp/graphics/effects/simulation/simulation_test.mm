@@ -30,8 +30,6 @@ namespace {
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 using test::metal::checked;
-using test::metal::default_device;
-using test::metal::supporting;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -52,14 +50,6 @@ constexpr simulation_air air{.temperature = 293.0F, .density = 1.2F, .oxygen = 0
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-template <typename Element>
-auto elements(id<MTLBuffer> buffer [[clang::lifetimebound]]) -> std::span<const Element> {
-    REQUIRE(buffer.storageMode == MTLStorageModeShared);
-#pragma clang unsafe_buffer_usage begin
-    return {static_cast<const Element*>(buffer.contents), buffer.length / sizeof(Element)};
-#pragma clang unsafe_buffer_usage end
-}
-
 auto done(auto call) -> void {
     const simulation_error* error = nullptr;
     const auto status = call(&error);
@@ -69,20 +59,22 @@ auto done(auto call) -> void {
     REQUIRE(status == simulation_status_done);
 }
 
-struct Library {
-    id<MTLDevice> device = checked(
-        default_device().and_then([](id<MTLDevice> found) { return supporting(found, "Metal 4 command queues", [found supportsFamily:MTLGPUFamilyMetal4]).transform([found] { return found; }); }));
-    std::unique_ptr<simulation_library, std::constant_wrapper<simulation_library_destroy>> held = [this] {
-        simulation_library* opened = nullptr;
-        const simulation_shaders shaders{.path = SIMULATION_SHADERS, .bytes = nullptr, .size = 0U};
-        done([&](const simulation_error** error) {
-            return simulation_library_open(simulation_library_interface_digest(), (__bridge void*)device, &scheduling_pace_shared, &shaders, 1U, &opened, error);
-        });
-        return decltype(held){opened};
-    }();
+template <typename Made, auto Destroy>
+auto made(auto create) -> std::unique_ptr<Made, std::constant_wrapper<Destroy>> {
+    Made* value = nullptr;
+    done([&](const simulation_error** error) { return create(&value, error); });
+    return std::unique_ptr<Made, std::constant_wrapper<Destroy>>{value};
+}
 
-    auto shared(NSUInteger length) const -> id<MTLBuffer> {
-        return checked(test::metal::present([device newBufferWithLength:length options:MTLResourceStorageModeShared], test::metal::Compute_failure::buffer, "shared bytes"));
+struct Library {
+    test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open({}));
+    std::unique_ptr<simulation_library, std::constant_wrapper<simulation_library_destroy>> held = made<simulation_library, simulation_library_destroy>([this](auto value, auto error) {
+        const simulation_shaders shaders{.path = SIMULATION_SHADERS, .bytes = nullptr, .size = 0U};
+        return simulation_library_open(simulation_library_interface_digest(), (__bridge void*)gpu.device(), &scheduling_pace_shared, &shaders, 1U, value, error);
+    });
+
+    auto texture(NSUInteger width, NSUInteger height, MTLPixelFormat format, std::span<const std::byte> texels = {}) const -> id<MTLTexture> {
+        return checked(gpu.texture(MTLSizeMake(width, height, 1U), format, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, texels));
     }
 
     auto read(id<MTLTexture> source) const -> std::vector<std::array<float, 4>> {
@@ -90,8 +82,8 @@ struct Library {
         const auto lanes = source.pixelFormat == MTLPixelFormatRGBA16Float ? 4UZ : source.pixelFormat == MTLPixelFormatRG16Float ? 2UZ : 0UZ;
         REQUIRE(lanes > 0U);
         const auto row = size.width * lanes * sizeof(_Float16);
-        const auto buffer = shared(row * size.height * size.depth);
-        const id<MTLCommandBuffer> commands = [[device newCommandQueue] commandBuffer];
+        const auto buffer = checked(gpu.buffer(row * size.height * size.depth));
+        const id<MTLCommandBuffer> commands = [[gpu.device() newCommandQueue] commandBuffer];
         const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
         [encoder copyFromTexture:source
                          sourceSlice:0U
@@ -106,7 +98,7 @@ struct Library {
         [commands commit];
         [commands waitUntilCompleted];
         REQUIRE(commands.error == nil);
-        const auto stored = elements<_Float16>(buffer);
+        const auto stored = test::metal::buffer_span<const _Float16>(buffer);
         return std::views::indices(size.width * size.height * size.depth) | std::views::transform([&](std::size_t cell) {
             const auto lane = [&](std::size_t at) { return at < lanes ? static_cast<float>(stored[cell * lanes + at]) : 0.0F; };
             return std::array{lane(0U), lane(1U), lane(2U), lane(3U)};
@@ -119,11 +111,8 @@ struct Fluid {
     std::unique_ptr<simulation_fluid, std::constant_wrapper<simulation_fluid_destroy>> held;
 
     Fluid(const Library& owner, const simulation_domain& domain, const simulation_resolution& resolution, const simulation_scene& scene)
-        : library{owner} {
-        simulation_fluid* made = nullptr;
-        done([&](const simulation_error** error) { return simulation_fluid_create(owner.held.get(), &domain, &resolution, &scene, &made, error); });
-        held.reset(made);
-    }
+        : library{owner},
+          held{made<simulation_fluid, simulation_fluid_destroy>([&](auto value, auto error) { return simulation_fluid_create(owner.held.get(), &domain, &resolution, &scene, value, error); })} {}
 
     auto at(double time, simulation_field field) const -> std::vector<std::array<float, 4>> {
         done([&](const simulation_error** error) { return simulation_fluid_advance(held.get(), time, error); });
@@ -241,22 +230,14 @@ TEST_CASE_METHOD(Library, "ripples leave through open sides and stay between clo
     const auto side = GENERATE(simulation_side_open, simulation_side_closed);
     constexpr auto cells = 64UZ;
     const simulation_domain pond{.size = {.x = 1.0F, .y = 1.0F, .z = 1.0F / float{cells}}, .lower = {side, side, simulation_side_closed}, .upper = {side, side, simulation_side_closed}};
-    simulation_waves* made = nullptr;
-    done([&](const simulation_error** error) { return simulation_waves_create(held.get(), &pond, 1.0F / float{cells}, &made, error); });
-    const std::unique_ptr<simulation_waves, std::constant_wrapper<simulation_waves_destroy>> waves{made};
-    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor new];
-    descriptor.textureType = MTLTextureType3D;
-    descriptor.pixelFormat = MTLPixelFormatR32Float;
-    descriptor.width = cells;
-    descriptor.height = cells;
-    const id<MTLTexture> push = [device newTextureWithDescriptor:descriptor];
+    const auto waves = made<simulation_waves, simulation_waves_destroy>([&](auto value, auto error) { return simulation_waves_create(held.get(), &pond, 1.0F / float{cells}, value, error); });
     const auto drop = std::views::indices(cells * cells) | std::views::transform([](std::size_t cell) static {
         const auto x = (float(cell % cells) + 0.5F) / float{cells} - 0.5F;
         const auto row = cell / cells;
         const auto y = (float(row) + 0.5F) / float{cells} - 0.5F;
         return 200.0F * std::exp(-(x * x + y * y) / 0.004F);
     }) | std::ranges::to<std::vector>();
-    [push replaceRegion:MTLRegionMake3D(0U, 0U, 0U, cells, cells, 1U) mipmapLevel:0U slice:0U withBytes:drop.data() bytesPerRow:cells * sizeof(float) bytesPerImage:std::span{drop}.size_bytes()];
+    const auto push = checked(gpu.texture(MTLSizeMake(cells, cells, 1U), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{drop}), {.volume = true}));
     const auto steepness_after = [&](std::size_t frames, bool pushed) {
         const wave_step step{.domain = pond, .speed = 1.0F, .damping = 0.0F, .shore = 0.1F, .interval = 1.0F / 60.0F};
         std::ranges::for_each(std::views::indices(frames), [&](std::size_t) {
@@ -296,16 +277,14 @@ TEST_CASE_METHOD(Library, "sand falls at the speed its drag balances", "[simulat
     });
     fluid_source hopper{};
     hopper.shape = ball({.x = 1.0F, .y = 19.0F, .z = 1.0F}, 0.2F);
-    simulation_particles* made = nullptr;
-    done([&](const simulation_error** error) { return simulation_particles_create(held.get(), grains, &made, error); });
-    const std::unique_ptr<simulation_particles, std::constant_wrapper<simulation_particles_destroy>> particles{made};
+    const auto particles = made<simulation_particles, simulation_particles_destroy>([&](auto value, auto error) { return simulation_particles_create(held.get(), grains, value, error); });
     std::ranges::for_each(std::views::indices(200U), [&](std::uint32_t at) {
         particle_step placed = step;
         placed.time = float(at) * step.interval;
         done([&](const simulation_error** error) { return simulation_particles_advance(particles.get(), &placed, &hopper, at == 0U ? float{grains} : 0.0F, nullptr, error); });
     });
     REQUIRE(simulation_particles_count_read(particles.get()) == grains);
-    const auto falling = elements<particle>((__bridge id<MTLBuffer>)simulation_particles_buffer_read(particles.get()));
+    const auto falling = test::metal::buffer_span<const particle>((__bridge id<MTLBuffer>)simulation_particles_buffer_read(particles.get()));
     CHECK_THAT(-falling.front().velocity.y, WithinRel(balance, 0.03F));
 }
 
@@ -324,16 +303,11 @@ TEST_CASE_METHOD(Library, "a grain sends as much light through a pixel, a disc o
         fluid_source spark{};
         spark.shape = ball({.x = 5.0F, .y = 5.0F, .z = 5.0F}, 0.01F);
         spark.velocity = {.x = speed, .y = 0.0F, .z = 0.0F};
-        simulation_particles* made = nullptr;
-        done([&](const simulation_error** error) { return simulation_particles_create(held.get(), 1U, &made, error); });
-        const std::unique_ptr<simulation_particles, std::constant_wrapper<simulation_particles_destroy>> grain{made};
+        const auto grain = made<simulation_particles, simulation_particles_destroy>([&](auto value, auto error) { return simulation_particles_create(held.get(), 1U, value, error); });
         std::ranges::for_each(
             std::array{1.0F, 0.0F}, [&](float births) { done([&](const simulation_error** error) { return simulation_particles_advance(grain.get(), &step, &spark, births, nullptr, error); }); });
         REQUIRE(simulation_particles_count_read(grain.get()) == 1U);
-        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:side height:side mipmapped:NO];
-        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-        descriptor.storageMode = MTLStorageModeShared;
-        const id<MTLTexture> target = [device newTextureWithDescriptor:descriptor];
+        const auto target = texture(side, side, MTLPixelFormatRGBA32Float);
         simulation_drawing drawing{};
         drawing.layer.view.camera.view_to_world = {{{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {5.0F, 5.0F, 9.0F, 1.0F}}};
         drawing.layer.view.camera.lens.kind = metal_projection_code_rectilinear;
@@ -348,8 +322,7 @@ TEST_CASE_METHOD(Library, "a grain sends as much light through a pixel, a disc o
         drawing.particles = grain.get();
         drawing.target = (__bridge void*)target;
         done([&](const simulation_error** error) { return simulation_draw(held.get(), &drawing, error); });
-        std::vector<std::array<float, 4>> pixels(side * side);
-        [target getBytes:pixels.data() bytesPerRow:side * sizeof(pixels.front()) fromRegion:MTLRegionMake2D(0U, 0U, side, side) mipmapLevel:0U];
+        const auto pixels = checked(gpu.read_texture<std::array<float, 4>>(target));
         return std::ranges::fold_left(pixels, 0.0, [](double sum, const auto& pixel) static { return sum + static_cast<double>(pixel[0]); }) / std::pow(static_cast<double>(diameter), 2.0);
     };
     const auto small = lit(0.02F, 0.0F);
@@ -362,7 +335,6 @@ TEST_CASE_METHOD(Library, "a grain sends as much light through a pixel, a disc o
 // --- [POTENTIAL] -----------------------------------------------------------------------
 
 struct Pictures : Library {
-
     static constexpr auto width = 131UZ;
     static constexpr auto height = 97UZ;
 
@@ -373,25 +345,16 @@ struct Pictures : Library {
         }) | std::ranges::to<std::vector>();
     }
 
-    auto stored(const std::vector<float>& picture) const -> id<MTLTexture> {
-        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float width:width height:height mipmapped:NO];
-        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-        descriptor.storageMode = MTLStorageModeShared;
-        const id<MTLTexture> made = [device newTextureWithDescriptor:descriptor];
-        [made replaceRegion:MTLRegionMake2D(0U, 0U, width, height) mipmapLevel:0U withBytes:picture.data() bytesPerRow:width * sizeof(float)];
-        return made;
-    }
+    auto stored(const std::vector<float>& picture) const -> id<MTLTexture> { return texture(width, height, MTLPixelFormatR32Float, std::as_bytes(std::span{picture})); }
 
     auto solved(simulation_potential potential) const -> std::vector<float> {
-        std::vector<float> picture(width * height);
-        const id<MTLTexture> result = stored(picture);
+        const auto result = stored(std::vector<float>(width * height));
         potential.problem.pitch = 1.0F;
         potential.problem.channels = 1U;
         potential.cycles = 12U;
         potential.result = (__bridge void*)result;
         done([&](const simulation_error** error) { return simulation_potential_solve(held.get(), &potential, error); });
-        [result getBytes:picture.data() bytesPerRow:width * sizeof(float) fromRegion:MTLRegionMake2D(0U, 0U, width, height) mipmapLevel:0U];
-        return picture;
+        return checked(gpu.read_texture<float>(result));
     }
 
     static auto farthest(const std::vector<float>& found, const std::vector<float>& expected) -> float {
@@ -427,17 +390,16 @@ TEST_CASE_METHOD(Library, "every point stands once in the span of its own cell",
     const auto draw = [](std::uint32_t at) { return std::fmod(float(at) * 0.754877666F, 1.0F); };
     const auto points =
         std::views::indices(3U * count) | std::views::transform([&](std::uint32_t at) { return draw(at + 1U) * grid.reach * float(grid.cells[at % 3U]); }) | std::ranges::to<std::vector>();
-    const auto placed = checked(
-        test::metal::present([device newBufferWithBytes:points.data() length:std::span{points}.size_bytes() options:MTLResourceStorageModeShared], test::metal::Compute_failure::buffer, "points"));
-    const auto offsets = shared(simulation_neighbors_size_read(&grid));
-    const auto ordered = shared(count * sizeof(std::uint32_t));
+    const auto placed = checked(gpu.upload(points));
+    const auto offsets = checked(gpu.buffer(simulation_neighbors_size_read(&grid)));
+    const auto ordered = checked(gpu.buffer(count * sizeof(std::uint32_t)));
     done([&](const simulation_error** error) { return simulation_neighbors_index(held.get(), (__bridge void*)placed, count, &grid, (__bridge void*)offsets, (__bridge void*)ordered, error); });
     const auto cell_of = [&](std::uint32_t point) {
         const auto axis = [&](std::uint32_t at) { return static_cast<std::uint32_t>(points[3U * point + at] / grid.reach); };
         return std::array{axis(0U), axis(1U), axis(2U)};
     };
-    const auto starts = elements<std::uint32_t>(offsets);
-    const auto order = elements<std::uint32_t>(ordered);
+    const auto starts = test::metal::buffer_span<const std::uint32_t>(offsets);
+    const auto order = test::metal::buffer_span<const std::uint32_t>(ordered);
     auto spans = starts | std::views::adjacent<2> | std::views::filter([&](const auto& span) { return std::get<0>(span) < std::get<1>(span) && std::get<1>(span) <= count; });
     CHECK(std::ranges::all_of(spans, [&](const auto& span) {
         const auto held_points = order.subspan(std::get<0>(span), std::get<1>(span) - std::get<0>(span));

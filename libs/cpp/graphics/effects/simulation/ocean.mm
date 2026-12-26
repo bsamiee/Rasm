@@ -7,6 +7,7 @@ using graphics::scheduling::Shape;
 using graphics::scheduling::target_of;
 using graphics::scheduling::texture;
 using graphics::simulation::reported;
+using graphics::simulation::textures;
 using graphics::simulation::valid;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -56,19 +57,15 @@ auto simulation_ocean_create(simulation_library* library, const ocean_sea* sea, 
         const std::array positive{sizes[0], sea->fetch, sea->depth, sea->minimum_wind_speed, sea->peak_enhancement};
         const bool sound =
             std::ranges::all_of(positive, [](float value) static { return value > 0.0F && std::isfinite(value); }) && std::isfinite(sizes[2]) && std::isfinite(sea->wind.x + sea->wind.y);
-        const auto made = [&](MTLPixelFormat format, std::size_t slices) { return texture(library->device(), layered(format, side, slices)); };
+        const auto maps = layered(MTLPixelFormatRGBA16Float, side, ocean_maps);
         return valid({
                          {.holds = std::has_single_bit(side) && side >= ocean_radix && side <= ocean_longest_side,
                              .reason = std::format("an ocean has a power of 2 from {} to {} waves along a side", +ocean_radix, +ocean_longest_side)},
                          {.holds = sound && sizes[0] < sizes[1] && sizes[1] < sizes[2], .reason = "a sea has bands of growing size, and a fetch, depth and least wind above zero"},
                      })
-            .and_then([&] { return made(MTLPixelFormatRGBA32Float, ocean_bands); })
-            .and_then([&](id<MTLTexture> spectrum) {
-                return made(MTLPixelFormatRGBA16Float, ocean_maps).and_then([&](id<MTLTexture> rows) {
-                    return made(MTLPixelFormatRGBA16Float, ocean_maps).transform([&](id<MTLTexture> waves) {
-                        *ocean = std::make_unique<simulation_ocean>(simulation_ocean{.library = *library, .sea = *sea, .spectrum = spectrum, .rows = rows, .waves = waves}).release();
-                    });
-                });
+            .and_then([&] { return textures(library->device(), std::array{layered(MTLPixelFormatRGBA32Float, side, ocean_bands), maps, maps}); })
+            .transform([&](const auto& made) {
+                *ocean = std::make_unique<simulation_ocean>(simulation_ocean{.library = *library, .sea = *sea, .spectrum = made[0], .rows = made[1], .waves = made[2]}).release();
             });
     });
 }

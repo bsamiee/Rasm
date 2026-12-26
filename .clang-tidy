@@ -552,11 +552,8 @@ CustomChecks:
     # Types that delete both their copy and their move keep one identity, so a fixed member costs them nothing
     - Name: fixed-member
       Query: |-
-          let copied cxxConstructorDecl(isCopyConstructor())
-          let moved cxxConstructorDecl(isMoveConstructor(), unless(isDeleted()))
-          let pinned cxxRecordDecl(has(cxxConstructorDecl(copied, isDeleted())), unless(has(moved)))
-          let value cxxRecordDecl(unless(isLambda()), unless(isExpansionInSystemHeader()), unless(pinned))
-          match fieldDecl(hasType(qualType(anyOf(hasCanonicalType(referenceType()), isConstQualified()))), hasParent(value)).bind("member")
+          let pinned cxxRecordDecl(has(cxxConstructorDecl(isCopyConstructor(), isDeleted())), unless(has(cxxConstructorDecl(isMoveConstructor(), unless(isDeleted())))))
+          match fieldDecl(hasType(qualType(anyOf(hasCanonicalType(referenceType()), isConstQualified()))), hasParent(cxxRecordDecl(unless(isLambda()), unless(isExpansionInSystemHeader()), unless(pinned)))).bind("member")
       Diagnostic: [{ BindName: member, Message: 'Reference or `const` member of a copyable or movable type, hold a value, a `std::reference_wrapper` or a view' }]
     # Explicit object parameters carry the closure's value category into capture access
     - Name: lambda-state

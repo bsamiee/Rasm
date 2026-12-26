@@ -16,8 +16,8 @@
 
 using graphics::materials::answered;
 using graphics::materials::borrowed;
+using graphics::materials::levels_of;
 using graphics::materials::library_of;
-using graphics::materials::viewed;
 using graphics::scheduling::Access;
 using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;
@@ -27,6 +27,7 @@ using graphics::scheduling::contain;
 using graphics::scheduling::each;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
+using graphics::scheduling::filled;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Pipeline;
 using graphics::scheduling::Range;
@@ -37,6 +38,7 @@ using graphics::scheduling::target_of;
 using graphics::scheduling::texture;
 using graphics::scheduling::Transient;
 using graphics::scheduling::Transients;
+using graphics::scheduling::viewed;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -134,10 +136,6 @@ auto whole(float length) -> std::uint32_t { return static_cast<std::uint32_t>(st
 
 auto handle(id<MTLTexture> _Nullable image) -> std::uint64_t { return std::bit_cast<std::uint64_t>(image.gpuResourceID); }
 
-auto level_of(id<MTLTexture> map, std::size_t level) -> id<MTLTexture> _Nullable {
-    return [map newTextureViewWithPixelFormat:map.pixelFormat textureType:MTLTextureType2D levels:NSMakeRange(level, 1U) slices:NSMakeRange(0U, 1U)];
-}
-
 auto touching(const std::ranges::input_range auto& read, std::vector<Access> touched) -> std::vector<Access> {
     touched.append_range(read | std::views::transform([](id<MTLAllocation> resource) static { return Access{.resource = resource, .written = false}; }));
     return touched;
@@ -173,7 +171,7 @@ auto lit_by(material_library& library, const material_lighting& lighting) -> std
         const Pass seen{
             .kernel = {.name = "environment_map"},
             .grid = square(lighting.side),
-            .textures = {level_of(radiance, 0U), borrowed(lighting.panorama)},
+            .textures = {levels_of(radiance, 0U), borrowed(lighting.panorama)},
             .arguments = {{.slot = 0U, .value = bytes(lighting.backdrop)}}
         };
         const Command halved{.touched = {{.resource = radiance, .written = true}}, .encode = [=](id<MTL4ComputeCommandEncoder> encoder) { [encoder generateMipmapsForTexture:radiance]; }};
@@ -182,7 +180,7 @@ auto lit_by(material_library& library, const material_lighting& lighting) -> std
             return Pass{
                 .kernel = {.name = "environment_filter"},
                 .grid = square(lighting.filtered_side >> level),
-                .textures = {level_of(filtered, level)},
+                .textures = {levels_of(filtered, level)},
                 .arguments = {{.slot = 0U, .value = bytes(measured)}, {.slot = 1U, .value = bytes(place)}},
                 .reached = {radiance}
             };
@@ -240,7 +238,7 @@ auto baked(material_program& program, const material_bake& bake) -> std::expecte
     return status == material_status_done ? std::expected<void, Failure>{} : refusal();
 }
 
-auto formed(material_program& program, const material_maps& maps, scheduling_pace pace, std::uint32_t wanted = traced_rows) -> std::expected<Formed, Failure> {
+auto rasterized(material_program& program, const material_maps& maps, scheduling_pace pace, std::uint32_t wanted) -> std::expected<Formed, Failure> {
     auto& library = library_of(program);
     const auto texel = std::max(maps.extent.x, maps.extent.y) / static_cast<float>(maps.texels);
     const auto width = whole(maps.extent.x / texel);
@@ -281,6 +279,10 @@ auto formed(material_program& program, const material_maps& maps, scheduling_pac
             .and_then([&] { return buffer(library.device(), bytes(material_survey{})); })
             .and_then([&](id<MTLBuffer> found) { return compacted(every, found); });
     });
+}
+
+auto formed(const material_maps& maps, scheduling_pace pace, std::uint32_t wanted = traced_rows) -> std::expected<Formed, Failure> {
+    return maps.program != nullptr ? rasterized(*maps.program, maps, pace, wanted) : std::expected<Formed, Failure>{Formed{.maps = maps, .rows = borrowed(maps.rows)}};
 }
 
 // --- [SCENE]
@@ -372,11 +374,8 @@ auto openings_of(material_library& library, const std::vector<Layer>& layers) ->
 auto raised(material_library& library, const material_body& body) -> std::expected<material_scene, Failure> {
     const auto device = library.device();
     std::vector<Layer> layers{};
-    const auto filled = [&](const material_maps& maps) {
-        return maps.program != nullptr ? formed(*maps.program, maps, scheduling_pace_shared) : std::expected<Formed, Failure>{Formed{.maps = maps, .rows = borrowed(maps.rows)}};
-    };
     const auto added = [&](const Formed& made, Layer layer) {
-        layer.reached.append_range(std::views::single(made.rows) | std::views::filter([](id<MTLTexture> _Nullable rows) static { return rows != nil; }));
+        layer.reached.append_range(filled(made.rows));
         layers.push_back(std::move(layer));
     };
     const auto built = [&] -> std::expected<material_scene, Failure> {
@@ -419,12 +418,14 @@ auto raised(material_library& library, const material_body& body) -> std::expect
     return refused
         .and_then([&] {
             return each(viewed(body.shapes, body.shape_count), [&](const material_shape& shape) {
-                return filled(shape.maps).and_then([&](const Formed& made) { return relief_layer(device, shape, made).transform([&](const Layer& layer) { added(made, layer); }); });
+                return formed(shape.maps, scheduling_pace_shared).and_then([&](const Formed& made) {
+                    return relief_layer(device, shape, made).transform([&](const Layer& layer) { added(made, layer); });
+                });
             });
         })
         .and_then([&] {
-            return each(
-                viewed(body.strands, body.strand_count), [&](const material_strand_set& set) { return filled(set.maps).transform([&](const Formed& made) { added(made, strand_layer(set, made)); }); });
+            return each(viewed(body.strands, body.strand_count),
+                [&](const material_strand_set& set) { return formed(set.maps, scheduling_pace_shared).transform([&](const Formed& made) { added(made, strand_layer(set, made)); }); });
         })
         .and_then(built);
 }
@@ -498,7 +499,7 @@ auto looked(material_library& library, const material_studio& studio, const mate
     const auto drawn = [&](const Formed& made) {
         const auto part = part_of(made.maps);
         auto reached = studio.reached;
-        reached.append_range(std::views::single(made.rows) | std::views::filter([](id<MTLTexture> _Nullable rows) static { return rows != nil; }));
+        reached.append_range(filled(made.rows));
         Schedule schedule{*library.machine, library.queue, pace.command > 0.0F ? pace : scheduling_pace_frame};
         return each(std::views::indices(rounds), [&](std::uint32_t round) {
             const material_view view{
@@ -519,7 +520,7 @@ auto looked(material_library& library, const material_studio& studio, const mate
             });
         }).and_then([&] { return schedule.finish(); });
     };
-    return (maps.program != nullptr ? formed(*maps.program, maps, pace, looked_rows) : std::expected<Formed, Failure>{Formed{.maps = maps, .rows = borrowed(maps.rows)}}).and_then(drawn);
+    return formed(maps, pace, looked_rows).and_then(drawn);
 }
 
 // --- [SCREEN]
@@ -601,7 +602,9 @@ auto drawn(std::span<const material_sheet_layer> layers, const material_sheet& s
         const auto corner = 0.5F * (sheet.size - side);
         std::vector<Formed> sets{};
         const auto baked_layer = [&](const material_sheet_layer& layer) {
-            return formed(*layer.program, {.extent = {side, side}, .corner = {corner, corner}, .texels = sheet.texels}, sheet.pace).transform([&](const Formed& made) { sets.push_back(made); });
+            return formed({.extent = {side, side}, .program = layer.program, .corner = {corner, corner}, .texels = sheet.texels}, sheet.pace).transform([&](const Formed& made) {
+                sets.push_back(made);
+            });
         };
         const auto bodied = [&](const auto& body) {
             const auto shaped = [&](const material_sheet_layer& layer, const Formed& made) {

@@ -34,9 +34,8 @@ inline auto answered(std::optional<const metal_error* _Nullable&> error, std::in
 
 template <std::invocable Operation>
 auto made(std::optional<const metal_error* _Nullable&> error, Operation operation) noexcept -> std::invoke_result_t<Operation>::value_type {
-    typename std::invoke_result_t<Operation>::value_type value{};
-    const auto status = answered(error, [&] { return std::invoke(operation).transform([&](auto held) { value = held; }); });
-    return status == metal_status_done ? value : typename std::invoke_result_t<Operation>::value_type{};
+    const auto outcome = scheduling::contain(std::move(operation));
+    return answered(error, [&] { return outcome.transform([](auto) static {}); }) == metal_status_done ? *outcome : typename std::invoke_result_t<Operation>::value_type{};
 }
 
 }

@@ -116,13 +116,8 @@ struct ReflectedArguments: Sendable {
         try RenderingError.require(valid, .binding(name: binding.name, index: binding.index))
         let references = argument.references
         let indirect = try bufferBinding.map { buffer throws(RenderingError) in try Self.references(argument, in: buffer) } ?? []
-        let states: Bool =
-            switch argument {
-            case .bytes: references.accesses?.isEmpty == false
-            default: references.accesses != nil
-            }
-        switch indirect {
-        case _ where indirect.contains(.allocation) && !states: throw .unmet(.binding(name: binding.name, index: binding.index))
+        switch (argument, references.accesses?.isEmpty) {
+        case (_, nil) where indirect.contains(.allocation), (.bytes, true?) where indirect.contains(.allocation): throw .unmet(.binding(name: binding.name, index: binding.index))
         case _ where indirect.contains(.sampler) && references.samplers.isEmpty: throw .unmet(.binding(name: binding.name, index: binding.index))
         case _ where indirect.contains(.unreflected) && references.accesses == nil && references.samplers.isEmpty: throw .unmet(.binding(name: binding.name, index: binding.index))
         case _ where binding.type == .instanceAccelerationStructure && references.accesses == nil: throw .unmet(.binding(name: binding.name, index: binding.index))

@@ -5,11 +5,6 @@
 
 namespace {
 
-struct Shore {
-    float3 below;
-    float3 above;
-};
-
 struct Wave_field {
     Grid grid;
     Grid_cells state;
@@ -65,13 +60,13 @@ struct Wave_field {
         return volume_slope(grid.spacing, height);
     }
 
-    auto ashore(const float width) const -> Shore {
+    auto ashore(const float width) const -> metal::float2x3 {
         const float3 point = grid.center(cell);
         const auto swallowed = [&](const float3 distance, const bool3 open) {
             const float3 within = metal::select(float3(0.0F), metal::saturate(1.0F - distance / width), open);
             return 3.0F / width * within * within;
         };
-        return width > 0.0F ? Shore{swallowed(point, grid.open_below), swallowed(float3(grid.cells) * grid.spacing - point, grid.open_above)} : Shore{float3(0.0F), float3(0.0F)};
+        return width > 0.0F ? metal::float2x3(swallowed(point, grid.open_below), swallowed(float3(grid.cells) * grid.spacing - point, grid.open_above)) : metal::float2x3(0.0F);
     }
 };
 
@@ -90,9 +85,9 @@ struct Wave_field {
     const float2 held = field.water(int3(0));
     const auto integrated = [&] {
         const float speed = step.speed * metal::sqrt(held.y);
-        const Shore shore = field.ashore(step.shore);
-        const float swallowed = metal::dot(shore.below + shore.above, 1.0F);
-        const float leaving = swallowed > 0.0F ? speed * speed * metal::dot(shore.above - shore.below, field.slope(held)) : 0.0F;
+        const metal::float2x3 shore = field.ashore(step.shore);
+        const float swallowed = metal::dot(shore[0] + shore[1], 1.0F);
+        const float leaving = swallowed > 0.0F ? speed * speed * metal::dot(shore[1] - shore[0], field.slope(held)) : 0.0F;
         const float driven = (metal::is_null_texture(forcing) ? 0.0F : forcing.read(index).r) - leaving;
         const float lost = step.damping + speed * (field.escaping() + swallowed);
         const float rate = metal::fma(step.interval, metal::fma(step.speed * step.speed, field.curvature(held), driven), state.read(index).y) / metal::fma(step.interval, lost, 1.0F);

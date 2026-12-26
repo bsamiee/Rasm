@@ -16,6 +16,7 @@
 #include <new>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -60,6 +61,13 @@ constexpr auto target_of(Item* _Nullable place [[clang::lifetimebound]]) -> std:
     return place != nullptr ? std::optional<Item&>{*place} : std::nullopt;
 }
 
+template <typename Item>
+auto viewed(Item* _Nullable first [[clang::lifetimebound]], std::size_t length) -> std::span<Item> {
+#pragma clang unsafe_buffer_usage begin
+    return {first, first != nullptr ? length : 0U};
+#pragma clang unsafe_buffer_usage end
+}
+
 template <std::convertible_to<id> Object>
 auto filled(Object _Nullable object) -> std::optional<Object> {
     return object != nil ? std::optional{object} : std::nullopt;
@@ -72,9 +80,7 @@ inline auto failure(Cause cause, std::string message) -> std::unexpected<Failure
 inline auto faults_of(NSError* _Nullable error) -> std::vector<NSInteger> {
     std::vector<NSInteger> found{};
     [error.underlyingErrors enumerateObjectsUsingBlock:[&](NSError* inner, NSUInteger, BOOL*) { found.append_range(faults_of(inner)); }];
-    const bool leaf = found.empty() && [error.domain isEqualToString:@"IOGPUCommandQueueErrorDomain"];
-    found.append_range(std::views::repeat(error.code, leaf ? 1 : 0));
-    return found;
+    return found.empty() && [error.domain isEqualToString:@"IOGPUCommandQueueErrorDomain"] ? std::vector{error.code} : found;
 }
 
 inline auto failure(NSError* _Nullable error, std::string_view subject, Cause cause = Cause::failed) -> std::unexpected<Failure> {

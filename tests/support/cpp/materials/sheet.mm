@@ -104,11 +104,10 @@ auto print_sheet(const std::filesystem::path& file, std::string_view filter, std
 auto main(int count, char** const words) -> int {
     const auto run = [&] {
 #pragma clang unsafe_buffer_usage begin
-        const std::vector<std::filesystem::path> arguments(words + 1, words + count);
+        const std::vector<std::filesystem::path> given(words + 1, words + count);
 #pragma clang unsafe_buffer_usage end
-        const auto given = std::span{arguments};
         const auto outcome = given.size() == 2U && std::filesystem::is_directory(given[1]) ? remeasure(given[0], given[1])
-                             : given.size() >= 2U ? print_sheet(given[0], given[1].native(), given.subspan(2U))
+                             : given.size() >= 2U ? print_sheet(given[0], given[1].native(), std::span{given}.subspan(2U))
                                                   : std::unexpected{std::string{"sheet <references.json> <folder of materials> | sheet <references.json> <preset filter> [<metallib>...]"}};
         return outcome.transform_error([](const std::string& cause) static { return test::metal::Compute_error{.kind = test::metal::Compute_failure::command, .detail = std::format("{}\n", cause)}; });
     };

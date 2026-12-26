@@ -17,6 +17,7 @@ using graphics::simulation::joined;
 using graphics::simulation::Level;
 using graphics::simulation::Multigrid;
 using graphics::simulation::reported;
+using graphics::simulation::textures;
 using graphics::simulation::valid;
 using graphics::simulation::within;
 
@@ -41,23 +42,19 @@ auto solved(const simulation_library& library, const simulation_potential& poten
     };
     std::vector<Level> levels{};
     std::array<id<MTLTexture> _Nullable, 4> channels{};
-    const auto cells = [&](MTLPixelFormat format, MTLSize extent) { return texture(device, Shape{.format = format, .extent = extent}); };
     const auto level = [&](MTLSize extent) {
-        return cells(MTLPixelFormatR32Float, extent).and_then([&](id<MTLTexture> pressure) {
-            return cells(MTLPixelFormatR32Float, extent).and_then([&](id<MTLTexture> source) {
-                return cells(MTLPixelFormatRGBA16Float, extent).and_then([&](id<MTLTexture> faces) {
-                    return cells(MTLPixelFormatR32Float, extent).transform([&](id<MTLTexture> drains) {
-                        levels.push_back({.cells = extent, .pressure = pressure, .source = source, .faces = faces, .drains = drains});
-                    });
-                });
-            });
+        const Shape whole{.format = MTLPixelFormatR32Float, .extent = extent};
+        return textures(device, std::array{whole, whole, whole, Shape{.format = MTLPixelFormatRGBA16Float, .extent = extent}}).transform([&](const auto& made) {
+            levels.push_back({.cells = extent, .pressure = made[0], .source = made[1], .faces = made[3], .drains = made[2]});
         });
     };
     const auto indices = std::views::indices(static_cast<std::size_t>(problem.channels));
-    const auto other = [&](id<MTLTexture> _Nullable __strong& held) { return cells(MTLPixelFormatR32Float, finest).transform([&](id<MTLTexture> made) { held = made; }); };
+    const auto other = [&](id<MTLTexture> _Nullable __strong& held) {
+        return texture(device, Shape{.format = MTLPixelFormatR32Float, .extent = finest}).transform([&](id<MTLTexture> made) { held = made; });
+    };
     id<MTLTexture> _Nullable way{};
     id<MTLTexture> _Nullable curved{};
-    const auto mask = borrowed<id<MTLTexture>>(potential.mask);
+    const auto mask = borrowed<>(potential.mask);
     const bool steered = mask != nil;
     const auto stated = [&](std::size_t at) {
         return bytes(
@@ -90,15 +87,7 @@ auto solved(const simulation_library& library, const simulation_potential& poten
                 .kernel = {.name = "potential_prepare"},
                 .grid = finest,
                 .textures =
-                    {finer.source,
-                        finer.faces,
-                        finer.drains,
-                        solution,
-                        borrowed<id<MTLTexture>>(potential.source),
-                        borrowed<id<MTLTexture>>(potential.slopes),
-                        borrowed<id<MTLTexture>>(potential.guide),
-                        mask,
-                        borrowed<id<MTLTexture>>(potential.held)},
+                    {finer.source, finer.faces, finer.drains, solution, borrowed<>(potential.source), borrowed<>(potential.slopes), borrowed<>(potential.guide), mask, borrowed<>(potential.held)},
                 .arguments = {{.slot = 0U, .value = stated(at)}}
             };
             return schedule.run(joined(std::array{std::vector{prepare}, at == 0U ? grid.coarsened() : std::vector<Pass>{}}))
@@ -108,7 +97,7 @@ auto solved(const simulation_library& library, const simulation_potential& poten
         const Pass compose{
             .kernel = {.name = "potential_compose"},
             .grid = {.width = result.width, .height = result.height, .depth = 1U},
-            .textures = {result, channels[0], channels[1], channels[2], channels[3], mask, borrowed<id<MTLTexture>>(potential.held)},
+            .textures = {result, channels[0], channels[1], channels[2], channels[3], mask, borrowed<>(potential.held)},
             .arguments = {{.slot = 0U, .value = stated(0U)}}
         };
         return each(indices, channel).and_then([&] { return schedule.run(compose); }).and_then([&] { return schedule.finish(); });
@@ -127,17 +116,11 @@ auto solved(const simulation_library& library, const simulation_potential& poten
 auto simulation_potential_solve(simulation_library* library, const simulation_potential* potential, const simulation_error** error) noexcept -> simulation_status {
     return reported(target_of(error), [&] {
         const auto& problem = potential->problem;
-        const id<MTLTexture> result = borrowed<id<MTLTexture>>(potential->result);
-        const std::array inputs{
-            borrowed<id<MTLTexture>>(potential->source),
-            borrowed<id<MTLTexture>>(potential->slopes),
-            borrowed<id<MTLTexture>>(potential->guide),
-            borrowed<id<MTLTexture>>(potential->mask),
-            borrowed<id<MTLTexture>>(potential->held)
-        };
+        const id<MTLTexture> result = borrowed<>(potential->result);
+        const std::array inputs{potential->source, potential->slopes, potential->guide, potential->mask, potential->held};
         const auto fits = [&](id<MTLTexture> _Nullable held) { return held == nil || (held.width == result.width && held.height == result.height && held.textureType == MTLTextureType2D); };
         return valid({
-                         {.holds = result.textureType == MTLTextureType2D && std::ranges::all_of(inputs, fits), .reason = "every picture has the pixels of the result"},
+                         {.holds = result.textureType == MTLTextureType2D && std::ranges::all_of(inputs, fits, borrowed<>), .reason = "every picture has the pixels of the result"},
                          {.holds = problem.pitch > 0.0F && std::isfinite(problem.pitch) && problem.screening >= 0.0F && std::isfinite(problem.screening),
                              .reason = "the pitch is above zero, and the screening zero or more"},
                          {.holds = within(problem.channels, 4U), .reason = "1 to 4 channels are solved"},

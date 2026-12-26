@@ -58,6 +58,29 @@ auto buffer(id<MTLDevice> device, std::size_t length, MTLResourceOptions options
 
 auto buffer(id<MTLDevice> device, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure>;
 
+struct Storing {
+    id<MTLDevice> device;
+    std::expected<void, Failure> outcome{};
+
+    template <typename Made>
+    auto kept(const std::expected<Made, Failure>& made) -> Made {
+        outcome = outcome.and_then([&] { return made.transform([](const Made&) static {}); });
+        return made.value_or(nil);
+    }
+
+    auto image(const Shape& shape) -> id<MTLTexture> { return kept(texture(device, shape)); }
+
+    template <typename Item>
+    auto room(std::size_t count, MTLResourceOptions options = MTLResourceStorageModePrivate) -> id<MTLBuffer> {
+        return kept(buffer(device, std::max(count, 1UZ) * sizeof(Item), options));
+    }
+
+    template <std::ranges::contiguous_range Items>
+    auto copy(const Items& items) -> id<MTLBuffer> {
+        return std::ranges::empty(items) ? room<std::ranges::range_value_t<Items>>(0U, MTLResourceStorageModeShared) : kept(buffer(device, std::as_bytes(std::span{items})));
+    }
+};
+
 }
 
 #pragma clang assume_nonnull end

@@ -7,6 +7,7 @@ using graphics::scheduling::each;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
 using graphics::scheduling::required;
+using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 namespace {
@@ -142,37 +143,15 @@ auto kept(const material_node& node) -> Node {
 }
 
 auto loaded(std::span<const std::byte> record, const material_parameter& parameter, std::size_t lane) -> double {
-    const auto size = scalar_size(parameter.scalar);
-    std::array<std::byte, sizeof(float)> word{};
-    std::ranges::copy(record.subspan(parameter.offset + lane * size, size), word.begin());
-    switch (parameter.scalar) {
-    case material_scalar_float32:
-        return double{std::bit_cast<float>(word)};
-    case material_scalar_int32:
-        return std::bit_cast<std::int32_t>(word);
-    case material_scalar_uint32:
-    case material_scalar_uint16:
-    case material_scalar_uint8:
-        return std::bit_cast<std::uint32_t>(word);
-    }
-    __builtin_verbose_trap("material_scalar", "the scalar is no enumerator");
+    return with_scalar(parameter.scalar, [&](auto number) {
+        std::array<std::byte, sizeof number> word{};
+        std::ranges::copy(record.subspan(parameter.offset + lane * sizeof number, sizeof number), word.begin());
+        return static_cast<double>(std::bit_cast<decltype(number)>(word));
+    });
 }
 
 auto store(std::span<std::byte> record, material_scalar scalar, double value) -> void {
-    const auto word = [&] {
-        switch (scalar) {
-        case material_scalar_float32:
-            return std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<float>(value));
-        case material_scalar_int32:
-            return std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<std::int32_t>(value));
-        case material_scalar_uint32:
-        case material_scalar_uint16:
-        case material_scalar_uint8:
-            return std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<std::uint32_t>(value));
-        }
-        __builtin_verbose_trap("material_scalar", "the scalar is no enumerator");
-    };
-    std::ranges::copy(word() | std::views::take(scalar_size(scalar)), record.begin());
+    with_scalar(scalar, [&](auto number) { std::ranges::copy(std::bit_cast<std::array<std::byte, sizeof number>>(static_cast<decltype(number)>(value)), record.begin()); });
 }
 
 auto broken(const Listed& stage, std::span<const std::byte> record, std::span<const material_varying> varying) -> std::optional<const material_parameter&> {
@@ -264,20 +243,18 @@ auto material_library::open(const material_shaders& source) -> std::expected<voi
     const auto described = [&](NSDictionary<NSString*, id>* document) {
         NSArray<NSDictionary<NSString*, id>*>* const rows = document[@"stages"];
         NSArray<NSDictionary<NSString*, id>*>* const held = document[@"parts"];
-        NSDictionary<NSString*, NSDictionary<NSString*, NSNumber*>*>* const enumerations = document[@"interface"][@"cases"];
+        NSDictionary<NSString*, NSNumber*>* const named = document[@"interface"][@"cases"][@"material_field_kind"];
         NSString* const layout = [NSString stringWithFormat:@"layout_%@", document[@"digest"]];
         each_item(channels.empty() ? document : @{}, @"channels", channelled);
-        [enumerations enumerateKeysAndObjectsUsingBlock:[&](NSString* name, NSDictionary<NSString*, NSNumber*>* values, BOOL*) {
-            [values enumerateKeysAndObjectsUsingBlock:[&](NSString* choice, NSNumber* value, BOOL*) {
-                cases[std::string{graphics::scheduling::text(name)}].emplace(graphics::scheduling::text(choice), value.unsignedIntValue);
-            }];
+        [named enumerateKeysAndObjectsUsingBlock:[&](NSString* choice, NSNumber* value, BOOL*) {
+            kinds.emplace(graphics::scheduling::text(choice), static_cast<material_field_kind>(value.unsignedIntValue));
         }];
         return each(std::views::indices(held.count), [&](NSUInteger part) {
             return listed(held[part]).transform([&](std::unique_ptr<Listed> made) { components.push_back(std::move(made)); });
         }).and_then([&] { return each(std::views::indices(rows.count), [&](NSUInteger row) { return staged(rows[row], layout); }); });
     };
     auto& pipelines = machine->pipelines();
-    return (path.empty() ? pipelines.add(graphics::materials::viewed(static_cast<const std::byte*>(source.bytes), source.size)) : pipelines.add(graphics::materials::file_at(path))).and_then([&] {
+    return (path.empty() ? pipelines.add(viewed(static_cast<const std::byte*>(source.bytes), source.size)) : pipelines.add(graphics::materials::file_at(path))).and_then([&] {
         NSError* error = nil;
         NSDictionary<NSString*, id>* const document = listing.length > 0U ? [NSJSONSerialization JSONObjectWithData:listing options:0 error:&error] : @{};
         return required(document, error, "the listing could not be read").and_then(described);

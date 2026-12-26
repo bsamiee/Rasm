@@ -242,16 +242,17 @@ auto apart(std::array<float, 2> first, std::array<float, 2> second) -> float { r
 // --- [MEASUREMENT]
 
 auto measured(std::span<const Window> windows) -> Appearance {
+    const auto colors_of = [](const Window& window) static { return window.color | std::views::transform(oklab) | std::ranges::to<std::vector>(); };
+    const auto tone_of = [](const auto& lab, std::size_t side, std::size_t lane) static { return plane(side, [&, lane](std::size_t at) { return lab[at][lane]; }); };
+    const auto roughness_of = [](const Window& window) static { return plane(window.side, [&](std::size_t at) { return window.color[at][3]; }); };
     Appearance found{};
     std::ranges::for_each(windows, [&](const Window& window) {
-        const auto lab = window.color | std::views::transform(oklab) | std::ranges::to<std::vector>();
-        const auto tone = [&](std::size_t lane) { return plane(window.side, [&, lane](std::size_t at) { return lab[at][lane]; }); };
-        const Plane roughness = plane(window.side, [&](std::size_t at) { return window.color[at][3]; });
+        const auto lab = colors_of(window);
         const auto count = static_cast<std::size_t>(std::bit_width(window.side)) - 4U;
-        const auto lightness = bands(tone(0U), count);
-        const auto green = bands(tone(1U), count);
-        const auto blue = bands(tone(2U), count);
-        const auto gloss = bands(roughness, count);
+        const auto lightness = bands(tone_of(lab, window.side, 0U), count);
+        const auto green = bands(tone_of(lab, window.side, 1U), count);
+        const auto blue = bands(tone_of(lab, window.side, 2U), count);
+        const auto gloss = bands(roughness_of(window), count);
         const auto relief = window.height.empty() ? std::vector<Plane>{} : bands(Plane{.side = window.side, .values = window.height}, count);
         const auto wanted = [&](std::size_t at) {
             const int scale = window.texel + 2 + static_cast<int>(at);
@@ -284,11 +285,15 @@ auto measured(std::span<const Window> windows) -> Appearance {
                 .repetition = lightness[at].side >= 256U ? repetition(lightness[at]) : unmeasured
             };
         });
-        const float extent = std::exp2(static_cast<float>(window.texel)) * static_cast<float>(window.side);
-        found.roughness_from_color = explained(lab, roughness, 0.5F * seen_roughness);
-        found.height_from_color = window.height.empty() ? unmeasured : explained(lab, Plane{.side = window.side, .values = window.height}, 1.0e-6F * extent);
-        found.levels_of = std::array{quantiles(tone(0U).values), quantiles(tone(1U).values), quantiles(tone(2U).values), quantiles(roughness.values)};
     });
+    const Window& widest = windows.back();
+    const auto lab = colors_of(widest);
+    const Plane roughness = roughness_of(widest);
+    const float extent = std::exp2(static_cast<float>(widest.texel)) * static_cast<float>(widest.side);
+    const auto tones = [&](std::size_t lane) { return quantiles(tone_of(lab, widest.side, lane).values); };
+    found.roughness_from_color = explained(lab, roughness, 0.5F * seen_roughness);
+    found.height_from_color = widest.height.empty() ? unmeasured : explained(lab, Plane{.side = widest.side, .values = widest.height}, 1.0e-6F * extent);
+    found.levels_of = std::array{tones(0U), tones(1U), tones(2U), quantiles(roughness.values)};
     return found;
 }
 

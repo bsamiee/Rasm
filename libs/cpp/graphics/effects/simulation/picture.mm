@@ -150,12 +150,12 @@ auto simulation_draw(simulation_library* library, const simulation_drawing* draw
         const auto& lens = layer.view.camera.lens;
         const auto* const fluid = drawing->fluid;
         const Images images{
-            .target = borrowed<id<MTLTexture>>(drawing->target),
-            .background = borrowed<id<MTLTexture>>(drawing->background),
-            .depth = borrowed<id<MTLTexture>>(drawing->depth),
-            .radiance = borrowed<id<MTLTexture>>(drawing->radiance),
-            .transmission = borrowed<id<MTLTexture>>(drawing->transmission),
-            .deflection = borrowed<id<MTLTexture>>(drawing->deflection)
+            .target = borrowed<>(drawing->target),
+            .background = borrowed<>(drawing->background),
+            .depth = borrowed<>(drawing->depth),
+            .radiance = borrowed<>(drawing->radiance),
+            .transmission = borrowed<>(drawing->transmission),
+            .deflection = borrowed<>(drawing->deflection)
         };
         const auto fits = [&](id<MTLTexture> _Nullable held) { return held == nil || (held.width == lens.width && held.height == lens.height && held.textureType == MTLTextureType2D); };
         const bool lit = fluid == nullptr || longest_of(extent(fluid->quantity)) <= std::size_t{fire_most_light_block} * drawing->light_cells;

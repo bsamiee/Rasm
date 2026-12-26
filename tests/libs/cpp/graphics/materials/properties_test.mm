@@ -217,19 +217,15 @@ auto rewritten(std::vector<Formed> chain, const material_parameter& control, std
     return chain;
 }
 
-auto nearest(std::vector<Formed> chain, const material_parameter& control) -> std::vector<Formed> {
-    return rewritten(
-        std::move(chain), control, control.case_count > 0U ? double(viewed(control.cases, control.case_count).front().value) : std::clamp(0.0, double(control.least), double(control.most)));
-}
-
-auto formed_part(std::vector<Formed> chain, const material_stage& stage, std::string_view control) -> std::vector<Formed> {
-    const auto part = control.substr(0U, control.ends_with(']') ? control.size() : control.rfind('.') + 1U);
-    const auto within = std::views::filter([part](const material_parameter& other) { return !part.empty() && std::string_view{other.path}.starts_with(part); });
-    const auto controls = viewed(stage.parameters, stage.parameter_count) | within | std::ranges::to<std::vector>();
-    const bool absent = std::ranges::all_of(controls, [&](const material_parameter& other) {
-        return std::ranges::all_of(std::span{chain.back().record}.subspan(other.offset, other.lanes * width_of(other)), [](std::byte held) static { return held == std::byte{}; });
+auto formed_part(std::vector<Formed> chain, const material_stage& stage, std::string_view part) -> std::vector<Formed> {
+    auto controls = viewed(stage.parameters, stage.parameter_count) | std::views::filter([part](const material_parameter& control) { return std::string_view{control.path}.starts_with(part); });
+    const bool stated = std::ranges::any_of(controls, [&](const material_parameter& control) {
+        return std::ranges::any_of(std::span{chain.back().record}.subspan(control.offset, control.lanes * width_of(control)), [](std::byte held) static { return held != std::byte{}; });
     });
-    return absent ? std::ranges::fold_left(controls, std::move(chain), nearest) : chain;
+    return stated ? chain : std::ranges::fold_left(controls, std::move(chain), [](std::vector<Formed> made, const material_parameter& control) static {
+        const double value = control.case_count > 0U ? double(viewed(control.cases, control.case_count).front().value) : std::clamp(0.0, double(control.least), double(control.most));
+        return rewritten(std::move(made), control, value);
+    });
 }
 
 // --- [PICTURES]
@@ -375,7 +371,7 @@ TEST_CASE("a control outside its limits forms no program", "[materials]") {
     std::size_t octaves = 0U;
     std::ranges::for_each(bakery().stages(), [&](const material_stage& stage) {
         const auto controls = viewed(stage.parameters, stage.parameter_count);
-        const auto neutral = std::ranges::fold_left(controls, chained(stage, {.stage = stage.name, .record = std::vector<std::byte>(stage.size)}), nearest);
+        const auto neutral = formed_part(chained(stage, {.stage = stage.name, .record = std::vector<std::byte>(stage.size)}), stage, {});
         std::ranges::for_each(controls, [&](const material_parameter& control) {
             const auto outside = beyond(control);
             octaves += std::string_view{control.path}.ends_with("octaves") && !outside.empty() ? 1U : 0U;
@@ -547,12 +543,14 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
             });
             std::map<std::string, bool> changed;
             std::ranges::for_each(viewed(stage.parameters, stage.parameter_count), [&](const material_parameter& control) {
-                bool& known = changed[unindexed(control.path)];
+                const std::string_view path{control.path};
+                bool& known = changed[unindexed(path)];
                 const auto changes = [&](std::size_t view) {
                     const Case& preset = tried[view % tried.size()];
+                    const auto chain = formed_part(preset.chain, stage, path.ends_with(']') ? path : path.substr(0U, path.rfind('.') + 1U));
                     return std::ranges::fold_left(limits_of(control), false, [&](bool held, std::optional<double> value) {
-                        const auto made = picture(view, rewritten(formed_part(preset.chain, stage, control.path), control, value));
-                        CAPTURE(preset.name, control.path, value.value_or(NAN), made.region.texel);
+                        const auto made = picture(view, rewritten(chain, control, value));
+                        CAPTURE(preset.name, path, value.value_or(NAN), made.region.texel);
                         CHECK(violation(made) == "");
                         return differs(plain[view], made) || held;
                     });

@@ -127,7 +127,7 @@ public:
 
 private:
     auto divided(const Pass& pass, Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> std::expected<void, Failure>;
-    auto placed(Cost& cost, double work, double unmeasured, auto refused, std::invocable auto encode) -> std::expected<void, Failure>;
+    auto placed(Cost& cost, double work, std::invocable auto encode) -> std::expected<void, Failure>;
     auto alone(std::invocable auto encode) -> std::expected<void, Failure>;
 
     auto claim() -> std::expected<void, Failure>;
@@ -151,6 +151,10 @@ template <typename Value>
 auto bytes(const Value& value) -> std::vector<std::byte> {
     return std::as_bytes(std::span{&value, 1UZ}) | std::ranges::to<std::vector>();
 }
+
+auto load(Pipelines& pipelines, std::span<const Pass> passes, scheduling_pace pace) -> double;
+
+auto encoded(Pipelines& pipelines, std::span<const Pass> passes, id<MTLComputeCommandEncoder> encoder) -> std::expected<void, Failure>;
 
 }
 

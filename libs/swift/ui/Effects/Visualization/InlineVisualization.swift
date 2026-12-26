@@ -126,7 +126,9 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
     }
 
     internal static func groupShader(phase: Float, radius: Float, grain: Float, vertical: Bool, softness: Float = 0.16) -> Shader {
-        Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "glyph_reveal_group"), arguments: [.data(Data(elements: [GroupReveal(phase: phase, blur: radius, grain: grain, softness: softness, vertical: vertical ? 1 : 0)]))])
+        Shader(
+            function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "glyph_reveal_group"),
+            arguments: [.data(Data(elements: [GroupReveal(phase: phase, blur: radius, grain: grain, softness: softness, vertical: vertical ? 1 : 0)]))])
     }
 
     public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {

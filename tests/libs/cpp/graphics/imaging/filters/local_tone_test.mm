@@ -80,15 +80,15 @@ TEST_CASE("Local tone without a change returns every pixel exactly", "[gpu][filt
     });
 }
 
-TEST_CASE("Lifted shadows keep both sides of an edge of six stops within a third of a stop of their flat light", "[gpu][filters]") {
+TEST_CASE("Lifted shadows leave no halo along an edge of six stops", "[gpu][filters]") {
     with_image(tone_side, tone_side, [](const Image& image) static {
         const auto source = step_edge(image, 3);
         auto tone = neutral;
         tone.lift = {2, -2};
         const auto actual = toned(image, source, tone);
         const auto row = tone_side / 2 * tone_side;
-        CHECK_THAT(std::span{actual[row + (tone_side / 2) - 1]}, Catch::Matchers::RangeEquals(actual[row], test::Tolerance{1e-4, 0.2}));
-        CHECK_THAT(std::span{actual[row + (tone_side / 2)]}, Catch::Matchers::RangeEquals(actual[row + tone_side - 1], test::Tolerance{1e-4, 0.2}));
+        CHECK_THAT(std::span{actual[row + (tone_side / 2) - 1]}, Catch::Matchers::RangeEquals(actual[row], test::Tolerance{1e-4, 0.02}));
+        CHECK_THAT(std::span{actual[row + (tone_side / 2)]}, Catch::Matchers::RangeEquals(actual[row + tone_side - 1], test::Tolerance{1e-4, 0.02}));
     });
 }
 

@@ -74,7 +74,7 @@ TEST_CASE("Inside corners darken toward a right-angle crease and clear beyond th
             const double distance = std::numbers::sqrt2 * static_cast<double>(std::abs(surface.x(pixel % side)));
             const auto shade = static_cast<double>(actual[pixel][0]);
             CAPTURE(pixel, distance);
-            CHECK(shade >= segment(distance / 0.4) - 0.08);
+            CHECK(shade >= segment(distance / 0.4) - 0.02);
             CHECK(shade <= (distance < 0.8 ? segment(distance / 0.8) + 0.02 : 1e-3));
         });
     });

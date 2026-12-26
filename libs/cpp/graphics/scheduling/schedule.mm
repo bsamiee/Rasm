@@ -29,7 +29,7 @@ struct Memory {
 
 constexpr auto constant_bytes = 1UZ << 18U;
 constexpr auto constant_alignment = 16UZ;
-constexpr auto first_probe = 1024.0;
+constexpr auto first_probe = 256.0;
 constexpr auto probe_growth = 8.0;
 constexpr auto settled_probe = 262144.0;
 constexpr auto telling_share = 0.25;
@@ -62,6 +62,12 @@ auto sides_of(MTLSize size) -> simd_ulong3 { return {size.width, size.height, si
 
 auto count_of(simd_ulong3 sides) -> std::size_t { return sides.x * sides.y * sides.z; }
 
+auto size_of(simd_ulong3 sides) -> MTLSize { return MTLSizeMake(sides.x, sides.y, sides.z); }
+
+auto threads_of(id<MTLComputePipelineState> state, simd_ulong3 group, simd_ulong3 extent) -> MTLSize {
+    return size_of(count_of(sides_of(state.requiredThreadsPerThreadgroup)) > 0U ? (extent + group - 1U) / group * group : extent);
+}
+
 auto spelled(simd_ulong3 sides) -> std::string {
     const std::array<std::size_t, 3> each_side{sides.x, sides.y, sides.z};
     return std::format("{} by {} by {}", each_side[0], each_side[1], each_side[2]);
@@ -84,6 +90,45 @@ auto group_of(const Pass& pass, id<MTLComputePipelineState> state) -> std::expec
                    : failure(Cause::invalid, std::format("'{}' wants groups of {}, {} threads, and its pipeline {}", pass.kernel.name, spelled(wanted), threads, limit));
 }
 
+}
+
+// --- [ENCODERS] ------------------------------------------------------------------------
+
+auto load(Pipelines& pipelines, std::span<const Pass> passes, scheduling_pace pace) -> double {
+    const auto seconds = passes | std::views::transform([&](const Pass& pass) {
+        const auto cost = pipelines.known(pass.kernel).transform([](const Pipeline& pipeline) static { return pipeline.cost; }).value_or(Cost{});
+        return cost.measured > 0.0 ? cost.seconds * pass.weight * static_cast<double>(count_of(sides_of(pass.grid))) : std::numeric_limits<double>::infinity();
+    });
+    return std::ranges::fold_left(seconds, 0.0, std::plus{}) / static_cast<double>(pace.command > 0.0F ? pace.command : scheduling_pace_shared.command);
+}
+
+auto encoded(Pipelines& pipelines, std::span<const Pass> passes, id<MTLComputeCommandEncoder> encoder) -> std::expected<void, Failure> {
+    const auto dispatched = [&](const Pass& pass, id<MTLComputePipelineState> state, simd_ulong3 group) {
+        const auto origin = simd_uint(sides_of(pass.origin));
+        [encoder memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures];
+        [encoder setComputePipelineState:state];
+        [encoder setBytes:&origin length:sizeof origin atIndex:grid_origin_slot];
+        std::ranges::for_each(std::views::indices(pass.textures.size()), [&](std::size_t slot) { [encoder setTexture:pass.textures[slot] atIndex:slot]; });
+        std::ranges::for_each(pass.reached, [&](id<MTLAllocation> resource) { [encoder useResource:static_cast<id<MTLResource>>(resource) usage:MTLResourceUsageRead]; });
+        return each(pass.arguments, [&](const Argument& argument) {
+            return argument.value.visit<std::expected<void, Failure>>(Overloaded{
+                [&](const Range& range) {
+                    [encoder setBuffer:range.buffer offset:range.offset + range.stride * origin.x atIndex:argument.slot];
+                    return std::expected<void, Failure>{};
+                },
+                [&](const std::vector<std::byte>& inlined) { return buffer(encoder.device, inlined).transform([&](id<MTLBuffer> held) { [encoder setBuffer:held offset:0U atIndex:argument.slot]; }); },
+                [&](id<MTLAccelerationStructure> structure) {
+                    [encoder setAccelerationStructure:structure atBufferIndex:argument.slot];
+                    return std::expected<void, Failure>{};
+                }
+            });
+        }).transform([&] { [encoder dispatchThreads:threads_of(state, group, sides_of(pass.grid)) threadsPerThreadgroup:size_of(group)]; });
+    };
+    return each(passes, [&](const Pass& pass) {
+        return pipelines.find(pass.kernel).and_then([&](const Pipeline& pipeline) {
+            return group_of(pass, pipeline.state).and_then([&](simd_ulong3 group) { return dispatched(pass, pipeline.state, group); });
+        });
+    });
 }
 
 // --- [FRAMES] --------------------------------------------------------------------------
@@ -193,15 +238,13 @@ struct Machine::Frame {
         }).and_then([&] {
               return store(bytes(simd_uint(origin)));
           }).transform([&](MTLGPUAddress place) {
-            const bool fixed = count_of(sides_of(pipeline.state.requiredThreadsPerThreadgroup)) > 0U;
-            const auto threads = fixed ? (extent + group - 1U) / group * group : extent;
             [table setAddress:place atIndex:grid_origin_slot];
             order(accesses);
             keep(pipeline.state);
             [encoder setArgumentTable:table];
             [encoder setComputePipelineState:pipeline.state];
             std::ranges::for_each(scratch(), [&](std::size_t length) { [encoder setThreadgroupMemoryLength:length atIndex:0U]; });
-            [encoder dispatchThreads:MTLSizeMake(threads.x, threads.y, threads.z) threadsPerThreadgroup:MTLSizeMake(group.x, group.y, group.z)];
+            [encoder dispatchThreads:threads_of(pipeline.state, group, extent) threadsPerThreadgroup:size_of(group)];
         });
         std::ranges::for_each(std::views::indices(pass.textures.size()), [&](std::size_t slot) { [table setTexture:MTLResourceID {} atIndex:slot]; });
         std::ranges::for_each(pass.arguments, [&](const Argument& argument) { [table setAddress:0U atIndex:argument.slot]; });
@@ -281,8 +324,7 @@ auto Schedule::run(const Command& command) -> std::expected<void, Failure> {
         command.encode(frame_->encoder);
         return {};
     };
-    const auto refused = [&](const std::string& measure) { return failure(Cause::invalid, std::format("a copy or fill of {} bytes {}. Metal cuts neither", command.bytes, measure)); };
-    const auto moved = [&] { return placed(machine_.moving_, static_cast<double>(command.bytes), std::numeric_limits<double>::infinity(), refused, encode); };
+    const auto moved = [&] { return placed(machine_.moving_, static_cast<double>(command.bytes), encode); };
     return command.bytes == 0U ? alone(encode) : begin().and_then(moved);
 }
 
@@ -331,10 +373,16 @@ auto Schedule::divided(const Pass& pass, Pipeline& pipeline, simd_ulong3 group, 
         const bool single = cuts[axis] == 0U;
         const bool parts = !pass.whole && !single && (pipeline.reads_origin || (strided && axis == 0U));
         const auto step = std::max(first_probe, probe_growth * cost.measured);
-        const bool excessive = cost.seconds * work > static_cast<double>(pace_.command) || (unsettled(cost, work) && work > step);
-        const auto refused = [&](const std::string& measure) {
-            const auto* const reason = single ? "it is one threadgroup" : pass.whole ? "it is marked whole" : "its kernel reads no tile origin";
-            return failure(Cause::invalid, std::format("'{}' in groups of {} {}. It is not cut, as {}", pass.kernel.name, spelled(group), measure, reason));
+        const auto expected = cost.seconds * work;
+        const bool slow = expected > static_cast<double>(pace_.command);
+        const bool probing = unsettled(cost, work);
+        const bool oversized = probing ? work > step : slow;
+        const auto refused = [&] {
+            constexpr auto milliseconds = 1e3;
+            const auto measure = probing ? std::format("is not measured yet and holds {:.0f} units of work where an unmeasured command takes {:.0f}", work, step)
+                                         : std::format("takes about {:.2f} ms where the pace allows {:.2f} ms", milliseconds * expected, milliseconds * static_cast<double>(pace_.command));
+            return failure(Cause::invalid,
+                std::format("'{}' in groups of {} {}. It is not cut, as {}", pass.kernel.name, spelled(group), measure, pass.whole ? "it is marked whole" : "its kernel reads no tile origin"));
         };
         const auto split = [&] {
             simd_ulong3 first{};
@@ -344,27 +392,17 @@ auto Schedule::divided(const Pass& pass, Pipeline& pipeline, simd_ulong3 group, 
             return divided(pass, pipeline, group, origin, near).and_then([&] { return divided(pass, pipeline, group, origin + first, extent - first); });
         };
         const auto encode = [&] { return frame_->dispatch(pass, pipeline, group, origin, extent); };
-        return parts && excessive ? split() : placed(cost, work, single ? std::numeric_limits<double>::infinity() : step, refused, encode);
+        return parts && (slow || oversized) ? split() : !single && oversized ? refused() : placed(cost, work, encode);
     });
 }
 
-auto Schedule::placed(Cost& cost, double work, double unmeasured, auto refused, std::invocable auto encode) -> std::expected<void, Failure> {
-    constexpr auto milliseconds = 1e3;
-    const auto allowed = static_cast<double>(pace_.command);
-    const auto expected = cost.seconds * work;
+auto Schedule::placed(Cost& cost, double work, std::invocable auto encode) -> std::expected<void, Failure> {
     const bool probing = unsettled(cost, work);
-    const auto measure = [&] {
-        return probing ? std::format("is not measured yet and holds {:.0f} units of work where an unmeasured command takes {:.0f}", work, unmeasured)
-                       : std::format("takes about {:.2f} ms where the pace allows {:.2f} ms", milliseconds * expected, milliseconds * allowed);
-    };
-    const auto place = [&] {
-        const bool full = !frame_->shares.empty() && (probing || frame_->expected() + expected > allowed);
-        return (full ? submit().and_then([&] { return begin(); }) : std::expected<void, Failure>{}).and_then(encode).and_then([&] {
-            frame_->shares[&cost] += work;
-            return probing ? submit(true) : std::expected<void, Failure>{};
-        });
-    };
-    return (probing ? work > unmeasured : expected > allowed) ? refused(measure()) : place();
+    const bool full = !frame_->shares.empty() && (probing || frame_->expected() + cost.seconds * work > static_cast<double>(pace_.command));
+    return (full ? submit().and_then([&] { return begin(); }) : std::expected<void, Failure>{}).and_then(encode).and_then([&] {
+        frame_->shares[&cost] += work;
+        return probing ? submit(true) : std::expected<void, Failure>{};
+    });
 }
 
 auto Schedule::alone(std::invocable auto encode) -> std::expected<void, Failure> {
@@ -440,7 +478,7 @@ auto Schedule::settle(std::size_t remaining) -> std::expected<void, Failure> {
             cost->seconds = frame.shares.size() == 1U && unsettled(*cost, work) ? took / work : cost->seconds * change;
             cost->measured = std::max(cost->measured, work);
         };
-        std::ranges::for_each(frame.shares | std::views::filter([&](const auto&) { return frame.error == nil; }), learn);
+        std::ranges::for_each(frame.shares | std::views::take(frame.error == nil ? std::ssize(frame.shares) : 0), learn);
         std::ranges::for_each(filled(frame.error), [&](NSError* error) { *frame.fate = failure(error, "the GPU stopped"); });
         machine_.refused_ = machine_.refused_ || std::ranges::contains(faults_of(frame.error), std::to_underlying(Fault::submissions_refused));
         const auto resting = machine_.resting_;

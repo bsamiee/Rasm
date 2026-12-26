@@ -5,6 +5,7 @@ using graphics::scheduling::each;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::target_of;
+using graphics::scheduling::viewed;
 using graphics::simulation::along;
 using graphics::simulation::borrowed;
 using graphics::simulation::bounded;
@@ -16,7 +17,6 @@ using graphics::simulation::resolved;
 using graphics::simulation::Shapes;
 using graphics::simulation::shapes;
 using graphics::simulation::valid;
-using graphics::simulation::viewed;
 using graphics::simulation::volume;
 using graphics::simulation::volumes;
 using graphics::simulation::walled;
@@ -81,8 +81,7 @@ auto simulation_waves_advance(simulation_waves* waves,
             return (blank ? schedule.run(cleared(state)) : std::expected<void, Failure>{})
                 .and_then([&] { return standing.count > 0U ? schedule.run(walled(domain, standing, faces, nil)) : std::expected<void, Failure>{}; })
                 .and_then([&] {
-                    return each(std::views::indices(steps),
-                        [&](std::size_t taken) { return run("wave_equation", {after(taken + 1U), after(taken), open, borrowed<id<MTLTexture>>(forcing), borrowed<id<MTLTexture>>(depth)}); });
+                    return each(std::views::indices(steps), [&](std::size_t taken) { return run("wave_equation", {after(taken + 1U), after(taken), open, borrowed<>(forcing), borrowed<>(depth)}); });
                 })
                 .and_then([&] { return run("wave_slopes", {surface, after(steps), open}); })
                 .and_then([&] { return schedule.finish(); })

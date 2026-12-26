@@ -10,6 +10,7 @@ using graphics::scheduling::contain;
 using graphics::scheduling::each;
 using graphics::scheduling::Failure;
 using graphics::scheduling::target_of;
+using graphics::scheduling::viewed;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -59,9 +60,10 @@ struct Refusal : Failure {
 
 struct Field {
     std::string key;
-    bool many;
     std::vector<const material_parameter*> controls{};
     std::vector<const material_member*> members{};
+    std::uint32_t offset;
+    bool many;
 };
 
 struct Spot {
@@ -81,11 +83,6 @@ struct Wanted {
 struct Row {
     std::string key;
     id value;
-};
-
-struct Limits {
-    double least;
-    double most;
 };
 
 struct Placed {
@@ -157,25 +154,6 @@ auto pairs(NSDictionary<NSString*, id>* held) -> std::vector<Row> {
     return std::views::indices(keys.count) | std::views::transform([=](NSUInteger index) { return Row{.key = text_of(keys[index]), .value = held[keys[index]]}; }) | std::ranges::to<std::vector>();
 }
 
-template <typename Number>
-constexpr Limits limits{.least = static_cast<double>(std::numeric_limits<Number>::lowest()), .most = static_cast<double>(std::numeric_limits<Number>::max())};
-
-auto limits_of(material_scalar scalar) -> Limits {
-    switch (scalar) {
-    case material_scalar_float32:
-        return limits<float>;
-    case material_scalar_uint32:
-        return limits<std::uint32_t>;
-    case material_scalar_int32:
-        return limits<std::int32_t>;
-    case material_scalar_uint16:
-        return limits<std::uint16_t>;
-    case material_scalar_uint8:
-        return limits<std::uint8_t>;
-    }
-    __builtin_verbose_trap("Material design", "Scalar holds no listed value");
-}
-
 auto written(float value) -> std::string { return std::format("{}", value + 0.0F); }
 
 // --- [PLACES] --------------------------------------------------------------------------
@@ -186,6 +164,12 @@ auto inside(std::string_view path, std::string_view part) -> bool {
     return part.empty() ? !path.empty() : path.size() > part.size() && path.starts_with(part) && (path[part.size()] == '.' || path[part.size()] == '[');
 }
 
+auto index_of(const std::string& token) -> std::size_t {
+    return std::ranges::fold_left(token | std::views::filter([](char letter) static { return letter >= '0' && letter <= '9'; }), 0UZ, [](std::size_t sum, char digit) static {
+        return sum * 10U + static_cast<std::size_t>(digit - '0');
+    });
+}
+
 auto rebased(const std::map<std::string, std::string>& held, const std::string& from, const std::string& into) -> std::map<std::string, std::string> {
     return held | std::views::filter([&](const auto& row) { return inside(row.first, from); }) | std::views::transform([&](const auto& row) {
         return std::pair{joined(into, row.first.substr(from.empty() ? 0U : from.size() + (row.first[from.size()] == '.' ? 1U : 0U))), row.second};
@@ -193,18 +177,17 @@ auto rebased(const std::map<std::string, std::string>& held, const std::string& 
 }
 
 auto fields_of(const Listed& listed) -> std::vector<Field> {
-    std::vector<std::pair<std::uint32_t, Field>> made{};
+    std::vector<Field> made{};
     const auto keep = [&](std::string_view path, std::uint32_t offset, auto add) {
         const std::string key{path.substr(0U, path.find('['))};
-        const auto found = std::ranges::find(made, key, [](const auto& row) static { return row.second.key; });
-        auto& field = found != made.end() ? found->second : made.emplace_back(offset, Field{.key = key, .many = path.ends_with(']')}).second;
-        add(field);
+        const auto found = std::ranges::find(made, key, &Field::key);
+        add(found != made.end() ? *found : made.emplace_back(Field{.key = key, .offset = offset, .many = path.ends_with(']')}));
     };
     const auto own = std::views::filter([](const auto& held) static { return !std::string_view{held.path}.contains('.'); });
     std::ranges::for_each(listed.parameters | own, [&](const material_parameter& control) { keep(control.path, control.offset, [&](Field& field) { field.controls.push_back(&control); }); });
     std::ranges::for_each(listed.members | own, [&](const material_member& member) { keep(member.path, member.offset, [&](Field& field) { field.members.push_back(&member); }); });
-    std::ranges::stable_sort(made, {}, &std::pair<std::uint32_t, Field>::first);
-    return made | std::views::transform(&std::pair<std::uint32_t, Field>::second) | std::ranges::to<std::vector>();
+    std::ranges::stable_sort(made, {}, &Field::offset);
+    return made;
 }
 
 auto place_of(const Stage& stage, std::string_view path) -> std::string {
@@ -242,24 +225,19 @@ struct Reader {
 
     // --- [BASES]
 
+    auto lay(const Listed& part, const material_preset& preset, const std::string& root, std::size_t offset, const Spot& spot) -> std::expected<void, Refusal> {
+        const auto names = rebased(graphics::materials::named(viewed(preset.entries, preset.entry_count)), {}, root);
+        clear(spot);
+        std::ranges::copy(viewed(static_cast<const std::byte*>(preset.record), part.size).subspan(spot.offset - offset, spot.size), std::span{stage.record}.subspan(spot.offset).begin());
+        stage.names.merge(rebased(names, spot.path, spot.path));
+        stage.bases.merge(root == spot.path ? std::map<std::string, std::string>{{root, preset.name}} : std::map<std::string, std::string>{});
+        return {};
+    }
+
     auto stand(const Listed& part, const Spot& spot, const std::string& place, id named) -> std::expected<void, Refusal> {
-        auto* const text = as<NSString*>(named);
-        const auto name = text_of(text);
-        const auto found = text != nil ? part.preset(name) : std::nullopt;
-        const auto known = [&] {
-            return part.presets
-                   | std::views::transform([](const material_preset& held) static { return std::string_view{held.name}; })
-                   | std::views::join_with(std::string_view{", "})
-                   | std::ranges::to<std::string>();
-        };
-        const auto copy = [&] -> std::expected<void, Refusal> {
-            clear(spot);
-            std::ranges::copy(graphics::materials::viewed(static_cast<const std::byte*>(found->record), part.size), std::span{stage.record}.subspan(spot.offset).begin());
-            stage.names.merge(rebased(graphics::materials::named(graphics::materials::viewed(found->entries, found->entry_count)), {}, spot.path));
-            stage.bases.insert_or_assign(spot.path, name);
-            return {};
-        };
-        return found ? copy() : refused(place, std::format("stands on {}, no preset of {}, which has {}", shown(named), part.name, known()));
+        const auto found = part.preset(text_of(as<NSString*>(named)));
+        return found ? lay(part, *found, spot.path, spot.offset, spot)
+                     : refused(place, std::format("stands on {}, no preset of {}, which has {:n:s}", shown(named), part.name, part.presets | std::views::transform(&material_preset::name)));
     }
 
     auto restore(const Spot& spot, const std::string& place) -> std::expected<void, Refusal> {
@@ -268,16 +246,7 @@ struct Reader {
             const auto& [nearest, name] = *std::ranges::max_element(around, {}, [](const auto& row) static { return row.first.size(); });
             const auto member = std::ranges::find(whole.get().members, nearest, [](const material_member& held) static { return std::string{held.path}; });
             const auto& part = nearest.empty() ? whole.get() : *library.get().record(member->part);
-            const auto offset = nearest.empty() ? 0UZ : std::size_t{member->offset};
-            const auto preset = part.preset(name);
-            const bool own = nearest == spot.path;
-            const auto names = rebased(graphics::materials::named(graphics::materials::viewed(preset->entries, preset->entry_count)), {}, nearest);
-            clear(spot);
-            std::ranges::copy(
-                graphics::materials::viewed(static_cast<const std::byte*>(preset->record), part.size).subspan(spot.offset - offset, spot.size), std::span{stage.record}.subspan(spot.offset).begin());
-            stage.names.merge(rebased(names, spot.path, spot.path));
-            stage.bases.merge(own ? std::map<std::string, std::string>{{spot.path, name}} : std::map<std::string, std::string>{});
-            return {};
+            return lay(part, *part.preset(name), nearest, nearest.empty() ? 0UZ : std::size_t{member->offset}, spot);
         };
         return around.empty() ? refused(place, "stands on no preset to return to") : returned();
     }
@@ -287,7 +256,8 @@ struct Reader {
     static auto number(id _Nullable value, const std::string& place, material_scalar scalar) -> std::expected<double, Refusal> {
         auto* const held = as<NSNumber*>(value);
         const auto stated = held.doubleValue;
-        const auto [least, most] = limits_of(scalar);
+        const auto [least, most] = graphics::materials::with_scalar(
+            scalar, [](auto zero) static { return std::pair{static_cast<double>(std::numeric_limits<decltype(zero)>::lowest()), static_cast<double>(std::numeric_limits<decltype(zero)>::max())}; });
         const bool beyond = stated < least || stated > most;
         const bool real = scalar == material_scalar_float32;
         return held == nil                                                       ? refused(place, std::format("is {}, no number", value != nil ? shown(value) : "missing"))
@@ -319,11 +289,10 @@ struct Reader {
         const auto count = [&](id value, const std::string& at, std::uint32_t& into) {
             return number(value, at, material_scalar_uint32).transform([&](double found) { into = static_cast<std::uint32_t>(found); });
         };
-        const auto kinds = library.get().cases.find("material_field_kind");
         const auto kind = [&](id value, const std::string& at) -> std::expected<void, Refusal> {
-            const auto found = kinds->second.find(text_of(as<NSString*>(value)));
-            held.kind = found != kinds->second.end() ? static_cast<material_field_kind>(found->second) : held.kind;
-            return found != kinds->second.end() ? std::expected<void, Refusal>{} : refused(at, std::format("is {}, no kind of field", shown(value)));
+            const auto found = library.get().kinds.find(text_of(as<NSString*>(value)));
+            held.kind = found != library.get().kinds.end() ? found->second : held.kind;
+            return found != library.get().kinds.end() ? std::expected<void, Refusal>{} : refused(at, std::format("is {}, no kind of field", shown(value)));
         };
         const auto property = [&](id value, const std::string& at) -> std::expected<void, Refusal> {
             const auto found = std::ranges::find(library.get().channels, text_of(as<NSString*>(value)), [](const material_channel& channel) static { return std::string{channel.name}; });
@@ -399,17 +368,10 @@ struct Reader {
                                                                                          .transform(keep);
     }
 
-    auto choose(const material_parameter& control, const Spot& spot, const std::string& place, NSString* name) -> std::expected<void, Refusal> {
-        const auto index = static_cast<std::size_t>(std::ranges::distance(whole_controls(control).data(), &control));
-        const auto prefix = owner(control).enumerations[index] + "_";
-        const auto cases = graphics::materials::viewed(control.cases, control.case_count);
+    auto choose(const Listed& part, const material_parameter& control, const Spot& spot, const std::string& place, NSString* name) -> std::expected<void, Refusal> {
+        const auto prefix = part.enumerations[static_cast<std::size_t>(std::ranges::distance(part.parameters.data(), &control))] + "_";
+        const auto cases = viewed(control.cases, control.case_count);
         const auto found = std::ranges::find(cases, prefix + text_of(name), [](const material_case& held) static { return std::string{held.name}; });
-        const auto known = [&] {
-            return cases
-                   | std::views::transform([&](const material_case& held) { return std::string_view{held.name}.substr(prefix.size()); })
-                   | std::views::join_with(std::string_view{", "})
-                   | std::ranges::to<std::string>();
-        };
         const auto entry = [&] -> std::expected<void, Refusal> {
             wanted.push_back({.path = spot.path, .place = place, .name = text_of(name), .offset = spot.offset, .scalar = control.scalar});
             return {};
@@ -419,27 +381,22 @@ struct Reader {
             return {};
         };
         return control.case_count == 0U && control.scalar != material_scalar_float32 ? entry()
-               : found != cases.end()
-                   ? chosen()
-                   : refused(place, control.case_count > 0U ? std::format("is {}, none of {}", quoted(text_of(name)), known()) : std::format("is {}, no number", quoted(text_of(name))));
+               : found != cases.end() ? chosen()
+                                      : refused(place,
+                                            control.case_count > 0U ? std::format("is {}, none of {:n:s}", quoted(text_of(name)), cases | std::views::transform([&](const material_case& held) {
+                                                return std::string_view{held.name}.substr(prefix.size());
+                                            }))
+                                                                    : std::format("is {}, no number", quoted(text_of(name))));
     }
 
-    auto owner(const material_parameter& control) const -> const Listed& {
-        const auto holds = [&](const auto& listed) { return !listed->parameters.empty() && &control >= listed->parameters.data() && &control <= &listed->parameters.back(); };
-        const auto found = std::ranges::find_if(library.get().components, holds);
-        return found != library.get().components.end() ? **found : **std::ranges::find_if(library.get().listings, holds);
-    }
-
-    auto whole_controls(const material_parameter& control) const -> std::span<const material_parameter> { return owner(control).parameters; }
-
-    auto set(const material_parameter& control, const Spot& spot, const std::string& place, id value) -> std::expected<void, Refusal> {
+    auto set(const Listed& part, const material_parameter& control, const Spot& spot, const std::string& place, id value) -> std::expected<void, Refusal> {
         const auto size = graphics::materials::scalar_size(control.scalar);
         const auto lanes = spot.size / size;
         NSDictionary<NSString*, id>* const law = as<NSDictionary*>(value);
         NSArray* const row = lanes > 1U ? as<NSArray*>(value) : nil;
         const auto each_lane = [&] {
             return each(std::views::indices(std::size_t{row.count}), [&](std::size_t lane) {
-                return set(control, {.path = std::format("{}[{}]", spot.path, lane), .offset = spot.offset + lane * size, .size = size}, std::format("{}[{}]", place, lane), row[lane]);
+                return set(part, control, {.path = std::format("{}[{}]", spot.path, lane), .offset = spot.offset + lane * size, .size = size}, std::format("{}[{}]", place, lane), row[lane]);
             });
         };
         const auto fixed = [&] -> std::expected<void, Refusal> {
@@ -450,7 +407,7 @@ struct Reader {
                : law != nil         ? vary(law, control, spot, place)
                : row != nil ? row.count == lanes || (control.color != 0U && row.count + 1U == lanes) ? each_lane() : refused(place, std::format("needs {} numbers, not {}", lanes, shown(value)))
                : lanes > 1U ? refused(place, std::format("needs {} numbers, not {}", lanes, shown(value)))
-               : as<NSString*>(value) != nil ? choose(control, spot, place, value)
+               : as<NSString*>(value) != nil ? choose(part, control, spot, place, value)
                                              : fixed();
     }
 
@@ -514,7 +471,7 @@ struct Reader {
                                            : rebuilt();
     }
 
-    auto give(const Field& field, const std::string& path, std::size_t offset, const std::string& place, id value) -> std::expected<void, Refusal> {
+    auto give(const Listed& part, const Field& field, const std::string& path, std::size_t offset, const std::string& place, id value) -> std::expected<void, Refusal> {
         const auto spot = [&](const material_parameter& control) {
             return Spot{.path = joined(path, control.path), .offset = offset + control.offset, .size = control.lanes * graphics::materials::scalar_size(control.scalar)};
         };
@@ -529,12 +486,12 @@ struct Reader {
             return value == NSNull.null                  ? restore({.path = joined(path, field.key), .offset = first.offset, .size = last.offset + last.size - first.offset}, place)
                    : list.count != field.controls.size() ? refused(place, std::format("needs a list of {}, not {}", field.controls.size(), shown(value)))
                                                          : each(std::views::indices(field.controls.size()), [&](std::size_t index) {
-                                                               return set(*field.controls[index], spot(*field.controls[index]), std::format("{}[{}]", place, index), list[index]);
+                                                               return set(part, *field.controls[index], spot(*field.controls[index]), std::format("{}[{}]", place, index), list[index]);
                                                            });
         };
         return !field.members.empty() ? field.many ? entries(field, path, offset, place, value) : single()
                : field.many           ? row()
-                                      : set(*field.controls.front(), spot(*field.controls.front()), place, value);
+                                      : set(part, *field.controls.front(), spot(*field.controls.front()), place, value);
     }
 
     auto state(const Listed& part, const Spot& spot, const std::string& place, id value) -> std::expected<void, Refusal> {
@@ -543,7 +500,7 @@ struct Reader {
         const auto change = [&](const Row& row) {
             const auto found = std::ranges::find(fields, row.key, &Field::key);
             const auto at = joined(place, row.key);
-            return found != fields.end() ? give(*found, spot.path, spot.offset, at, row.value) : refused(at, std::format("is no field of {}", part.name));
+            return found != fields.end() ? give(part, *found, spot.path, spot.offset, at, row.value) : refused(at, std::format("is no field of {}", part.name));
         };
         const auto changes = [&] { return each(pairs(without(stated, base_keys)), change); };
         return value == NSNull.null     ? restore(spot, place)
@@ -566,10 +523,7 @@ struct Reader {
             const auto near = std::ranges::find_if(cuts, [&](const std::string& part) { return around(part) != stage.names.end(); });
             const auto found = around(near != cuts.end() ? *near : std::string{});
             const auto name = [&] -> std::expected<void, Refusal> {
-                const auto at = std::string_view{found->first}.substr(found->first.rfind('[') + 1U);
-                const auto index = std::ranges::fold_left(
-                    at | std::views::take_while([](char digit) static { return digit != ']'; }), 0U, [](unsigned sum, char digit) static { return sum * 10U + static_cast<unsigned>(digit - '0'); });
-                graphics::materials::store(std::span{stage.record}.subspan(held.offset), held.scalar, static_cast<double>(index));
+                graphics::materials::store(std::span{stage.record}.subspan(held.offset), held.scalar, static_cast<double>(index_of(found->first.substr(found->first.rfind('[')))));
                 return {};
             };
             return found != stage.names.end() ? name() : refused(held.place, std::format("names {}, no entry around it", held.name));
@@ -590,10 +544,8 @@ auto checked(const material_library& library, const Stage& stage, const std::str
             [&](const material_varying& control) { return control.offset >= broken->offset && control.offset < broken->offset + broken->lanes * graphics::materials::scalar_size(broken->scalar); });
         const bool held = driver != varying.end();
         const auto fixed = std::views::indices(std::size_t{broken->lanes})
-                           | std::views::transform([&](std::size_t lane) { return written(static_cast<float>(graphics::materials::loaded(stage.record, *broken, lane))); })
-                           | std::views::join_with(std::string_view{", "})
-                           | std::ranges::to<std::string>();
-        const auto values = held ? std::format("{} to {}", written(driver->least.x), written(driver->most.x)) : fixed;
+                           | std::views::transform([&](std::size_t lane) { return written(static_cast<float>(graphics::materials::loaded(stage.record, *broken, lane))); });
+        const auto values = held ? std::format("{} to {}", written(driver->least.x), written(driver->most.x)) : std::format("{:n:s}", fixed);
         return refused(joined(place, place_of(stage, broken->path)), std::format("{} {}, outside {} to {}", held ? "varies over" : "is", values, broken->least, broken->most));
     };
     return broken ? std::expected<void, Refusal>{outside()} : std::expected<void, Refusal>{};
@@ -654,7 +606,7 @@ struct Chain {
 // --- [WRITING] -------------------------------------------------------------------------
 
 auto block(char open, const std::vector<std::string>& items, char close, std::size_t indent) -> std::string {
-    const auto whole = std::format("{}{}{}", open, items | std::views::join_with(std::string_view{", "}) | std::ranges::to<std::string>(), close);
+    const auto whole = std::format("{}{:n:s}{}", open, items, close);
     const auto margin = std::string(indent + step, ' ');
     const auto rows = [&] {
         return std::format("{}\n{}{}\n{}{}", open, margin, items | std::views::join_with(std::format(",\n{}", margin)) | std::ranges::to<std::string>(), std::string(indent, ' '), close);
@@ -672,18 +624,10 @@ struct Writer {
 
     auto field(const Varied& varied, std::size_t indent) const -> std::string {
         const auto& held = varied.control.field;
-        const auto kind = library.get().cases
-                          | std::views::filter([](const auto& listed) static { return listed.first == "material_field_kind"; })
-                          | std::views::values
-                          | std::views::join
-                          | std::views::filter([&](const auto& row) { return row.second == held.kind; })
-                          | std::views::keys
-                          | std::views::take(1)
-                          | std::views::join
-                          | std::ranges::to<std::string>();
+        const auto kind = std::ranges::find(library.get().kinds, held.kind, &std::pair<const std::string, material_field_kind>::second);
         const auto property = std::ranges::find(library.get().channels, held.property, &material_channel::property);
         const auto* const lane = std::ranges::find(shared_lanes, held.lane, &std::pair<const char*, std::uint32_t>::second);
-        std::vector<std::string> rows{stated("kind", quoted(kind))};
+        std::vector<std::string> rows{stated("kind", quoted(kind != library.get().kinds.end() ? kind->first : std::string{}))};
         const auto add = [&](bool stands, const char* key, const auto& value) { rows.append_range(given(stands, key, value)); };
         const auto real = [&](const char* key, float value) { add(std::is_neq(value <=> 0.0F), key, [&] { return written(value); }); };
         const auto whole = [&](const char* key, std::uint32_t value) { add(value != 0U, key, [&] { return std::to_string(value); }); };
@@ -724,7 +668,7 @@ struct Writer {
         const auto at = offset + control.offset;
         const auto size = graphics::materials::scalar_size(control.scalar);
         const auto prefix = listed.enumerations[static_cast<std::size_t>(std::ranges::distance(listed.parameters.data(), &control))].size() + 1U;
-        const auto cases = graphics::materials::viewed(control.cases, control.case_count);
+        const auto cases = viewed(control.cases, control.case_count);
         const auto over = [&](std::size_t lane) {
             return std::ranges::find_if(
                 stage.get().varied, [&](const Varied& held) { return held.control.offset <= at + lane * size && at + lane * size < held.control.offset + held.control.lanes * sizeof(float); });
@@ -860,6 +804,13 @@ auto arranged(const material_library& library, std::vector<Stage> stages, std::s
 
 // --- [DESIGNS] -------------------------------------------------------------------------
 
+auto pictured(std::vector<Varied>& made, std::span<const Varied> held) -> void {
+    std::ranges::for_each(made, [&](Varied& varied) {
+        const auto same = std::ranges::find_if(held, [&](const Varied& known) { return !varied.path.empty() && known.path == varied.path && known.image != nil; });
+        varied.image = varied.image == nil && same != held.end() ? same->image : varied.image;
+    });
+}
+
 auto designed(const material_library& library, id value, std::span<const Stage> before = {}) -> std::expected<std::unique_ptr<material_design>, Refusal> {
     NSDictionary<NSString*, id>* const document = as<NSDictionary*>(value);
     auto* const formed = as<NSArray*>(document[@"formed"]);
@@ -868,12 +819,7 @@ auto designed(const material_library& library, id value, std::span<const Stage> 
     Chain chain{.library = library};
     const auto carried = [&] {
         const auto held = before | std::views::transform(&Stage::varied) | std::views::join | std::ranges::to<std::vector>();
-        std::ranges::for_each(chain.stages, [&](Stage& stage) {
-            std::ranges::for_each(stage.varied, [&](Varied& varied) {
-                const auto same = std::ranges::find_if(held, [&](const Varied& known) { return !varied.path.empty() && known.path == varied.path && known.image != nil; });
-                varied.image = varied.image == nil && same != held.end() ? same->image : varied.image;
-            });
-        });
+        std::ranges::for_each(chain.stages, [&](Stage& stage) { pictured(stage.varied, held); });
     };
     return document == nil                                     ? refused({}, "is no object")
            : !strays.empty()                                   ? refused(strays.front().key, "is no part of a design")
@@ -893,12 +839,6 @@ auto tokens(std::string_view place) -> std::vector<std::string> {
            | std::views::transform([](const auto& part) static { return part | std::ranges::to<std::string>(); })
            | std::views::filter([](const std::string& part) static { return part != "."; })
            | std::ranges::to<std::vector>();
-}
-
-auto index_of(const std::string& token) -> std::size_t {
-    return std::ranges::fold_left(token | std::views::filter([](char letter) static { return letter >= '0' && letter <= '9'; }), 0UZ, [](std::size_t sum, char digit) static {
-        return sum * 10U + static_cast<std::size_t>(digit - '0');
-    });
 }
 
 auto rebuilt(const material_design& design, const std::string& place, id value) -> std::expected<std::unique_ptr<material_design>, Refusal> {
@@ -935,10 +875,7 @@ auto edited(const material_design& design, const std::string& place, id value) -
         Reader reader{.library = design.library, .stage = *held, .whole = *design.library.get().listing(held->stage)};
         const auto carried = [&] {
             auto stages = design.stages;
-            std::ranges::for_each(reader.stage.varied, [&](Varied& varied) {
-                const auto known = std::ranges::find_if(held->varied, [&](const Varied& old) { return !varied.path.empty() && old.path == varied.path; });
-                varied.image = varied.image == nil && known != held->varied.end() ? known->image : varied.image;
-            });
+            pictured(reader.stage.varied, held->varied);
             stages[static_cast<std::size_t>(std::ranges::distance(design.stages.begin(), held))] = std::move(reader.stage);
             return arranged(design.library, std::move(stages), design.formed);
         };
@@ -948,7 +885,7 @@ auto edited(const material_design& design, const std::string& place, id value) -
 }
 
 auto created(const material_library& library, const material_graph& graph, std::span<const material_image> images) -> std::expected<std::unique_ptr<material_design>, Refusal> {
-    const auto nodes = graphics::materials::viewed(graph.nodes, graph.count);
+    const auto nodes = viewed(graph.nodes, graph.count);
     std::vector<Stage> stages{};
     const auto stage = [&](std::size_t index) -> std::expected<void, Refusal> {
         const auto node = graphics::materials::kept(nodes[index]);
@@ -968,7 +905,7 @@ auto created(const material_library& library, const material_graph& graph, std::
                 .name = node.name,
                 .before = node.before,
                 .second = node.second,
-                .names = node.names.empty() && preset ? graphics::materials::named(graphics::materials::viewed(preset->entries, preset->entry_count)) : node.names,
+                .names = node.names.empty() && preset ? graphics::materials::named(viewed(preset->entries, preset->entry_count)) : node.names,
                 .bases = node.base.empty() ? std::map<std::string, std::string>{} : std::map<std::string, std::string>{{{}, node.base}},
                 .varied = varied,
             });
@@ -1024,7 +961,7 @@ material_design::material_design(const material_library& held, std::vector<Stage
 auto material_design_read(const material_library* library, const char* text, size_t size, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
     return answered(target_of(error), contain([&] -> std::expected<void, Refusal> {
-        const auto held = graphics::materials::viewed(text, size);
+        const auto held = viewed(text, size);
         return parsed({held.data(), held.size()}).and_then([&](id value) { return designed(*library, value); }).transform(kept(design));
     }));
 }
@@ -1035,7 +972,7 @@ auto material_design_create(const material_library* library,
     size_t count,
     material_design* _Nullable* _Nonnull design,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(target_of(error), contain([&] -> std::expected<void, Refusal> { return created(*library, *graph, graphics::materials::viewed(images, count)).transform(kept(design)); }));
+    return answered(target_of(error), contain([&] -> std::expected<void, Refusal> { return created(*library, *graph, viewed(images, count)).transform(kept(design)); }));
 }
 
 auto material_design_edit(

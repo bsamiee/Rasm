@@ -255,7 +255,7 @@ static inline auto abraded(const material_abrasion abrasion, const Tool_path pat
         grooves.depth *= scale;
         grooves.curvature /= scale;
         grooves.curvature_spread /= scale;
-        grooves.density *= grade > 0U ? metal::powr(abrasion.abundance, float(grade)) : 1.0F;
+        grooves.density *= metal::pow(abrasion.abundance, float(grade));
         grooves.seed = pcg(uint3(grooves.seed, path.key, grade)).x;
         const Strand_sample marks = grooves.drawn<material_strand_candidates, true>(path.guide);
         return sum + Tooled_relief{marks.height * press, marks.spread * (press * press)};
