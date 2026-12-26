@@ -34,6 +34,9 @@ typedef struct ROLE(substance, 0.2F) material_alloy {
     metal_conductor metal MEANING("Measured index and extinction by wavelength");
     material_grains grains MEANING("Crystals of the ingot, seen where the finish bares them");
     material_tarnish tarnish MEANING("Film the alloy grows indoors");
+#ifdef __METAL_VERSION__
+    auto substrate(const struct Surface_state held) const -> struct Surface_state;
+#endif
     STAGE
 } material_alloy;
 
@@ -80,16 +83,18 @@ inline auto material_tarnish::operator()(const Surface_state held) const -> Surf
     return thickness > 0.0F ? filmed() : held;
 }
 
-inline auto material_alloy::operator()(const Surface_state held) const -> Surface_state {
+inline auto material_alloy::substrate(const Surface_state held) const -> Surface_state {
     const auto surface = with<&metal_surface_properties::conductor, &metal_surface_properties::edge>(held.surface, float4(float3(metal.reflectance), 1.0F), metal.edge);
     return held.replaced(surface, 1.0F, held.constituent);
 }
+
+inline auto material_alloy::operator()(const Surface_state held) const -> Surface_state { return substrate(held) >> grains >> tarnish; }
 
 inline auto material_metal::operator()(const Surface_state held) const -> Surface_state {
     material_grains bared = alloy.grains;
     bared.slope *= finish.etch;
     const Dual<2> waves = finish.swell(held.stock);
-    const Surface_state made = finish.worked(held >> alloy, waves) >> bared;
+    const Surface_state made = finish.worked(alloy.substrate(held), waves) >> bared;
     const Surface_state marked = made >> marks;
     const Dual<2> relief = marked.height - held.height - waves;
     const Surface_state aired = (marked.with<&Surface_state::height>(relief) >> alloy.tarnish).with<&Surface_state::height>(marked.height);

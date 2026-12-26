@@ -114,7 +114,7 @@
                 {
                     "name": "orthoclase",
                     "habit": { "share": 0.24, "size": 0.015, "spread": 0.45, "nucleation": 0.4, "width": 0.6, "thickness": 0.45, "faceting": 0.9, "raggedness": 0.1, "affinity": -0.3, "generation": 1 },
-                    "mineral": { "base": "orthoclase", "body": { "rim": [0.62, 0.44, 0.36], "core": [0.5, 0.28, 0.205], "zoning": 0.4 } }
+                    "mineral": { "base": "orthoclase", "body": { "rim": [0.753, 0.402, 0.305], "core": [0.63, 0.575, 0.49], "zoning": 0.4 } }
                 },
                 {
                     "name": "plagioclase",
@@ -124,7 +124,7 @@
                 {
                     "name": "orthoclase_2",
                     "habit": { "share": 0.17, "size": 0.0056, "spread": 0.5, "nucleation": 0.6, "width": 0.65, "thickness": 0.5, "faceting": 0.7, "raggedness": 0.25, "affinity": -0.4, "generation": 2 },
-                    "mineral": { "base": "orthoclase", "body": { "rim": [0.59, 0.41, 0.33], "core": [0.48, 0.265, 0.195], "zoning": 0.4 } }
+                    "mineral": { "base": "orthoclase", "body": { "rim": [0.59, 0.41, 0.33], "core": [0.63, 0.575, 0.49], "zoning": 0.4 } }
                 },
                 {
                     "name": "quartz",
@@ -132,8 +132,8 @@
                     "mineral": { "base": "quartz", "body": { "rim": [0.14, 0.13, 0.13], "core": [0.20300001, 0.1885, 0.1885], "zoning": 0.4 }, "spread": 0.4 }
                 }
             ],
-            "growth": { "domain": 0.013, "clustering": 0.7, "merging": 0.0003, "confluent": 1, "seed": 5 },
-            "finish": { "roughness": 0.03, "swell_pitch": 0.02, "easing": 0.0002, "chip": 0.00015, "chipping": 0.12 }
+            "growth": { "domain": 0.04, "clustering": 0.7, "merging": 0.0003, "confluent": 1, "seed": 5 },
+            "finish": { "roughness": 0.03, "wear": 0.00005, "swell_pitch": 0.02, "easing": 0.0002, "chip": 0.00015, "chipping": 0.12 }
         },
         "baltic_brown": {
             "phases": [

@@ -251,11 +251,11 @@
             "seed": 1
         },
         "waffle": {
-            "warp": { "yarn": "cable_cotton", "pitch": 0.0006, "crimp": 0.5, "compression": 0.3 },
-            "weft": { "yarn": "cable_cotton", "pitch": 0.0006, "crimp": 0.5, "compression": 0.3 },
+            "warp": { "yarn": { "base": "cable_cotton", "color": [0.42, 0.17, 0.035], "diameter": 0.00125 }, "pitch": 0.00143, "crimp": 0.5, "compression": 0.3 },
+            "weft": { "yarn": { "base": "cable_cotton", "color": [0.42, 0.17, 0.035], "diameter": 0.00125 }, "pitch": 0.00143, "crimp": 0.5, "compression": 0.3 },
             "ground": { "crossings": [3761243168, 2058311625, 100911605], "ends": 10, "picks": 10 },
             "hairs": "cotton",
-            "rise": 0.3,
+            "rise": 0.32,
             "seed": 1
         },
         "basket": {

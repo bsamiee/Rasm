@@ -230,11 +230,16 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const float2 point = held.stock.point.xy;
         const Pile_band band = sample_wale(wales, point.x, width);
         const Nap_tuft tuft = nap.tufted(point, width);
-        const float fiber = gradient_noise(branch(seed, 4U))(point / narrow, width / narrow).value / noise_deviation;
+        const auto variation = [&](const uint stream, const float size, const float deviation) {
+            const Dual<2> dye = gradient_noise(branch(seed, stream))(point / size, width / size);
+            const float visible = metal::saturate(1.0F - dye.variance / (noise_deviation * noise_deviation));
+            return deviation * (dye.value / noise_deviation - 0.5F * deviation * visible);
+        };
         const float span = metal::max(1.0F, (metal::abs(held.stock.dx.y) + metal::abs(held.stock.dy.y)) / pitch.y);
         const float2 range = point.y / pitch.y + 0.5F * span * float2(-1.0F, 1.0F);
         const float3 spun = metal::mix(float3(yarn.color), sett_mean(rows, float3(heather), dyes, range), heather_share);
-        const float3 color = metal::mix(spun, float3(yarn.blend), yarn.blend_share) * metal::exp(yarn.shade * tuft.rise.value / noise_deviation + yarn.fiber.mottle * fiber);
+        const float tone = variation(5U, metal::max(nap.clump, narrow), yarn.shade) + variation(4U, narrow, yarn.fiber.mottle);
+        const float3 color = metal::mix(spun, float3(yarn.blend), yarn.blend_share) * metal::exp(tone);
         const float left = sheared(point, width);
         const float reach = metal::max(0.5F * figure.cell(), 0.5F * width);
         const auto height_at = [&](const float2 shift) { return sheared(point + shift, width) - sheared(point - shift, width); };

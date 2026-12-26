@@ -174,8 +174,7 @@ typedef struct material_domain {
     metal_wrap_mode_code down MEANING("What lies past the top and bottom edges, periodic for a tile");
     float overlap MEANING("Meters over which a tile may cut from one end of the surface to the other, 0 where every stage repeats by itself");
     float feather MEANING("Meters the surfaces blend over along that cut");
-    uint32_t padding PARAMETER(parameter_unit_one, 0, 32767, "Texels the planes carry the edge of each chart past the coverage of positions, in every plane but coverage itself, 0 for none")
-        USUAL(0, 32);
+    uint32_t padding PARAMETER(parameter_unit_one, 0, 32767, "Output texels to extend covered chart values within the window in every plane except coverage, 0 for none") USUAL(0, 32);
     uint32_t reserved;
 } material_domain;
 
@@ -237,7 +236,7 @@ typedef struct material_environment {
 } material_environment;
 
 typedef struct material_plane {
-    void* texture MEANING("Texture of the size of the domain, in any format compute shaders write, that no other queue uses during the bake");
+    void* texture MEANING("Texture of the output size, in any format compute shaders write, that no other queue uses during the bake");
     material_property property;
     float least MEANING("Value the format's 0 stands for");
     float most MEANING("Value the format's 1 stands for, equal to least to store the value itself");
@@ -245,13 +244,15 @@ typedef struct material_plane {
 } material_plane;
 
 typedef struct material_bake {
-    material_domain domain;
+    material_domain domain MEANING("Full source grid for placement, surroundings and weathering, including texels outside the output window");
     material_environment environment;
     const material_plane* _Nullable planes;
     size_t plane_count;
     void* _Nullable rows MEANING("Array texture receiving rows of material_texel, one slice for each bit set in row_mask");
     uint32_t row_mask;
     scheduling_pace pace;
+    metal_grid_origin first MEANING("First source texel of the window. The rows and every plane have the same output width and height");
+    uint32_t reduction MEANING("Source texels per side of each output texel, 0 or 1 for native size. Each square must fit inside the domain and the device's working memory");
 } material_bake;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

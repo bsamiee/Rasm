@@ -76,6 +76,17 @@ typedef struct material_varying {
 
 static_assert(sizeof(material_curve) == 68U && sizeof(material_field) == 128U && sizeof(material_varying) == 176U);
 
+#ifdef __cplusplus
+
+enum { material_reduction_texels = 1024 };
+
+struct Material_area {
+    material_texel mean;
+    float largest;
+};
+
+#endif
+
 #ifdef __METAL_VERSION__
 
 struct Bake_pixel {

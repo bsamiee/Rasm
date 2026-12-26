@@ -51,7 +51,8 @@ struct Vector_layers {
         const uint paint = outlines.shapes[shape].paint;
         const vector_placement placement = outlines.placements[shape];
         const device uint* const cached = placement.mesh.rounds > 0U ? outlines.areas + mesh_offset(view, placement, pixel) : nullptr;
-        return paint == vector_none ? float4(1.0F) : paint_color<Meshes>(paints[paint], stops, mesh, hulls, view.encoding, view.dither, shading::sample_position(pixel), unprojected, cached);
+        const metal::float3x3 scene = unprojected;
+        return paint == vector_none ? float4(1.0F) : paint_color<Meshes>(paints[paint], stops, mesh, hulls, view.encoding, view.dither, shading::sample_position(pixel), scene, cached);
     }
 
     [[gnu::noinline]] auto masked(const thread Mask_product& start, const uint stop, const uint2 pixel) const -> Mask_product {

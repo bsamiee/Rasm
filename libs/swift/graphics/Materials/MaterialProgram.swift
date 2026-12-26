@@ -23,6 +23,8 @@ public import ShadingLayout
         public var overlap: Float = 0
         public var feather: Float = 0
         public var padding: Int = 0
+        public var first: GridOrigin = .init()
+        public var reduction: UInt32 = 1
 
         public static func tile(spanning width: Float, texels: SIMD2<Int>) -> Self {
             let pitch = width / Float(texels.x)
@@ -196,12 +198,16 @@ public import ShadingLayout
         let descriptor = MTLTextureDescriptor()
         descriptor.textureType = .type2DArray
         descriptor.pixelFormat = .rgba32Float
-        (descriptor.width, descriptor.height, descriptor.arrayLength) = (domain.width, domain.height, rowMask.nonzeroBitCount)
+        let factor = Int(max(1, domain.reduction))
+        try RenderingError.require(domain.width >= Int(domain.first.x) + factor && domain.height >= Int(domain.first.y) + factor, .parameters)
+        descriptor.width = (domain.width - Int(domain.first.x)) / factor
+        descriptor.height = (domain.height - Int(domain.first.y)) / factor
+        descriptor.arrayLength = rowMask.nonzeroBitCount
         descriptor.usage = [.shaderRead, .shaderWrite]
         descriptor.storageMode = .private
         let rows = try library.device.texture(descriptor)
         try await bake([], over: domain, rows: rows, rowMask: rowMask, environment: environment, pace: pace)
-        return BakedMaterial(rows: rows, texel: domain.placement.texel, rowMask: rowMask)
+        return BakedMaterial(rows: rows, texel: domain.placement.texel * Float(factor), rowMask: rowMask)
     }
 
     @concurrent public func sample(_ property: MaterialProperty, at points: [SIMD3<Float>], footprint: Float) async throws(RenderingError) -> [SIMD4<Float>] {
@@ -230,7 +236,7 @@ public import ShadingLayout
             CollectionOfOne(
                 MaterialBake(
                     domain: domain.record, environment: surroundings.record(in: arena), planes: arena.copy(stored), planeCount: stored.count, rows: rows.map { unsafe opaque($0) },
-                    rowMask: rows.map { rowMask ?? BakedMaterial.prefixMask($0.arrayLength) } ?? 0, pace: pace)))
+                    rowMask: rows.map { rowMask ?? BakedMaterial.prefixMask($0.arrayLength) } ?? 0, pace: pace, first: domain.first, reduction: domain.reduction)))
     }
 }
 

@@ -138,6 +138,85 @@ auto seam_weight(const device float* const cuts, const constant Material_region&
 
 // --- [EXPORT]
 
+[[gnu::always_inline]] auto adding(const Material_area& held, const thread material_texel& next) -> Material_area {
+    const auto& mean = held.mean;
+    const float largest = held.largest;
+    const float covered = mean.coverage + next.coverage;
+    const float area = next.coverage / covered;
+    const float visible = next.coverage * next.surface.opacity;
+    const float share = safe_div(visible, mean.coverage * mean.surface.opacity + visible, area);
+    const auto average = [&](const auto a, const auto b) { return metal::mix(a, b, share); };
+    const auto spread = [&](const float2 d) { return share * (1.0F - share) * float3(metal::dot(d, d), d.x * d.x - d.y * d.y, 2.0F * d.x * d.y); };
+    const float3 base = spread(float2(next.slope) - float2(mean.slope));
+    const float3 coat = spread(float2(next.coat_slope) - float2(mean.coat_slope));
+    const auto& a = mean.surface;
+    const auto& b = next.surface;
+    const auto fourth = [](const float r) { return r * r * (r * r); };
+    const float power = average(fourth(a.roughness), fourth(b.roughness));
+    const float2 moment = average(fourth(a.roughness) * a.anisotropy, fourth(b.roughness) * b.anisotropy);
+    const float density = average(mean.glint_density, next.glint_density);
+    const auto glints = [](const auto& at) { return at.glint_density * at.glint_roughness * at.glint_roughness; };
+    const auto& identity = mean.coverage == 0.0F || visible > largest ? next : mean;
+    const float haze = average(a.haze, b.haze);
+    const float hazy = safe_div(share * b.haze, haze, share);
+    return {
+        {
+            .surface = with<&metal_surface_properties::roughness,
+                &metal_surface_properties::anisotropy,
+                &metal_surface_properties::haze,
+                &metal_surface_properties::haze_spread,
+                &metal_surface_properties::haze_crossing>(phase_mixed(a, b, area),
+                metal::sqrt(metal::sqrt(power)),
+                safe_div(moment, float2(power)),
+                haze,
+                metal::mix(a.haze_spread, b.haze_spread, hazy),
+                metal::mix(a.haze_crossing, b.haze_crossing, hazy)),
+            .height = average(mean.height, next.height),
+            .slope = average(float2(mean.slope), float2(next.slope)),
+            .slope_variance = average(mean.slope_variance, next.slope_variance) + base.x,
+            .coat_height = average(mean.coat_height, next.coat_height),
+            .coat_slope = average(float2(mean.coat_slope), float2(next.coat_slope)),
+            .coat_slope_variance = average(mean.coat_slope_variance, next.coat_slope_variance) + coat.x,
+            .pores = average(mean.pores, next.pores),
+            .moisture = average(mean.moisture, next.moisture),
+            .oxide = average(mean.oxide, next.oxide),
+            .deposit = average(mean.deposit, next.deposit),
+            .wear = average(mean.wear, next.wear),
+            .edge_distance = average(mean.edge_distance, next.edge_distance),
+            .worn = average(mean.worn, next.worn),
+            .coverage = covered,
+            .sky = average(float3(mean.sky), float3(next.sky)),
+            .visibility = average(mean.visibility, next.visibility),
+            .convexity = average(float2(mean.convexity), float2(next.convexity)),
+            .loose = average(mean.loose, next.loose),
+            .water = average(mean.water, next.water),
+            .element = identity.element,
+            .constituent = identity.constituent,
+            .region = identity.region,
+            .runoff = average(float2(mean.runoff), float2(next.runoff)),
+            .washed = average(mean.washed, next.washed),
+            .part = identity.part,
+            .glint_density = density,
+            .glint_roughness = metal::sqrt(safe_div(average(glints(mean), glints(next)), density)),
+            .spread_slope = average(float2(mean.spread_slope), float2(next.spread_slope)),
+            .slope_covariance = average(float2(mean.slope_covariance), float2(next.slope_covariance)) + base.yz,
+            .coat_slope_covariance = average(float2(mean.coat_slope_covariance), float2(next.coat_slope_covariance)) + coat.yz,
+        },
+        metal::max(largest, visible),
+    };
+}
+
+auto coverage_at(metal::texture2d<float, metal::access::read> positions, const constant Material_region& region, const uint2 local) -> float {
+    return metal::is_null_texture(positions) ? 1.0F : positions.read(uint2(region.continued.x, region.continued.y) + local).a;
+}
+
+auto write_rows(metal::texture2d_array<float, metal::access::write> rows, const constant Material_region& region, const Bake_pixel texel, const thread material_texel& held) -> void {
+    each_row(held, [&](const uint row, const float4 value) {
+        (region.rows >> row & 1U) != 0U ? rows.write(value, texel.stored, material_row_slice(region.rows, row)) : void();
+        return 0;
+    });
+}
+
 auto encode_channels(const float4 value, const constant Material_region& region, const float4) -> float4 {
     return metal::select(float4(0.0F, 0.0F, 0.0F, 1.0F), value * region.scale + region.bias, uint4(0U, 1U, 2U, 3U) < region.lanes);
 }
@@ -364,12 +443,30 @@ auto encode_channels(const float4 value, const constant Material_region& region,
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* state [[buffer(3)]]) {
     const Bake_pixel texel{region};
-    const float coverage = metal::is_null_texture(positions) ? 1.0F : positions.read(texel.pixel).a;
+    const float coverage = coverage_at(positions, region, texel.pixel - uint2(region.first.x, region.first.y));
     const material_texel held = coverage > 0.0F ? texel_of(state[texel.index], coverage) : material_texel{};
-    each_row(held, [&](const uint row, const float4 value) {
-        (region.rows >> row & 1U) != 0U ? rows.write(value, texel.stored, material_row_slice(region.rows, row)) : void();
-        return 0;
+    write_rows(rows, region, texel, held);
+}
+
+[[kernel]] void material_reduce(metal::texture2d_array<float, metal::access::write> rows [[texture(0)]],
+    metal::texture2d<float, metal::access::read> positions [[texture(1)]],
+    constant Material_region& region [[buffer(2)]],
+    const device Surface_state* state [[buffer(3)]],
+    device Material_area* partials [[buffer(4)]]) {
+    const Bake_pixel texel{region};
+    const uint factor = region.words;
+    const uint samples = factor * factor;
+    const uint remaining = samples - region.word;
+    const uint2 output = texel.pixel - uint2(region.first.x, region.first.y);
+    const uint slot = output.y * (region.stride / factor) + output.x;
+    const Material_area previous = partials != nullptr && region.word != 0U ? partials[slot] : Material_area{};
+    const auto area = fold(Steps<material_reduction_texels>(remaining), previous, [&](const uint offset, const Material_area& held) __attribute__((always_inline)) {
+        const uint child = region.word + offset;
+        const uint2 local = output * factor + uint2(child % factor, child / factor);
+        const float coverage = coverage_at(positions, region, local);
+        return coverage > 0.0F ? adding(held, texel_of(state[local.y * region.stride + local.x], coverage)) : held;
     });
+    remaining > material_reduction_texels ? void(partials[slot] = area) : write_rows(rows, region, texel, with<&material_texel::coverage>(area.mean, area.mean.coverage / float(samples)));
 }
 
 template <typename Channel>

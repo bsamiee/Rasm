@@ -104,8 +104,13 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                 Trees.Find(pane).Exists(tree => VisibleIn(tree, target, path))
                 || Map.Sampled.Find(pane).Exists(tree => VisibleIn(tree, Map.SampledFrames.Find(pane).IfNone(target), path))));
 
+    private SKRect VisibleBounds(PaneFrame frame)
+        => frame.Plane == PanePlane.Docked
+            ? Stage.Panel.Map(static panel => panel.Frame).IfNone(frame.Frame)
+            : Stage.Detached(frame.Region).IfNone(Stage.Bounds);
+
     private bool VisibleIn(PaneTree tree, PaneFrame frame, Seq<Key> path) {
-        SKRect bounds = Stage.Detached(frame.Region).IfNone(Stage.Bounds);
+        SKRect bounds = VisibleBounds(frame);
         return (from layout in tree.Index.Find(path)
                 from place in tree.Places.Find(path)
                 from extents in Damage.Extents(layout, place)
@@ -119,10 +124,10 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
         => Stage.Activity != Activity.Hidden && path.Head.Exists(pane => Closing.ContainsKey(pane)
             || Map.PresentedFrame(pane).Exists(frame => Damage.Extents(exit.Last, exit.Place)
                 .Exists(extents => NodePlace.Absolute(extents, frame.Frame.Location)
-                    .IntersectsWith(Stage.Detached(frame.Region).IfNone(Stage.Bounds)))));
+                    .IntersectsWith(VisibleBounds(frame)))));
 
     private bool IsPaneVisible(PaneFrame frame, NodaTime.Duration now) {
-        SKRect stageBounds = Stage.Detached(frame.Region).IfNone(Stage.Bounds);
+        SKRect stageBounds = VisibleBounds(frame);
         return Stage.Activity != Activity.Hidden && (frame.Frame.IntersectsWith(stageBounds)
             || Tweens.Pane(frame.Pane, new Tween(frame.Frame, Fraction.MaxValue), now).Bounds().IntersectsWith(stageBounds));
     }
@@ -341,7 +346,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
 
     private Tween Entered(PaneFrame frame, PaneContent content, LayoutNode root) {
         Tween final = new(frame.Frame, Fraction.MaxValue);
-        float middle = Stage.Detached(frame.Region).IfNone(Stage.Bounds).MidX;
+        float middle = VisibleBounds(frame).MidX;
         return (root.Style.Motion == MotionLevel.Full, Arrival(content, frame)) switch {
             (_, Entrance.Cut) => final,
             (false, Entrance) or (true, Entrance.Fade) => final with { Alpha = Fraction.MinValue },

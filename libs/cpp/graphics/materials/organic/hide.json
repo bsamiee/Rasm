@@ -82,7 +82,17 @@
     "material_strands": { "scars": { "length": 0.05, "length_spread": 1.0, "width": 0.0011, "width_spread": 0.8, "depth": 5e-5, "depth_spread": 0.7, "curvature_spread": 14.0, "orientation_spread": 3.0, "density": 0.012, "density_spread": 1.0, "taper": 0.7, "seed": 8 } },
     "material_hide": {
         "calf": { "body": "crust", "anatomy": "side", "folds": "folded", "grain": "fine", "follicles": [{ "name": "cattle", "base": "cattle" }], "scars": "scars", "uptake": 0.6, "matting": 0.5, "diffuse_roughness": 0.4, "seed": 1 },
-        "cow": { "body": "crust", "anatomy": "side", "grain": "pebble", "follicles": [{ "name": "cattle", "base": "cattle" }], "uptake": 0.6, "matting": 0.55, "diffuse_roughness": 0.4, "seed": 2 },
+        "cow": {
+            "body": "crust",
+            "anatomy": { "base": "side", "heading": 1.5708 },
+            "folds": { "base": "folded", "steepness": 0.3 },
+            "grain": { "base": "pebble", "steepness": 0.45, "coarsening": 1.4, "lines": { "across": 0.034, "along": 0.06 } },
+            "follicles": [{ "name": "cattle", "base": "cattle" }],
+            "uptake": 0.6,
+            "matting": 0.55,
+            "diffuse_roughness": 0.4,
+            "seed": 2
+        },
         "goat": {
             "body": "crust",
             "anatomy": "side",

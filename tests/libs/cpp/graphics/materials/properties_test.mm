@@ -301,8 +301,7 @@ TEST_CASE("the first small squares of a material end, bare, weathered and sample
         test::metal::report(std::format("{}{}", tried.name, running));
         const double before = bakery().usage().seconds;
         const auto samples = bakery().sample(tried.chain, std::size_t{first_square.width} * first_square.height);
-        CHECK((tried.chain.back().stage == "material_weathering" ? !samples && samples.error().kind == test::metal::Compute_failure::feature
-                                                               : samples && bakery().usage().seconds > before));
+        CHECK((tried.chain.back().stage == "material_weathering" ? !samples && samples.error().kind == test::metal::Compute_failure::feature : samples && bakery().usage().seconds > before));
     });
 }
 
@@ -438,9 +437,10 @@ TEST_CASE("a bake holds the same texels at any split and origin", "[native][gpu]
     constexpr std::uint32_t across = 120U;
     constexpr std::uint32_t down = 7U;
     constexpr Region part{.origin = {across * whole.texel, down * whole.texel}, .texel = whole.texel, .width = whole.width - across, .height = whole.height - down};
+    constexpr Region window{.texel = whole.texel, .width = part.width, .height = part.height, .first = {.x = across, .y = down}, .source_width = whole.width, .source_height = whole.height};
     each_case([&](const Case& tried) {
         const auto first = baked(tried.chain, whole);
-        const auto second = baked(tried.chain, part);
+        const auto second = baked(tried.chain, tried.chain.back().stage == "material_weathering" ? window : part);
         const auto moved = std::ranges::count_if(std::views::indices(second.values.size()), [&](std::size_t at) {
             const std::size_t property = at % Baked::lanes;
             const std::size_t x = at / Baked::lanes % part.width;
@@ -478,7 +478,7 @@ TEST_CASE("a tile closes without a seam", "[native][gpu][materials]") {
 TEST_CASE("a coarse bake is the mean of a fine one", "[native][gpu][materials]") {
     constexpr std::uint32_t block = 8U;
     constexpr Region fine{.texel = 0x1p-11F, .width = 256U, .height = 256U};
-    constexpr Region coarse{.texel = fine.texel * block, .width = fine.width / block, .height = fine.height / block};
+    constexpr Region coarse{.texel = fine.texel * block, .width = fine.width / block, .height = fine.height / block, .reduction = block};
     each_case([&](const Case& tried) {
         const auto detail = baked(tried.chain, fine);
         const auto overview = baked(tried.chain, coarse);
@@ -494,7 +494,9 @@ TEST_CASE("a coarse bake is the mean of a fine one", "[native][gpu][materials]")
             return std::views::zip_transform([](double square, double mean) static { return square - mean * mean; }, coarsened(detail, block, power), coarsened(detail, block, slope))
                    | std::ranges::to<std::vector>();
         };
-        const auto lobe = [](const Baked& from, std::size_t x, std::size_t y) static { return std::pow(gloss(from, x, y), 4.0F); };
+        const auto lobe = [](const Baked& from, std::size_t x, std::size_t y) static {
+            return std::pow(from.at(material_property_roughness, x, y), 4.0F) + from.at(material_property_slope_variance, x, y);
+        };
         const auto widened = std::views::zip_transform(
                                  [](double own, double x, double y) static { return std::sqrt(std::sqrt(std::min(1.0, own + x + y))); }, coarsened(detail, block, lobe), steepness(0U), steepness(1U))
                              | std::ranges::to<std::vector>();

@@ -47,6 +47,9 @@ public sealed record MaterialPasses {
 }
 
 public sealed record MaterialBaking(material_placement Placement) {
+    public Option<PixelExtent> Source { get; init; }
+    public metal_grid_origin First { get; init; }
+    public uint Reduction { get; init; } = 1u;
     public Seq<MaterialPlane> Planes { get; init; }
     public Option<(IMTLTexture Texture, uint Mask)> Rows { get; init; }
     public Option<MaterialAtlas> Atlas { get; init; }
@@ -214,7 +217,7 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
                        raster.Add(plane.Property, Read(plane.Texture, extent, plane.Property.Channel.Lanes, new PixelContent.Values()))));
                }))
            from maps in IO.lift(MaterialMaps.Of(result.Values, result.Planes))
-           select maps with { Span = baking.Pitch * extent.Width, Edges = baking.Edges };
+           select maps with { Span = baking.Pitch * uint.Max(1u, baking.Reduction) * extent.Width, Edges = baking.Edges };
 
     private IO<T> Baked<T>(TexturePool textures, PixelExtent extent, MaterialBaking baking, Seq<material_property> properties, Func<Seq<MaterialPlane>, IO<T>> read)
         => (from destinations in properties.MapM(property => use(IO.lift(() => textures.Mapped(Shape(extent, property.Channel.Lanes))))
@@ -329,8 +332,8 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
                             placement = baking.Placement with { texel = (float)baking.Pitch.Meters },
                             positions = Pointer(baking.Atlas.Map(static atlas => atlas.Positions)),
                             charts = Pointer(baking.Atlas.Bind(static atlas => atlas.Charts)),
-                            width = (uint)target.Width,
-                            height = (uint)target.Height,
+                            width = baking.Source.Map(static extent => (uint)extent.Width).IfNone(() => checked((uint)target.Width * uint.Max(1u, baking.Reduction))),
+                            height = baking.Source.Map(static extent => (uint)extent.Height).IfNone(() => checked((uint)target.Height * uint.Max(1u, baking.Reduction))),
                             across = baking.Edges.Across.Code,
                             down = baking.Edges.Down.Code,
                             overlap = (float)baking.Overlap.Meters,
@@ -365,6 +368,8 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
                         rows = Pointer(baking.Rows.Map(static rows => rows.Texture)),
                         row_mask = baking.Rows.Map(static rows => rows.Mask).IfNone(0u),
                         pace = baking.Pace.Parameters,
+                        first = baking.First,
+                        reduction = baking.Reduction,
                     };
                     material_status status = call(program, &bake, error);
                     GC.KeepAlive(baking);

@@ -41,8 +41,8 @@ inline auto material_terrazzo::operator()(const Surface_state substrate) const -
     const thread Surface_state& ground = between ? gap : unit;
     const thread Surface_state& other = between ? unit : gap;
     const auto polished = [&](const metal_surface_properties& surface, const float abrasion) {
-        const float scratch = grit * metal::sqrt(abrasion);
-        return with<&metal_surface_properties::roughness>(surface, 1.0F - (1.0F - scratch) * (1.0F - surface.roughness));
+        const float2 slopes(surface.roughness * surface.roughness, grit * grit * abrasion);
+        return with<&metal_surface_properties::roughness>(surface, metal::sqrt(metal::saturate(metal::length(slopes))));
     };
     const auto poured = [&] {
         constexpr float persistence = 0.55F;

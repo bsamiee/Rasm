@@ -202,6 +202,11 @@ auto tiles_over(std::uint32_t side, std::uint32_t width, std::uint32_t height) {
     });
 }
 
+auto output_size(id<MTLTexture> _Nullable rows, std::span<const material_plane> planes) -> MTLSize {
+    const auto target = rows != nil || planes.empty() ? rows : borrowed(planes.front().texture);
+    return MTLSizeMake(target.width, target.height, 1U);
+}
+
 // --- [BAKING]
 
 struct Bake_encoder {
@@ -221,8 +226,9 @@ struct Bake_encoder {
         const auto per_texel = std::max(copies * live * state_size + exposure + value_size + share_size, 1UZ);
         const auto budget = std::min(state_memory_fraction * static_cast<double>(graphics::materials::available(storing.device)), static_cast<double>(storing.device.maxBufferLength));
         const auto available = std::sqrt(budget / static_cast<double>(per_texel));
-        const auto requested = std::bit_ceil(std::min(largest_tile, std::max(bake.domain.width, bake.domain.height)));
-        return std::bit_floor(static_cast<std::uint32_t>(std::clamp(available, 1.0, static_cast<double>(requested))));
+        const auto requested = std::max(bake.reduction, std::bit_ceil(std::min(largest_tile, std::max(bake.domain.width, bake.domain.height))));
+        const auto permitted = static_cast<std::uint32_t>(std::clamp(available, 1.0, static_cast<double>(requested)));
+        return std::min(permitted, std::max(bake.reduction, std::bit_floor(permitted)));
     }()};
     float footprint{};
     std::size_t tile_texels{std::size_t{side} * side};
@@ -464,15 +470,17 @@ struct Bake_encoder {
 
     // --- [RELIEF]
 
-    auto write_planes(std::span<const material_plane> planes, std::size_t count, id<MTLTexture> _Nullable whole) -> void {
+    auto write_planes(std::span<const material_plane> planes, std::size_t count, id<MTLTexture> _Nullable whole, metal_grid_origin first = {}, std::uint32_t reduction = 1U) -> void {
         const auto wanted = std::ranges::fold_left(planes, 0U, [](std::uint32_t held, const material_plane& plane) static { return held | property_rows(plane.property); });
-        const id<MTLTexture> rows =
-            wanted != 0U ? storing.image({.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(side, side, 1U), .slices = static_cast<std::size_t>(std::popcount(wanted))}) : nil;
-        const auto height = planes.empty() && whole == nil ? 0U : bake.domain.height;
-        std::ranges::for_each(tiles_over(side, bake.domain.width, height), [&](const Tile& tile) {
-            const id<MTLBuffer> state = bake_tile(tile, count);
-            std::ranges::for_each(filled(whole), [&](id<MTLTexture> held) { write_rows(tile, state, held, bake.row_mask, true); });
-            std::ranges::for_each(filled(rows), [&](id<MTLTexture> held) { write_rows(tile, state, held, wanted, false); });
+        const auto target = output_size(whole, planes);
+        const auto step = side / reduction;
+        const auto extent = MTLSizeMake(std::min<NSUInteger>(step, target.width), std::min<NSUInteger>(step, target.height), 1U);
+        const id<MTLTexture> rows = wanted != 0U ? storing.image({.format = MTLPixelFormatRGBA32Float, .extent = extent, .slices = static_cast<std::size_t>(std::popcount(wanted))}) : nil;
+        std::ranges::for_each(tiles_over(step, static_cast<std::uint32_t>(target.width), static_cast<std::uint32_t>(target.height)), [&](const Tile& tile) {
+            const Tile source{.first = {.x = first.x + tile.first.x * reduction, .y = first.y + tile.first.y * reduction}, .width = tile.width * reduction, .height = tile.height * reduction};
+            const id<MTLBuffer> state = bake_tile(source, count);
+            std::ranges::for_each(filled(whole), [&](id<MTLTexture> held) { write_rows(tile, state, held, bake.row_mask, true, source.first, reduction); });
+            std::ranges::for_each(filled(rows), [&](id<MTLTexture> held) { write_rows(tile, state, held, wanted, false, source.first, reduction); });
             std::ranges::for_each(planes, [&](const material_plane& plane) { export_plane(tile, plane, rows, wanted); });
         });
     }
@@ -749,11 +757,21 @@ struct Bake_encoder {
 
     // --- [OUTPUT]
 
-    auto write_rows(const Tile& tile, id<MTLBuffer> state, id<MTLTexture> rows, std::uint32_t mask, bool whole) -> void {
-        auto settings = region(tile);
+    auto write_rows(const Tile& tile, id<MTLBuffer> state, id<MTLTexture> rows, std::uint32_t mask, bool whole, metal_grid_origin source, std::uint32_t reduction) -> void {
+        auto settings = region(tile, source);
         settings.rows = mask;
         settings.whole = whole ? 1U : 0U;
-        enqueue(pass({.name = "material_rows"}, tile, {rows, borrowed(bake.domain.positions)}, {{3U, state}}, settings));
+        settings.words = reduction;
+        const auto samples = reduction * reduction;
+        const auto step = side / reduction;
+        const id<MTLBuffer> partials = samples > material_reduction_texels ? scratch_buffer("reduced area", sizeof(Material_area) * step * step) : nil;
+        std::ranges::for_each(std::views::indices((samples + material_reduction_texels - 1U) / material_reduction_texels), [&](std::uint32_t index) {
+            auto window = settings;
+            window.word = index * material_reduction_texels;
+            auto writing = pass({.name = reduction > 1U ? "material_reduce" : "material_rows"}, tile, {rows, borrowed(bake.domain.positions)}, {{3U, state}, {4U, partials}}, window);
+            writing.weight = static_cast<double>(std::min<std::uint32_t>(material_reduction_texels, samples - window.word));
+            enqueue(writing);
+        });
     }
 
     auto export_plane(const Tile& tile, const material_plane& plane, id<MTLTexture> rows, std::uint32_t mask) -> void {
@@ -769,42 +787,53 @@ struct Bake_encoder {
     }
 
     auto pad_atlas(id<MTLTexture> donors_of, std::span<const material_plane> planes, std::span<const id<MTLTexture>> exports) -> void {
-        const auto texels = raster.width * raster.height;
+        const auto target = MTLSizeMake(donors_of.width, donors_of.height, 1U);
+        const auto texels = target.width * target.height;
         const std::vector<Argument> arguments{
             {.slot = 0U, .value = Range{.buffer = storing.room<std::uint32_t>(texels)}},
             {.slot = 1U, .value = Range{.buffer = storing.room<std::uint32_t>(texels)}},
             {.slot = 2U, .value = Range{.buffer = storing.room<std::uint32_t>(texels)}},
             {.slot = 3U, .value = bytes(bake.domain.padding * bake.domain.padding)}
         };
-        dispatch("atlas_rows", MTLSizeMake(raster.height, 2U, 1U), {donors_of}, arguments);
-        dispatch("atlas_nearest", MTLSizeMake(raster.width, 1U, 1U), {donors_of}, arguments);
+        dispatch("atlas_rows", MTLSizeMake(target.height, 2U, 1U), {donors_of}, arguments);
+        dispatch("atlas_nearest", MTLSizeMake(target.width, 1U, 1U), {donors_of}, arguments);
         std::ranges::for_each(
             std::views::zip(planes, exports) | std::views::filter([](const auto& pair) static { return std::get<0>(pair).property != material_property_coverage; }), [&](const auto& pair) {
                 const auto& [plane, made] = pair;
                 std::vector<id<MTLTexture> _Nullable> textures(relief_planes + 1U, nil);
                 textures.front() = borrowed(plane.texture);
                 textures.back() = made;
-                dispatch(plane_kernel("chart_padding", made.pixelFormat), raster, std::move(textures), arguments);
+                dispatch(plane_kernel("chart_padding", made.pixelFormat), target, std::move(textures), arguments);
             });
     }
 
     auto encode() -> std::expected<void, Failure> {
         const auto stated = viewed(bake.planes, bake.plane_count);
-        const bool pads = bake.domain.padding > 0U && bake.domain.positions != nullptr;
-        const auto charted = [&] { return pads ? filled(borrowed(bake.domain.positions)) : std::nullopt; };
+        const auto whole = borrowed(bake.rows);
+        const auto target = output_size(whole, stated);
+        const bool pads = bake.domain.padding > 0U && bake.domain.positions != nullptr
+                          && std::ranges::any_of(stated, [](const material_plane& plane) static { return plane.property != material_property_coverage; });
+        const bool window = target.width != raster.width || target.height != raster.height;
+        const id<MTLTexture> coverage = pads && window ? image(MTLPixelFormatR32Float, target.width, target.height) : nil;
         const auto exports = stated | std::views::transform([&](const material_plane& plane) {
             const id<MTLTexture> output = borrowed(plane.texture);
-            return pads && plane.property != material_property_coverage ? image(output.pixelFormat, raster.width, raster.height) : output;
+            return pads && plane.property != material_property_coverage ? image(output.pixelFormat, target.width, target.height) : output;
         }) | std::ranges::to<std::vector>();
-        const auto planes = std::views::zip(stated, exports) | std::views::transform([](const auto& pair) static {
+        auto planes = std::views::zip(stated, exports) | std::views::transform([](const auto& pair) static {
             const auto& [plane, made] = pair;
             return material_plane{.texture = (__bridge void*)made, .property = plane.property, .least = plane.least, .most = plane.most, .reserved = 0U};
         }) | std::ranges::to<std::vector>();
+        std::ranges::for_each(filled(coverage), [&](id<MTLTexture> mask) { planes.push_back({.texture = (__bridge void*)mask, .property = material_property_coverage}); });
         prepare_placement();
         find_seams();
         survey_relief();
-        write_planes(planes, program.get().surfaces.nodes.size(), borrowed(bake.rows));
-        std::ranges::for_each(charted(), [&](id<MTLTexture> positions) { pad_atlas(positions, stated, exports); });
+        write_planes(planes, program.get().surfaces.nodes.size(), whole, bake.first, std::max(1U, bake.reduction));
+        const auto covered = [&] {
+            constexpr MTLTextureSwizzleChannels channels{.alpha = MTLTextureSwizzleRed};
+            return required(levels_of(coverage, 0U, 1U, channels), nil, "the output window has no view of its chart coverage");
+        };
+        const auto donors = [&] { return window ? storing.kept(covered) : borrowed(bake.domain.positions); };
+        std::ranges::for_each(pads ? filled(donors()) : std::nullopt, [&](id<MTLTexture> positions) { pad_atlas(positions, stated, exports); });
         return storing.outcome;
     }
 };
@@ -833,6 +862,10 @@ auto validate_bake(const material_program& program, const material_bake& bake, f
     };
     const std::array labels{borrowed(domain.charts), borrowed(given.regions)};
     const auto rows = borrowed(bake.rows);
+    const auto target = output_size(rows, planes);
+    const auto reduction = std::max(1U, bake.reduction);
+    const bool inside = bake.first.x < domain.width && bake.first.y < domain.height && std::max(1UZ, target.width) <= (domain.width - bake.first.x) / reduction
+                        && std::max(1UZ, target.height) <= (domain.height - bake.first.y) / reduction;
     std::vector<id<MTLTexture> _Nullable> outputs{rows};
     outputs.append_range(planes | std::views::transform(&material_plane::texture) | std::views::transform(borrowed));
     const auto fits = [&](id<MTLTexture> _Nullable image) { return image.width == domain.width && image.height == domain.height; };
@@ -841,7 +874,8 @@ auto validate_bake(const material_program& program, const material_bake& bake, f
     };
     const auto writable = [&](const material_plane& plane) {
         const auto output = borrowed(plane.texture);
-        return fits(output) && library.accepts(output, MTLTextureUsageShaderWrite, pixel_type(output.pixelFormat)) && std::isfinite(plane.least) && std::isfinite(plane.most);
+        return output.width == target.width && output.height == target.height && library.accepts(output, MTLTextureUsageShaderWrite, pixel_type(output.pixelFormat)) && std::isfinite(plane.least)
+               && std::isfinite(plane.most);
     };
     const auto& origin = domain.placement.origin;
     const auto& turn = domain.placement.turn;
@@ -856,6 +890,7 @@ auto validate_bake(const material_program& program, const material_bake& bake, f
         {{.holds = library.state_size > 0U && (library.share_size > 0U || std::ranges::all_of(program.surfaces.nodes, [](const Node& node) static { return node.varying.empty(); })),
              .reason = "the shader libraries lack the buffer layout of a required bake kernel"},
             {.holds = domain.width > 0U && domain.height > 0U && domain.width <= most && domain.height <= most, .reason = "the domain exceeds this device's texture dimensions or is empty"},
+            {.holds = inside, .reason = "the output window and its source blocks must fit inside the domain"},
             {.holds = std::isfinite(domain.placement.texel) && (domain.placement.texel > 0.0F || (domain.positions != nullptr && !relief && domain.placement.texel >= 0.0F)),
                 .reason = "the domain states no finite meters per texel"},
             {.holds = std::ranges::all_of(coordinates, [](float value) static { return std::isfinite(value); }) && domain.overlap >= 0.0F && domain.feather >= 0.0F && passes.finest >= 0.0F,
@@ -874,9 +909,8 @@ auto validate_bake(const material_program& program, const material_bake& bake, f
                 .reason = "a plane or its property is missing"},
             {.holds = readable(samples, MTLDataTypeFloat) && readable(labels, MTLDataTypeUInt) && (mesh == nil || mesh.pixelFormat == MTLPixelFormatRGBA32Float),
                 .reason = "the input maps must be readable on this device at the domain size, with unsigned chart and region labels and RGBA32Float mesh surroundings"},
-            {.holds = std::ranges::all_of(planes, writable), .reason = "a plane needs a writable texture on this device at the domain size and a finite range"},
-            {.holds = library.rows(rows, bake.row_mask, MTLTextureUsageShaderWrite) && (rows == nil || fits(rows)),
-                .reason = "the row mask requires matching writable floating point array slices at the domain size"},
+            {.holds = std::ranges::all_of(planes, writable), .reason = "every plane needs a writable texture on this device at the common output size and a finite range"},
+            {.holds = library.rows(rows, bake.row_mask, MTLTextureUsageShaderWrite), .reason = "the row mask requires matching writable floating point array slices"},
             {.holds = independent(outputs, samples, labels, program.images), .reason = "the bake destinations overlap one another or a material input"}});
 }
 
@@ -901,7 +935,10 @@ auto validate_node(const Library& library, const material_node& node, std::size_
 // --- [SUBMISSION]
 
 auto encode_bake(const material_program& program, const material_bake& bake, float footprint, std::function<std::expected<void, Failure>(const Pass&)> send) -> std::expected<void, Failure> {
-    return validate_bake(program, bake, footprint).and_then([&] { return Bake_encoder{.send = std::move(send), .program = program, .bake = bake, .footprint = footprint}.encode(); });
+    return validate_bake(program, bake, footprint).and_then([&] {
+        Bake_encoder work{.send = std::move(send), .program = program, .bake = bake, .footprint = footprint};
+        return work.side < bake.reduction ? failure(Cause::out_of_memory, "one source block exceeds the available material state budget") : work.encode();
+    });
 }
 
 auto baked(const material_program& program, const material_bake& bake, float footprint = 0.0F) -> std::expected<void, Failure> {
@@ -918,9 +955,8 @@ auto encoded(const material_program& program, const material_bake& bake, id<MTLC
     };
     const auto sent = [&] -> std::expected<void, Failure> {
         const auto taken = graphics::scheduling::load(pipelines, passes, bake.pace);
-        const auto texels = static_cast<double>(bake.domain.width) * static_cast<double>(bake.domain.height);
         return std::isinf(taken) ? failure(Cause::invalid, "no bake has timed every pass of this material yet")
-               : taken > 1.0     ? failure(Cause::invalid, std::format("one command holds {:.0f} texels of this material and the domain {:.0f}", std::floor(texels / taken), texels))
+               : taken > 1.0     ? failure(Cause::invalid, std::format("the requested bake needs {:.2f} times the time budget of one command", taken))
                                  : graphics::scheduling::encoded(pipelines, passes, encoder);
     };
     return encoder.device == program.library->device() ? encode_bake(program, bake, 0.0F, gathered).and_then(sent) : failure(Cause::invalid, "the encoder and program use different devices");
@@ -984,7 +1020,7 @@ auto graphics::materials::rasterized(const material_program& program, const mate
             };
             const auto written = [&](id<MTLTexture> image) {
                 return each(tiles, [&](const Tile& tile) {
-                    work.write_rows(tile, tiles.size() == 1U ? state : work.bake_tile(tile, count), image, rows, true);
+                    work.write_rows(tile, tiles.size() == 1U ? state : work.bake_tile(tile, count), image, rows, true, tile.first, 1U);
                     return work.storing.outcome;
                 }).and_then([&] {
                       return schedule.finish();

@@ -214,9 +214,15 @@ inline auto material_corrosion::over(const Surface_state held, const Front opene
         const float hidden = share * outer.hiding(system.outer.matter);
         const float veiled = hidden + (share - hidden) * inner.hiding(system.inner.matter);
         const float pores = held.pores * (1.0F - veiled) + (veiled - hidden) * system.inner.matter.porosity + hidden * system.outer.matter.porosity;
+        const auto granular = [&] {
+            const float size = system.crust.crystal;
+            const float slope = system.crust.crumble * shading::removed_share(outer.depth.value / size);
+            return held.site.hidden(share * slope * slope, noise_visibility(held.site.footprint() / size));
+        };
+        const Dual<2> fine = system.crust.crystal > 0.0F && system.crust.crumble > 0.0F ? granular() : Dual<2>();
         return stained(held, system.outer.matter, started.beyond(system.bleed) * system.stain * opened.covered)
             .replaced(surface, covered, held.constituent + uint(veiled > 0.5F) + uint(hidden > 0.5F))
-            .raised((inner.depth + outer.depth + max(made.lifted - rubbed, 0.0F) - made.loss) * covered)
+            .raised((inner.depth + outer.depth + max(made.lifted - rubbed, 0.0F) - made.loss) * covered + fine)
             .with<&Surface_state::oxide, &Surface_state::deposit, &Surface_state::pores, &Surface_state::glint_density>(
                 metal::max(held.oxide, share * (1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F))),
                 held.deposit + (1.0F - held.deposit) * veiled,

@@ -370,6 +370,8 @@ class MaterialBake(GivenPlanes, ReliefPasses, total=False):
 
     - `width`: What the columns span, by default the width at which the substance shows
     - `pitch`: Meters per texel, overriding the inferred metric spacing on an atlas
+    - `window`: Left, top, width and height in source texels, keeping the full relief for weathering
+    - `reduction`: Side of each complete square of source texels integrated into one output texel
     - `origin`, `turn`: Place in the material, the turn a quaternion x, y, z, w
     - `across`, `down`: What lies past the left and right and past the top and bottom edges
     - `overlap`, `feather`: Where a tile may be cut for stages that do not repeat, and the blend along that cut
@@ -381,6 +383,8 @@ class MaterialBake(GivenPlanes, ReliefPasses, total=False):
 
     width: float
     pitch: float
+    window: tuple[int, int, int, int]
+    reduction: int
     origin: tuple[float, float, float]
     turn: tuple[float, float, float, float]
     across: str
@@ -538,13 +542,16 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
             texel = options["pitch"] if "pitch" in options else texel_pitch(positions, charts)
             edge = "clamp"
         span = texel * min(rows, columns)
+        left, top, width, height = options.get("window", (0, 0, columns, rows))
+        reduction = options.get("reduction", 1) or 1
+        shape = height // reduction, width // reduction
         properties = {name: found(self.listing.channels, name, "listing") for name in (*options.get("channels", self.listing.stored), COVERAGE)}
         wraps = self.listing.interface.cases["metal_wrap_mode_code"]
 
         def baked(program: ctypes.c_void_p, rasters: dict[int, _Raster], /) -> Outcome[MaterialMaps]:
             graph = self._native.material_program_graph_read(program).contents
             searched: ReliefPasses = {"exposure": {}, "finest": span / 1024.0} if 0 < graph.formed < graph.count else {}
-            outputs = {name: self._held(rasters, (rows, columns), "f", channel.lanes).address for name, channel in properties.items()}
+            outputs = {name: self._held(rasters, shape, "f", channel.lanes).address for name, channel in properties.items()}
             record = self._record(
                 "material_bake",
                 {
@@ -567,11 +574,13 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
                     "planes": tuple({"texture": address, "property": properties[name].property} for name, address in outputs.items()),
                     "plane_count": len(outputs),
                     "pace": options.get("pace", {}),
+                    "first": {"x": left, "y": top},
+                    "reduction": reduction,
                 },
                 rasters,
             )
             return self._called(self._native.material_program_bake, material.substance.name, program, ctypes.byref(record)).map(
-                lambda _: MaterialMaps.of(self.listing, ((name, rasters.pop(address).read()) for name, address in outputs.items()), metadata={PITCH: str(texel)})
+                lambda _: MaterialMaps.of(self.listing, ((name, rasters.pop(address).read()) for name, address in outputs.items()), metadata={PITCH: str(texel * reduction)})
             )
 
         return self._formed(material, options.get("formed"), baked)
