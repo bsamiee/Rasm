@@ -5,7 +5,6 @@ name                 = "navgan"
 version              = "0.8.0"
 edition.workspace    = true
 repository.workspace = true
-license              = "Apache-2.0"
 publish              = false
 description          = "Run a Git checkout on Boat, stream the command and bring its changes back"
 
