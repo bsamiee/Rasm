@@ -172,7 +172,8 @@
                 <section id="class-clusters-and-ordered-folds-over-runs" class="level2">
                     <h2><span class="num">01</span> <a href="#class-clusters-and-ordered-folds-over-runs">Class clusters and ordered folds over runs</a></h2>
                     <p>Join the samples <code>[2, 5]</code> to a million zeros and take four samples starting at index 1. Summing the result <code>[5, 0, 0, 0]</code> needs one packed sample and the length of the silence. Indexing alone would make a sum over the whole recording visit a million identical zeros.</p>
-                    <p>In <code>.m</code>, give each representation in a <a href="https://developer.apple.com/library/archive/documentation/General/Conceptual/CocoaEncyclopedia/ClassClusters/ClassClusters.html">class cluster</a> one operation that answers both requests. Ask for the first run of equal samples in a range. Indexing asks for a range of length one. A fold asks for the entire unconsumed suffix.</p>
+                    <p>In <code>.m</code>, give each representation in a <a href="https://developer.apple.com/library/archive/documentation/General/Conceptual/CocoaEncyclopedia/ClassClusters/ClassClusters.html">class cluster</a> one operation that answers both requests. Ask for the first run of equal samples in a
+                        range. Indexing asks for a range of length one. A fold asks for the entire unconsumed suffix.</p>
                     <div class="listing"><pre class="sourceCode objectivec"><code class="sourceCode objectivec"><span class="pp">#import </span><span class="im">&lt;Foundation/Foundation.h&gt;</span>
 <span class="pp">#include </span><span class="im">&lt;stdint.h&gt;</span>
 <span class="pp">#include </span><span class="im">&lt;string.h&gt;</span>
@@ -198,9 +199,15 @@ NS_ASSUME_NONNULL_BEGIN
 
 NS_ASSUME_NONNULL_END</code></pre></div>
                     <p>Passing <code>NULL</code> asks for silence of the given length. A supplied buffer holds <code>count</code> native <code>int16_t</code> values and stays stable through the copy. A missing tail or key fails the operation. An empty series is a valid tail.</p>
-                    <p><a href="https://clang.llvm.org/docs/AttributeReference.html#noescape"><code>NS_NOESCAPE</code></a> limits the borrow to the call. Extent is a separate promise. On a C parameter with the same contract, <a href="https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/lib/Headers/ptrcheck.h#L44-L68"><code>__counted_by_or_null(count)</code></a> from <code>&lt;ptrcheck.h&gt;</code> admits a null pointer even for a positive count. <code>__counted_by(count)</code> would rule out silence. <code>__sized_by</code> measures bytes.</p>
-                    <p>Bound the count once so every prefix sum fits in <code>NSInteger</code>. Each sample has magnitude at most <code>−INT16_MIN</code>. The same bound leaves room for the packed byte length. The public construction operations below preserve it even when no buffer exists.</p>
-                    <div class="listing"><pre class="sourceCode objectivec"><code class="sourceCode objectivec"><span class="dt">static</span> <span class="dt">const</span> NSUInteger capacity <span class="op">=</span> NSIntegerMax <span class="op">/</span> <span class="op">-(</span>NSInteger<span class="op">)</span>INT16_MIN<span class="op">;</span>
+                    <p><a href="https://clang.llvm.org/docs/AttributeReference.html#noescape"><code>NS_NOESCAPE</code></a> limits the borrow to the call. Extent is a separate promise. On a C parameter with the same contract, <a
+                            href="https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/lib/Headers/ptrcheck.h#L44-L68"><code>__counted_by_or_null(count)</code></a> from <code>&lt;ptrcheck.h&gt;</code> admits a null pointer even for a positive count. <code
+                        >__counted_by(count)</code> would rule out silence. <code>__sized_by</code> measures bytes.</p>
+                    <p><code>PCMSamples</code> requires a getter for <code>count</code>. Declaring the property again on <code>PCMSeries</code> lets Clang synthesize the getter and its <code>_count</code> ivar. A <a href="https://clang.llvm.org/docs/DiagnosticsReference.html#wobjc-protocol-property-synthesis">protocol
+                            declaration alone</a> supplies neither.</p>
+                    <p>Bound the count once so every prefix sum fits in <code>NSInteger</code>. Each sample has magnitude at most <code>−INT16_MIN</code>. The same bound leaves room for the packed byte length. Even silence needs the bound. An oversized silent receiver would make <code>capacity - _count</code> wrap in
+                        <code>appending:</code>.</p>
+                    <div class="listing"><pre
+                            class="sourceCode objectivec"><code class="sourceCode objectivec"><span class="dt">static</span> <span class="dt">const</span> NSUInteger capacity <span class="op">=</span> NSIntegerMax <span class="op">/</span> <span class="op">-(</span>NSInteger<span class="op">)</span>INT16_MIN<span class="op">;</span>
 
 <span class="kw">struct</span> Run <span class="op">{</span>
     int16_t sample<span class="op">;</span>
@@ -232,8 +239,10 @@ NS_ASSUME_NONNULL_END</code></pre></div>
 <span class="op">-</span> <span class="op">(</span>instancetype<span class="op">)</span>initWithLeft<span class="op">:(</span>PCMSeries<span class="op">*)</span>left right<span class="op">:(</span>PCMSeries<span class="op">*)</span>right NS_DESIGNATED_INITIALIZER<span class="op">;</span>
 <span class="op">-</span> <span class="op">(</span>instancetype<span class="op">)</span>initWithCount<span class="op">:(</span>NSUInteger<span class="op">)</span>count NS_UNAVAILABLE<span class="op">;</span>
 <span class="kw">@end</span></code></pre></div>
-                    <p><code>firstRunInRange:</code> takes a nonempty interval inside the receiver. It returns the value at its start and a positive number of consecutive copies within that interval. A run need not be maximal. A private category declares the primitive for sends through <code>PCMSeries*</code>. Each concrete class implements it.</p>
-                    <p>A count fully describes silence. Allowing <code>[[PCMPacked alloc] initWithCount:1]</code> would leave <code>_data</code> nil. The first read would send <code>getBytes:range:</code> to nil and use an uninitialized sample. Each class that needs more state makes the inherited initializer unavailable and calls it through <code>super</code> from its own designated initializer.</p>
+                    <p><code>firstRunInRange:</code> takes a nonempty interval inside the receiver. It returns the value at its start and a positive number of consecutive copies within that interval. A run need not be maximal. A private category declares the primitive for sends through <code>PCMSeries*</code>. Each
+                        concrete class implements it.</p>
+                    <p>A count fully describes silence. Allowing <code>[[PCMPacked alloc] initWithCount:1]</code> would leave <code>_data</code> nil. The first read would send <code>getBytes:range:</code> to nil and use an uninitialized sample. <code>PCMPacked</code> makes that initializer unavailable to callers. Its
+                        own initializer calls <code>[super initWithCount:count]</code> and copies the samples.</p>
                     <div class="listing"><pre class="sourceCode objectivec"><code class="sourceCode objectivec"><span class="kw">@implementation</span> PCMSeries
 
 <span class="op">+</span> <span class="op">(</span>PCMSeries<span class="op">*)</span>seriesWithSamples<span class="op">:(</span><span class="dt">const</span> int16_t<span class="op">*</span> NS_NOESCAPE<span class="op">)</span>samples count<span class="op">:(</span>NSUInteger<span class="op">)</span>count <span class="op">{</span>
@@ -311,8 +320,10 @@ NS_ASSUME_NONNULL_END</code></pre></div>
 <span class="op">-</span> <span class="op">(</span>NSUInteger<span class="op">)</span>hash <span class="op">{</span> <span class="kw">return</span> _count <span class="op">^</span> <span class="op">(</span>NSUInteger<span class="op">)</span><span class="kw">self</span><span class="op">.</span>sum<span class="op">;</span> <span class="op">}</span>
 
 <span class="kw">@end</span></code></pre></div>
-                    <p>For four samples, <code>{4, 0}</code> is a valid empty slice. Index 4 and the slice <code>{4, 1}</code> are out of bounds. Even <code>{3, NSUIntegerMax}</code> would pass a test of <code>NSMaxRange(range) &lt;= 4</code> because unsigned addition wraps the endpoint to 2. Check the start first, then compare the length with the space left.</p>
-                    <p>The fold borrows its step for the call. An empty series returns the seed without requesting a run. Casting the run length before multiplying keeps a negative sample in signed arithmetic. The count bound proves that <code>sum</code> fits starting at zero. A different seed or step needs its own bound.</p>
+                    <p>For four samples, <code>{4, 0}</code> is a valid empty slice. Index 4 and the slice <code>{4, 1}</code> are out of bounds. Even <code>{3, NSUIntegerMax}</code> would pass a test of <code>NSMaxRange(range) &lt;= 4</code> because unsigned addition wraps the endpoint to 2. Check the start first,
+                        then compare the length with the space left.</p>
+                    <p>The fold borrows its step for the call. An empty series returns the seed without requesting a run. Casting the run length before multiplying keeps a negative sample in signed arithmetic. The count bound proves that <code>sum</code> fits starting at zero. A different seed or step needs its own
+                        bound.</p>
                     <section id="run-boundaries" class="level3">
                         <h3><a href="#run-boundaries">Run boundaries</a></h3>
                         <p>Silence answers for the whole request. Packed storage can answer one sample at a time. <code>getBytes:range:</code> copies into an aligned local without assuming that the source address permits a typed load.</p>
@@ -387,94 +398,106 @@ NS_ASSUME_NONNULL_END</code></pre></div>
 
 <span class="kw">@end</span></code></pre></div>
                         <p>The join clips a left request at the cut. A request starting exactly at the cut goes to offset zero on the right. Empty children contribute no run. Inside a method, use a range key to select a window across the cut.</p>
-                        <div class="listing"><pre class="sourceCode objectivec"><code class="sourceCode objectivec"><span class="dt">const</span> int16_t values<span class="op">[]</span> <span class="op">=</span> <span class="op">{</span><span class="dv">2</span><span class="op">,</span> <span class="dv">5</span><span class="op">};</span>
+                        <div class="listing"><pre
+                                class="sourceCode objectivec"><code class="sourceCode objectivec"><span class="dt">const</span> int16_t values<span class="op">[]</span> <span class="op">=</span> <span class="op">{</span><span class="dv">2</span><span class="op">,</span> <span class="dv">5</span><span class="op">};</span>
 PCMSeries<span class="op">*</span> head <span class="op">=</span> <span class="op">[</span>PCMSeries seriesWithSamples<span class="op">:</span>values count<span class="op">:</span><span class="kw">sizeof</span><span class="op">(</span>values<span class="op">)</span> <span class="op">/</span> <span class="kw">sizeof</span><span class="op">(*</span>values<span class="op">)];</span>
 PCMSeries<span class="op">*</span> quiet <span class="op">=</span> <span class="op">[</span>PCMSeries seriesWithSamples<span class="op">:</span>NULL count<span class="op">:</span><span class="dv">1</span>&#39;000&#39;000<span class="op">];</span>
 PCMSeries<span class="op">*</span> joined <span class="op">=</span> <span class="op">[</span>head appending<span class="op">:</span>quiet<span class="op">];</span>
 NSValue<span class="op">*</span> key <span class="op">=</span> <span class="op">[</span>NSValue valueWithRange<span class="op">:</span>NSMakeRange<span class="op">(</span><span class="dv">1</span><span class="op">,</span> <span class="dv">4</span><span class="op">)];</span>
 PCMSeries<span class="op">*</span> window <span class="op">=</span> joined<span class="op">[</span>key<span class="op">];</span></code></pre></div>
                         <div class="grid"><table>
-                        <thead>
-                        <tr>
-                        <th>Window</th>
-                        <th>Join</th>
-                        <th>Child</th>
-                        <th>Run</th>
-                        <th>Total</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        <tr>
-                        <td><code>{0, 4}</code></td>
-                        <td><code>{1, 4}</code></td>
-                        <td>Packed <code>{1, 1}</code></td>
-                        <td><code>5 × 1</code></td>
-                        <td>5</td>
-                        </tr>
-                        <tr>
-                        <td><code>{1, 3}</code></td>
-                        <td><code>{2, 3}</code></td>
-                        <td>Silence <code>{0, 3}</code></td>
-                        <td><code>0 × 3</code></td>
-                        <td>5</td>
-                        </tr>
-                        </tbody>
-                        </table></div>
-                        <p><code>window[0]</code> is <code>@5</code>, <code>window[3]</code> is <code>@0</code> and <code>window[4]</code> is <code>nil</code>. Compare the window with packed <code>[5, 0, 1, −1]</code>. Both have count 4 and sum 5. At index 1 the window guarantees three zeros but the packed series guarantees only one. Advancing by three would skip both mismatches and report equality. Advancing by the shorter run finds the first mismatch at index 2.</p>
-                        <p>Now pack <code>[5, 0, 0, 0]</code> with the factory. Calling <code>[window copy]</code> would return the slice itself. Averaging one value per step gives 2.5 for the two runs of the slice and 1.25 for the four packed samples. Weight each value by its run length as <code>sum</code> does. Divide once in floating point to get 1.25 for either representation and leave the mean absent for empty input.</p>
-                        <div class="listing"><pre class="sourceCode objectivec"><code class="sourceCode objectivec">NSNumber<span class="op">*</span> mean <span class="op">=</span> window<span class="op">.</span>count <span class="op">?</span> @<span class="op">((</span><span class="dt">double</span><span class="op">)[</span>window sum<span class="op">]</span> <span class="op">/</span> window<span class="op">.</span>count<span class="op">)</span> <span class="op">:</span> nil<span class="op">;</span></code></pre></div>
+                                <thead>
+                                    <tr>
+                                        <th>Window</th>
+                                        <th>Join</th>
+                                        <th>Child</th>
+                                        <th>Run</th>
+                                        <th>Total</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr>
+                                        <td><code>{0, 4}</code></td>
+                                        <td><code>{1, 4}</code></td>
+                                        <td>Packed <code>{1, 1}</code></td>
+                                        <td><code>5 × 1</code></td>
+                                        <td>5</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>{1, 3}</code></td>
+                                        <td><code>{2, 3}</code></td>
+                                        <td>Silence <code>{0, 3}</code></td>
+                                        <td><code>0 × 3</code></td>
+                                        <td>5</td>
+                                    </tr>
+                                </tbody>
+                            </table></div>
+                        <p><code>window[0]</code> is <code>@5</code>, <code>window[3]</code> is <code>@0</code> and <code>window[4]</code> is <code>nil</code>. Compare the window with packed <code>[5, 0, 1, −1]</code>. Both have count 4 and sum 5. At index 1 the window guarantees three zeros but the packed series
+                            guarantees only one. Advancing by three would skip both mismatches and report equality. Advancing by the shorter run finds the first mismatch at index 2.</p>
+                        <p>Now pack <code>[5, 0, 0, 0]</code> with the factory. Calling <code>[window copy]</code> would return the slice itself. Averaging one value per step gives 2.5 for the two runs of the slice and 1.25 for the four packed samples. Weight each value by its run length as <code>sum</code> does.
+                            Divide once in floating point to get 1.25 for either representation and leave the mean absent for empty input.</p>
+                        <div class="listing"><pre
+                                class="sourceCode objectivec"><code class="sourceCode objectivec">NSNumber<span class="op">*</span> mean <span class="op">=</span> window<span class="op">.</span>count <span class="op">?</span> @<span class="op">((</span><span class="dt">double</span><span class="op">)[</span>window sum<span class="op">]</span> <span class="op">/</span> window<span class="op">.</span>count<span class="op">)</span> <span class="op">:</span> nil<span class="op">;</span></code></pre></div>
                         <p>For a result independent of storage, splitting a run must preserve <code>step(s, x, m + n) = step(step(s, x, m), x, n)</code>. Adding <code>x × length</code> satisfies the equation. Side effects that expose how often the step ran can still reveal the representation.</p>
-                        <p><a href="https://developer.apple.com/documentation/objectivec/nsobjectprotocol/isequal(_:)">Equal objects must have equal hashes</a>. Both representations hash to <code>4 ^ 5</code>, or 1. The permutation <code>[0, 5, 0, 0]</code> collides but fails equality at index zero. For workloads with many permutations, the order-sensitive recurrence <code>h ↦ 3h + sample</code> in unsigned arithmetic, starting at zero, gives 135 and 45 respectively. Each run applies an affine map <code>h ↦ ah + b</code>. Combining the left map then the right gives <code>(a₂a₁, a₂b₁ + b₂)</code>. Repeated squaring computes the map for a million zeros in logarithmically many steps.</p>
-                        <p>The four-sample slice keeps the join alive. Here a million zeros cost only a count. If the parent held a million packed samples, repacking a long-lived excerpt could free the large buffer. Collapse nested slices by adding their checked offsets. For frequent random access, balance joins and cache child counts to keep each descent logarithmic. For a full traversal, visit children in order with a shared accumulator to avoid descending from the root for every run.</p>
+                        <p><a href="https://developer.apple.com/documentation/objectivec/nsobjectprotocol/isequal(_:)">Equal objects must have equal hashes</a>. Both representations hash to <code>4 ^ 5</code>, or 1. The permutation <code>[0, 5, 0, 0]</code> collides but fails equality at index zero. For workloads with
+                            many permutations, the order-sensitive recurrence <code>h ↦ 3h + sample</code> in unsigned arithmetic, starting at zero, gives 135 and 45 respectively. Each run applies an affine map <code>h ↦ ah + b</code>. Combining the left map then the right gives <code>(a₂a₁, a₂b₁ + b₂)</code>. Repeated
+                            squaring computes the map for a million zeros in logarithmically many steps.</p>
+                        <p>The four-sample slice keeps the join alive. Here a million zeros cost only a count. If the parent held a million packed samples, repacking a long-lived excerpt could free the large buffer. Collapse nested slices by adding their checked offsets. For frequent random access, balance joins and
+                            cache child counts to keep each descent logarithmic. For a full traversal, visit children in order with a shared accumulator to avoid descending from the root for every run.</p>
                     </section>
                 </section>
                 <section id="message-dispatch-and-the-caller-abi" class="level2">
                     <h2><span class="num">02</span> <a href="#message-dispatch-and-the-caller-abi">Message dispatch and the caller ABI</a></h2>
-                    <p><code>id&lt;PCMSamples&gt; samples = window;</code> gives Clang the declaration of <code>sum</code>, including its <code>NSInteger</code> result. <code>[samples sum]</code> finds the implementation on <code>PCMSeries</code>. The sum invokes <code>foldFrom:step:</code>, whose <code>firstRunInRange:</code> sends reach the actual slice. The selector <code>@selector(sum)</code> names the operation. The visible declaration determines how to pass arguments, receive the result and balance ownership. The receiver determines which implementation runs.</p>
-                    <p>Two unrelated classes can declare <code>sum</code> with results <code>NSInteger</code> and <code>double</code>. Sending to an unqualified <code>id</code> can leave Clang with conflicting declarations. Casting the result of the send is too late. The caller may already have read the wrong register. Give the receiver a type that states the contract before the send.</p>
-                    <p><a href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtHowMessagingWorks.html">Message lookup</a> starts at the receiver's class and can hit a cached inherited method. <code>[super initWithCount:range.length]</code> keeps the same receiver and starts lookup at the superclass of the class that defines the calling method. A send to <code>self</code> inside that initializer resumes ordinary dispatch. A class message takes a class object as receiver and searches its metaclass.</p>
-                    <p>Calling <code>integerValue</code> on both <code>window[3]</code> and <code>window[4]</code> gives 0. Keep the <code>NSNumber*</code> until the caller has distinguished silence from an invalid index. A <a href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocObjectsClasses.html">message to <code>nil</code></a> evaluates its arguments but never enters the method. Compare <code>samples[0]</code> and <code>[samples sum]</code> with a fold using seed 7 and the addition block from <code>sum</code>.</p>
+                    <p><code>id&lt;PCMSamples&gt; samples = window;</code> gives Clang the declaration of <code>sum</code>, including its <code>NSInteger</code> result. <code>[samples sum]</code> finds the implementation on <code>PCMSeries</code>. The sum invokes <code>foldFrom:step:</code>, whose <code
+                        >firstRunInRange:</code> sends reach the actual slice. The selector <code>@selector(sum)</code> names the operation. The visible declaration determines how to pass arguments, receive the result and balance ownership. The receiver determines which implementation runs.</p>
+                    <p>Two unrelated classes can declare <code>sum</code> with results <code>NSInteger</code> and <code>double</code>. Sending to an unqualified <code>id</code> can leave Clang with conflicting declarations. Casting the result of the send is too late. The caller may already have read the wrong register.
+                        Give the receiver a type that states the contract before the send.</p>
+                    <p><a href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtHowMessagingWorks.html">Message lookup</a> starts at the receiver's class and can hit a cached inherited method. <code>[super initWithCount:range.length]</code> keeps the same
+                        receiver and starts lookup at the superclass of the class that defines the calling method. A send to <code>self</code> inside that initializer resumes ordinary dispatch. A class message takes a class object as receiver and searches its metaclass.</p>
+                    <p>Calling <code>integerValue</code> on both <code>window[3]</code> and <code>window[4]</code> gives 0. Keep the <code>NSNumber*</code> until the caller has distinguished silence from an invalid index. A <a
+                            href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocObjectsClasses.html">message to <code>nil</code></a> evaluates its arguments but never enters the method. Compare <code>samples[0]</code> and <code>[samples sum]</code> with a fold using
+                        seed 7 and the addition block from <code>sum</code>.</p>
                     <div class="grid"><table>
-                    <thead>
-                    <tr>
-                    <th>Receiver</th>
-                    <th>Count</th>
-                    <th>First</th>
-                    <th>Sum</th>
-                    <th>Fold</th>
-                    </tr>
-                    </thead>
-                    <tbody>
-                    <tr>
-                    <td><code>nil</code></td>
-                    <td>0</td>
-                    <td><code>nil</code></td>
-                    <td>0</td>
-                    <td>0</td>
-                    </tr>
-                    <tr>
-                    <td>Empty</td>
-                    <td>0</td>
-                    <td><code>nil</code></td>
-                    <td>0</td>
-                    <td>7</td>
-                    </tr>
-                    <tr>
-                    <td>Silence</td>
-                    <td>1,000,000</td>
-                    <td><code>@0</code></td>
-                    <td>0</td>
-                    <td>7</td>
-                    </tr>
-                    <tr>
-                    <td>Window</td>
-                    <td>4</td>
-                    <td><code>@5</code></td>
-                    <td>5</td>
-                    <td>12</td>
-                    </tr>
-                    </tbody>
-                    </table></div>
+                            <thead>
+                                <tr>
+                                    <th>Receiver</th>
+                                    <th>Count</th>
+                                    <th>First</th>
+                                    <th>Sum</th>
+                                    <th>Fold</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>nil</code></td>
+                                    <td>0</td>
+                                    <td><code>nil</code></td>
+                                    <td>0</td>
+                                    <td>0</td>
+                                </tr>
+                                <tr>
+                                    <td>Empty</td>
+                                    <td>0</td>
+                                    <td><code>nil</code></td>
+                                    <td>0</td>
+                                    <td>7</td>
+                                </tr>
+                                <tr>
+                                    <td>Silence</td>
+                                    <td>1,000,000</td>
+                                    <td><code>@0</code></td>
+                                    <td>0</td>
+                                    <td>7</td>
+                                </tr>
+                                <tr>
+                                    <td>Window</td>
+                                    <td>4</td>
+                                    <td><code>@5</code></td>
+                                    <td>5</td>
+                                    <td>12</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
                     <p>Use <code>samples ? @([samples sum]) : nil</code> to preserve absence when returning an object. Establish a live receiver before requesting a <code>Run</code> or a constructed C++ value. Even a zero-filled <code>Run</code> would have length zero and leave the fold at the same index.</p>
                     <section id="binding-time" class="level3">
                         <h3><a href="#binding-time">Binding time</a></h3>
@@ -507,17 +530,28 @@ PCMSeries<span class="op">*</span> window <span class="op">=</span> joined<span 
         method_setImplementation<span class="op">(</span>method<span class="op">,</span> previous<span class="op">);</span>
     <span class="op">}</span>
 <span class="op">}</span></code></pre></div>
-                        <p><code>readings()</code> returns <code>@[@(-2), @2]</code>. Both calls execute after replacement. The saved <code>IMP</code> still names the original function. The send looks up <code>reading:</code> and reaches <code>magnitude</code>. <a href="https://developer.apple.com/documentation/objectivec/method_setimplementation(_:_:)"><code>method_setImplementation</code></a> returns the displaced implementation. <code>class_getInstanceMethod</code> searches ancestors, so replacing a method inherited from a superclass would change that superclass's entry. Install an override on the intended subclass when it inherits the method.</p>
-                        <p>Call a bound implementation with a live compatible receiver and its selector as <code>self</code> and <code>_cmd</code>. The function pointer must match the method's ABI, including result, arguments, variadic status and calling convention. Preserve <a href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#consumed-parameters">consumed arguments and retained results</a> as well. The call bypasses nil handling, forwarding and later overrides.</p>
-                        <p><code>performSelector:withObject:</code> takes and returns objects. Boxing <code>-2</code> would pass an object pointer where <code>reading:</code> expects an <code>int16_t</code>. An explicit <a href="https://developer.apple.com/documentation/objectivec/objc_msgsend"><code>objc_msgSend</code></a> call would still need the correct function pointer type and the entry point for the target's return convention. The typed send gives Clang both decisions and keeps lookup dynamic.</p>
+                        <p><code>readings()</code> returns <code>@[@(-2), @2]</code>. Both calls execute after replacement. The saved <code>IMP</code> still names the original function. The send looks up <code>reading:</code> and reaches <code>magnitude</code>. <a
+                                href="https://developer.apple.com/documentation/objectivec/method_setimplementation(_:_:)"><code>method_setImplementation</code></a> returns the displaced implementation. <code>class_getInstanceMethod</code> searches ancestors, so replacing a method inherited from a superclass would
+                            change that superclass's entry. Install an override on the intended subclass when it inherits the method.</p>
+                        <p>Call a bound implementation with a live compatible receiver and its selector as <code>self</code> and <code>_cmd</code>. The function pointer must match the method's ABI, including result, arguments, variadic status and calling convention. Preserve <a
+                                href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#consumed-parameters">consumed arguments and retained results</a> as well. The call bypasses nil handling, forwarding and later overrides.</p>
+                        <p><code>performSelector:withObject:</code> takes and returns objects. Boxing <code>-2</code> would pass an object pointer where <code>reading:</code> expects an <code>int16_t</code>. An explicit <a href="https://developer.apple.com/documentation/objectivec/objc_msgsend"><code
+                                >objc_msgSend</code></a> call would still need the correct function pointer type and the entry point for the target's return convention. The typed send gives Clang both decisions and keeps lookup dynamic.</p>
                     </section>
                     <section id="missing-methods" class="level3">
                         <h3><a href="#missing-methods">Missing methods</a></h3>
-                        <p><a href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtDynamicResolution.html">Dynamic resolution</a> gives <code>+resolveInstanceMethod:</code> a chance to add a missing method to the class. <code>+resolveClassMethod:</code> installs on the metaclass. Even <code>respondsToSelector:</code> can trigger resolution. A proxy that redirects <code>reading:</code> can supply another receiver from <code>forwardingTargetForSelector:</code>.</p>
-                        <p><a href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtForwarding.html">Full forwarding</a> needs a stable <code>methodSignatureForSelector:</code> so Foundation can construct the <code>NSInvocation</code> passed to <code>forwardInvocation:</code>. If a proxy obtains the signature from one meter and a replacement expects <code>double</code> where the original took <code>int16_t</code>, the two can read different registers. Use the declared signature for every target and keep the proxy's support answers consistent with its routing.</p>
-                        <p><code>NSInvocation</code> handles fixed arguments and excludes variadic methods and union arguments. <a href="https://developer.apple.com/documentation/foundation/nsinvocation/retainarguments"><code>retainArguments</code></a> retains the target and object arguments and copies blocks and C strings. An arbitrary byte buffer or an <code>NSError**</code> still depends on its original storage. Deferring the invocation requires owned input and a result channel that outlives the call.</p>
-                        <p><code>@protocol(PCMSamples)</code> refers to runtime metadata. Conformance, an implementation in a method list and the ability to forward a selector are separate facts. <a href="https://clang.llvm.org/docs/AttributeReference.html#objc-non-runtime-protocol"><code>objc_non_runtime_protocol</code></a> allows static qualification but forbids the protocol expression. <code>objc_getProtocol</code> cannot find it. Ordinary parent protocols still appear in runtime conformance records.</p>
-                        <p><a href="https://clang.llvm.org/docs/AttributeReference.html#objc-direct"><code>objc_direct</code></a> binds a method within the linkage unit. Clang preserves nil handling and class initialization and emits no runtime method entry. A direct method cannot override, be overridden, satisfy a protocol requirement or receive a <code>super</code> send. <code>firstRunInRange:</code> needs overriding, <code>sum</code> satisfies a protocol and an observed setter must allow interception. All three require dynamic dispatch. <code>direct</code> applies to implicit property accessors. <code>objc_direct_members</code> on an implementation leaves earlier ordinary declarations dynamic.</p>
+                        <p><a href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtDynamicResolution.html">Dynamic resolution</a> gives <code>+resolveInstanceMethod:</code> a chance to add a missing method to the class. <code>+resolveClassMethod:</code> installs
+                            on the metaclass. Even <code>respondsToSelector:</code> can trigger resolution. A proxy that redirects <code>reading:</code> can supply another receiver from <code>forwardingTargetForSelector:</code>.</p>
+                        <p><a href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtForwarding.html">Full forwarding</a> needs a stable <code>methodSignatureForSelector:</code> so Foundation can construct the <code>NSInvocation</code> passed to <code
+                            >forwardInvocation:</code>. If a proxy obtains the signature from one meter and a replacement expects <code>double</code> where the original took <code>int16_t</code>, the two can read different registers. Use the declared signature for every target and keep the proxy's support answers
+                            consistent with its routing.</p>
+                        <p><code>NSInvocation</code> handles fixed arguments and excludes variadic methods and union arguments. <a href="https://developer.apple.com/documentation/foundation/nsinvocation/retainarguments"><code>retainArguments</code></a> retains the target and object arguments and copies blocks and C
+                            strings. An arbitrary byte buffer or an <code>NSError**</code> still depends on its original storage. Deferring the invocation requires owned input and a result channel that outlives the call.</p>
+                        <p><code>@protocol(PCMSamples)</code> refers to runtime metadata. Conformance, an implementation in a method list and the ability to forward a selector are separate facts. <a href="https://clang.llvm.org/docs/AttributeReference.html#objc-non-runtime-protocol"><code
+                                >objc_non_runtime_protocol</code></a> allows static qualification but forbids the protocol expression. <code>objc_getProtocol</code> cannot find it. Ordinary parent protocols still appear in runtime conformance records.</p>
+                        <p><a href="https://clang.llvm.org/docs/AttributeReference.html#objc-direct"><code>objc_direct</code></a> binds a method within the linkage unit. Clang preserves nil handling and class initialization and emits no runtime method entry. A direct method cannot override, be overridden, satisfy a
+                            protocol requirement or receive a <code>super</code> send. <code>firstRunInRange:</code> needs overriding, <code>sum</code> satisfies a protocol and an observed setter must allow interception. All three require dynamic dispatch. <code>direct</code> applies to implicit property accessors.
+                            <code>objc_direct_members</code> on an implementation leaves earlier ordinary declarations dynamic.</p>
                     </section>
                     <section id="availability" class="level3">
                         <h3><a href="#availability">Availability</a></h3>
@@ -532,85 +566,111 @@ PCMSeries<span class="op">*</span> window <span class="op">=</span> joined<span 
         <span class="op">[</span>display showSum<span class="op">:[</span>series sum<span class="op">]];</span>
     <span class="op">}</span>
 <span class="op">}</span></code></pre></div>
-                        <p>Passing a weak property as <code>publish(self.display, window)</code> loads it once. The same live display answers the query and receives 5. A missing display or one without the method costs no traversal. A present empty series publishes 0. The protocol gives Clang the signature. The support query alone establishes no argument or result types.</p>
-                        <p>Platform availability answers a different question. <code>__has_include</code> tests header visibility and <code>__has_feature</code> tests the compiler mode. For an API introduced above the deployment target, propagate its <code>API_AVAILABLE</code> requirement to the caller or put the use inside the guarded arm of <a href="https://clang.llvm.org/docs/LanguageExtensions.html#objective-c-available"><code>if (@available(…))</code></a>. The final <code>*</code> admits unlisted platforms at their existing deployment targets. It cannot make an <code>API_UNAVAILABLE</code> declaration usable.</p>
-                        <p>When <code>showSum:</code> itself requires a newer system, put the support query and send inside that arm. <a href="https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/lib/Sema/SemaAvailability.cpp#L1052-L1095">Clang recognizes the availability test</a> as the condition of the <code>if</code>, allowing parentheses and negation. Storing the test in a <code>BOOL</code>, combining it with <code>&amp;&amp;</code> or using <code>?:</code> loses that proof. Keep the two decisions outside the fold. For an independently optional weak-imported C function, test the function address before calling it.</p>
+                        <p>Passing a weak property as <code>publish(self.display, window)</code> loads it once. The same live display answers the query and receives 5. A missing display or one without the method costs no traversal. A present empty series publishes 0. The protocol gives Clang the signature. The support
+                            query alone establishes no argument or result types.</p>
+                        <p>Platform availability answers a different question. <code>__has_include</code> tests header visibility and <code>__has_feature</code> tests the compiler mode. For an API introduced above the deployment target, propagate its <code>API_AVAILABLE</code> requirement to the caller or put the use
+                            inside the guarded arm of <a href="https://clang.llvm.org/docs/LanguageExtensions.html#objective-c-available"><code>if (@available(…))</code></a>. The final <code>*</code> admits unlisted platforms at their existing deployment targets. It cannot make an <code>API_UNAVAILABLE</code>
+                            declaration usable.</p>
+                        <p>When <code>showSum:</code> itself requires a newer system, put the support query and send inside that arm. <a href="https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/lib/Sema/SemaAvailability.cpp#L1052-L1095">Clang recognizes the availability
+                                test</a> as the condition of the <code>if</code>, allowing parentheses and negation. Storing the test in a <code>BOOL</code>, combining it with <code>&amp;&amp;</code> or using <code>?:</code> loses that proof. Keep the two decisions outside the fold. For an independently optional
+                            weak-imported C function, test the function address before calling it.</p>
                     </section>
                 </section>
                 <section id="static-contracts-on-dynamic-objects" class="level2">
                     <h2><span class="num">03</span> <a href="#static-contracts-on-dynamic-objects">Static contracts on dynamic objects</a></h2>
-                    <p><code>instancetype</code> relates the static result to the receiver. <code>[[PCMZeroRun alloc] initWithCount:4]</code> has type <code>PCMZeroRun*</code> even though an initializer can replace its receiver. The inherited factory call <code>[PCMPacked seriesWithSamples:NULL count:4]</code> also produces silence. Here <code>instancetype</code> would let a caller use the result as a <code>PCMPacked*</code>. Returning <code>PCMSeries*</code> allows both representations. Nullability separately describes whether construction can fail.</p>
-                    <p><a href="https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/test/SemaObjC/attr-designated-init.m#L353-L400"><code>NS_DESIGNATED_INITIALIZER</code></a> identifies the paths that call a superclass designated initializer. Convenience initializers delegate within their class. A subclass introducing a designated initializer must account for each inherited designated initializer. <code>NS_REQUIRES_SUPER</code> requires an override to call the superclass implementation of that method.</p>
-                    <p><code>NS_UNAVAILABLE</code> diagnoses calls through a visible declaration. It leaves runtime lookup intact. Restricting subclassing on the cluster root would also forbid the private representations. An independent implementation can adopt <code>PCMSamples</code> without inheriting the cluster's storage assumptions.</p>
-                    <p><code>readonly</code> exposes a getter. The factory's byte copy, the stable members of each view and the absence of writers make the data immutable. Overriding <code>+accessInstanceVariablesDirectly</code> closes <a href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/KeyValueCoding/SearchImplementation.html">key-value coding's fallback to ivars</a>. A copy of a mutable array freezes its membership while sharing its elements. A mutable sample object would still be able to change the sum and invalidate a dictionary key.</p>
-                    <p>A class extension can redeclare a public <code>readonly</code> property as <code>readwrite</code> for the primary implementation. <code>@dynamic</code> leaves accessor implementation to a runtime provider. <a href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ProgrammingWithObjectiveC/CustomizingExistingClasses/CustomizingExistingClasses.html">Named categories</a> can add methods and supply accessors but cannot add ivars. <a href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocAssociativeReferences.html">Associated objects</a> use a stable key address. Retain and copy policies can create cycles, and assign leaves a nonzeroing reference. Clear just the owned key by setting it to <code>nil</code>.</p>
-                    <p><a href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/KeyValueObserving/Articles/KVOCompliance.html">Key-value observing</a> can observe replacement through an eligible setter. Mutating an array returned by its getter bypasses the setter. Use an indexed mutation through a KVC mutable-array proxy for an insertion notification, or publish a fresh immutable snapshot through the setter for one replacement notification.</p>
+                    <p><code>instancetype</code> relates the static result to the receiver. <code>[[PCMZeroRun alloc] initWithCount:4]</code> has type <code>PCMZeroRun*</code> even though an initializer can replace its receiver. The inherited factory call <code>[PCMPacked seriesWithSamples:NULL count:4]</code> also
+                        produces silence. Here <code>instancetype</code> would let a caller use the result as a <code>PCMPacked*</code>. Returning <code>PCMSeries*</code> allows both representations. Nullability separately describes whether construction can fail.</p>
+                    <p>An initializer marked <a href="https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/test/SemaObjC/attr-designated-init.m#L353-L400"><code>NS_DESIGNATED_INITIALIZER</code></a> calls a superclass designated initializer. A convenience initializer delegates
+                        within its own class. A subclass introducing a designated initializer must override each inherited designated initializer or mark it unavailable.</p>
+                    <p><code>NS_UNAVAILABLE</code> diagnoses calls through the visible declaration but leaves runtime lookup intact. <code>NS_REQUIRES_SUPER</code> requires an override to call the superclass implementation of that method. Restricting subclassing on <code>PCMSeries</code> would also forbid its private
+                        representations. Independent implementations can adopt <code>PCMSamples</code> without inheriting the cluster's storage assumptions.</p>
+                    <p><code>readonly</code> exposes a getter. The factory's byte copy, the stable members of each view and the absence of writers make the data immutable. Overriding <code>+accessInstanceVariablesDirectly</code> closes <a
+                            href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/KeyValueCoding/SearchImplementation.html">key-value coding's fallback to ivars</a>. A copy of a mutable array freezes its membership while sharing its elements. A mutable sample object would still be able to
+                        change the sum and invalidate a dictionary key.</p>
+                    <p>A class extension can redeclare a public <code>readonly</code> property as <code>readwrite</code> for the primary implementation. <code>@dynamic</code> leaves accessor implementation to a runtime provider. <a
+                            href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ProgrammingWithObjectiveC/CustomizingExistingClasses/CustomizingExistingClasses.html">Named categories</a> can add methods and supply accessors but cannot add ivars. <a
+                            href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocAssociativeReferences.html">Associated objects</a> use a stable key address. Retain and copy policies can create cycles, and assign leaves a nonzeroing reference. Clear just the owned key
+                        by setting it to <code>nil</code>.</p>
+                    <p><a href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/KeyValueObserving/Articles/KVOCompliance.html">Key-value observing</a> can observe replacement through an eligible setter. Mutating an array returned by its getter bypasses the setter. Use an indexed mutation
+                        through a KVC mutable-array proxy for an insertion notification, or publish a fresh immutable snapshot through the setter for one replacement notification.</p>
                     <section id="receiver-types" class="level3">
                         <h3><a href="#receiver-types">Receiver types</a></h3>
                         <div class="grid"><table>
-                        <thead>
-                        <tr>
-                        <th>Declaration</th>
-                        <th>Static contract</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        <tr>
-                        <td><code>id&lt;PCMSamples, NSCopying&gt;</code></td>
-                        <td>Sampling and copying on any conforming object</td>
-                        </tr>
-                        <tr>
-                        <td><code>NSObject&lt;PCMSamples&gt;*</code></td>
-                        <td>The class interface and the sampling protocol</td>
-                        </tr>
-                        <tr>
-                        <td><code>__kindof PCMSeries*</code></td>
-                        <td>Implicit narrowing to a subclass without a runtime check</td>
-                        </tr>
-                        <tr>
-                        <td><code>NSArray&lt;PCMSeries*&gt;*</code></td>
-                        <td>A typed read that can widen to <code>NSArray&lt;NSObject*&gt;*</code> by covariance</td>
-                        </tr>
-                        <tr>
-                        <td><code>__contravariant Item</code></td>
-                        <td>A consumer of <code>NSObject*</code> wherever a consumer of <code>PCMSeries*</code> is required</td>
-                        </tr>
-                        </tbody>
-                        </table></div>
-                        <p><code>PCMSamples</code> inherits the <code>NSObject</code> protocol, so <code>id&lt;PCMSamples&gt;</code> permits <code>respondsToSelector:</code>. The <a href="https://developer.apple.com/documentation/objectivec/nsobject-swift.class/method(for:)"><code>NSObject</code> class</a> adds <code>methodForSelector:</code>. An <code>NSObject&lt;PCMSamples&gt;*</code> promises both interfaces. For a factory passed as a class object, declare its <code>+</code> methods in a protocol and qualify <code>Class</code> with that protocol. A class object and an instance supply different sets of methods.</p>
-                        <p>Lightweight generics specialize declarations. The runtime class of an array cannot establish the element types of an archive. Decode the elements before treating them as series. A producer can declare <code>__covariant Item</code>. A container that both reads and writes needs invariance, since widening a writable array would let a caller insert an arbitrary object among series.</p>
-                        <p><a href="https://clang.llvm.org/docs/AttributeReference.html#nullability-attributes"><code>NS_ASSUME_NONNULL_BEGIN</code></a> supplies defaults for eligible declarations. Spell out exceptions at each pointer level. A nullable result makes a failed slice visible to the caller. A nonnull parameter describes the caller's obligation and generates no runtime guard.</p>
+                                <thead>
+                                    <tr>
+                                        <th>Declaration</th>
+                                        <th>Static contract</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr>
+                                        <td><code>id&lt;PCMSamples, NSCopying&gt;</code></td>
+                                        <td>Sampling and copying on any conforming object</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>NSObject&lt;PCMSamples&gt;*</code></td>
+                                        <td>The class interface and the sampling protocol</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>__kindof PCMSeries*</code></td>
+                                        <td>Implicit narrowing to a subclass without a runtime check</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>NSArray&lt;PCMSeries*&gt;*</code></td>
+                                        <td>A typed read that can widen to <code>NSArray&lt;NSObject*&gt;*</code> by covariance</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>__contravariant Item</code></td>
+                                        <td>A consumer of <code>NSObject*</code> wherever a consumer of <code>PCMSeries*</code> is required</td>
+                                    </tr>
+                                </tbody>
+                            </table></div>
+                        <p><code>PCMSamples</code> inherits the <code>NSObject</code> protocol, so <code>id&lt;PCMSamples&gt;</code> permits <code>respondsToSelector:</code>. The <a href="https://developer.apple.com/documentation/objectivec/nsobject-swift.class/method(for:)"><code>NSObject</code> class</a> adds <code
+                            >methodForSelector:</code>. An <code>NSObject&lt;PCMSamples&gt;*</code> promises both interfaces. For a factory passed as a class object, declare its <code>+</code> methods in a protocol and qualify <code>Class</code> with that protocol. A class object and an instance supply different sets
+                            of methods.</p>
+                        <p>Lightweight generics specialize declarations. The runtime class of an array cannot establish the element types of an archive. Decode the elements before treating them as series. A producer can declare <code>__covariant Item</code>. A container that both reads and writes needs invariance,
+                            since widening a writable array would let a caller insert an arbitrary object among series.</p>
+                        <p><a href="https://clang.llvm.org/docs/AttributeReference.html#nullability-attributes"><code>NS_ASSUME_NONNULL_BEGIN</code></a> supplies defaults for eligible declarations. Spell out exceptions at each pointer level. A nullable result makes a failed slice visible to the caller. A nonnull
+                            parameter describes the caller's obligation and generates no runtime guard.</p>
                     </section>
                     <section id="subscripting-and-literals" class="level3">
                         <h3><a href="#subscripting-and-literals">Subscripting and literals</a></h3>
-                        <p><a href="https://clang.llvm.org/docs/ObjectiveCLiterals.html#object-subscripting">The subscript's static type</a> selects the accessor. <code>window[0]</code> sends <code>objectAtIndexedSubscript:</code>. <code>window[@0]</code> sends <code>objectForKeyedSubscript:</code> and returns <code>nil</code> because an <code>NSNumber</code> has the wrong encoding for <code>NSRange</code>. <code>@encode</code> produces a C string describing a type for runtime consumers. It omits ownership, nullability and generic arguments. Objective-C++ permits a class operand with a single suitable conversion to an integral or object-pointer type.</p>
-                        <p>Mutable counterparts send <code>setObject:atIndexedSubscript:</code> and <code>setObject:forKeyedSubscript:</code>. <code>NSMutableArray</code> replaces below <code>count</code>, appends at <code>count</code> and rejects gaps and nil objects. Assigning <code>nil</code> to an <code>NSMutableDictionary</code> key removes it. A subscript or dot expression supplies accessor calls. It has no address to take or storage to bind a mutable C++ reference to. Atomic accessors still leave a read followed by a write open to interference.</p>
-                        <p><a href="https://clang.llvm.org/docs/LanguageExtensions.html#object-literals-and-subscripting">Constant object literals</a> can place eligible numbers, arrays and dictionaries such as <code>@{@"range": @[@1, @4]}</code> in static storage on supporting targets. <code>__has_feature(objc_constant_literals)</code> reports support. C requires constant initializers for static storage. Objective-C++ also allows dynamic initialization at namespace scope. <code>@[@(window.count), @([window sum])]</code> still evaluates both sends and constructs the result at runtime. Literal syntax promises no particular pointer identity.</p>
-                        <p><code>@(expression)</code> boxes according to the expression's type, including an enum's underlying type. C string boxing reads live, NUL-terminated UTF-8. <a href="https://clang.llvm.org/docs/ObjectiveCLiterals.html"><code>objc_boxable</code></a> permits boxing an eligible record in <code>NSValue</code>. Copying the record leaves its embedded pointers borrowed. Collection literals require nonnil members. Omit an absent dictionary field or use <code>NSNull.null</code> when a positional placeholder must survive.</p>
+                        <p><a href="https://clang.llvm.org/docs/ObjectiveCLiterals.html#object-subscripting">The subscript's static type</a> selects the accessor. <code>window[0]</code> sends <code>objectAtIndexedSubscript:</code>. <code>window[@0]</code> sends <code>objectForKeyedSubscript:</code> and returns <code
+                            >nil</code> because an <code>NSNumber</code> has the wrong encoding for <code>NSRange</code>. <code>@encode</code> produces a C string describing a type for runtime consumers. It omits ownership, nullability and generic arguments. Objective-C++ permits a class operand with a single suitable
+                            conversion to an integral or object-pointer type.</p>
+                        <p>Mutable counterparts send <code>setObject:atIndexedSubscript:</code> and <code>setObject:forKeyedSubscript:</code>. <code>NSMutableArray</code> replaces below <code>count</code>, appends at <code>count</code> and rejects gaps and nil objects. Assigning <code>nil</code> to an <code
+                            >NSMutableDictionary</code> key removes it. A subscript or dot expression supplies accessor calls. It has no address to take or storage to bind a mutable C++ reference to. Atomic accessors still leave a read followed by a write open to interference.</p>
+                        <p><a href="https://clang.llvm.org/docs/LanguageExtensions.html#object-literals-and-subscripting">Constant object literals</a> can place eligible numbers, arrays and dictionaries such as <code>@{@"range": @[@1, @4]}</code> in static storage on supporting targets. <code
+                            >__has_feature(objc_constant_literals)</code> reports support. C requires constant initializers for static storage. Objective-C++ also allows dynamic initialization at namespace scope. <code>@[@(window.count), @([window sum])]</code> still evaluates both sends and constructs the result at
+                            runtime. Literal syntax promises no particular pointer identity.</p>
+                        <p><code>@(expression)</code> boxes according to the expression's type, including an enum's underlying type. C string boxing reads live, NUL-terminated UTF-8. <a href="https://clang.llvm.org/docs/ObjectiveCLiterals.html"><code>objc_boxable</code></a> permits boxing an eligible record in <code
+                            >NSValue</code>. Copying the record leaves its embedded pointers borrowed. Collection literals require nonnil members. Omit an absent dictionary field or use <code>NSNull.null</code> when a positional placeholder must survive.</p>
                     </section>
                 </section>
                 <section id="predicate-composition-and-storage-demand" class="level2">
                     <h2><span class="num">04</span> <a href="#predicate-composition-and-storage-demand">Predicate composition and storage demand</a></h2>
                     <p>For peak amplitudes already in memory, Foundation can collect the passing indexes and select their objects in order. Both operations need the same array contents. In <code>.m</code>, take a snapshot before calling the supplied block.</p>
-                    <div class="listing"><pre class="sourceCode objectivec"><code class="sourceCode objectivec"><span class="dt">static</span> NSArray<span class="op">&lt;</span>NSNumber<span class="op">*&gt;*</span> selected<span class="op">(</span>NSArray<span class="op">&lt;</span>NSNumber<span class="op">*&gt;*</span> _Nonnull peaks<span class="op">,</span> BOOL <span class="op">(</span>NS_NOESCAPE <span class="op">^</span> _Nonnull accept<span class="op">)(</span><span class="dt">double</span><span class="op">))</span> <span class="op">{</span>
+                    <div class="listing"><pre
+                            class="sourceCode objectivec"><code class="sourceCode objectivec"><span class="dt">static</span> NSArray<span class="op">&lt;</span>NSNumber<span class="op">*&gt;*</span> selected<span class="op">(</span>NSArray<span class="op">&lt;</span>NSNumber<span class="op">*&gt;*</span> _Nonnull peaks<span class="op">,</span> BOOL <span class="op">(</span>NS_NOESCAPE <span class="op">^</span> _Nonnull accept<span class="op">)(</span><span class="dt">double</span><span class="op">))</span> <span class="op">{</span>
     NSArray<span class="op">&lt;</span>NSNumber<span class="op">*&gt;*</span> snapshot <span class="op">=</span> <span class="op">[</span>peaks copy<span class="op">];</span>
     NSIndexSet<span class="op">*</span> indexes <span class="op">=</span> <span class="op">[</span>snapshot indexesOfObjectsPassingTest<span class="op">:^</span>BOOL<span class="op">(</span>NSNumber<span class="op">*</span> value<span class="op">,</span> NSUInteger index<span class="op">,</span> BOOL<span class="op">*</span> stop<span class="op">)</span> <span class="op">{</span>
         <span class="kw">return</span> accept<span class="op">(</span>value<span class="op">.</span>doubleValue<span class="op">);</span>
     <span class="op">}];</span>
     <span class="kw">return</span> <span class="op">[</span>snapshot objectsAtIndexes<span class="op">:</span>indexes<span class="op">];</span>
 <span class="op">}</span></code></pre></div>
-                    <p><code>selected(@[@9, @4, @8], ^BOOL(double value) { return value &gt;= 8; })</code> selects indexes <code>{0, 2}</code> and returns <code>@[@9, @8]</code>. A caller can pass a mutable array and reenter its owner from <code>accept</code>. If the owner reorders the original to <code>[9, 8, 4]</code>, applying those same indexes to the original would return <code>[9, 4]</code>. The caller keeps the array stable during the copy. The immutable numbers can be shared.</p>
-                    <p><code>NS_NOESCAPE</code> permits borrowing the block through the <a href="https://developer.apple.com/documentation/foundation/nsarray/indexesofobjects(passingtest:)">predicate search</a>. It promises that no use survives the call. Scheduling and order come from the enumeration API. For just the first match, <a href="https://developer.apple.com/documentation/foundation/nsarray/indexofobject(passingtest:)"><code>indexOfObjectPassingTest:</code></a> stops at index 0 here. Compare its result with <code>NSNotFound</code>. Testing the index as a Boolean would discard the match. The <code>BOOL*</code> stop slot belongs to its invocation. Write <code>YES</code> to stop an enumeration. Concurrent enumeration may have started other invocations already.</p>
-                    <p>An <code>NSEnumerator</code> offers one object per pull. <a href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocFastEnumeration.html">Fast enumeration</a> hands out batches. Keep the item buffer, its objects and the mutation marker alive until the consumer finishes the batch. ARC keeps the collection alive and uses unsafe-unretained batch slots. A mutation marker can detect invalidated traversal. It supplies no synchronization for writes to the collection or its elements.</p>
+                    <p><code>selected(@[@9, @4, @8], ^BOOL(double value) { return value &gt;= 8; })</code> selects indexes <code>{0, 2}</code> and returns <code>@[@9, @8]</code>. A caller can pass a mutable array and reenter its owner from <code>accept</code>. If the owner reorders the original to <code>[9, 8,
+                            4]</code>, applying those same indexes to the original would return <code>[9, 4]</code>. The caller keeps the array stable during the copy. The immutable numbers can be shared.</p>
+                    <p><code>NS_NOESCAPE</code> permits borrowing the block through the <a href="https://developer.apple.com/documentation/foundation/nsarray/indexesofobjects(passingtest:)">predicate search</a>. It promises that no use survives the call. Scheduling and order come from the enumeration API. For just the
+                        first match, <a href="https://developer.apple.com/documentation/foundation/nsarray/indexofobject(passingtest:)"><code>indexOfObjectPassingTest:</code></a> stops at index 0 here. Compare its result with <code>NSNotFound</code>. Testing the index as a Boolean would discard the match. The <code
+                        >BOOL*</code> stop slot belongs to its invocation. Write <code>YES</code> to stop an enumeration. Concurrent enumeration may have started other invocations already.</p>
+                    <p>An <code>NSEnumerator</code> offers one object per pull. <a href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocFastEnumeration.html">Fast enumeration</a> hands out batches. Keep the item buffer, its objects and the mutation marker alive until
+                        the consumer finishes the batch. ARC keeps the collection alive and uses unsafe-unretained batch slots. A mutation marker can detect invalidated traversal. It supplies no synchronization for writes to the collection or its elements.</p>
                     <section id="field-sets-and-results" class="level3">
                         <h3><a href="#field-sets-and-results">Field sets and results</a></h3>
-                        <p>For each frame require a clear clipping flag and either a peak of at least 8 or a root mean square of at least 3. The decoder needs the set of fields any branch might read. Evaluating one row needs only enough evidence to decide it. Move to <code>.mm</code> to derive both operations from a single parameter pack.</p>
-                        <div class="listing"><pre class="sourceCode objectivecpp"><code class="sourceCode objectivecpp"><span class="pp">#include </span><span class="im">&lt;algorithm&gt;</span>
-<span class="pp">#include </span><span class="im">&lt;concepts&gt;</span>
+                        <p>Accept an unclipped frame if its peak reaches 8 or its root mean square reaches 3. Before decoding, request every field the predicate might read. On each frame, stop reading as soon as the result is known. In <code>.mm</code> both operations can fold over the same children.</p>
+                        <div class="listing"><pre class="sourceCode objectivecpp"><code class="sourceCode objectivecpp"><span class="pp">#include </span><span class="im">&lt;concepts&gt;</span>
 <span class="pp">#include </span><span class="im">&lt;expected&gt;</span>
-<span class="pp">#include </span><span class="im">&lt;functional&gt;</span>
 <span class="pp">#include </span><span class="im">&lt;optional&gt;</span>
-<span class="pp">#include </span><span class="im">&lt;ranges&gt;</span>
 <span class="pp">#include </span><span class="im">&lt;utility&gt;</span>
 <span class="pp">#include </span><span class="im">&lt;variant&gt;</span>
 <span class="pp">#import </span><span class="im">&lt;Foundation/Foundation.h&gt;</span>
@@ -632,31 +692,44 @@ PCMSeries<span class="op">*</span> window <span class="op">=</span> joined<span 
             <span class="op">[^</span>BOOL<span class="op">(</span>PCMReadField read<span class="op">)</span> <span class="op">{</span> <span class="kw">return</span> accept<span class="op">(</span>read<span class="op">(</span>field<span class="op">));</span> <span class="op">}</span> copy<span class="op">]};</span>
 <span class="op">}</span>
 
-<span class="dt">static</span> Predicate compound<span class="op">(</span><span class="dt">const</span> <span class="dt">auto</span><span class="op">&amp;</span> quantify<span class="op">,</span> <span class="dt">const</span> std<span class="op">::</span>same_as<span class="op">&lt;</span>Predicate<span class="op">&gt;</span> <span class="dt">auto</span><span class="op">&amp;...</span> children<span class="op">)</span> <span class="op">{</span>
-    <span class="dt">const</span> <span class="dt">bool</span> identity <span class="op">=</span> quantify<span class="op">(</span>std<span class="op">::</span>views<span class="op">::</span>empty<span class="op">&lt;</span><span class="dt">bool</span><span class="op">&gt;,</span> std<span class="op">::</span>identity<span class="op">{});</span>
+<span class="dt">static</span> NSIndexSet<span class="op">*</span> fields_of<span class="op">(</span><span class="dt">const</span> std<span class="op">::</span>same_as<span class="op">&lt;</span>Predicate<span class="op">&gt;</span> <span class="dt">auto</span><span class="op">&amp;...</span> children<span class="op">)</span> <span class="op">{</span>
     NSMutableIndexSet<span class="op">*</span> fields <span class="op">=</span> <span class="op">[</span>NSMutableIndexSet indexSet<span class="op">];</span>
     <span class="op">([</span>fields addIndexes<span class="op">:</span>children<span class="op">.</span>fields<span class="op">],</span> <span class="op">...);</span>
-    NSArray<span class="op">&lt;</span>PCMTest<span class="op">&gt;*</span> ordered <span class="op">=</span> @<span class="op">[</span> children<span class="op">.</span>matches<span class="op">...</span> <span class="op">];</span>
-    <span class="kw">return</span> <span class="op">{[</span>fields copy<span class="op">],</span> <span class="op">[^</span>BOOL<span class="op">(</span>PCMReadField read<span class="op">)</span> <span class="op">{</span>
-        <span class="dt">const</span> NSUInteger decisive <span class="op">=</span> <span class="op">[</span>ordered indexOfObjectPassingTest<span class="op">:^</span>BOOL<span class="op">(</span>PCMTest test<span class="op">,</span> NSUInteger index<span class="op">,</span> BOOL<span class="op">*</span> stop<span class="op">)</span> <span class="op">{</span>
-            <span class="kw">return</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">bool</span><span class="op">&gt;(</span>test<span class="op">(</span>read<span class="op">))</span> <span class="op">!=</span> identity<span class="op">;</span>
-        <span class="op">}];</span>
-        <span class="kw">return</span> decisive <span class="op">==</span> NSNotFound <span class="op">?</span> identity <span class="op">:</span> <span class="op">!</span>identity<span class="op">;</span>
-    <span class="op">}</span> copy<span class="op">]};</span>
+    <span class="kw">return</span> <span class="op">[</span>fields copy<span class="op">];</span>
+<span class="op">}</span>
+
+<span class="dt">static</span> Predicate all<span class="op">(</span><span class="dt">const</span> std<span class="op">::</span>same_as<span class="op">&lt;</span>Predicate<span class="op">&gt;</span> <span class="dt">auto</span><span class="op">&amp;...</span> children<span class="op">)</span> <span class="op">{</span>
+    <span class="kw">return</span> <span class="op">{</span>fields_of<span class="op">(</span>children<span class="op">...),</span> <span class="op">[...</span>test <span class="op">=</span> children<span class="op">.</span>matches<span class="op">](</span>PCMReadField read<span class="op">)</span> <span class="op">-&gt;</span> BOOL <span class="op">{</span>
+        <span class="kw">return</span> <span class="op">(</span>test<span class="op">(</span>read<span class="op">)</span> <span class="op">&amp;&amp;</span> <span class="op">...);</span>
+    <span class="op">}};</span>
+<span class="op">}</span>
+
+<span class="dt">static</span> Predicate any<span class="op">(</span><span class="dt">const</span> std<span class="op">::</span>same_as<span class="op">&lt;</span>Predicate<span class="op">&gt;</span> <span class="dt">auto</span><span class="op">&amp;...</span> children<span class="op">)</span> <span class="op">{</span>
+    <span class="kw">return</span> <span class="op">{</span>fields_of<span class="op">(</span>children<span class="op">...),</span> <span class="op">[...</span>test <span class="op">=</span> children<span class="op">.</span>matches<span class="op">](</span>PCMReadField read<span class="op">)</span> <span class="op">-&gt;</span> BOOL <span class="op">{</span>
+        <span class="kw">return</span> <span class="op">(</span>test<span class="op">(</span>read<span class="op">)</span> <span class="op">||</span> <span class="op">...);</span>
+    <span class="op">}};</span>
 <span class="op">}</span></code></pre></div>
-                        <p>Each reader accepts one field. <a href="https://clang.llvm.org/docs/AttributeReference.html#enum-extensibility"><code>NS_CLOSED_ENUM</code></a> promises that the producer supplies only these cases. Use <code>NS_ENUM</code> when a new case can reach an existing consumer. A set of indexes can request fields 0 and 1 together. Bitwise OR would lose field 0 because <code>0 | 1</code> is 1. Use <code>NS_OPTIONS</code> for independently combinable bits.</p>
+                        <p>Each reader accepts one field. <a href="https://clang.llvm.org/docs/AttributeReference.html#enum-extensibility"><code>NS_CLOSED_ENUM</code></a> promises that the producer supplies only these cases. Use <code>NS_ENUM</code> when a new case can reach an existing consumer. A set of indexes can
+                            request fields 0 and 1 together. Bitwise OR would lose field 0 because <code>0 | 1</code> is 1. Use <code>NS_OPTIONS</code> for independently combinable bits.</p>
                         <p>Build the query once in the function that will consume the source.</p>
-                        <div class="listing"><pre class="sourceCode objectivecpp"><code class="sourceCode objectivecpp"><span class="dt">const</span> <span class="dt">auto</span> clear <span class="op">=</span> compare<span class="op">(</span>PCMFieldClipped<span class="op">,</span> <span class="op">^</span>BOOL<span class="op">(</span><span class="dt">double</span> value<span class="op">)</span> <span class="op">{</span> <span class="kw">return</span> value <span class="op">==</span> <span class="dv">0</span><span class="op">;</span> <span class="op">});</span>
+                        <div class="listing"><pre
+                                class="sourceCode objectivecpp"><code class="sourceCode objectivecpp"><span class="dt">const</span> <span class="dt">auto</span> clear <span class="op">=</span> compare<span class="op">(</span>PCMFieldClipped<span class="op">,</span> <span class="op">^</span>BOOL<span class="op">(</span><span class="dt">double</span> value<span class="op">)</span> <span class="op">{</span> <span class="kw">return</span> value <span class="op">==</span> <span class="dv">0</span><span class="op">;</span> <span class="op">});</span>
 <span class="dt">const</span> <span class="dt">auto</span> high <span class="op">=</span> compare<span class="op">(</span>PCMFieldPeak<span class="op">,</span> <span class="op">^</span>BOOL<span class="op">(</span><span class="dt">double</span> value<span class="op">)</span> <span class="op">{</span> <span class="kw">return</span> value <span class="op">&gt;=</span> <span class="dv">8</span><span class="op">;</span> <span class="op">});</span>
 <span class="dt">const</span> <span class="dt">auto</span> sustained <span class="op">=</span> compare<span class="op">(</span>PCMFieldRMS<span class="op">,</span> <span class="op">^</span>BOOL<span class="op">(</span><span class="dt">double</span> value<span class="op">)</span> <span class="op">{</span> <span class="kw">return</span> value <span class="op">&gt;=</span> <span class="dv">3</span><span class="op">;</span> <span class="op">});</span>
-<span class="dt">const</span> <span class="dt">auto</span> audible <span class="op">=</span> compound<span class="op">(</span>std<span class="op">::</span>ranges<span class="op">::</span>all_of<span class="op">,</span> clear<span class="op">,</span> compound<span class="op">(</span>std<span class="op">::</span>ranges<span class="op">::</span>any_of<span class="op">,</span> high<span class="op">,</span> sustained<span class="op">));</span></code></pre></div>
-                        <p>The comma fold visits every child once at construction. The <a href="https://github.com/llvm/llvm-project/blob/main/clang/test/SemaObjCXX/literals.mm">literal pack expansion</a> builds the ordered block array from those same children once for all rows. Union drops duplicate fields. The array keeps duplicate tests and their order. The copied blocks own their captures after the factories return.</p>
-                        <p>Pass either <a href="https://eel.is/c++draft/alg.all.of"><code>all_of</code></a> or <a href="https://eel.is/c++draft/alg.any.of"><code>any_of</code></a> to <code>compound</code>. The first accepts an empty sequence and searches for the first false result. The second rejects an empty sequence and searches for the first true result. When the search returns <code>NSNotFound</code>, the empty result stands. Thus <code>compound(std::ranges::all_of)</code> accepts every row and <code>compound(std::ranges::any_of)</code> rejects every row. Both request zero fields. The empty result alone cannot characterize an arbitrary operation. <code>none_of</code> agrees with <code>all_of</code> on empty input but rejects a single true result.</p>
-                        <p><code>audible</code> requests <code>{clipped, peak, rms}</code>. A clipped frame skips both amplitude reads. On <code>(0, 9, 2)</code>, the peak passes and selection skips RMS. Projecting RMS still reads 2 from that same frame. Each <code>&gt;=</code> rejects a NaN operand, so <code>(0, NaN, 3)</code> passes through the RMS branch. Reordering the tests can change which reads run. Keep a typed expression tree when another interpreter needs the fields, operators and thresholds. A copied block exposes none of that syntax.</p>
+<span class="dt">const</span> <span class="dt">auto</span> audible <span class="op">=</span> all<span class="op">(</span>clear<span class="op">,</span> any<span class="op">(</span>high<span class="op">,</span> sustained<span class="op">));</span></code></pre></div>
+                        <p>At construction the comma fold adds every child's indexes to one set. Two tests on <code>peak</code> request the field once. The <a href="https://eel.is/c++draft/temp.variadic#3">init-capture pack</a> <code>...test = children.matches</code> captures both blocks by value. <a
+                                href="https://clang.llvm.org/docs/LanguageExtensions.html#interoperability-with-c-11-lambdas">Clang converts the lambda to <code>PCMTest</code></a> by copying its closure. For an Objective-C consumer that enumerates the tests, Clang's <a
+                                href="https://github.com/llvm/llvm-project/blob/main/clang/test/SemaObjCXX/literals.mm">literal pack expansion</a> <code>@[ children.matches... ]</code> builds the ordered array in one expression.</p>
+                        <p>Keep the calls inside the fold to run them in argument order. <a href="https://eel.is/c++draft/expr.log.and"><code>&amp;&amp;</code></a> stops at the first false result and <a href="https://eel.is/c++draft/expr.log.or"><code>||</code></a> at the first true one. Passing <code
+                            >test(read)...</code> as function arguments would run every test before the function could decide. With <a href="https://eel.is/c++draft/temp.variadic#tab:temp.fold.empty">no children</a>, <code>all()</code> accepts every row and <code>any()</code> rejects every row. Both request zero
+                            fields.</p>
+                        <p><code>audible</code> requests <code>{clipped, peak, rms}</code>. A clipped frame skips both amplitude reads. On <code>(0, 9, 2)</code>, the peak passes and selection skips RMS. Projecting RMS still reads 2 from that same frame. Each <code>&gt;=</code> rejects a NaN operand, so <code>(0, NaN,
+                                3)</code> passes through the RMS branch. Reordering the tests can change which reads run. Keep a typed expression tree when another interpreter needs the fields, operators and thresholds. A copied block exposes none of that syntax.</p>
                     </section>
                     <section id="compose-selection-projection-and-termination" class="level3">
                         <h3><a href="#compose-selection-projection-and-termination">Selection, projection and demand</a></h3>
-                        <p>One send advances a decoder. A successful result owns a block that can read the current row until the next pull. Repeated reads of one field must agree. Require the decoder to make every requested field readable or report malformed input. That lets the predicate short-circuit without handling a failure at each read.</p>
+                        <p>One send advances a decoder. A successful result owns a block that can read the current row until the next pull. Repeated reads of one field must agree. Require the decoder to make every requested field readable or report malformed input. That lets the predicate short-circuit without handling
+                            a failure at each read.</p>
                         <div class="listing"><pre class="sourceCode objectivecpp"><code class="sourceCode objectivecpp"><span class="kw">enum</span> <span class="kw">class</span> Source_end <span class="op">{</span> exhausted<span class="op">,</span> malformed <span class="op">};</span>
 <span class="kw">enum</span> <span class="kw">class</span> Request_error <span class="op">{</span> missing_source<span class="op">,</span> missing_sink <span class="op">};</span>
 <span class="kw">enum</span> <span class="kw">class</span> Delivery_end <span class="op">{</span> caller_stopped<span class="op">,</span> limit_reached <span class="op">};</span>
@@ -664,8 +737,10 @@ PCMSeries<span class="op">*</span> window <span class="op">=</span> joined<span 
 <span class="kw">@protocol</span> PCMFrameSource
 <span class="op">-</span> <span class="op">(</span>std<span class="op">::</span>expected<span class="op">&lt;</span>PCMReadField<span class="op">,</span> Source_end<span class="op">&gt;)</span>nextWithFields<span class="op">:(</span>NSIndexSet<span class="op">*)</span>fields<span class="op">;</span>
 <span class="kw">@end</span></code></pre></div>
-                        <p>In a source backed by immutable numeric rows, <code>_rows</code> is their <code>NSEnumerator&lt;NSArray&lt;NSNumber*&gt;*&gt;*</code>. The <code>PCMField</code> cases name column indexes. Send <a href="https://developer.apple.com/documentation/foundation/nsenumerator/nextobject()"><code>nextObject</code></a> once to advance the cursor and capture its result in the reader.</p>
-                        <div class="listing"><pre class="sourceCode objectivecpp"><code class="sourceCode objectivecpp"><span class="op">-</span> <span class="op">(</span>std<span class="op">::</span>expected<span class="op">&lt;</span>PCMReadField<span class="op">,</span> Source_end<span class="op">&gt;)</span>nextWithFields<span class="op">:(</span>NSIndexSet<span class="op">*)</span>fields <span class="op">{</span>
+                        <p>In a source backed by immutable numeric rows, <code>_rows</code> is their <code>NSEnumerator&lt;NSArray&lt;NSNumber*&gt;*&gt;*</code>. The <code>PCMField</code> cases name column indexes. Send <a href="https://developer.apple.com/documentation/foundation/nsenumerator/nextobject()"><code
+                                >nextObject</code></a> once to advance the cursor and capture its result in the reader.</p>
+                        <div class="listing"><pre
+                                class="sourceCode objectivecpp"><code class="sourceCode objectivecpp"><span class="op">-</span> <span class="op">(</span>std<span class="op">::</span>expected<span class="op">&lt;</span>PCMReadField<span class="op">,</span> Source_end<span class="op">&gt;)</span>nextWithFields<span class="op">:(</span>NSIndexSet<span class="op">*)</span>fields <span class="op">{</span>
     NSArray<span class="op">&lt;</span>NSNumber<span class="op">*&gt;*</span> row <span class="op">=</span> <span class="op">[</span>_rows nextObject<span class="op">];</span>
     <span class="kw">if</span> <span class="op">(!</span>row<span class="op">)</span> <span class="op">{</span>
         <span class="kw">return</span> std<span class="op">::</span>unexpected<span class="op">{</span>Source_end<span class="op">::</span>exhausted<span class="op">};</span>
@@ -676,7 +751,9 @@ PCMSeries<span class="op">*</span> window <span class="op">=</span> joined<span 
     PCMReadField read <span class="op">=</span> <span class="op">^</span><span class="dt">double</span><span class="op">(</span>PCMField field<span class="op">)</span> <span class="op">{</span> <span class="kw">return</span> row<span class="op">[</span>field<span class="op">].</span>doubleValue<span class="op">;</span> <span class="op">};</span>
     <span class="kw">return</span> read<span class="op">;</span>
 <span class="op">}</span></code></pre></div>
-                        <p>For <code>audible</code>, row <code>[0, 9]</code> lacks column 2. It fails before the peak can pass. Selecting with <code>high</code> alone and projecting the peak needs only column 1, so the same row yields 9. Projecting RMS adds column 2 and makes the row malformed again. Check the greatest requested index, since a request for <code>{1, 2}</code> has two fields but needs three columns. An <a href="https://developer.apple.com/documentation/foundation/nsindexset/lastindex">empty index set</a> has <code>lastIndex == NSNotFound</code>. A decoder that can still fail while reading a present field needs a failure result from both the reader and the predicate.</p>
+                        <p>For <code>audible</code>, row <code>[0, 9]</code> lacks column 2. It fails before the peak can pass. Selecting with <code>high</code> alone and projecting the peak needs only column 1, so the same row yields 9. Projecting RMS adds column 2 and makes the row malformed again. Check the greatest
+                            requested index, since a request for <code>{1, 2}</code> has two fields but needs three columns. An <a href="https://developer.apple.com/documentation/foundation/nsindexset/lastindex">empty index set</a> has <code>lastIndex == NSNotFound</code>. A decoder that can still fail while reading a
+                            present field needs a failure result from both the reader and the predicate.</p>
                         <p>Demand counts values delivered to the caller. Check it before asking the source for even one row.</p>
                         <div class="listing"><pre class="sourceCode objectivecpp"><code class="sourceCode objectivecpp"><span class="kw">class</span> Demand <span class="op">{</span>
     <span class="kw">explicit</span> Demand<span class="op">(</span>NSUInteger limit<span class="op">)</span> <span class="op">:</span> count<span class="op">(</span>limit<span class="op">)</span> <span class="op">{}</span>
@@ -724,101 +801,119 @@ deliver<span class="op">(</span>id<span class="op">&lt;</span>PCMFrameSource<spa
     <span class="op">}</span>
     <span class="kw">return</span> Delivery_end<span class="op">::</span>limit_reached<span class="op">;</span>
 <span class="op">}</span></code></pre></div>
-                        <p><a href="https://eel.is/c++draft/utility.intcmp"><code>std::in_range</code></a> requires a signed or unsigned integer type. <code>std::integral</code> also admits <code>bool</code> and plain <code>char</code>. <a href="https://eel.is/c++draft/expr.unary.op">Unary <code>+</code></a> promotes those without narrowing a wide count. Compare before converting to <code>NSUInteger</code>. <code>Demand::make(-1)</code> fails and <code>Demand::make(0)</code> succeeds.</p>
+                        <p><a href="https://eel.is/c++draft/utility.intcmp"><code>std::in_range</code></a> requires a signed or unsigned integer type. <code>std::integral</code> also admits <code>bool</code> and plain <code>char</code>. <a href="https://eel.is/c++draft/expr.unary.op">Unary <code>+</code></a> promotes
+                            those without narrowing a wide count. Compare before converting to <code>NSUInteger</code>. <code>Demand::make(-1)</code> fails and <code>Demand::make(0)</code> succeeds.</p>
                         <p>Zero demand returns <code>limit_reached</code> without consulting the source or sink. With positive demand, a missing source or sink is a request error. A missing reader in a successful frame is malformed input. Calling a null block has undefined behavior.</p>
                         <p>Given <code>id&lt;PCMFrameSource&gt; source</code>, project <code>peak</code> and request two deliveries. A sink returning <code>YES</code> wants another result. The sink below stops after receiving a value of 4 or less. The optional result is empty only for an invalid demand.</p>
-                        <div class="listing"><pre class="sourceCode objectivecpp"><code class="sourceCode objectivecpp"><span class="dt">const</span> <span class="dt">auto</span> outcome <span class="op">=</span> Demand<span class="op">::</span>make<span class="op">(</span><span class="dv">2</span><span class="op">).</span>transform<span class="op">([&amp;](</span>Demand demand<span class="op">)</span> <span class="op">{</span>
+                        <div class="listing"><pre
+                                class="sourceCode objectivecpp"><code class="sourceCode objectivecpp"><span class="dt">const</span> <span class="dt">auto</span> outcome <span class="op">=</span> Demand<span class="op">::</span>make<span class="op">(</span><span class="dv">2</span><span class="op">).</span>transform<span class="op">([&amp;](</span>Demand demand<span class="op">)</span> <span class="op">{</span>
     <span class="kw">return</span> deliver<span class="op">(</span>source<span class="op">,</span> audible<span class="op">,</span> PCMFieldPeak<span class="op">,</span> demand<span class="op">,</span> <span class="op">^</span>BOOL<span class="op">(</span><span class="dt">double</span> value<span class="op">)</span> <span class="op">{</span> <span class="kw">return</span> value <span class="op">&gt;</span> <span class="dv">4</span><span class="op">;</span> <span class="op">});</span>
 <span class="op">});</span></code></pre></div>
                         <div class="grid"><table>
-                        <thead>
-                        <tr>
-                        <th>Clipped, peak, RMS</th>
-                        <th>Predicate reads</th>
-                        <th>Deliveries left</th>
-                        <th>Projection</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        <tr>
-                        <td><code>1, 9, 7</code></td>
-                        <td><code>clipped</code></td>
-                        <td>2</td>
-                        <td>Rejected</td>
-                        </tr>
-                        <tr>
-                        <td><code>0, 9, 2</code></td>
-                        <td><code>clipped, peak</code></td>
-                        <td>1</td>
-                        <td><code>peak → 9</code></td>
-                        </tr>
-                        <tr>
-                        <td><code>0, 4, 3</code></td>
-                        <td><code>clipped, peak, rms</code></td>
-                        <td>0</td>
-                        <td><code>peak → 4</code></td>
-                        </tr>
-                        <tr>
-                        <td><code>0, 9</code></td>
-                        <td>Unread</td>
-                        <td>0</td>
-                        <td>None</td>
-                        </tr>
-                        </tbody>
-                        </table></div>
-                        <p>Three pulls produce two deliveries. The clipped frame costs one pull and no demand. Each accepted frame serves two reads of <code>peak</code>, one for selection and one for projection. The local <code>frame</code> keeps both reads on the same row. Pulling again to project the accepted 9 would deliver 4 instead. A reader can cache an expensive field separately.</p>
-                        <p>The sink sees 9 then 4. Its <code>NO</code> for 4 gives <code>caller_stopped</code> even on the last delivery. A sink returning <code>YES</code> both times gives <code>limit_reached</code>. In either case a request for zero leaves <code>[0, 9]</code> unread. The next positive request with <code>audible</code> consumes it and returns <code>malformed</code>. Ending the source just after 9 would instead give <code>exhausted</code> with one delivery outstanding.</p>
-                        <p>Give each independent traversal its own cursor. A sink that reenters <code>deliver</code> on the same source while handling 9 can consume 4 in the inner call. The outer call then reaches the short row still expecting a second delivery. <code>NS_NOESCAPE</code> permits that synchronous reentry.</p>
-                        <p>For rows already in memory, <a href="https://eel.is/c++draft/range.take.view"><code>std::views::take</code></a> limits the output even if the input is short. On a single-pass decoder, starting a filtered range can <a href="https://eel.is/c++draft/range.filter.view">search for the first match</a> even under <code>take(0)</code>. If the sink returns <code>YES</code> for 4, a <a href="https://eel.is/c++draft/stmt.ranged">range-based <code>for</code></a> over <code>take(2)</code> still <a href="https://eel.is/c++draft/counted.iter.nav">increments the underlying iterator</a>. The <a href="https://eel.is/c++draft/range.filter.iterator">filter's next search</a> can then consume the malformed row. Check remaining demand before each pull when that row must stay unread.</p>
-                        <p>An <a href="https://github.com/ericniebler/range-v3/blob/master/include/range/v3/view/take_exactly.hpp">exact-take view</a> requires at least the requested number of elements. An unbounded generator can yield terminal results as elements. A finite source can still end early after one terminal result, and filtering can shorten it further. Stop on the first terminal result. <a href="https://eel.is/c++draft/range.cache.latest"><code>views::cache_latest</code></a> reuses a dereference until increment. It cannot undo a pull. Finish any lazy search borrowing <code>selection</code> or <code>receive</code> before <code>deliver</code> returns.</p>
+                                <thead>
+                                    <tr>
+                                        <th>Clipped, peak, RMS</th>
+                                        <th>Predicate reads</th>
+                                        <th>Deliveries left</th>
+                                        <th>Projection</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr>
+                                        <td><code>1, 9, 7</code></td>
+                                        <td><code>clipped</code></td>
+                                        <td>2</td>
+                                        <td>Rejected</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>0, 9, 2</code></td>
+                                        <td><code>clipped, peak</code></td>
+                                        <td>1</td>
+                                        <td><code>peak → 9</code></td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>0, 4, 3</code></td>
+                                        <td><code>clipped, peak, rms</code></td>
+                                        <td>0</td>
+                                        <td><code>peak → 4</code></td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>0, 9</code></td>
+                                        <td>Unread</td>
+                                        <td>0</td>
+                                        <td>None</td>
+                                    </tr>
+                                </tbody>
+                            </table></div>
+                        <p>Three pulls produce two deliveries. The clipped frame costs one pull and no demand. Each accepted frame serves two reads of <code>peak</code>, one for selection and one for projection. The local <code>frame</code> keeps both reads on the same row. Pulling again to project the accepted 9 would
+                            deliver 4 instead. A reader can cache an expensive field separately.</p>
+                        <p>The sink sees 9 then 4. Its <code>NO</code> for 4 gives <code>caller_stopped</code> even on the last delivery. A sink returning <code>YES</code> both times gives <code>limit_reached</code>. In either case a request for zero leaves <code>[0, 9]</code> unread. The next positive request with
+                            <code>audible</code> consumes it and returns <code>malformed</code>. Ending the source just after 9 would instead give <code>exhausted</code> with one delivery outstanding.</p>
+                        <p>Give each independent traversal its own cursor. A sink that reenters <code>deliver</code> on the same source while handling 9 can consume 4 in the inner call. The outer call then reaches the short row still expecting a second delivery. <code>NS_NOESCAPE</code> permits that synchronous
+                            reentry.</p>
+                        <p>For rows already in memory, <a href="https://eel.is/c++draft/range.take.view"><code>std::views::take</code></a> limits the output even if the input is short. On a single-pass decoder, starting a filtered range can <a href="https://eel.is/c++draft/range.filter.view">search for the first
+                                match</a> even under <code>take(0)</code>. If the sink returns <code>YES</code> for 4, a <a href="https://eel.is/c++draft/stmt.ranged">range-based <code>for</code></a> over <code>take(2)</code> still <a href="https://eel.is/c++draft/counted.iter.nav">increments the underlying
+                                iterator</a>. The <a href="https://eel.is/c++draft/range.filter.iterator">filter's next search</a> can then consume the malformed row. Check remaining demand before each pull when that row must stay unread.</p>
+                        <p>An <a href="https://github.com/ericniebler/range-v3/blob/master/include/range/v3/view/take_exactly.hpp">exact-take view</a> requires at least the requested number of elements. An unbounded generator can yield terminal results as elements. A finite source can still end early after one terminal
+                            result, and filtering can shorten it further. Stop on the first terminal result. <a href="https://eel.is/c++draft/range.cache.latest"><code>views::cache_latest</code></a> reuses a dereference until increment. It cannot undo a pull. Finish any lazy search borrowing <code>selection</code> or
+                            <code>receive</code> before <code>deliver</code> returns.</p>
                     </section>
                 </section>
                 <section id="arc-ownership-borrowing-and-disposal" class="level2">
+                    <span id="transfers-and-slots"></span>
                     <h2><span class="num">05</span> <a href="#arc-ownership-borrowing-and-disposal">ARC ownership, borrowing, and disposal</a></h2>
-                    <p>A decoder lends the bytes <code>FE FF 00 00 02 00</code> for one callback. The producer can refill its buffer as soon as the callback returns. To display the reading later, copy those bytes during the callback and let the queued block own the snapshot. A second consumer can share the snapshot if it keeps the owner alive through the last byte read.</p>
-                    <section id="transfers-and-slots" class="level3">
-                        <h3><a href="#transfers-and-slots">Transfers and slots</a></h3>
-                        <p><a href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#method-families">ARC method families</a> describe ownership at a call. For eligible object-returning methods, ignore leading underscores in the first selector component. A family name matches at the start if it ends the component or precedes a character outside <code>a</code> through <code>z</code>. <code>newSeries</code> belongs to <code>new</code>. <code>newspaper</code> uses the ordinary convention. <code>alloc</code>, <code>new</code>, <code>copy</code> and <code>mutableCopy</code> return an owned result, written <code>+1</code>. An ordinary result such as <code>[NSData dataWithBytes:bytes length:length]</code> is <code>+0</code>. A strong local can own either result.</p>
-                        <p><code>init</code> consumes the owned receiver and returns an owned, possibly different object or <code>nil</code>. Assigning the superclass result back to <code>self</code> preserves that replacement. The immutable series returns <code>self</code> from <code>copyWithZone:</code>. The identity stays the same, yet the caller acquires an independent <code>+1</code>. Changing the selector to <code>snapshotWithZone:</code> would change the default ownership convention with the same body.</p>
-                        <p><code>objc_method_family(none)</code> removes an inferred family. <code>ns_returns_retained</code> and <code>ns_returns_not_retained</code> specify result ownership. A parameter marked <a href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#consumed-parameters"><code>ns_consumed</code></a> transfers a <code>+1</code> to the callee. Sending to nil with a consumed argument other than <code>self</code> has undefined behavior. No callee would balance the transfer. The declaration, every override and any function pointer used to call the method must agree on ownership even when the argument layout is identical.</p>
-                        <div class="grid"><table>
-                        <thead>
-                        <tr>
-                        <th>Slot</th>
-                        <th>Behavior</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        <tr>
-                        <td><code>__strong</code></td>
-                        <td>Owns the stored object until replacement or destruction</td>
-                        </tr>
-                        <tr>
-                        <td><code>__weak</code></td>
-                        <td>Clears on deallocation. A load protects a live object through the full expression</td>
-                        </tr>
-                        <tr>
-                        <td><code>__unsafe_unretained</code></td>
-                        <td>Leaves a raw reference that can dangle after the owner releases it</td>
-                        </tr>
-                        <tr>
-                        <td><code>__autoreleasing</code></td>
-                        <td>Supports temporary results and out-parameter writeback</td>
-                        </tr>
-                        </tbody>
+                    <p>A decoder lends the bytes <code>FE FF 00 00 02 00</code> for one callback. The producer can refill its buffer as soon as the callback returns. To display the reading later, copy the bytes during the callback and let the queued block own the snapshot.</p>
+                    <p><a href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#method-families">ARC method families</a> describe ownership at a call. For eligible object-returning methods, ignore leading underscores in the first selector component. A family name matches at the start if it ends the
+                        component or precedes a character outside <code>a</code> through <code>z</code>. <code>newSeries</code> belongs to <code>new</code>. <code>newspaper</code> uses the ordinary convention. <code>alloc</code>, <code>new</code>, <code>copy</code> and <code>mutableCopy</code> return an owned result,
+                        written <code>+1</code>. An ordinary result such as <code>[NSData dataWithBytes:bytes length:length]</code> is <code>+0</code>. A strong local can own either result.</p>
+                    <p><code>init</code> consumes the owned receiver and returns an owned, possibly different object or <code>nil</code>. Assigning the superclass result back to <code>self</code> preserves that replacement. The immutable series returns <code>self</code> from <code>copyWithZone:</code>. The identity
+                        stays the same, yet the caller acquires an independent <code>+1</code>. Changing the selector to <code>snapshotWithZone:</code> would change the default ownership convention with the same body.</p>
+                    <p><code>objc_method_family(none)</code> removes an inferred family. <code>ns_returns_retained</code> and <code>ns_returns_not_retained</code> specify result ownership. A parameter marked <a href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#consumed-parameters"><code
+                            >ns_consumed</code></a> transfers a <code>+1</code> to the callee. Sending to nil with a consumed argument other than <code>self</code> has undefined behavior. No callee would balance the transfer. The declaration, every override and any function pointer used to call the method must agree on
+                        ownership even when the argument layout is identical.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Slot</th>
+                                    <th>Behavior</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>__strong</code></td>
+                                    <td>Owns the stored object until replacement or destruction</td>
+                                </tr>
+                                <tr>
+                                    <td><code>__weak</code></td>
+                                    <td>Clears on deallocation. A load protects a live object through the full expression</td>
+                                </tr>
+                                <tr>
+                                    <td><code>__unsafe_unretained</code></td>
+                                    <td>Leaves a raw reference that can dangle after the owner releases it</td>
+                                </tr>
+                                <tr>
+                                    <td><code>__autoreleasing</code></td>
+                                    <td>Supports temporary results and out-parameter writeback</td>
+                                </tr>
+                            </tbody>
                         </table></div>
-                        <p>If the display may disappear, capture a weak reference and load it into one strong local in the queued block. Read its state and send to that same local. Two weak loads can observe different objects or a live object followed by <code>nil</code>. Capturing an ivar directly captures <code>self</code>. An object that stores such a block can keep itself alive until a terminal path clears the block.</p>
-                    </section>
+                    <p>If the display may disappear, capture a weak reference and load it into one strong local in the queued block. Read its state and send to that same local. Two weak loads can observe different objects or a live object followed by <code>nil</code>. Capturing an ivar directly captures <code
+                        >self</code>. An object that stores such a block can keep itself alive until a terminal path clears the block.</p>
                     <section id="interior-pointers" class="level3">
                         <h3><a href="#interior-pointers">Interior pointers</a></h3>
-                        <p><a href="https://developer.apple.com/documentation/foundation/nsdata/bytes"><code>NSData.bytes</code></a> can be null for empty data. For immutable data the bytes remain valid until deallocation. Mutation of <code>NSMutableData</code> can invalidate the pointer earlier, even if a strong reference keeps the object alive.</p>
-                        <p>An ordinary automatic strong local can release its object after its last use. For an <a href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#interior-pointers">interior pointer</a> marked <code>NS_RETURNS_INNER_POINTER</code>, ARC extends the receiver's lifetime at least to the earlier of two events. One is the last use of the pointer or its derivatives in the calling function. The other is restoration of the autorelease pool. A receiver loaded directly from a strong local marked <code>objc_precise_lifetime</code> needs no extra extension because that local keeps its ownership through scope exit.</p>
-                        <p>A worker that runs after the function returns needs its own owner. Capturing <code>const void* bytes = snapshot.bytes</code> copies only an address. Capture the immutable snapshot and obtain <code>bytes</code> on the worker. Wrapping borrowed memory with a no-copy initializer still requires stable storage through the last read. Copying an already immutable wrapper may simply return that wrapper.</p>
+                        <p><a href="https://developer.apple.com/documentation/foundation/nsdata/bytes"><code>NSData.bytes</code></a> can be null for empty data. For immutable data the bytes remain valid until deallocation. Mutation of <code>NSMutableData</code> can invalidate the pointer earlier, even if a strong
+                            reference keeps the object alive.</p>
+                        <p>An ordinary automatic strong local can release its object after its last use. For an <a href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#interior-pointers">interior pointer</a> marked <code>NS_RETURNS_INNER_POINTER</code>, ARC extends the receiver's lifetime at least to the
+                            earlier of two events. One is the last use of the pointer or its derivatives in the calling function. The other is restoration of the autorelease pool. A receiver loaded directly from a strong local marked <code>objc_precise_lifetime</code> needs no extra extension because that local keeps
+                            its ownership through scope exit.</p>
+                        <p>A worker that runs after the function returns needs its own owner. Capturing <code>const void* bytes = snapshot.bytes</code> copies only an address. Capture the immutable snapshot and obtain <code>bytes</code> on the worker. Wrapping borrowed memory with a no-copy initializer still requires
+                            stable storage through the last read. Copying an already immutable wrapper may simply return that wrapper.</p>
                         <p><code>@autoreleasepool</code> limits temporary objects on the executing thread. An outer strong reference can keep a reading across a pool drain. Put the pool around one frame's work when a long enumeration creates many temporary objects.</p>
                     </section>
                     <section id="disposal" class="level3">
                         <h3><a href="#disposal">Disposal</a></h3>
-                        <p>To give another consumer a view into the immutable snapshot, use a <a href="https://developer.apple.com/documentation/dispatch/dispatch_data_create">Dispatch data destructor</a>. The default destructor requests a copy. With a custom destructor, Dispatch borrows the bytes and schedules disposal on the supplied queue after the last storage reference goes away.</p>
+                        <p>To give another consumer a view into the immutable snapshot, use a <a href="https://developer.apple.com/documentation/dispatch/dispatch_data_create">Dispatch data destructor</a>. The default destructor requests a copy. With a custom destructor, Dispatch borrows the bytes and schedules
+                            disposal on the supplied queue after the last storage reference goes away.</p>
                         <div class="listing"><pre class="sourceCode objectivec"><code class="sourceCode objectivec"><span class="pp">#import </span><span class="im">&lt;dispatch/dispatch.h&gt;</span>
 
 <span class="dt">static</span> dispatch_data_t share<span class="op">(</span>NSData<span class="op">*</span> _Nonnull data<span class="op">,</span> dispatch_queue_t _Nonnull disposalQueue<span class="op">)</span> <span class="op">{</span>
@@ -828,14 +923,19 @@ deliver<span class="op">(</span>id<span class="op">&lt;</span>PCMFrameSource<spa
     <span class="op">}</span>
     <span class="kw">return</span> dispatch_data_create<span class="op">(</span>snapshot<span class="op">.</span>bytes<span class="op">,</span> snapshot<span class="op">.</span>length<span class="op">,</span> disposalQueue<span class="op">,</span> <span class="op">^{</span> <span class="op">(</span><span class="dt">void</span><span class="op">)</span>snapshot<span class="op">;</span> <span class="op">});</span>
 <span class="op">}</span></code></pre></div>
-                        <p><code>NSData*</code> also admits mutable input. Hold it stable during <code>copy</code>. Empty data needs no disposal. For a nonempty snapshot, <a href="https://clang.llvm.org/docs/BlockLanguageSpec.html#block-literal-expressions"><code>(void)snapshot</code> forces a block capture</a>. The destructor block keeps the owner alive while any subrange still shares the storage, even just the final <code>02 00</code>. An empty block would retain nothing. <code>DISPATCH_DATA_DESTRUCTOR_FREE</code> requires a buffer suitable for <code>free</code>, which the accessor never promised.</p>
-                        <p>A C callback that accepts only <code>void*</code> needs a different way to keep its context alive. Hand it <code>(__bridge_retained void*)snapshot</code> to transfer one <code>+1</code>. Each callback borrows with <a href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#bridged-casts"><code>(__bridge NSData*)context</code></a>. In the final disposal callback, <code>(void)(__bridge_transfer NSData*)context</code> returns that ownership to ARC exactly once. A registration that fails without taking the context leaves disposal to the caller. A removal request can return before outstanding callbacks finish.</p>
-                        <p><a href="https://developer.apple.com/library/archive/documentation/CoreFoundation/Conceptual/CFMemoryMgmt/Concepts/Ownership.html">Core Foundation</a> Get results generally borrow. Create and Copy results confer ownership even when the operation reuses an existing object. <code>CFBridgingRelease</code> transfers an owned compatible object to ARC. Use documented toll-free pairs for calls requiring compatible object representations.</p>
+                        <p><code>NSData*</code> also admits mutable input. Hold it stable during <code>copy</code>. Empty data needs no disposal. For a nonempty snapshot, <a href="https://clang.llvm.org/docs/BlockLanguageSpec.html#block-literal-expressions"><code>(void)snapshot</code> forces a block capture</a>. The
+                            destructor block keeps the owner alive while any subrange still shares the storage, even just the final <code>02 00</code>. An empty block would retain nothing. <code>DISPATCH_DATA_DESTRUCTOR_FREE</code> requires a buffer suitable for <code>free</code>, which the accessor never promised.</p>
+                        <p>A C callback that accepts only <code>void*</code> needs a different way to keep its context alive. Hand it <code>(__bridge_retained void*)snapshot</code> to transfer one <code>+1</code>. Each callback borrows with <a
+                                href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#bridged-casts"><code>(__bridge NSData*)context</code></a>. In the final disposal callback, <code>(void)(__bridge_transfer NSData*)context</code> returns that ownership to ARC exactly once. A registration that fails without
+                            taking the context leaves disposal to the caller. A removal request can return before outstanding callbacks finish.</p>
+                        <p><a href="https://developer.apple.com/library/archive/documentation/CoreFoundation/Conceptual/CFMemoryMgmt/Concepts/Ownership.html">Core Foundation</a> Get results generally borrow. Create and Copy results confer ownership even when the operation reuses an existing object. <code
+                            >CFBridgingRelease</code> transfers an owned compatible object to ARC. Use documented toll-free pairs for calls requiring compatible object representations.</p>
                     </section>
                 </section>
                 <section id="blocks-delivery-and-cancellation" class="level2">
                     <h2><span class="num">06</span> <a href="#blocks-delivery-and-cancellation">Blocks, delivery, and cancellation</a></h2>
-                    <p>A borrowed <code>NS_NOESCAPE</code> predicate finishes inside the selection call. The display handler can run after its caller returns. Store the copied handler as the entire pending state. Completion takes it for delivery and cancellation takes it for disposal. In <code>.mm</code>, <a href="https://eel.is/c++draft/utility.exchange"><code>std::exchange</code></a> replaces the handler with <code>nullptr</code> and returns the old value. The lock serializes competing exchanges.</p>
+                    <p>A borrowed <code>NS_NOESCAPE</code> predicate finishes inside the selection call. The display handler can run after its caller returns. Store the copied handler as the entire pending state. Completion takes it for delivery and cancellation takes it for disposal. In <code>.mm</code>, <a
+                            href="https://eel.is/c++draft/utility.exchange"><code>std::exchange</code></a> replaces the handler with <code>nullptr</code> and returns the old value. The lock serializes competing exchanges.</p>
                     <div class="listing"><pre class="sourceCode objectivecpp"><code class="sourceCode objectivecpp"><span class="pp">#include </span><span class="im">&lt;algorithm&gt;</span>
 <span class="pp">#include </span><span class="im">&lt;cstdint&gt;</span>
 <span class="pp">#include </span><span class="im">&lt;utility&gt;</span>
@@ -890,50 +990,71 @@ NS_ASSUME_NONNULL_END
 <span class="op">-</span> <span class="op">(</span><span class="dt">void</span><span class="op">)</span>cancel <span class="op">{</span> <span class="op">(</span><span class="dt">void</span><span class="op">)[</span><span class="kw">self</span> claim<span class="op">];</span> <span class="op">}</span>
 
 <span class="kw">@end</span></code></pre></div>
-                    <p>The declaration requires a handler. The initializer also rejects nil from a dynamic caller, so every constructed delivery starts with a copied block. <code>objc_subclassing_restricted</code> prevents clients from declaring subclasses. The private <a href="https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/test/SemaObjC/method-direct-one-definition.m#L17-L36">direct method</a> <code>claim</code> needs neither an override nor runtime discovery. Both terminal operations call the same implementation.</p>
-                    <p>The producer keeps the delivery alive until a terminal event and the buffer stable through <code>completeWithBytes:length:</code>. A null address with a positive length leaves the handler available. Zero length can claim it and deliver empty data. A nil Objective-C recipient can absorb a message. A missing block needs the explicit guard.</p>
+                    <p>The nonnull declaration guides callers. <code>initWithHandler:</code> also rejects nil at runtime, so each successful call installs a copied block. <code>objc_subclassing_restricted</code> prevents clients from declaring subclasses. Both completion and cancellation call the private <a
+                            href="https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/test/SemaObjC/method-direct-one-definition.m#L17-L36">direct method</a> <code>claim</code>, which needs neither an override nor runtime discovery.</p>
+                    <p>The producer keeps the delivery alive until a terminal event and the buffer stable through <code>completeWithBytes:length:</code>. A null address with a positive length leaves the handler available. Zero length can claim it and deliver empty data. A nil Objective-C recipient can absorb a message.
+                        A missing block needs the explicit guard.</p>
                     <p>Suppose <code>delivery</code> has a waiting handler. Run these calls together on the main queue so the queued handler cannot start until the current block returns.</p>
-                    <div class="listing"><pre class="sourceCode objectivecpp"><code class="sourceCode objectivecpp">std<span class="op">::</span><span class="dt">uint8_t</span> buffer<span class="op">[]</span> <span class="op">=</span> <span class="op">{</span><span class="bn">0xfe</span><span class="op">,</span> <span class="bn">0xff</span><span class="op">,</span> <span class="dv">0</span><span class="op">,</span> <span class="dv">0</span><span class="op">,</span> <span class="dv">2</span><span class="op">,</span> <span class="dv">0</span><span class="op">};</span>
+                    <div class="listing"><pre
+                            class="sourceCode objectivecpp"><code class="sourceCode objectivecpp">std<span class="op">::</span><span class="dt">uint8_t</span> buffer<span class="op">[]</span> <span class="op">=</span> <span class="op">{</span><span class="bn">0xfe</span><span class="op">,</span> <span class="bn">0xff</span><span class="op">,</span> <span class="dv">0</span><span class="op">,</span> <span class="dv">0</span><span class="op">,</span> <span class="dv">2</span><span class="op">,</span> <span class="dv">0</span><span class="op">};</span>
 <span class="op">[</span>delivery completeWithBytes<span class="op">:</span>buffer length<span class="op">:</span><span class="kw">sizeof</span><span class="op">(</span>buffer<span class="op">)];</span>
 std<span class="op">::</span>ranges<span class="op">::</span>fill<span class="op">(</span>buffer<span class="op">,</span> <span class="dv">0</span><span class="op">);</span>
 <span class="op">[</span>delivery cancel<span class="op">];</span></code></pre></div>
-                    <p>The winning completion copies the bytes outside the lock. The queued block owns the snapshot and handler. The handler receives <code>FE FF 00 00 02 00</code> once. Capturing only the address would leave a dangling pointer to a local array. Even if the producer kept the array alive, the deferred read would see six zeros. Passing the snapshot to <code>share</code> keeps its bytes alive for a separate Dispatch consumer.</p>
-                    <p>Move <code>cancel</code> before completion and no copy or delivery occurs. On competing queues the first exchange decides. Once completion claims the handler, even cancellation before the copy cannot revoke delivery. The producer still owns its inputs through the last read, whichever call wins.</p>
+                    <p>The winning completion copies the bytes outside the lock. The queued block owns the snapshot and handler. The handler receives <code>FE FF 00 00 02 00</code> once. Capturing only the address would leave a dangling pointer to a local array. Even if the producer kept the array alive, the deferred
+                        read would see six zeros. Passing the snapshot to <code>share</code> keeps its bytes alive for a separate Dispatch consumer.</p>
+                    <p>Move <code>cancel</code> before completion and no byte copy or delivery occurs. On competing queues the first exchange decides. Once completion claims the handler, even cancellation before the copy cannot revoke delivery. A timeout ends the caller's wait. The copy can still be reading the buffer
+                        after either timeout or cancellation. Refill it only after the last reader finishes.</p>
                     <p>The handler runs outside the lock with the slot already empty. If it calls <code>cancel</code> or completes the same delivery again, either claim returns <code>nil</code>. Clearing the slot after invocation would let a reentrant completion enqueue the same block twice.</p>
                     <p>When the producer holds a <code>dispatch_data_t</code> named <code>regions</code>, <a href="https://developer.apple.com/documentation/dispatch/dispatch_data_create_map"><code>dispatch_data_create_map</code></a> supplies a contiguous view for the call.</p>
                     <div class="listing"><pre class="sourceCode objectivecpp"><code class="sourceCode objectivecpp"><span class="dt">const</span> <span class="dt">void</span><span class="op">*</span> bytes<span class="op">;</span>
 size_t length<span class="op">;</span>
 NS_VALID_UNTIL_END_OF_SCOPE dispatch_data_t mapping <span class="op">=</span> dispatch_data_create_map<span class="op">(</span>regions<span class="op">,</span> <span class="op">&amp;</span>bytes<span class="op">,</span> <span class="op">&amp;</span>length<span class="op">);</span>
 <span class="op">[</span>delivery completeWithBytes<span class="op">:</span>bytes length<span class="op">:</span>length<span class="op">];</span></code></pre></div>
-                    <p>The returned mapping owns the view. Keeping <code>regions</code> alone can lose the temporary contiguous storage. <code>NS_VALID_UNTIL_END_OF_SCOPE</code> applies <code>objc_precise_lifetime</code> to <code>mapping</code> so the borrow survives the copy. A consumer that accepts regions directly can avoid mapping altogether.</p>
+                    <p>The returned mapping owns the view. Keeping <code>regions</code> alone can lose the temporary contiguous storage. <code>NS_VALID_UNTIL_END_OF_SCOPE</code> applies <code>objc_precise_lifetime</code> to <code>mapping</code> so the borrow survives the copy. A consumer that accepts regions directly
+                        can avoid mapping altogether.</p>
                     <section id="captures-and-queues" class="level3">
                         <h3><a href="#captures-and-queues">Captures and queues</a></h3>
-                        <p>A block captures an ordinary local by value. Copying the block for escape preserves strong captures and keeps weak captures weak. <a href="https://clang.llvm.org/docs/Block-ABI-Apple.html"><code>__block</code></a> shares a cell that can move to the heap through a forwarding pointer. An object in that cell is still strong by default under ARC. Sharing the cell neither breaks a retain cycle nor serializes access.</p>
-                        <p>An Objective-C++ block copies captured C++ values. A <a href="https://clang.llvm.org/docs/LanguageExtensions.html#interoperability-with-c-11-lambdas">lambda converted to a block</a> copies its closure, including any references that still borrow. An escaping block created inside a lambda needs ownership of the state it will use after the lambda returns.</p>
-                        <p>The <code>Predicate</code> aggregate owns its field set and block. Copy and destruction operate on its ARC-qualified members, just as <code>std::vector&lt;id&gt;</code> owns its entries. Bytewise copying a live strong slot omits a retain. Moving a weak slot bytewise breaks its address registration. <a href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#ownership-qualified-fields-of-structs-and-unions">ARC-qualified members</a> can make implicit union operations unavailable.</p>
-                        <p>Returning a <a href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#c-c-compatibility-for-structs-and-unions-with-non-trivial-members">compatible record by value</a> transfers ownership of its strong fields to the caller. Passing one by value transfers ownership of the argument's strong fields to the callee. A user-provided C++ destructor would break compatibility with the Objective-C record even if every byte offset stayed the same. A C callback can instead keep a move-only C++ callable in an owned context and destroy it on final disposal.</p>
-                        <p>The main queue isolates display updates. It cannot protect the producer's buffer during the earlier copy. Queues targeting the same serial queue can deadlock on synchronous redispatch despite different names. A barrier orders work submitted to its private concurrent queue. Dispatch sources can coalesce events. A <a href="https://developer.apple.com/documentation/dispatch/dispatch_source_set_cancel_handler_f">source cancellation handler</a> runs after active event handling finishes, so it can close the descriptor the handler was using.</p>
+                        <p>A block captures an ordinary local by value. Copying the block for escape preserves strong captures and keeps weak captures weak. <a href="https://clang.llvm.org/docs/Block-ABI-Apple.html"><code>__block</code></a> shares a cell that can move to the heap through a forwarding pointer. An object
+                            in that cell is still strong by default under ARC. Sharing the cell neither breaks a retain cycle nor serializes access.</p>
+                        <p>An Objective-C++ block copies captured C++ values. In <code>all(clear, any(high, sustained))</code> the inner predicate dies at the end of the full expression. A reference to that child would dangle even in a copied closure. Capturing its block by value keeps the test alive.</p>
+                        <p>The <code>Predicate</code> aggregate owns its field set and block. Copy and destruction operate on its ARC-qualified members, just as <code>std::vector&lt;id&gt;</code> owns its entries. Bytewise copying a live strong slot omits a retain. Moving a weak slot bytewise breaks its address
+                            registration. <a href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#ownership-qualified-fields-of-structs-and-unions">ARC-qualified members</a> can make implicit union operations unavailable.</p>
+                        <p>Returning a <a href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#c-c-compatibility-for-structs-and-unions-with-non-trivial-members">compatible record by value</a> transfers ownership of its strong fields to the caller. Passing one by value transfers ownership of the argument's
+                            strong fields to the callee. A user-provided C++ destructor would break compatibility with the Objective-C record even if every byte offset stayed the same. A C callback can instead keep a move-only C++ callable in an owned context and destroy it on final disposal.</p>
+                        <p>The main queue isolates display updates. It cannot protect the producer's buffer during the earlier copy. Queues targeting the same serial queue can deadlock on synchronous redispatch despite different names. A barrier orders work submitted to its private concurrent queue. Dispatch sources
+                            can coalesce events. A <a href="https://developer.apple.com/documentation/dispatch/dispatch_source_set_cancel_handler_f">source cancellation handler</a> runs after active event handling finishes, so it can close the descriptor the handler was using.</p>
                     </section>
                     <section id="async-completion" class="level3">
                         <h3><a href="#async-completion">Swift async import</a></h3>
-                        <p>Silent cancellation gives at most one invocation. An <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0297-concurrency-objc.md">operation imported as Swift <code>async</code></a> owes exactly one completion per call. Discarding the winner would leave a suspended task waiting. Declare a separate read operation.</p>
-                        <div class="listing"><pre class="sourceCode objectivec"><code class="sourceCode objectivec"><span class="kw">typedef</span> <span class="dt">void</span> <span class="op">(^</span>PCMReply<span class="op">)(</span>NSData<span class="op">*</span> _Nullable data<span class="op">,</span> NSError<span class="op">*</span> _Nullable error<span class="op">);</span>
+                        <p>Silent cancellation gives at most one invocation. An <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0297-concurrency-objc.md">operation imported as Swift <code>async</code></a> owes exactly one completion per call. Discarding the winner would leave a suspended task
+                            waiting. Declare a separate read operation.</p>
+                        <div class="listing"><pre
+                                class="sourceCode objectivec"><code class="sourceCode objectivec"><span class="kw">typedef</span> <span class="dt">void</span> <span class="op">(^</span>PCMReply<span class="op">)(</span>NSData<span class="op">*</span> _Nullable data<span class="op">,</span> NSError<span class="op">*</span> _Nullable error<span class="op">);</span>
 
 <span class="kw">@protocol</span> PCMReader <span class="op">&lt;</span>NSObject<span class="op">&gt;</span>
 <span class="op">-</span> <span class="op">(</span><span class="dt">void</span><span class="op">)</span>readWithCompletionHandler<span class="op">:(</span>nonnull PCMReply<span class="op">)</span>completion<span class="op">;</span>
 <span class="op">-</span> <span class="op">(</span><span class="dt">void</span><span class="op">)</span>readWithReply<span class="op">:(</span>nonnull PCMReply<span class="op">)</span>reply range<span class="op">:(</span>NSRange<span class="op">)</span>range
     NS_SWIFT_ASYNC<span class="op">(</span><span class="dv">1</span><span class="op">)</span> NS_SWIFT_ASYNC_NAME<span class="op">(</span>read<span class="op">(</span>range<span class="op">:));</span>
 <span class="kw">@end</span></code></pre></div>
-                        <p>Both methods and the block return <code>void</code>. <a href="https://github.com/swiftlang/swift/blob/6228f6664b2322eb531f7f50b416650618600585/lib/ClangImporter/ImportName.cpp#L1374-L1541">Swift recognizes</a> the first method's final block from its naming convention. It imports <code>read() async throws -&gt; Data</code>. The second method puts the block first. <code>NS_SWIFT_ASYNC(1)</code> selects that parameter by its one-based position. <code>NS_SWIFT_ASYNC_NAME</code> names the projection <code>read(range:)</code> after removing the block. An initializer or a method that also returns a synchronous request token fails the importer's shape requirements even with that annotation.</p>
-                        <p>The single nullable <code>NSError*</code> supplies the throwing path. Swift <a href="https://github.com/swiftlang/swift/blob/6228f6664b2322eb531f7f50b416650618600585/lib/ClangImporter/ImportType.cpp#L3390-L3425">removes it from the result</a> and expects data on success. For these declarations <code>reply(nil, nil)</code> violates the contract. If a successful search can find nothing, mark the data parameter <a href="https://clang.llvm.org/docs/AttributeReference.html#nullable-result"><code>_Nullable_result</code></a> to import <code>Data?</code>. Empty data still carries a present value.</p>
+                        <p>Both methods and the block return <code>void</code>. <a href="https://github.com/swiftlang/swift/blob/6228f6664b2322eb531f7f50b416650618600585/lib/ClangImporter/ImportName.cpp#L1374-L1541">Swift recognizes</a> the first method's final block from its naming convention. It imports <code>read()
+                                async throws -&gt; Data</code>. The second method puts the block first. <code>NS_SWIFT_ASYNC(1)</code> selects that parameter by its one-based position. <code>NS_SWIFT_ASYNC_NAME</code> names the projection <code>read(range:)</code> after removing the block. An initializer or a method
+                            that also returns a synchronous request token fails the importer's shape requirements even with that annotation.</p>
+                        <p>The single nullable <code>NSError*</code> supplies the throwing path. Swift <a href="https://github.com/swiftlang/swift/blob/6228f6664b2322eb531f7f50b416650618600585/lib/ClangImporter/ImportType.cpp#L3390-L3425">removes it from the result</a> and expects data on success. For these
+                            declarations <code>reply(nil, nil)</code> violates the contract. If a successful search can find nothing, mark the data parameter <a href="https://clang.llvm.org/docs/AttributeReference.html#nullable-result"><code>_Nullable_result</code></a> to import <code>Data?</code>. Empty data still
+                            carries a present value.</p>
                         <p>For a six-byte recording, a byte range of <code>{6, 0}</code> succeeds with <code>reply([NSData data], nil)</code>. The range <code>{6, 1}</code> fails with <code>reply(nil, rangeError)</code>. Returning early on the invalid range would leave the Swift caller suspended.</p>
-                        <p>Give each read its own copied <code>PCMReply</code>. Retain the operation until success, failure or cancellation claims the reply. If cancellation wins, call <code>reply(nil, cancellationError)</code> after unlocking. A late success then finds an empty slot. If success wins, <code>reply(snapshot, nil)</code> delivers the bytes even if cancellation intervenes before the call. The exchange prevents a second reply but cannot ensure the first. Use <code>NS_SWIFT_DISABLE_ASYNC</code> to prevent inference for an event source or a silently cancellable request with a completion-shaped name.</p>
-                        <p><code>NS_SWIFT_SENDABLE</code> on a block asks Swift for a <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0302-concurrent-value-and-concurrent-closures.md"><code>@Sendable</code> closure</a>. A parameter of that same block can carry <code>NS_SWIFT_SENDING</code> to promise <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0430-transferring-parameters-and-results.md">transfer of a value</a> whose non-Sendable state the sender relinquishes. Keeping a mutable alias for the next refill breaks that promise. <code>NS_SWIFT_MAIN_ACTOR</code> describes isolation to Swift callers. Objective-C code must still arrange execution on the required executor.</p>
+                        <p>Give each read its own copied <code>PCMReply</code>. Retain the operation until success, failure or cancellation claims the reply. If cancellation wins, call <code>reply(nil, cancellationError)</code> after unlocking. A late success then finds an empty slot. If success wins, <code
+                            >reply(snapshot, nil)</code> delivers the bytes even if cancellation intervenes before the call. The exchange prevents a second reply but cannot ensure the first. Use <code>NS_SWIFT_DISABLE_ASYNC</code> to prevent inference for an event source or a silently cancellable request with a
+                            completion-shaped name.</p>
+                        <p><code>NS_SWIFT_SENDABLE</code> on a block asks Swift for a <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0302-concurrent-value-and-concurrent-closures.md"><code>@Sendable</code> closure</a>. A parameter of that same block can carry <code>NS_SWIFT_SENDING</code> to
+                            promise <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0430-transferring-parameters-and-results.md">transfer of a value</a> whose non-Sendable state the sender relinquishes. Keeping a mutable alias for the next refill breaks that promise. <code
+                            >NS_SWIFT_MAIN_ACTOR</code> describes isolation to Swift callers. Objective-C code must still arrange execution on the required executor.</p>
                     </section>
                 </section>
                 <section id="objective-c-pcm-across-physical-regions" class="level2">
                     <h2><span class="num">07</span> <a href="#objective-c-pcm-across-physical-regions">Objective-C++ PCM across physical regions</a></h2>
-                    <p>The same six bytes can arrive as <code>[FE] [] [FF 00] [00 02 00]</code>. Reading <code>FF 00</code> as a sample gives 255. Its first byte actually completes <code>FE FF</code>, and its second starts the next sample. Signed 16-bit little-endian pulse-code modulation (PCM) pairs logical offsets <code>(0, 1)</code>, <code>(2, 3)</code> and <code>(4, 5)</code>. A region can start with a high byte at an aligned address or a low byte at an odd address. Track the number of bytes consumed modulo two.</p>
+                    <p>The same six bytes can arrive as <code>[FE] [] [FF 00] [00 02 00]</code>. Reading <code>FF 00</code> as a sample gives 255. Its first byte actually completes <code>FE FF</code>, and its second starts the next sample. Signed 16-bit little-endian pulse-code modulation (PCM) pairs logical offsets
+                        <code>(0, 1)</code>, <code>(2, 3)</code> and <code>(4, 5)</code>. A region can start with a high byte at an aligned address or a low byte at an odd address. Track the number of bytes consumed modulo two.</p>
                     <p>Give Objective-C and Objective-C++ callers one declaration in <code>PCMStatistics.h</code>. A caller can request the error or pass <code>NULL</code>. A successful dictionary always includes the count.</p>
                     <div class="listing"><pre class="sourceCode objectivec"><code class="sourceCode objectivec"><span class="pp">#import </span><span class="im">&lt;Foundation/Foundation.h&gt;</span>
 
@@ -950,11 +1071,13 @@ FOUNDATION_EXPORT NSDictionary<span class="op">&lt;</span>NSString<span class="o
 PCMStatistics<span class="op">(</span>NSData<span class="op">*</span> _Nullable data<span class="op">,</span> NSError<span class="op">*</span> _Nullable __autoreleasing<span class="op">*</span> _Nullable error<span class="op">);</span>
 
 NS_ASSUME_NONNULL_END</code></pre></div>
-                    <p>Import the same header before the definitions in <code>.mm</code>. <code>FOUNDATION_EXPORT</code> gives the function and domain C <a href="https://eel.is/c++draft/dcl.link">language linkage</a> there. The definitions inherit it. Keep <code>std::expected</code>, its value layout and its destruction inside the implementation. The Objective-C++ protocol returning <code>std::expected</code> in the frame query likewise belongs among callers that share that C++ ABI.</p>
+                    <p>Import the same header before the definitions in <code>.mm</code>. <code>FOUNDATION_EXPORT</code> gives the function and domain C <a href="https://eel.is/c++draft/dcl.link">language linkage</a> there. The definitions inherit it. Keep <code>std::expected</code>, its value layout and its
+                        destruction inside the implementation. The Objective-C++ protocol returning <code>std::expected</code> in the frame query likewise belongs among callers that share that C++ ABI.</p>
                     <section id="merging-moments" class="level3">
                         <h3><a href="#merging-moments">Merging moments</a></h3>
                         <p>Split the decoded samples into <code>[−2, 0]</code> and <code>[2]</code>. Their means are −1 and 2. Averaging those means gives 0.5, while weighting them by counts 2 and 1 gives 0. To combine the groups before both have a sample variance, postpone division by <code>count − 1</code>.</p>
-                        <p>Keep a count, a mean and <code>M₂</code>, the sum of squared distances from that mean. One sample has <code>M₂ = 0</code>. For two nonempty groups, let <code>δ</code> be the right mean minus the left mean. The combined mean moves from the left by <code>shift = δ × nᵣ / (nₗ + nᵣ)</code>. Translating both groups to that center adds <code>δ × nₗ × shift</code> to their two sums of squared distances. The empty group is the identity.</p>
+                        <p>Keep a count, a mean and <code>M₂</code>, the sum of squared distances from that mean. One sample has <code>M₂ = 0</code>. For two nonempty groups, let <code>δ</code> be the right mean minus the left mean. The combined mean moves from the left by <code>shift = δ × nᵣ / (nₗ + nᵣ)</code>.
+                            Translating both groups to that center adds <code>δ × nₗ × shift</code> to their two sums of squared distances. The empty group is the identity.</p>
                         <div class="listing"><pre class="sourceCode objectivecpp"><code class="sourceCode objectivecpp"><span class="pp">#include </span><span class="im">&lt;algorithm&gt;</span>
 <span class="pp">#include </span><span class="im">&lt;cstddef&gt;</span>
 <span class="pp">#include </span><span class="im">&lt;cstdint&gt;</span>
@@ -997,11 +1120,13 @@ NSErrorDomain <span class="dt">const</span> PCMErrorDomain <span class="op">=</s
     <span class="dt">const</span> <span class="dt">auto</span> word <span class="op">=</span> std<span class="op">::</span>to_integer<span class="op">&lt;</span><span class="dt">unsigned</span><span class="op">&gt;(</span>low<span class="op">)</span> <span class="op">|</span> <span class="op">(</span>std<span class="op">::</span>to_integer<span class="op">&lt;</span><span class="dt">unsigned</span><span class="op">&gt;(</span>high<span class="op">)</span> <span class="op">&lt;&lt;</span> <span class="dv">8</span><span class="op">);</span>
     <span class="kw">return</span> <span class="op">{</span><span class="dv">1</span><span class="op">,</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span><span class="kw">static_cast</span><span class="op">&lt;</span>std<span class="op">::</span><span class="dt">int16_t</span><span class="op">&gt;(</span>word<span class="op">)),</span> <span class="dv">0</span><span class="op">};</span>
 <span class="op">}</span></code></pre></div>
-                        <p>Assembling unsigned bytes makes the order explicit and avoids an unaligned typed load. <a href="https://eel.is/c++draft/conv.integral">Conversion to a signed 16-bit integer</a> takes the representable value congruent to the word modulo 65536. For <code>FE FF</code> the word is <code>0xFFFE</code>, or 65534, and the sample is <code>65534 − 65536 = −2</code>.</p>
+                        <p>Assembling unsigned bytes makes the order explicit and avoids an unaligned typed load. <a href="https://eel.is/c++draft/conv.integral">Conversion to a signed 16-bit integer</a> takes the representable value congruent to the word modulo 65536. For <code>FE FF</code> the word is <code
+                            >0xFFFE</code>, or 65534, and the sample is <code>65534 − 65536 = −2</code>.</p>
                     </section>
                     <section id="one-pending-byte" class="level3">
                         <h3><a href="#one-pending-byte">One pending byte</a></h3>
-                        <p>In <code>.mm</code>, each nonempty region first completes any pending sample. The <a href="https://eel.is/c++draft/alg.fold">left fold</a> consumes the complete pairs that remain. Only an odd remainder leaves a low byte for the next region.</p>
+                        <p>Each nonempty region first completes any pending sample. <a href="https://eel.is/c++draft/range.iota"><code>std::views::indices</code></a> numbers the remaining complete pairs from zero. The <a href="https://eel.is/c++draft/alg.fold">left fold</a> adds one sample per pair. An odd remainder
+                            leaves a low byte for the next region.</p>
                         <div class="listing"><pre class="sourceCode objectivecpp"><code class="sourceCode objectivecpp"><span class="kw">struct</span> Decoder <span class="op">{</span>
     Moments moments<span class="op">;</span>
     std<span class="op">::</span>optional<span class="op">&lt;</span>std<span class="op">::</span>byte<span class="op">&gt;</span> low<span class="op">;</span>
@@ -1013,7 +1138,7 @@ NSErrorDomain <span class="dt">const</span> PCMErrorDomain <span class="op">=</s
         <span class="dt">const</span> std<span class="op">::</span>span region<span class="op">{</span><span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">const</span> std<span class="op">::</span>byte<span class="op">*&gt;(</span>bytes<span class="op">),</span> length<span class="op">};</span>
         <span class="dt">const</span> <span class="dt">auto</span> start <span class="op">=</span> low <span class="op">?</span> moments<span class="op">.</span>merged<span class="op">(</span>sample<span class="op">(*</span>low<span class="op">,</span> region<span class="op">.</span>front<span class="op">()))</span> <span class="op">:</span> moments<span class="op">;</span>
         <span class="dt">const</span> <span class="dt">auto</span> rest <span class="op">=</span> region<span class="op">.</span>subspan<span class="op">(</span>low<span class="op">.</span>has_value<span class="op">());</span>
-        <span class="dt">const</span> <span class="dt">auto</span> pairs <span class="op">=</span> std<span class="op">::</span>views<span class="op">::</span>iota<span class="op">(</span><span class="dv">0U</span>Z<span class="op">,</span> rest<span class="op">.</span>size<span class="op">()</span> <span class="op">/</span> <span class="dv">2</span><span class="op">);</span>
+        <span class="dt">const</span> <span class="dt">auto</span> pairs <span class="op">=</span> std<span class="op">::</span>views<span class="op">::</span>indices<span class="op">(</span>rest<span class="op">.</span>size<span class="op">()</span> <span class="op">/</span> <span class="dv">2</span><span class="op">);</span>
         <span class="dt">const</span> <span class="dt">auto</span> result <span class="op">=</span> std<span class="op">::</span>ranges<span class="op">::</span>fold_left<span class="op">(</span>pairs<span class="op">,</span> start<span class="op">,</span> <span class="op">[</span>rest<span class="op">](</span>Moments state<span class="op">,</span> std<span class="op">::</span>size_t i<span class="op">)</span> <span class="op">{</span>
             <span class="kw">return</span> state<span class="op">.</span>merged<span class="op">(</span>sample<span class="op">(</span>rest<span class="op">[</span><span class="dv">2</span> <span class="op">*</span> i<span class="op">],</span> rest<span class="op">[</span><span class="dv">2</span> <span class="op">*</span> i <span class="op">+</span> <span class="dv">1</span><span class="op">]));</span>
         <span class="op">});</span>
@@ -1035,57 +1160,62 @@ NSErrorDomain <span class="dt">const</span> PCMErrorDomain <span class="op">=</s
     <span class="op">}];</span>
     <span class="kw">return</span> state<span class="op">.</span>moments<span class="op">;</span>
 <span class="op">}</span></code></pre></div>
-                        <p>Keep mutable input stable during the snapshot copy. Reject an odd total length before enumeration. The three bytes <code>FE FF 00</code> fail as a complete recording, even though they form a valid prefix of a longer one. Copying can change region boundaries. After any prefix of <code>k</code> bytes the count is <code>⌊k / 2⌋</code> and <code>low</code> is present exactly when <code>k</code> is odd. An empty region preserves both. Even total length therefore leaves no pending byte.</p>
+                        <p>Keep mutable input stable during the snapshot copy. Reject an odd total length before enumeration. The three bytes <code>FE FF 00</code> fail as a complete recording, even though they form a valid prefix of a longer one. Copying can change region boundaries. After any prefix of <code>k</code>
+                            bytes the count is <code>⌊k / 2⌋</code> and <code>low</code> is present exactly when <code>k</code> is odd. An empty region preserves both. Even total length therefore leaves no pending byte.</p>
                         <div class="grid"><table>
-                        <thead>
-                        <tr>
-                        <th>Region</th>
-                        <th>Pairs completed</th>
-                        <th>Pending</th>
-                        <th>Count</th>
-                        <th>Mean</th>
-                        <th>M₂</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        <tr>
-                        <td><code>FE</code></td>
-                        <td>None</td>
-                        <td><code>FE</code></td>
-                        <td>0</td>
-                        <td>Absent</td>
-                        <td>0</td>
-                        </tr>
-                        <tr>
-                        <td>Empty</td>
-                        <td>None</td>
-                        <td><code>FE</code></td>
-                        <td>0</td>
-                        <td>Absent</td>
-                        <td>0</td>
-                        </tr>
-                        <tr>
-                        <td><code>FF 00</code></td>
-                        <td><code>FE FF → −2</code></td>
-                        <td><code>00</code></td>
-                        <td>1</td>
-                        <td>−2</td>
-                        <td>0</td>
-                        </tr>
-                        <tr>
-                        <td><code>00 02 00</code></td>
-                        <td><code>00 00 → 0</code>, <code>02 00 → 2</code></td>
-                        <td>None</td>
-                        <td>3</td>
-                        <td>0</td>
-                        <td>8</td>
-                        </tr>
-                        </tbody>
-                        </table></div>
-                        <p>After <code>FF 00</code>, the pending byte has value zero. <a href="https://eel.is/c++draft/optional.observe"><code>low.has_value()</code></a> still returns true. The decoder consumes the next <code>00</code> to complete that sample and starts the remaining pairs at <code>02</code>. Using zero to mean absent would pair <code>00 02</code> instead and invent a sample of 512.</p>
-                        <p>Merging −2 with 0 gives mean −1 and <code>M₂ = 2</code>. The last sample moves the mean by <code>3 × 1 / 3 = 1</code> and adds <code>3 × 2 × 1 = 6</code> to <code>M₂</code>. Adding just the two groups' <code>M₂</code> values would give sample variance <code>(2 + 0) / 2 = 1</code>. Including the shift gives <code>8 / (3 − 1) = 4</code>.</p>
-                        <p><a href="https://developer.apple.com/documentation/foundation/nsdata/enumeratebytes(_:)?language=objc"><code>NSData</code> enumeration</a> supplies region pointers valid until the data object is deallocated. Finish each read inside the callback and keep the pending byte by value. Beyond the snapshot, the decoder needs constant storage and a single pass.</p>
-                        <p>Independent partitions can start at even logical offsets. Split at an odd offset only if one partition supplies the missing neighbor. Counts fit for disjoint partitions of one data object because their sum is bounded by half its length. Merging separate buffers needs a bound on the total. Beyond <code>2⁵³</code>, <code>double</code> cannot distinguish all consecutive counts. Floating-point rounding can change with grouping. Fix the partition offsets and merge order when results must be reproducible.</p>
+                                <thead>
+                                    <tr>
+                                        <th>Region</th>
+                                        <th>Pairs completed</th>
+                                        <th>Pending</th>
+                                        <th>Count</th>
+                                        <th>Mean</th>
+                                        <th>M₂</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr>
+                                        <td><code>FE</code></td>
+                                        <td>None</td>
+                                        <td><code>FE</code></td>
+                                        <td>0</td>
+                                        <td>Absent</td>
+                                        <td>0</td>
+                                    </tr>
+                                    <tr>
+                                        <td>Empty</td>
+                                        <td>None</td>
+                                        <td><code>FE</code></td>
+                                        <td>0</td>
+                                        <td>Absent</td>
+                                        <td>0</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>FF 00</code></td>
+                                        <td><code>FE FF → −2</code></td>
+                                        <td><code>00</code></td>
+                                        <td>1</td>
+                                        <td>−2</td>
+                                        <td>0</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>00 02 00</code></td>
+                                        <td><code>00 00 → 0</code>, <code>02 00 → 2</code></td>
+                                        <td>None</td>
+                                        <td>3</td>
+                                        <td>0</td>
+                                        <td>8</td>
+                                    </tr>
+                                </tbody>
+                            </table></div>
+                        <p>After <code>FF 00</code>, the pending byte has value zero. <a href="https://eel.is/c++draft/optional.observe"><code>low.has_value()</code></a> still returns true. The decoder consumes the next <code>00</code> to complete that sample and starts the remaining pairs at <code>02</code>. Using
+                            zero to mean absent would pair <code>00 02</code> instead and invent a sample of 512.</p>
+                        <p>Merging −2 with 0 gives mean −1 and <code>M₂ = 2</code>. The last sample moves the mean by <code>3 × 1 / 3 = 1</code> and adds <code>3 × 2 × 1 = 6</code> to <code>M₂</code>. Adding just the two groups' <code>M₂</code> values would give sample variance <code>(2 + 0) / 2 = 1</code>. Including
+                            the shift gives <code>8 / (3 − 1) = 4</code>.</p>
+                        <p><a href="https://developer.apple.com/documentation/foundation/nsdata/enumeratebytes(_:)?language=objc"><code>NSData</code> enumeration</a> supplies region pointers valid until the data object is deallocated. Finish each read inside the callback and keep the pending byte by value. Beyond the
+                            snapshot, the decoder needs constant storage and a single pass.</p>
+                        <p>Independent partitions can start at even logical offsets. Split at an odd offset only if one partition supplies the missing neighbor. Counts fit for disjoint partitions of one data object because their sum is bounded by half its length. Merging separate buffers needs a bound on the total.
+                            Beyond <code>2⁵³</code>, <code>double</code> cannot distinguish all consecutive counts. Floating-point rounding can change with grouping. Fix the partition offsets and merge order when results must be reproducible.</p>
                     </section>
                     <section id="error-writeback" class="level3">
                         <h3><a href="#error-writeback">Error writeback</a></h3>
@@ -1107,53 +1237,60 @@ PCMStatistics<span class="op">(</span>NSData<span class="op">*</span> _Nullable 
     fields<span class="op">[</span><span class="st">@&quot;sampleVariance&quot;</span><span class="op">]</span> <span class="op">=</span> number<span class="op">(</span>result<span class="op">-&gt;</span>sample_variance<span class="op">());</span>
     <span class="kw">return</span> <span class="op">[</span>fields copy<span class="op">];</span>
 <span class="op">}</span></code></pre></div>
-                        <p><a href="https://eel.is/c++draft/optional.monadic"><code>optional::transform</code></a> boxes only a present estimate. Assigning the null fallback through the keyed setter leaves the field absent. For a successful result named <code>stats</code>, inspect <code>stats[@"sampleVariance"]</code> before calling <code>doubleValue</code>. A missing estimate and a measured zero would both convert to 0.</p>
+                        <p><a href="https://eel.is/c++draft/optional.monadic"><code>optional::transform</code></a> boxes only a present estimate. Assigning the null fallback through the keyed setter leaves the field absent. For a successful result named <code>stats</code>, inspect <code>stats[@"sampleVariance"]</code>
+                            before calling <code>doubleValue</code>. A missing estimate and a measured zero would both convert to 0.</p>
                         <div class="grid"><table>
-                        <thead>
-                        <tr>
-                        <th>Samples</th>
-                        <th>Count</th>
-                        <th>Mean</th>
-                        <th>Sample variance</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        <tr>
-                        <td>Empty</td>
-                        <td><code>@0</code></td>
-                        <td><code>nil</code></td>
-                        <td><code>nil</code></td>
-                        </tr>
-                        <tr>
-                        <td><code>[2]</code></td>
-                        <td><code>@1</code></td>
-                        <td><code>@2.0</code></td>
-                        <td><code>nil</code></td>
-                        </tr>
-                        <tr>
-                        <td><code>[2, 2]</code></td>
-                        <td><code>@2</code></td>
-                        <td><code>@2.0</code></td>
-                        <td><code>@0.0</code></td>
-                        </tr>
-                        <tr>
-                        <td><code>[−2, 0, 2]</code></td>
-                        <td><code>@3</code></td>
-                        <td><code>@0.0</code></td>
-                        <td><code>@4.0</code></td>
-                        </tr>
-                        </tbody>
-                        </table></div>
+                                <thead>
+                                    <tr>
+                                        <th>Samples</th>
+                                        <th>Count</th>
+                                        <th>Mean</th>
+                                        <th>Sample variance</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr>
+                                        <td>Empty</td>
+                                        <td><code>@0</code></td>
+                                        <td><code>nil</code></td>
+                                        <td><code>nil</code></td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>[2]</code></td>
+                                        <td><code>@1</code></td>
+                                        <td><code>@2.0</code></td>
+                                        <td><code>nil</code></td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>[2, 2]</code></td>
+                                        <td><code>@2</code></td>
+                                        <td><code>@2.0</code></td>
+                                        <td><code>@0.0</code></td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>[−2, 0, 2]</code></td>
+                                        <td><code>@3</code></td>
+                                        <td><code>@0.0</code></td>
+                                        <td><code>@4.0</code></td>
+                                    </tr>
+                                </tbody>
+                            </table></div>
                         <p>In <code>.m</code>, two calls can leave the same error in the caller's local even when the second succeeds.</p>
                         <div class="listing"><pre class="sourceCode objectivec"><code class="sourceCode objectivec"><span class="dt">const</span> uint8_t low <span class="op">=</span> <span class="bn">0xfe</span><span class="op">;</span>
 NSData<span class="op">*</span> fragment <span class="op">=</span> <span class="op">[</span>NSData dataWithBytes<span class="op">:&amp;</span>low length<span class="op">:</span><span class="kw">sizeof</span><span class="op">(</span>low<span class="op">)];</span>
 NSError<span class="op">*</span> error <span class="op">=</span> nil<span class="op">;</span>
 NSDictionary<span class="op">&lt;</span>NSString<span class="op">*,</span> NSNumber<span class="op">*&gt;*</span> partial <span class="op">=</span> PCMStatistics<span class="op">(</span>fragment<span class="op">,</span> <span class="op">&amp;</span>error<span class="op">);</span>
 NSDictionary<span class="op">&lt;</span>NSString<span class="op">*,</span> NSNumber<span class="op">*&gt;*</span> empty <span class="op">=</span> PCMStatistics<span class="op">([</span>NSData data<span class="op">],</span> <span class="op">&amp;</span>error<span class="op">);</span></code></pre></div>
-                        <p><code>partial</code> is nil and <code>error.code</code> is <code>PCMErrorIncompleteSample</code>. <code>empty</code> contains <code>@{@"count": @0}</code> and <code>error</code> still holds the first failure. Read the return value first. For this function <a href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#passing-to-an-out-parameter-by-writeback">ARC writeback</a> starts an <code>__autoreleasing</code> temporary with the strong local's current value and assigns it back after the call. The success path never writes the slot. An Objective-C method parameter marked <code>out</code> skips the initial copy.</p>
+                        <p><code>partial</code> is nil and <code>error.code</code> is <code>PCMErrorIncompleteSample</code>. <code>empty</code> contains <code>@{@"count": @0}</code> and <code>error</code> still holds the first failure. Read the return value first. For this function <a
+                                href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#passing-to-an-out-parameter-by-writeback">ARC writeback</a> starts an <code>__autoreleasing</code> temporary with the strong local's current value and assigns it back after the call. The success path never writes the slot.
+                            An Objective-C method parameter marked <code>out</code> skips the initial copy.</p>
                         <p>Pass the address of an automatic local for this conversion. An ivar's address cannot substitute for it. A write to the temporary need not be visible through the original variable during the call. An escaping callback needs its own result channel.</p>
-                        <p>An <code>NSError</code> reports an expected failure. An <code>NSException</code> follows Objective-C <code>@try</code>, <code>@catch</code> and <code>@finally</code> rules. <a href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#exceptions">ARC cleanup during exception unwinding</a> for automatic strong locals defaults off in <code>.m</code> and on in <code>.mm</code>. With exceptions enabled, ARC destroys weak slots as their scopes unwind. Only the arithmetic and bounded byte reads are <code>noexcept</code>. An exception escaping a <a href="https://eel.is/c++draft/except.terminate">nonthrowing C++ function</a> invokes <code>std::terminate</code>. Translate exceptions from fallible native work inside that boundary and before they can unwind through a foreign callback.</p>
-                        <p>The Foundation declaration still requires an Objective-C reader. A plain C consumer needs a C representation, such as bytes with a length and an opaque result with a release operation. <code>extern "C"</code> alone supplies neither a layout nor an ownership convention. A <a href="https://clang.llvm.org/docs/Modules.html">Clang module</a> can expose the same declarations through <code>@import</code>. <code>NS_SWIFT_NAME</code> or <a href="https://clang.llvm.org/docs/APINotes.html">API notes</a> can change the spelling a Swift caller sees while leaving the linked function and the Objective-C selectors intact.</p>
+                        <p>An <code>NSError</code> reports an expected failure. An <code>NSException</code> follows Objective-C <code>@try</code>, <code>@catch</code> and <code>@finally</code> rules. <a href="https://clang.llvm.org/docs/AutomaticReferenceCounting.html#exceptions">ARC cleanup during exception
+                                unwinding</a> for automatic strong locals defaults off in <code>.m</code> and on in <code>.mm</code>. With exceptions enabled, ARC destroys weak slots as their scopes unwind. Only the arithmetic and bounded byte reads are <code>noexcept</code>. An exception escaping a <a
+                                href="https://eel.is/c++draft/except.terminate">nonthrowing C++ function</a> invokes <code>std::terminate</code>. Translate exceptions from fallible native work inside that boundary and before they can unwind through a foreign callback.</p>
+                        <p>The Foundation declaration still requires an Objective-C reader. A plain C consumer needs a C representation, such as bytes with a length and an opaque result with a release operation. <code>extern "C"</code> alone supplies neither a layout nor an ownership convention. A <a
+                                href="https://clang.llvm.org/docs/Modules.html">Clang module</a> can expose the same declarations through <code>@import</code>. <code>NS_SWIFT_NAME</code> or <a href="https://clang.llvm.org/docs/APINotes.html">API notes</a> can change the spelling a Swift caller sees while leaving the
+                            linked function and the Objective-C selectors intact.</p>
                     </section>
                 </section>
             </main>

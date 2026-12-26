@@ -37,7 +37,9 @@ Passing `NULL` asks for silence of the given length. A supplied buffer holds `co
 
 [`NS_NOESCAPE`](https://clang.llvm.org/docs/AttributeReference.html#noescape) limits the borrow to the call. Extent is a separate promise. On a C parameter with the same contract, [`__counted_by_or_null(count)`](https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/lib/Headers/ptrcheck.h#L44-L68) from `<ptrcheck.h>` admits a null pointer even for a positive count. `__counted_by(count)` would rule out silence. `__sized_by` measures bytes.
 
-Bound the count once so every prefix sum fits in `NSInteger`. Each sample has magnitude at most `−INT16_MIN`. The same bound leaves room for the packed byte length. The public construction operations below preserve it even when no buffer exists.
+`PCMSamples` requires a getter for `count`. Declaring the property again on `PCMSeries` lets Clang synthesize the getter and its `_count` ivar. A [protocol declaration alone](https://clang.llvm.org/docs/DiagnosticsReference.html#wobjc-protocol-property-synthesis) supplies neither.
+
+Bound the count once so every prefix sum fits in `NSInteger`. Each sample has magnitude at most `−INT16_MIN`. The same bound leaves room for the packed byte length. Even silence needs the bound. An oversized silent receiver would make `capacity - _count` wrap in `appending:`.
 
 ```objectivec
 static const NSUInteger capacity = NSIntegerMax / -(NSInteger)INT16_MIN;
@@ -76,7 +78,7 @@ struct Run {
 
 `firstRunInRange:` takes a nonempty interval inside the receiver. It returns the value at its start and a positive number of consecutive copies within that interval. A run need not be maximal. A private category declares the primitive for sends through `PCMSeries*`. Each concrete class implements it.
 
-A count fully describes silence. Allowing `[[PCMPacked alloc] initWithCount:1]` would leave `_data` nil. The first read would send `getBytes:range:` to nil and use an uninitialized sample. Each class that needs more state makes the inherited initializer unavailable and calls it through `super` from its own designated initializer.
+A count fully describes silence. Allowing `[[PCMPacked alloc] initWithCount:1]` would leave `_data` nil. The first read would send `getBytes:range:` to nil and use an uninitialized sample. `PCMPacked` makes that initializer unavailable to callers. Its own initializer calls `[super initWithCount:count]` and copies the samples.
 
 ```objectivec
 @implementation PCMSeries
@@ -368,9 +370,9 @@ When `showSum:` itself requires a newer system, put the support query and send i
 
 `instancetype` relates the static result to the receiver. `[[PCMZeroRun alloc] initWithCount:4]` has type `PCMZeroRun*` even though an initializer can replace its receiver. The inherited factory call `[PCMPacked seriesWithSamples:NULL count:4]` also produces silence. Here `instancetype` would let a caller use the result as a `PCMPacked*`. Returning `PCMSeries*` allows both representations. Nullability separately describes whether construction can fail.
 
-[`NS_DESIGNATED_INITIALIZER`](https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/test/SemaObjC/attr-designated-init.m#L353-L400) identifies the paths that call a superclass designated initializer. Convenience initializers delegate within their class. A subclass introducing a designated initializer must account for each inherited designated initializer. `NS_REQUIRES_SUPER` requires an override to call the superclass implementation of that method.
+An initializer marked [`NS_DESIGNATED_INITIALIZER`](https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/test/SemaObjC/attr-designated-init.m#L353-L400) calls a superclass designated initializer. A convenience initializer delegates within its own class. A subclass introducing a designated initializer must override each inherited designated initializer or mark it unavailable.
 
-`NS_UNAVAILABLE` diagnoses calls through a visible declaration. It leaves runtime lookup intact. Restricting subclassing on the cluster root would also forbid the private representations. An independent implementation can adopt `PCMSamples` without inheriting the cluster's storage assumptions.
+`NS_UNAVAILABLE` diagnoses calls through the visible declaration but leaves runtime lookup intact. `NS_REQUIRES_SUPER` requires an override to call the superclass implementation of that method. Restricting subclassing on `PCMSeries` would also forbid its private representations. Independent implementations can adopt `PCMSamples` without inheriting the cluster's storage assumptions.
 
 `readonly` exposes a getter. The factory's byte copy, the stable members of each view and the absence of writers make the data immutable. Overriding `+accessInstanceVariablesDirectly` closes [key-value coding's fallback to ivars](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/KeyValueCoding/SearchImplementation.html). A copy of a mutable array freezes its membership while sharing its elements. A mutable sample object would still be able to change the sum and invalidate a dictionary key.
 
@@ -426,15 +428,12 @@ An `NSEnumerator` offers one object per pull. [Fast enumeration](https://develop
 
 ### [04.1]-[FIELD_SETS_AND_RESULTS]
 
-For each frame require a clear clipping flag and either a peak of at least 8 or a root mean square of at least 3. The decoder needs the set of fields any branch might read. Evaluating one row needs only enough evidence to decide it. Move to `.mm` to derive both operations from a single parameter pack.
+Accept an unclipped frame if its peak reaches 8 or its root mean square reaches 3. Before decoding, request every field the predicate might read. On each frame, stop reading as soon as the result is known. In `.mm` both operations can fold over the same children.
 
 ```objectivecpp
-#include <algorithm>
 #include <concepts>
 #include <expected>
-#include <functional>
 #include <optional>
-#include <ranges>
 #include <utility>
 #include <variant>
 #import <Foundation/Foundation.h>
@@ -456,17 +455,22 @@ static Predicate compare(PCMField field, BOOL (^ _Nonnull accept)(double)) {
             [^BOOL(PCMReadField read) { return accept(read(field)); } copy]};
 }
 
-static Predicate compound(const auto& quantify, const std::same_as<Predicate> auto&... children) {
-    const bool identity = quantify(std::views::empty<bool>, std::identity{});
+static NSIndexSet* fields_of(const std::same_as<Predicate> auto&... children) {
     NSMutableIndexSet* fields = [NSMutableIndexSet indexSet];
     ([fields addIndexes:children.fields], ...);
-    NSArray<PCMTest>* ordered = @[ children.matches... ];
-    return {[fields copy], [^BOOL(PCMReadField read) {
-        const NSUInteger decisive = [ordered indexOfObjectPassingTest:^BOOL(PCMTest test, NSUInteger index, BOOL* stop) {
-            return static_cast<bool>(test(read)) != identity;
-        }];
-        return decisive == NSNotFound ? identity : !identity;
-    } copy]};
+    return [fields copy];
+}
+
+static Predicate all(const std::same_as<Predicate> auto&... children) {
+    return {fields_of(children...), [...test = children.matches](PCMReadField read) -> BOOL {
+        return (test(read) && ...);
+    }};
+}
+
+static Predicate any(const std::same_as<Predicate> auto&... children) {
+    return {fields_of(children...), [...test = children.matches](PCMReadField read) -> BOOL {
+        return (test(read) || ...);
+    }};
 }
 ```
 
@@ -478,12 +482,12 @@ Build the query once in the function that will consume the source.
 const auto clear = compare(PCMFieldClipped, ^BOOL(double value) { return value == 0; });
 const auto high = compare(PCMFieldPeak, ^BOOL(double value) { return value >= 8; });
 const auto sustained = compare(PCMFieldRMS, ^BOOL(double value) { return value >= 3; });
-const auto audible = compound(std::ranges::all_of, clear, compound(std::ranges::any_of, high, sustained));
+const auto audible = all(clear, any(high, sustained));
 ```
 
-The comma fold visits every child once at construction. The [literal pack expansion](https://github.com/llvm/llvm-project/blob/main/clang/test/SemaObjCXX/literals.mm) builds the ordered block array from those same children once for all rows. Union drops duplicate fields. The array keeps duplicate tests and their order. The copied blocks own their captures after the factories return.
+At construction the comma fold adds every child's indexes to one set. Two tests on `peak` request the field once. The [init-capture pack](https://eel.is/c++draft/temp.variadic#3) `...test = children.matches` captures both blocks by value. [Clang converts the lambda to `PCMTest`](https://clang.llvm.org/docs/LanguageExtensions.html#interoperability-with-c-11-lambdas) by copying its closure. For an Objective-C consumer that enumerates the tests, Clang's [literal pack expansion](https://github.com/llvm/llvm-project/blob/main/clang/test/SemaObjCXX/literals.mm) `@[ children.matches... ]` builds the ordered array in one expression.
 
-Pass either [`all_of`](https://eel.is/c++draft/alg.all.of) or [`any_of`](https://eel.is/c++draft/alg.any.of) to `compound`. The first accepts an empty sequence and searches for the first false result. The second rejects an empty sequence and searches for the first true result. When the search returns `NSNotFound`, the empty result stands. Thus `compound(std::ranges::all_of)` accepts every row and `compound(std::ranges::any_of)` rejects every row. Both request zero fields. The empty result alone cannot characterize an arbitrary operation. `none_of` agrees with `all_of` on empty input but rejects a single true result.
+Keep the calls inside the fold to run them in argument order. [`&&`](https://eel.is/c++draft/expr.log.and) stops at the first false result and [`||`](https://eel.is/c++draft/expr.log.or) at the first true one. Passing `test(read)...` as function arguments would run every test before the function could decide. With [no children](https://eel.is/c++draft/temp.variadic#tab:temp.fold.empty), `all()` accepts every row and `any()` rejects every row. Both request zero fields.
 
 `audible` requests `{clipped, peak, rms}`. A clipped frame skips both amplitude reads. On `(0, 9, 2)`, the peak passes and selection skips RMS. Projecting RMS still reads 2 from that same frame. Each `>=` rejects a NaN operand, so `(0, NaN, 3)` passes through the RMS branch. Reordering the tests can change which reads run. Keep a typed expression tree when another interpreter needs the fields, operators and thresholds. A copied block exposes none of that syntax.
 
@@ -601,9 +605,7 @@ An [exact-take view](https://github.com/ericniebler/range-v3/blob/master/include
 
 ## [05]-[OWNERSHIP]
 
-A decoder lends the bytes `FE FF 00 00 02 00` for one callback. The producer can refill its buffer as soon as the callback returns. To display the reading later, copy those bytes during the callback and let the queued block own the snapshot. A second consumer can share the snapshot if it keeps the owner alive through the last byte read.
-
-### [05.1]-[TRANSFERS_AND_SLOTS]
+A decoder lends the bytes `FE FF 00 00 02 00` for one callback. The producer can refill its buffer as soon as the callback returns. To display the reading later, copy the bytes during the callback and let the queued block own the snapshot.
 
 [ARC method families](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#method-families) describe ownership at a call. For eligible object-returning methods, ignore leading underscores in the first selector component. A family name matches at the start if it ends the component or precedes a character outside `a` through `z`. `newSeries` belongs to `new`. `newspaper` uses the ordinary convention. `alloc`, `new`, `copy` and `mutableCopy` return an owned result, written `+1`. An ordinary result such as `[NSData dataWithBytes:bytes length:length]` is `+0`. A strong local can own either result.
 
@@ -620,7 +622,7 @@ A decoder lends the bytes `FE FF 00 00 02 00` for one callback. The producer can
 
 If the display may disappear, capture a weak reference and load it into one strong local in the queued block. Read its state and send to that same local. Two weak loads can observe different objects or a live object followed by `nil`. Capturing an ivar directly captures `self`. An object that stores such a block can keep itself alive until a terminal path clears the block.
 
-### [05.2]-[INTERIOR_POINTERS]
+### [05.1]-[INTERIOR_POINTERS]
 
 [`NSData.bytes`](https://developer.apple.com/documentation/foundation/nsdata/bytes) can be null for empty data. For immutable data the bytes remain valid until deallocation. Mutation of `NSMutableData` can invalidate the pointer earlier, even if a strong reference keeps the object alive.
 
@@ -630,7 +632,7 @@ A worker that runs after the function returns needs its own owner. Capturing `co
 
 `@autoreleasepool` limits temporary objects on the executing thread. An outer strong reference can keep a reading across a pool drain. Put the pool around one frame's work when a long enumeration creates many temporary objects.
 
-### [05.3]-[DISPOSAL]
+### [05.2]-[DISPOSAL]
 
 To give another consumer a view into the immutable snapshot, use a [Dispatch data destructor](https://developer.apple.com/documentation/dispatch/dispatch_data_create). The default destructor requests a copy. With a custom destructor, Dispatch borrows the bytes and schedules disposal on the supplied queue after the last storage reference goes away.
 
@@ -713,7 +715,7 @@ NS_ASSUME_NONNULL_END
 @end
 ```
 
-The declaration requires a handler. The initializer also rejects nil from a dynamic caller, so every constructed delivery starts with a copied block. `objc_subclassing_restricted` prevents clients from declaring subclasses. The private [direct method](https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/test/SemaObjC/method-direct-one-definition.m#L17-L36) `claim` needs neither an override nor runtime discovery. Both terminal operations call the same implementation.
+The nonnull declaration guides callers. `initWithHandler:` also rejects nil at runtime, so each successful call installs a copied block. `objc_subclassing_restricted` prevents clients from declaring subclasses. Both completion and cancellation call the private [direct method](https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/test/SemaObjC/method-direct-one-definition.m#L17-L36) `claim`, which needs neither an override nor runtime discovery.
 
 The producer keeps the delivery alive until a terminal event and the buffer stable through `completeWithBytes:length:`. A null address with a positive length leaves the handler available. Zero length can claim it and deliver empty data. A nil Objective-C recipient can absorb a message. A missing block needs the explicit guard.
 
@@ -728,7 +730,7 @@ std::ranges::fill(buffer, 0);
 
 The winning completion copies the bytes outside the lock. The queued block owns the snapshot and handler. The handler receives `FE FF 00 00 02 00` once. Capturing only the address would leave a dangling pointer to a local array. Even if the producer kept the array alive, the deferred read would see six zeros. Passing the snapshot to `share` keeps its bytes alive for a separate Dispatch consumer.
 
-Move `cancel` before completion and no copy or delivery occurs. On competing queues the first exchange decides. Once completion claims the handler, even cancellation before the copy cannot revoke delivery. The producer still owns its inputs through the last read, whichever call wins.
+Move `cancel` before completion and no byte copy or delivery occurs. On competing queues the first exchange decides. Once completion claims the handler, even cancellation before the copy cannot revoke delivery. A timeout ends the caller's wait. The copy can still be reading the buffer after either timeout or cancellation. Refill it only after the last reader finishes.
 
 The handler runs outside the lock with the slot already empty. If it calls `cancel` or completes the same delivery again, either claim returns `nil`. Clearing the slot after invocation would let a reentrant completion enqueue the same block twice.
 
@@ -747,7 +749,7 @@ The returned mapping owns the view. Keeping `regions` alone can lose the tempora
 
 A block captures an ordinary local by value. Copying the block for escape preserves strong captures and keeps weak captures weak. [`__block`](https://clang.llvm.org/docs/Block-ABI-Apple.html) shares a cell that can move to the heap through a forwarding pointer. An object in that cell is still strong by default under ARC. Sharing the cell neither breaks a retain cycle nor serializes access.
 
-An Objective-C++ block copies captured C++ values. A [lambda converted to a block](https://clang.llvm.org/docs/LanguageExtensions.html#interoperability-with-c-11-lambdas) copies its closure, including any references that still borrow. An escaping block created inside a lambda needs ownership of the state it will use after the lambda returns.
+An Objective-C++ block copies captured C++ values. In `all(clear, any(high, sustained))` the inner predicate dies at the end of the full expression. A reference to that child would dangle even in a copied closure. Capturing its block by value keeps the test alive.
 
 The `Predicate` aggregate owns its field set and block. Copy and destruction operate on its ARC-qualified members, just as `std::vector<id>` owns its entries. Bytewise copying a live strong slot omits a retain. Moving a weak slot bytewise breaks its address registration. [ARC-qualified members](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#ownership-qualified-fields-of-structs-and-unions) can make implicit union operations unavailable.
 
@@ -860,7 +862,7 @@ Assembling unsigned bytes makes the order explicit and avoids an unaligned typed
 
 ### [07.2]-[ONE_PENDING_BYTE]
 
-In `.mm`, each nonempty region first completes any pending sample. The [left fold](https://eel.is/c++draft/alg.fold) consumes the complete pairs that remain. Only an odd remainder leaves a low byte for the next region.
+Each nonempty region first completes any pending sample. [`std::views::indices`](https://eel.is/c++draft/range.iota) numbers the remaining complete pairs from zero. The [left fold](https://eel.is/c++draft/alg.fold) adds one sample per pair. An odd remainder leaves a low byte for the next region.
 
 ```objectivecpp
 struct Decoder {
@@ -874,7 +876,7 @@ struct Decoder {
         const std::span region{static_cast<const std::byte*>(bytes), length};
         const auto start = low ? moments.merged(sample(*low, region.front())) : moments;
         const auto rest = region.subspan(low.has_value());
-        const auto pairs = std::views::iota(0UZ, rest.size() / 2);
+        const auto pairs = std::views::indices(rest.size() / 2);
         const auto result = std::ranges::fold_left(pairs, start, [rest](Moments state, std::size_t i) {
             return state.merged(sample(rest[2 * i], rest[2 * i + 1]));
         });
