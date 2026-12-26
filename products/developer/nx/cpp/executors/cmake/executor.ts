@@ -25,7 +25,7 @@ const cmakeExecutor = executor.batch(
             tasks.flatMap((task) => required(task).map((dependency) => [dependency, task] as const)),
         )
             .topo()
-            .flatMap((task) => task.options.steps.map((step) => ({ task, step, commands: task.options.commands ?? [], exit: Deferred.makeUnsafe<string, Error | readonly Error[]>() })));
+            .flatMap((task) => task.options.steps.map((step) => ({ task, step, commands: task.options.commands ?? [], exit: Deferred.makeUnsafe<Exit.Exit<string, Error | readonly Error[]>>() })));
         const shared = ({ task: { options, launch }, step, commands }: (typeof steps)[number]) => [options.tree, step, options.__unparsed__, launch.channels, commands.length > 0];
         const groups = Array.reduce(steps, Array.empty<Array.NonEmptyArray<(typeof steps)[number]>>(), (grouped, unit) => {
             const after = grouped.findLastIndex((group) => group.some(({ task }) => required(unit.task).includes(task)));
@@ -33,7 +33,7 @@ const cmakeExecutor = executor.batch(
             const groupIndex = grouped.findIndex((group, index) => index >= first && Equal.equals(shared(Array.headNonEmpty(group)), shared(unit)));
             return Option.getOrElse(Array.modify(grouped, groupIndex, Array.append(unit)), () => [...grouped, Array.of(unit)]);
         });
-        const settle = ({ exit }: (typeof steps)[number], ended: Exit.Exit<string, Error | readonly Error[]>) => Deferred.done(exit, ended);
+        const settle = ({ exit }: (typeof steps)[number], ended: Exit.Exit<string, Error | readonly Error[]>) => Deferred.succeed(exit, ended);
         const perform = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<(typeof steps)[number]>, { configure, build }: (typeof steps)[number]['step'], { tree, __unparsed__: words }: (typeof tasks)[number]['options']) {
             const fs = yield* FileSystem.FileSystem;
             const configured = yield* new CMakeTree({ workspaceRoot: root, tree }).open(configure, build);
@@ -72,9 +72,9 @@ const cmakeExecutor = executor.batch(
         const performed = Effect.forEach(
             groups,
             Effect.fnUntraced(function* (group) {
-                const failedSteps = yield* Effect.filter(steps, ({ exit }) => (Deferred.isDoneUnsafe(exit) ? exit.pipe(Deferred.await, Effect.isFailure) : Effect.succeed(false)));
+                const failedSteps = yield* Effect.filter(steps, ({ exit }) => (Deferred.isDoneUnsafe(exit) ? Effect.map(Deferred.await(exit), Exit.isFailure) : Effect.succeed(false)));
                 const [runnable, blocked] = Array.partition(group, (unit) => (failedSteps.some(({ task }) => required(unit.task).includes(task)) ? Result.fail(unit) : Result.succeed(unit)));
-                yield* Effect.forEach(blocked, ({ exit }) => Deferred.interrupt(exit), { discard: true });
+                yield* Effect.forEach(blocked, (unit) => settle(unit, Exit.interrupt()), { discard: true });
                 yield* Array.match(runnable, {
                     onEmpty: () => Effect.void,
                     onNonEmpty: (units) => {
@@ -98,7 +98,7 @@ const cmakeExecutor = executor.batch(
                 Effect.fnUntraced(function* (task) {
                     const exits = yield* Effect.forEach(
                         steps.filter((unit) => unit.task === task),
-                        ({ exit }) => exit.pipe(Deferred.await, Effect.exit),
+                        ({ exit }) => Deferred.await(exit),
                     );
                     const causes = exits.filter(Exit.isFailure).map(Struct.get('cause'));
                     const failures = causes.filter((cause) => !Cause.hasInterruptsOnly(cause)).flatMap(({ reasons }) => reasons.flatMap((reason) => (Cause.isFailReason(reason) ? Array.ensure(reason.error) : Cause.prettyErrors(Cause.fromReasons([reason])))));
