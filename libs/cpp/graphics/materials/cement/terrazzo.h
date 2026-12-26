@@ -40,9 +40,10 @@ inline auto material_terrazzo::operator()(const Surface_state substrate) const -
     const Surface_state gap = divided ? joint.bedded(unit) : unit;
     const thread Surface_state& ground = between ? gap : unit;
     const thread Surface_state& other = between ? unit : gap;
-    const auto polished = [&](const metal_surface_properties& surface, const float abrasion) {
+    const auto polished = [&](const metal_surface_properties& surface, const float abrasion, const float open) {
         const float2 slopes(surface.roughness * surface.roughness, grit * grit * abrasion);
-        return with<&metal_surface_properties::roughness>(surface, metal::sqrt(metal::saturate(metal::length(slopes))));
+        const float power = metal::mix(metal::saturate(metal::length_squared(slopes)), 1.0F, open);
+        return with<&metal_surface_properties::roughness>(surface, metal::sqrt(metal::sqrt(power)));
     };
     const auto poured = [&] {
         constexpr float persistence = 0.55F;
@@ -59,10 +60,9 @@ inline auto material_terrazzo::operator()(const Surface_state substrate) const -
         const Aggregate_sample air_pores = air.volume > 0.0F ? air.pores(at) : Aggregate_sample{};
         const float open = air_pores.occupied_share();
         const auto mixed = retoned(recolored(surfaced(binder), poured_color), uneven(cloud)(mottling));
-        const auto paste = with<&metal_surface_properties::roughness>(mixed, metal::mix(mixed.roughness, 1.0F, open));
-        const Surface_state cast = ground.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores>(polished(paste, 1.0F), 0U, open);
+        const Surface_state cast = ground.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores>(polished(mixed, 1.0F, open), 0U, open);
         const auto abraded = [&](const metal_surface_properties& stone, const material_particle_kind& kind, const Aggregate_sample&) -> Particle_finish {
-            return {polished(stone, kind.abrasion), Dual<2>(-wear * kind.abrasion)};
+            return {polished(stone, kind.abrasion, 0.0F), Dual<2>(-wear * kind.abrasion)};
         };
         return chips({cast, air_pores.relief}, exposure, level_recess(exposure.recess + wear), wall, abraded);
     };
@@ -72,9 +72,9 @@ inline auto material_terrazzo::operator()(const Surface_state substrate) const -
             const Aggregate_sample section{.share = 1.0F, .stock = other.stock, .element = other.element};
             const uint index = chips.mineral(section, weights);
             const material_particle_kind stone = chips.parts[index].kind;
-            return other.with<&Surface_state::surface, &Surface_state::constituent>(polished(chips.surface(section, stone), stone.abrasion), 2U + index).raised(Dual<2>(-wear * stone.abrasion));
+            return other.with<&Surface_state::surface, &Surface_state::constituent>(polished(chips.surface(section, stone), stone.abrasion, 0.0F), 2U + index).raised(Dual<2>(-wear * stone.abrasion));
         };
-        return weights.x > 0.0F ? slab() : other.with<&Surface_state::surface, &Surface_state::constituent>(polished(surfaced(stated(strip, binder)), 1.0F), 2U + uint(material_particle_kinds));
+        return weights.x > 0.0F ? slab() : other.with<&Surface_state::surface, &Surface_state::constituent>(polished(surfaced(stated(strip, binder)), 1.0F, 0.0F), 2U + uint(material_particle_kinds));
     };
     const Dual<2> area = unit_coverage(ground.edge);
     const Surface_state inside = area.value > 0.0F ? poured() : ground;

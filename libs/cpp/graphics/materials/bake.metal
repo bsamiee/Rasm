@@ -140,27 +140,32 @@ auto seam_weight(const device float* const cuts, const constant Material_region&
 
 [[gnu::always_inline]] auto adding(const Material_area& held, const thread material_texel& next) -> Material_area {
     const auto& mean = held.mean;
-    const float largest = held.largest;
     const float covered = mean.coverage + next.coverage;
-    const float area = next.coverage / covered;
+    const float retained = mean.coverage * mean.surface.opacity;
     const float visible = next.coverage * next.surface.opacity;
-    const float share = safe_div(visible, mean.coverage * mean.surface.opacity + visible, area);
-    const auto average = [&](const auto a, const auto b) { return metal::mix(a, b, share); };
-    const auto spread = [&](const float2 d) { return share * (1.0F - share) * float3(metal::dot(d, d), d.x * d.x - d.y * d.y, 2.0F * d.x * d.y); };
-    const float3 base = spread(float2(next.slope) - float2(mean.slope));
-    const float3 coat = spread(float2(next.coat_slope) - float2(mean.coat_slope));
-    const auto& a = mean.surface;
-    const auto& b = next.surface;
-    const auto fourth = [](const float r) { return r * r * (r * r); };
-    const float power = average(fourth(a.roughness), fourth(b.roughness));
-    const float2 moment = average(fourth(a.roughness) * a.anisotropy, fourth(b.roughness) * b.anisotropy);
-    const float density = average(mean.glint_density, next.glint_density);
-    const auto glints = [](const auto& at) { return at.glint_density * at.glint_roughness * at.glint_roughness; };
-    const auto& identity = mean.coverage == 0.0F || visible > largest ? next : mean;
-    const float haze = average(a.haze, b.haze);
-    const float hazy = safe_div(share * b.haze, haze, share);
-    return {
-        {
+    const auto alone = [&] {
+        const auto& shown = retained > 0.0F ? mean : next;
+        const auto surface = with<&metal_surface_properties::opacity>(shown.surface, (retained + visible) / covered);
+        return with<&material_texel::surface, &material_texel::coverage>(shown, surface, covered);
+    };
+    const auto together = [&]() -> material_texel {
+        const float area = next.coverage / covered;
+        const float share = safe_div(visible, retained + visible, area);
+        const auto average = [&](const auto a, const auto b) { return metal::mix(a, b, share); };
+        const auto spread = [&](const float2 d) { return share * (1.0F - share) * float3(metal::dot(d, d), d.x * d.x - d.y * d.y, 2.0F * d.x * d.y); };
+        const float3 base = spread(float2(next.slope) - float2(mean.slope));
+        const float3 coat = spread(float2(next.coat_slope) - float2(mean.coat_slope));
+        const auto& a = mean.surface;
+        const auto& b = next.surface;
+        const auto fourth = [](const float r) { return r * r * (r * r); };
+        const float power = average(fourth(a.roughness), fourth(b.roughness));
+        const float2 moment = average(fourth(a.roughness) * a.anisotropy, fourth(b.roughness) * b.anisotropy);
+        const float density = average(mean.glint_density, next.glint_density);
+        const auto glints = [](const auto& at) { return at.glint_density * at.glint_roughness * at.glint_roughness; };
+        const auto& identity = visible > held.largest ? next : mean;
+        const float haze = average(a.haze, b.haze);
+        const float hazy = safe_div(share * b.haze, haze, share);
+        return {
             .surface = with<&metal_surface_properties::roughness,
                 &metal_surface_properties::anisotropy,
                 &metal_surface_properties::haze,
@@ -201,9 +206,9 @@ auto seam_weight(const device float* const cuts, const constant Material_region&
             .spread_slope = average(float2(mean.spread_slope), float2(next.spread_slope)),
             .slope_covariance = average(float2(mean.slope_covariance), float2(next.slope_covariance)) + base.yz,
             .coat_slope_covariance = average(float2(mean.coat_slope_covariance), float2(next.coat_slope_covariance)) + coat.yz,
-        },
-        metal::max(largest, visible),
+        };
     };
+    return {mean.coverage == 0.0F ? next : (retained > 0.0F) == (visible > 0.0F) ? together() : alone(), metal::max(held.largest, visible)};
 }
 
 auto coverage_at(metal::texture2d<float, metal::access::read> positions, const constant Material_region& region, const uint2 local) -> float {
@@ -255,7 +260,14 @@ auto encode_channels(const float4 value, const constant Material_region& region,
         return region.footprint > 0.0F ? planar(positions.read(texel.pixel).xyz, region.footprint)
                                        : surface_steps(positions, texel.pixel, positions.read(texel.pixel), same_chart(charts, texel.pixel));
     };
-    const auto flat = [&] { return planar(float3(shading::sample_position(texel.pixel + extent * uint2(region.continued.x, region.continued.y)) * placement.texel, 0.0F), placement.texel); };
+    const auto flat = [&] {
+        const uint2 copy(region.continued.x, region.continued.y);
+        const uint2 reflected = extent - 1U - texel.pixel;
+        const float2 distance = shading::sample_position(metal::select(texel.pixel, reflected, copy != 0U));
+        const auto mirrored = (uint2(region.cut.x, region.cut.y) != 0U) & (distance < 0.5F * region.feather);
+        const uint2 pixel = metal::select(texel.pixel, reflected, mirrored) + extent * copy;
+        return planar(float3(shading::sample_position(pixel) * placement.texel, 0.0F), placement.texel);
+    };
     const auto rise = [&] { return image_duals(relief, region.domain, shading::sample_position(texel.pixel))[0]; };
     const float3 shape = read_or(mesh, texel.pixel % extent, float4(0.0F, 0.0F, 1.0F, 0.0F)).xyz;
     const Surface_surroundings around{.sky = float4(0.0F, 0.0F, 1.0F, shape.z), .shapes = {{{float2(0.0F), shape.xy}}}};
@@ -377,8 +389,23 @@ auto encode_channels(const float4 value, const constant Material_region& region,
 [[kernel]] void material_closed(
     const device float* cuts [[buffer(0)]], constant Material_region& region [[buffer(2)]], device Surface_state* own [[buffer(4)]], const device Surface_state* continuation [[buffer(5)]]) {
     const Bake_pixel texel{region};
-    const Dual<2> share = seam_weight(cuts, region, texel.pixel + extent_of(region) * uint2(region.continued.x, region.continued.y));
-    const auto continued = [&]() -> Surface_state { return share.value > 0.0F ? blended(continuation[texel.index], own[texel.index], share) : continuation[texel.index]; };
+    const float across = float(seam_coordinates(region, texel.pixel).x) + 0.5F;
+    const float remaining = float(seam_coordinates(region, extent_of(region)).x) - across;
+    const bool first = across < 0.5F * region.feather;
+    const bool last = remaining < 0.5F * region.feather;
+    const Dual<2> offset = Dual<2>::variable(first ? across : -remaining, int(region.axis));
+    const auto cut = [&] { return seam_weight(cuts, region, texel.pixel + extent_of(region) * uint2(region.continued.x, region.continued.y)); };
+    const Dual<2> share = first || last ? 0.5F - offset * (1.0F / region.feather) : cut();
+    const auto mixed = [&]() __attribute__((always_inline)) {
+        const auto reflect = [&](const thread Surface_state& state) __attribute__((always_inline)) {
+            const auto turn = Dual<2>::diagonal(1.0F - 2.0F * offset.slope);
+            return state.with<&Surface_state::height, &Surface_state::coat>(state.height.pulled_back(turn), state.coat.pulled_back(turn));
+        };
+        const Surface_state a = continuation[texel.index];
+        const Surface_state b = own[texel.index];
+        return blended(last ? reflect(a) : a, first ? reflect(b) : b, share);
+    };
+    const auto continued = [&]() -> Surface_state { return share.value > 0.0F ? mixed() : continuation[texel.index]; };
     share.value < 1.0F ? void(own[texel.index] = continued()) : void();
 }
 

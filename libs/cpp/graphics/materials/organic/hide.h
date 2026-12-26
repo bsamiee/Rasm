@@ -418,12 +418,14 @@ inline auto material_emboss::operator()(const Surface_state held) const -> Surfa
 
 static inline auto sample_follicles(const material_follicles set, const Pelt_coordinates skin, const Follicle_relief before, const uint seed) -> Follicle_relief {
     const float pixel = skin.at.footprint();
-    const float widest = metal::max(set.nodule, set.radius * (1.0F + set.slant));
-    const float seen = noise_visibility(0.5F * pixel / widest);
+    const float living = set.bald > 0.0F ? metal::smoothstep(0.0F, metal::max(set.thinning, FLT_EPSILON), skin.region - normal_quantile(set.bald)) : 1.0F;
+    const float2 radii = living * float2(set.radius, set.nodule);
+    const float2 stretch = 1.0F + float2(set.slant, set.oval);
+    const auto visibility = [&](const float extent) { return extent > 0.0F ? noise_visibility(0.5F * pixel / extent) : 0.0F; };
+    const float2 seen(visibility(radii.x * stretch.x), visibility(radii.y * stretch.y));
     const float count = float(set.members);
     const auto stood = [&] {
         const Row_element group = set.groups.nearest(skin, 0.0F, seed);
-        const float living = set.bald > 0.0F ? metal::smoothstep(0.0F, metal::max(set.thinning, FLT_EPSILON), skin.region - normal_quantile(set.bald)) : 1.0F;
         const uint4 words = pcg(uint4(group.element, seed, 0U, 0U));
         return fold(Steps<material_follicle_members>(set.members), before, [&](const uint member, const Follicle_relief held) {
             const float4 own = unit_draws(pcg(words + member));
@@ -431,43 +433,46 @@ static inline auto sample_follicles(const material_follicles set, const Pelt_coo
             const float2 lined(-set.arch * metal::abs(rank), rank);
             const float2 ringed = bearing(math_tau * (group.draw.z + float(member) / count)) * (0.5F / metal::sin(M_PI_F / metal::max(count, 2.0F)) * float(set.members > 1U));
             const float2 center = set.spacing * (metal::mix(lined, ringed, set.gathering) + set.scatter * (own.xy - 0.5F));
-            const float size = living * lognormal(set.radius_spread, normal_quantile(own.z));
+            const float2 size = radii * lognormal(set.radius_spread, normal_quantile(own.z));
             const Dual<2> x = group.along - center.x;
             const Dual<2> y = group.across - center.y;
             const auto grown = [&] {
-                const float radius = set.radius * size;
-                const float swelling = set.nodule * size;
-                const auto mound = [&](const Dual<2> along, const float2 radii) {
-                    const Dual<2> reached = squared(along) * (1.0F / (radii.x * radii.x)) + squared(y) * (1.0F / (radii.y * radii.y));
+                const float2 visible(visibility(size.x * stretch.x), visibility(size.y * stretch.y));
+                const auto mound = [&](const Dual<2> along, const float2 axes) {
+                    const Dual<2> reached = squared(along * (1.0F / axes.x)) + squared(y * (1.0F / axes.y));
                     return exp(-squared(reached));
                 };
-                const float2 mouth(radius * (1.0F + set.slant), radius);
-                const Dual<2> from = x + set.lean * swelling;
-                const Dual<2> hole = mound(from, mouth) * (set.lid > 0.0F ? 1.0F - mound(from - 2.0F * (1.0F - set.lid) * mouth.x, mouth) : Dual<2>(1.0F));
-                const Follicle_relief open{held.at, held.height - hole * (set.depth * radius * seen), metal::max(held.openness, hole.value * seen), held.raised};
+                const auto opened = [&]() -> Follicle_relief {
+                    const float2 mouth(size.x * stretch.x, size.x);
+                    const Dual<2> from = x + set.lean * size.y;
+                    const Dual<2> hole = mound(from, mouth) * (set.lid > 0.0F ? 1.0F - mound(from - 2.0F * (1.0F - set.lid) * mouth.x, mouth) : Dual<2>(1.0F));
+                    return {held.at, held.height - hole * (set.depth * size.x * visible.x), metal::max(held.openness, hole.value * visible.x), held.raised};
+                };
+                const Follicle_relief open = visible.x > 0.0F ? opened() : held;
                 const auto swollen = [&] {
-                    const float close = 1.0F / (swelling * swelling);
-                    const Dual<2> within = 1.0F - exp(-squared(group.edge) * (4.0F * close));
-                    const Dual<2> mounded = mound(x, float2(1.0F + set.oval, 1.0F) * swelling) * within * seen;
-                    const Dual<2> spared = -(exp(-(squared(x) + squared(y)) * close) * within);
+                    const float inverse = 1.0F / size.y;
+                    const Dual<2> within = (1.0F - exp(-squared(group.edge * (2.0F * inverse)))) * visible.y;
+                    const Dual<2> mounded = mound(x, float2(size.y * stretch.y, size.y)) * within;
+                    const Dual<2> spared = -(exp(-(squared(x * inverse) + squared(y * inverse))) * within);
                     const Dual<2> along = x * spared;
                     const Dual<2> across = y * spared;
                     return Follicle_relief{
                         {held.at.point + float3(along.value, across.value, 0.0F), held.at.dx + float3(along.slope.x, across.slope.x, 0.0F), held.at.dy + float3(along.slope.y, across.slope.y, 0.0F)},
-                        open.height + mounded * (set.rise * swelling),
+                        open.height + mounded * (set.rise * size.y),
                         open.openness,
                         metal::max(held.raised, mounded.value * set.stain)
                     };
                 };
-                return swelling > 0.0F ? swollen() : open;
+                return visible.y > 0.0F ? swollen() : open;
             };
-            return own.w >= set.closed && size * set.radius > 0.0F ? grown() : held;
+            return own.w >= set.closed && size.x > 0.0F ? grown() : held;
         });
     };
-    const Follicle_relief found = seen > 0.0F ? stood() : before;
+    const Follicle_relief found = metal::any(seen > 0.0F) ? stood() : before;
     const float crowd = count * (1.0F - set.closed) * M_PI_F / (set.groups.pitch[0] * set.groups.pitch[1] * skin.width);
-    const float2 covered = metal::min(crowd * float2(set.radius * set.radius * (1.0F + set.slant), set.nodule * set.nodule * (1.0F + set.oval)), 1.0F);
-    return with<&Follicle_relief::height>(found, found.height + skin.at.hidden(metal::dot(covered, float2(set.depth * set.depth, set.rise * set.rise)), seen));
+    const float2 covered = metal::min(crowd * radii * radii * stretch, 1.0F);
+    const float2 unresolved = covered * (1.0F - seen * seen);
+    return with<&Follicle_relief::height>(found, found.height + skin.at.hidden(metal::dot(unresolved, float2(set.depth * set.depth, set.rise * set.rise))));
 }
 
 // --- [HIDE]

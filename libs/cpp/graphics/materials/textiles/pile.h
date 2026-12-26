@@ -244,18 +244,16 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const float reach = metal::max(0.5F * figure.cell(), 0.5F * width);
         const auto height_at = [&](const float2 shift) { return sheared(point + shift, width) - sheared(point - shift, width); };
         const float2 shear = figure.drawn() ? float2(height_at(float2(reach, 0.0F)), height_at(float2(0.0F, reach))) / (2.0F * reach) : float2(0.0F);
-        const float height_by_lie = metal::mix(metal::cos(nap.lean), tuft.lie.upright, tufts.looped);
-        const float standing = nap.length * metal::mix(tufts.trodden, 1.0F, nap.cover) * band.level * height_by_lie * left;
+        const float upright = tuft.lie.upright;
+        const float projected = nap.length * metal::mix(tufts.trodden, 1.0F, nap.cover) * upright;
+        const float standing = projected * band.level * left;
         const float density = standing > 0.0F ? projected_cover(tuft.lie, standing) : 0.0F;
-        const float2 slope = nap.length * height_by_lie * (float2(band.slope * left, 0.0F) + band.level * shear) + tuft.rise.slope * (standing * tufts.height_spread / noise_deviation);
+        const float2 tilt = (tuft.rise.curvature * tuft.lie.lean) * (nap.disorder * nap.clump * upright * upright);
+        const float2 grade = projected * (float2(band.slope * left, 0.0F) + band.level * shear) - standing * tilt;
+        const Dual<2> rise = Dual<2>(standing, grade) * max(1.0F + tuft.rise * (tufts.height_spread / noise_deviation), Dual<2>());
         const float visible = band.standing * density;
-        const Cloth_sample canopy = Cloth_sample::lying(yarn.fiber,
-            color,
-            tuft.lie.axis(),
-            metal::normalize(float3(-slope, 1.0F)),
-            standing * (1.0F + tufts.height_spread * tuft.rise.value / noise_deviation),
-            0.5F * yarn.fiber.roundness * yarn.fiber.roundness,
-            0U);
+        const Cloth_sample canopy =
+            Cloth_sample::lying(yarn.fiber, color, tuft.lie.axis(), metal::normalize(float3(-rise.slope, 1.0F)), rise.value, 0.5F * yarn.fiber.roundness * yarn.fiber.roundness, 0U);
         const float edge_power = 0.5F * flatness * flatness * metal::mix(0.2F, 1.0F, tufts.looped);
         const float2 cross(-tuft.lie.lean.y, tuft.lie.lean.x);
         const float2 across = safe_normalize(cross);

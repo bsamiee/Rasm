@@ -261,12 +261,30 @@ auto violation(const Baked& picture) -> std::string {
 }
 
 auto coarsened(const Baked& picture, std::uint32_t block, auto read) -> std::vector<double> {
+    struct Integral {
+        double covered;
+        double visible;
+        double over_coverage;
+        double over_visibility;
+    };
+
     const std::size_t across = picture.region.width / block;
     const std::size_t taps = std::size_t{block} * block;
     return std::views::indices(across * (picture.region.height / block)) | std::views::transform([&](std::size_t at) {
-        return std::ranges::fold_left(std::views::indices(taps), 0.0, [&](double sum, std::size_t tap) {
-            return sum + double(read(picture, at % across * block + tap % block, at / across * block + tap / block));
-        }) / double(taps);
+        const auto sum = std::ranges::fold_left(std::views::indices(taps), Integral{}, [&](Integral prior, std::size_t tap) {
+            const auto x = at % across * block + tap % block;
+            const auto y = at / across * block + tap / block;
+            const auto covered = double(picture.at(material_property_coverage, x, y));
+            const double visible = covered * double(picture.at(material_property_opacity, x, y));
+            const auto value = double(read(picture, x, y));
+            return Integral{
+                .covered = prior.covered + covered,
+                .visible = prior.visible + visible,
+                .over_coverage = prior.over_coverage + covered * value,
+                .over_visibility = prior.over_visibility + visible * value
+            };
+        });
+        return sum.visible > 0.0 ? sum.over_visibility / sum.visible : sum.covered > 0.0 ? sum.over_coverage / sum.covered : 0.0;
     }) | std::ranges::to<std::vector>();
 }
 
@@ -483,19 +501,24 @@ TEST_CASE("a coarse bake is the mean of a fine one", "[native][gpu][materials]")
         const auto detail = baked(tried.chain, fine);
         const auto overview = baked(tried.chain, coarse);
         const auto agrees = [&](std::string_view channel, const std::vector<double>& want, auto read, double unseen) {
-            const auto [mean, deviation] = moments(std::views::zip_transform(std::minus{}, coarsened(overview, 1U, read), want) | std::ranges::to<std::vector>());
+            const auto measured =
+                std::views::indices(want.size()) | std::views::transform([&](std::size_t at) { return double(read(overview, at % overview.region.width, at / overview.region.width)); });
+            const auto [mean, deviation] = moments(std::views::zip_transform(std::minus{}, measured, want) | std::ranges::to<std::vector>());
             CAPTURE(tried.name, channel, mean, deviation);
             CHECK(std::hypot(mean, deviation) <= std::max(unseen, 0.5 * moments(want).deviation));
             CHECK(std::abs(mean) <= unseen);
         };
         const auto steepness = [&](std::uint32_t axis) {
-            const auto slope = [axis](const Baked& from, std::size_t x, std::size_t y) { return from.at(material_property_slope + axis, x, y); };
-            const auto power = [slope](const Baked& from, std::size_t x, std::size_t y) { return slope(from, x, y) * slope(from, x, y); };
+            const auto slope = [axis](const Baked& from, std::size_t x, std::size_t y) { return double(from.at(material_property_slope + axis, x, y)); };
+            const auto power = [slope](const Baked& from, std::size_t x, std::size_t y) {
+                const auto value = slope(from, x, y);
+                return value * value;
+            };
             return std::views::zip_transform([](double square, double mean) static { return square - mean * mean; }, coarsened(detail, block, power), coarsened(detail, block, slope))
                    | std::ranges::to<std::vector>();
         };
         const auto lobe = [](const Baked& from, std::size_t x, std::size_t y) static {
-            return std::pow(from.at(material_property_roughness, x, y), 4.0F) + from.at(material_property_slope_variance, x, y);
+            return std::pow(double(from.at(material_property_roughness, x, y)), 4.0) + double(from.at(material_property_slope_variance, x, y));
         };
         const auto widened = std::views::zip_transform(
                                  [](double own, double x, double y) static { return std::sqrt(std::sqrt(std::min(1.0, own + x + y))); }, coarsened(detail, block, lobe), steepness(0U), steepness(1U))

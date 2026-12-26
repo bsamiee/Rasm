@@ -52,9 +52,14 @@ typedef struct ROLE(finish, 0.1F) material_stone_finish {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Stone_grain {
-    float softness;
-    Dual<2> edge;
+    Dual<2> recession;
+    Dual<2> edge = -INFINITY;
     Dual<2> plane;
+
+    static auto cut(const material_stone_finish finish, const float softness, const Dual<2> edge, const Dual<2> plane) -> Stone_grain {
+        const float depth = softness * finish.wear;
+        return {depth > 0.0F ? saturate(edge * (-1.0F / finish.easing)) * depth : Dual<2>(), edge, plane};
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -130,15 +135,14 @@ inline auto material_stone_finish::dressed(const Surface_state held, const Stone
         const float steepness = metal::length(grain.plane.slope) / metal::max(held.stock.footprint(), FLT_MIN);
         return grain.plane * metal::rsqrt(1.0F + steepness * steepness / (fracture * fracture));
     };
-    const auto receded = [&] { return saturate(grain.edge * (-1.0F / easing)) * (-grain.softness * wear); };
-    const Dual<2> dressed_face = (grain.softness * wear > 0.0F ? receded() : Dual<2>(0.0F))
-                                 + (swell <= 0.0F   ? Dual<2>(0.0F)
+    const Dual<2> dressed_face = (swell <= 0.0F     ? Dual<2>(0.0F)
                                      : blows > 0.0F ? struck()
                                                     : swelled())
-                                 + (fracture > 0.0F ? spalled() : Dual<2>(0.0F)) - open * chip + (saw.pitch > 0.0F && saw.depth > 0.0F ? scored(saw, held.site, branch(seed, blades)) : Dual<2>(0.0F));
+                                 - grain.recession + (fracture > 0.0F ? spalled() : Dual<2>(0.0F)) - open * chip
+                                 + (saw.pitch > 0.0F && saw.depth > 0.0F ? scored(saw, held.site, branch(seed, blades)) : Dual<2>(0.0F));
     return held.with<&Surface_state::surface>(surface).raised(held.height * (relief - 1.0F) + dressed_face);
 }
 
-inline auto material_stone_finish::operator()(const Surface_state held) const -> Surface_state { return dressed(held, {.softness = 0.0F, .edge = -INFINITY, .plane = 0.0F}); }
+inline auto material_stone_finish::operator()(const Surface_state held) const -> Surface_state { return dressed(held, {}); }
 
 #endif

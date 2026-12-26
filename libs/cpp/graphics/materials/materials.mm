@@ -370,11 +370,13 @@ struct Bake_encoder {
         const auto state = [&](std::size_t surface) {
             return scratch_buffer("state " + std::to_string(continued.x + 2U * continued.y) + ' ' + std::to_string(program.get().slots[surface]), state_size * tile_texels);
         };
+        auto placement = region(tile, continued);
+        placement.cut = {.x = cuts[0].extent.x, .y = cuts[1].extent.x};
         enqueue(pass({.name = "material_placed"},
             tile,
             {borrowed(bake.domain.positions), borrowed(bake.domain.charts), placement_maps.relief, placement_maps.distances, placement_maps.units, placement_maps.cuts, placement_maps.lifts, mesh},
             {{4U, state(0U)}},
-            region(tile, continued)));
+            placement));
         const auto around = [&](std::size_t survey) -> const std::optional<Exposure_maps>& { return relief_surveys[survey].around; };
         const auto surround = [&](const Exposure_maps& held, id<MTLBuffer> _Nullable before, id<MTLBuffer> after) {
             auto settings = region(tile);
@@ -411,14 +413,18 @@ struct Bake_encoder {
         return own;
     }
 
+    auto crosses_seam(std::uint32_t axis, std::uint32_t first, std::uint32_t size, std::uint32_t length) const -> bool {
+        return cuts[axis].path != nil && (first < cuts[axis].extent.x || first + size > length - static_cast<std::uint32_t>(std::ceil(0.5F * feather)));
+    }
+
     auto blend_horizontal_seam(const Tile& tile, std::uint32_t row, std::size_t count) -> id<MTLBuffer> {
         const id<MTLBuffer> own = encode_stages(tile, {.x = 0U, .y = row}, count);
-        return tile.first.x < cuts[0].extent.x ? blend_seam(tile, 0U, row, own, encode_stages(tile, {.x = 1U, .y = row}, count)) : own;
+        return crosses_seam(0U, tile.first.x, tile.width, bake.domain.width) ? blend_seam(tile, 0U, row, own, encode_stages(tile, {.x = 1U, .y = row}, count)) : own;
     }
 
     auto bake_tile(const Tile& tile, std::size_t count) -> id<MTLBuffer> {
         const id<MTLBuffer> own = blend_horizontal_seam(tile, 0U, count);
-        return tile.first.y < cuts[1].extent.x ? blend_seam(tile, 1U, 0U, own, blend_horizontal_seam(tile, 1U, count)) : own;
+        return crosses_seam(1U, tile.first.y, tile.height, bake.domain.height) ? blend_seam(tile, 1U, 0U, own, blend_horizontal_seam(tile, 1U, count)) : own;
     }
 
     auto find_seam(std::uint32_t axis, metal_grid_origin extent) -> void {
@@ -429,7 +435,7 @@ struct Bake_encoder {
         auto settings = region({});
         settings.axis = axis;
         settings.cut = extent;
-        settings.margin = static_cast<std::uint32_t>(std::ceil(0.5F * feather));
+        settings.margin = static_cast<std::uint32_t>(std::ceil(feather));
         std::ranges::for_each(axis == 0U ? tiles_over(side, extent.x, extent.y) : tiles_over(side, extent.y, extent.x), [&](const Tile& tile) {
             const auto every = program.get().surfaces.nodes.size();
             const id<MTLBuffer> own = blend_horizontal_seam(tile, 0U, every);

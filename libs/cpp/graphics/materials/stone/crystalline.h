@@ -98,7 +98,8 @@ static inline auto sample_parting(const material_crystal_planes planes, const Cr
 
 // --- [CRYSTAL_SECTIONS]
 
-static inline auto sample_crystal_section(const material_rock_phase phase, const Crystallite crystal, const Surface_location at, const metal_surface_properties blank) -> Rock_section {
+static inline auto sample_crystal_section(
+    const material_rock_phase phase, const Crystallite crystal, const Surface_location at, const metal_surface_properties blank, const material_stone_finish finish) -> Rock_section {
     constexpr uint tone_octaves = 4U;
     const auto mineral = phase.mineral;
     const float pixel = at.footprint();
@@ -133,7 +134,7 @@ static inline auto sample_crystal_section(const material_rock_phase phase, const
     const float3 pole = crystal.frame[2];
     const float rise = metal::dot(pole, safe_normalize(metal::cross(at.dx, at.dy)));
     const Dual<2> breaking = along(crystal.along_axis(float3(0.0F, 0.0F, 1.0F)) * (-1.0F / metal::copysign(metal::max(metal::abs(rise), FLT_EPSILON), rise)), at);
-    const Stone_grain cut{.softness = mineral.softness, .edge = along(crystal.edge, at), .plane = distinct ? breaking : Dual<2>(0.0F)};
+    const Stone_grain cut = Stone_grain::cut(finish, mineral.softness, along(crystal.edge, at), distinct ? breaking : Dual<2>());
 
     const Rock_section plain{.surface = rock, .grain = cut, .buried = 0.0F, .phase = crystal.phase, .key = crystal.key};
     const auto lustrous = [&] {
@@ -168,7 +169,7 @@ inline auto material_crystalline::operator()(const Surface_state held) const -> 
         const Layer lamina = layering(restored(layering, at), Layer_grading::of(), Layer_grading::of(foliation)).lamina;
         return Crystal_setting{lamina.normal, Dual<3>(banding * metal::log(metal::max(lamina.grade.x, FLT_EPSILON))), fabric_pole(layering.inclination, layering.azimuth)};
     };
-    const Rock_section bare{.surface = held.surface, .grain = {.softness = 0.0F, .edge = -INFINITY, .plane = 0.0F}, .buried = 0.0F, .phase = held.constituent, .key = 0U};
+    const Rock_section bare{.surface = held.surface, .grain = {}, .buried = 0.0F, .phase = held.constituent, .key = 0U};
     const Rock_section rock = grown<3, material_crystal_phases>(
         growth,
         [&](const uint index) { return phases[index].habit; },
@@ -176,12 +177,14 @@ inline auto material_crystalline::operator()(const Surface_state held) const -> 
         banding > 0.0F ? banded() : fabric_setting(growth),
         bare,
         [&](const Rock_section before, const Crystallite crystal, const Dual<2> share) {
-            const Rock_section next = sample_crystal_section(phases[crystal.phase], crystal, at, held.surface);
+            const Rock_section next = sample_crystal_section(phases[crystal.phase], crystal, at, held.surface, finish);
             const Rock_section most = share.value > 0.5F ? next : before;
-            return share.value < 1.0F
-                       ? with<&Rock_section::surface, &Rock_section::buried, &Rock_section::glints>(
-                             most, phase_mixed(before.surface, next.surface, share.value), mix(before.buried, next.buried, share.value), metal::mix(before.glints, next.glints, share.value))
-                       : next;
+            return share.value < 1.0F ? with<&Rock_section::surface, &Rock_section::grain, &Rock_section::buried, &Rock_section::glints>(most,
+                                            phase_mixed(before.surface, next.surface, share.value),
+                                            with<&Stone_grain::recession>(most.grain, mix(before.grain.recession, next.grain.recession, share)),
+                                            mix(before.buried, next.buried, share.value),
+                                            metal::mix(before.glints, next.glints, share.value))
+                                      : next;
         });
     const Surface_state faced = finish.dressed(held.with<&Surface_state::surface, &Surface_state::constituent>(rock.surface, rock.phase), rock.grain);
     const float density = faced.glint_density + rock.glints.x;

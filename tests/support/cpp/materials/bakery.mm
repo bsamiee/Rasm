@@ -178,7 +178,7 @@ auto Bakery::appearance(std::span<const Formed> chain) const -> std::expected<ap
             const auto over = [&](auto read) {
                 return std::views::indices(std::size_t{side} * side) | std::views::transform([&, read](std::size_t at) { return read(baked, at % side, at / side); }) | std::ranges::to<std::vector>();
             };
-            const auto level = [](const Baked& from, std::size_t x, std::size_t y) static { return from.at(material_property_height, x, y); };
+            const auto level = [](const Baked& from, std::size_t x, std::size_t y) static { return from.at(material_property_coat_height, x, y); };
             constexpr auto sound = [](float value) static { return std::isfinite(value); };
             appearance::Window made{.texel = texel, .side = side, .color = over(seen), .height = over(level)};
             return metal::require(
@@ -211,9 +211,12 @@ auto nodes_of(std::span<const Formed> chain) -> std::vector<material_node> {
 auto seen(const Baked& baked, std::size_t x, std::size_t y) -> std::array<float, 4> {
     const auto lane = [&](std::size_t property) { return baked.at(property, x, y); };
     const auto color = [&](std::size_t band) {
-        return std::lerp(lane(material_property_base + band) * lane(material_property_base + 3U), lane(material_property_conductor + band), lane(material_property_metalness));
+        const float body = lane(material_property_base + band) * lane(material_property_base + 3U);
+        const float metal = lane(material_property_conductor + band) * lane(material_property_conductor_weight);
+        return std::lerp(body, metal, lane(material_property_metalness));
     };
-    return {color(0U), color(1U), color(2U), std::sqrt(std::sqrt(std::min(1.0F, std::pow(lane(material_property_roughness), 4.0F) + lane(material_property_slope_variance))))};
+    const float variance = std::pow(lane(material_property_roughness), 4.0F) + lane(material_property_slope_variance);
+    return {color(0U), color(1U), color(2U), std::sqrt(std::sqrt(std::clamp(variance, 0.0F, 1.0F)))};
 }
 
 }

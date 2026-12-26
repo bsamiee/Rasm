@@ -254,7 +254,7 @@ static inline auto abraded(const material_abrasion abrasion, const Tool_path pat
     const float press = abrasion.pressure > 0.0F && abrasion.pass > 0.0F ? pressure() : 1.0F;
     const float spacing = metal::max(2.0F * abrasion.grooves.width_spread, 1.0F);
     const uint grades = abrasion.abundance > 0.0F ? abrasion.grades : metal::min(abrasion.grades, 1U);
-    const Tooled_relief cuts = fold(Steps<material_abrasion_grades>(grades), Tooled_relief{}, [&](const uint grade, const Tooled_relief sum) {
+    const Strand_sample cuts = fold(Steps<material_abrasion_grades>(grades), Strand_sample{}, [&](const uint grade, const Strand_sample sum) {
         const float scale = metal::exp2(-spacing * float(grade));
         material_strands grooves = abrasion.grooves;
         grooves.length *= scale;
@@ -265,7 +265,12 @@ static inline auto abraded(const material_abrasion abrasion, const Tool_path pat
         grooves.density *= grade > 0U ? metal::powr(abrasion.abundance, float(grade)) : 1.0F;
         grooves.seed = pcg(uint3(grooves.seed, path.key, grade)).x;
         const Strand_sample marks = grooves.drawn<material_strand_candidates, true>(path.guide);
-        return sum + Tooled_relief{marks.height, marks.spread};
+        const float erased = grooves.effaced * sum.coverage();
+        const float retained = 1.0F - erased;
+        const float variance = erased * grooves.effaced * sum.clear;
+        const float2 slope = marks.height.slope;
+        const float3 spread = marks.spread * (retained * retained + variance) + variance * float3(slope * slope, slope.x * slope.y);
+        return sum + Strand_sample{marks.height * retained, spread, marks.clear};
     });
     return {cuts.height * press, cuts.spread * (press * press)};
 }

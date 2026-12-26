@@ -25,6 +25,9 @@ typedef struct ROLE(substance, 0.5F) material_paste {
     float relief PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Standard deviation of the skin's height over them");
     float laitance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face under weak pale fines that bled up");
     uint32_t seed MEANING("Draw of the pour");
+#ifdef __METAL_VERSION__
+    auto formed(const Surface_state held) const -> Particle_bed;
+#endif
     STAGE
 } material_paste;
 
@@ -112,7 +115,7 @@ typedef struct ROLE(finish, 0.5F) material_dressing {
     float polish PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the roughness the last abrasive took") USUAL(0.0F, 0.8F);
     uint32_t seed MEANING("Draw of the blows");
 #ifdef __METAL_VERSION__
-    auto over(const Surface_state held, const metal_surface_properties substrate) const -> Surface_state;
+    auto over(const Particle_bed bed, const metal_surface_properties substrate) const -> Surface_state;
 #endif
     STAGE
 } material_dressing;
@@ -160,7 +163,7 @@ static inline auto patch_coverage(const Unevenness field, const float share, con
     return share > 0.0F && share < 1.0F ? bordered() : share;
 }
 
-inline auto material_paste::operator()(const Surface_state held) const -> Surface_state {
+inline auto material_paste::formed(const Surface_state held) const -> Particle_bed {
     constexpr float hurst = 0.55F;
     constexpr float mottling = 0.12F;
     constexpr float densified = 0.25F;
@@ -181,8 +184,10 @@ inline auto material_paste::operator()(const Surface_state held) const -> Surfac
     const float3 tone = metal::mix(float3(cement.color), float3(shade), share) * (uneven(speck)(flour) * clouds.uneven(2)(mottling * share));
     const auto skin = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
         recolored(surfaced(cement), metal::mix(tone, metal::sqrt(tone), bleached * milk)), metal::saturate(cement.roughness * (1.0F - densified * share) + powdered * milk), porous);
-    return held.with<&Surface_state::surface, &Surface_state::constituent>(skin, 0U).raised(speck * relief);
+    return {held.with<&Surface_state::surface, &Surface_state::constituent>(skin, 0U), speck * relief};
 }
+
+inline auto material_paste::operator()(const Surface_state held) const -> Surface_state { return formed(held).surface(); }
 
 // --- [LIFTS]
 
@@ -316,11 +321,14 @@ inline auto material_trowel::operator()(const Surface_state held) const -> Surfa
     return passes.pass.x > 0.0F ? worked() : held;
 }
 
-inline auto material_dressing::over(const Surface_state held, const metal_surface_properties substrate) const -> Surface_state {
+inline auto material_dressing::over(const Particle_bed bed, const metal_surface_properties substrate) const -> Surface_state {
+    const bool cutting = depth + relief > 0.0F;
+    const Surface_state held = cutting ? bed.surface() : bed.state;
     const Aggregate_sample bubble = air.volume > 0.0F ? air.pores(held.site) : Aggregate_sample{};
+    const Dual<2> grains = cutting ? bubble.relief : bed.grains + bubble.relief;
     const float voids = bubble.occupied_share();
     const Surface_state cast = held.with<&Surface_state::pores>(metal::mix(held.pores, 1.0F, voids));
-    const Surface_state left = cast.with<&Surface_state::surface>(phase_mixed(held.surface, substrate, voids)).raised(bubble.relief);
+    const Surface_state left = cast.with<&Surface_state::surface>(phase_mixed(held.surface, substrate, voids)).raised(grains);
     const Surface_location at = held.stock;
     const float2 heading = bearing(direction);
     const float stride = metal::exp2(4.0F * draw);
@@ -341,7 +349,6 @@ inline auto material_dressing::over(const Surface_state held, const metal_surfac
         return exceeding(fracture + pry, -normal_quantile(share));
     };
     const Dual<2> bare = share > 0.0F && share < 1.0F && patch > 0.0F ? detached() : Dual<2>(share);
-    const bool cutting = depth + relief > 0.0F;
     const Dual<2> reached = cutting ? bare * coverage(level - held.height) : bare;
     const auto dressed = [&] {
         const float crushed = metal::saturate(0.5F - safe_div(blow.value, 2.0F * relief));
@@ -353,19 +360,20 @@ inline auto material_dressing::over(const Surface_state held, const metal_surfac
         const auto broken = with<&metal_surface_properties::diffuse_roughness>(substrate, coarse);
         const Surface_state body = cast.with<&Surface_state::surface, &Surface_state::wear>(finished(cutting ? broken : held.surface), 1.0F);
         const Surface_state face = cutting ? body.with<&Surface_state::height, &Surface_state::coat>(min(held.height, level), min(held.coat, level)) : body;
-        const Surface_state opened = aggregate({face, bubble.relief}, exposure, level_recess(exposure.recess), Unobstructed{}, shown, level);
+        const Surface_state opened = aggregate({face, grains}, exposure, level_recess(exposure.recess), Unobstructed{}, shown, level);
         return reached.value < 1.0F ? blended(left, opened, reached) : opened;
     };
     return reached.value > 0.0F ? dressed() : left;
 }
 
-inline auto material_dressing::operator()(const Surface_state held) const -> Surface_state { return over(held, held.surface); }
+inline auto material_dressing::operator()(const Surface_state held) const -> Surface_state { return over({held, {}}, held.surface); }
 
 // --- [CONCRETE]
 
 inline auto material_concrete::operator()(const Surface_state held) const -> Surface_state {
-    const Surface_state core = held >> paste >> lifts;
-    return dressing.over(core >> form >> ties >> trowel, core.surface);
+    const Particle_bed poured = paste.formed(held);
+    const Surface_state core = poured.state >> lifts;
+    return dressing.over({core >> form >> ties >> trowel, poured.grains}, core.surface);
 }
 
 #endif
