@@ -9,7 +9,6 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Telemetry } from '@rasm/telemetry/telemetry';
 import { Array, Cause, Config, ConfigProvider, Console, Context, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Result, Schema, Struct, type Tracer, flow } from 'effect';
 import { CommandLine } from 'effect/process';
-import { findMatchingProjects } from 'nx/src/utils/find-matching-projects';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -130,7 +129,7 @@ const recordCacheRequests = (executed: readonly Pick<ReturnType<typeof classify>
         Effect.ignore,
     );
 
-const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<ReturnType<typeof classify>>, { argv, workspaceRoot, startTime, endTime }: Parameters<PostTasksExecution>[1]) {
+const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<ReturnType<typeof classify>>, { argv, selection, workspaceRoot, startTime, endTime }: Parameters<PostTasksExecution>[1]) {
     const groups = Array.groupBy(rows, Struct.get('outcome'));
     const runOutcome = (['failure', 'stopped'] as const).find((outcome) => groups[outcome] !== undefined) ?? 'success';
     const executedTasks = EXECUTED_OUTCOMES.flatMap((outcome) => (groups[outcome] ?? []).filter(({ interval }) => interval !== undefined));
@@ -143,9 +142,9 @@ const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<R
         span.end(nanos(end), failure === undefined ? Exit.void : Exit.fail(failure));
         return span;
     };
-    const targets = new Set(rows.map(Struct.get('target')));
     const command = argv.slice(2);
-    const requestedTargets = Array.dedupe(command.flatMap((word) => word.split(/[,:=]/v)).filter((word) => targets.has(word)));
+    const targets = new Set(rows.map(Struct.get('target')));
+    const requestedTargets = Array.dedupe(selection?.map(({ target }) => target.target) ?? command.flatMap((word) => word.split(/[,:=]/v)).filter((word) => targets.has(word)));
     const run = record(['nx', ...requestedTargets].join(' '), [startTime, endTime], runOutcome === 'failure' ? runOutcome : undefined, { ...(yield* cpuTime), 'nx.run.outcome': runOutcome, [ATTR_PROCESS_COMMAND_ARGS]: command, [ATTR_PROCESS_WORKING_DIRECTORY]: workspaceRoot });
     yield* Effect.forEach(
         rows,
@@ -159,24 +158,34 @@ const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<R
     );
 });
 
-const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot }: Parameters<PostTasksExecution>[1]) {
-    const { nodes, dependencies } = readCachedProjectGraph();
+const handBack = Effect.fnUntraced(function* ({ argv, selection, taskResults, workspaceRoot }: Parameters<PostTasksExecution>[1]) {
+    const graph = readCachedProjectGraph();
     const caller = NxWorkspace.caller(workspaceRoot);
     const remotePlatforms = Option.match(caller, { onNone: () => [], onSome: Struct.get('remote') });
-    const words = argv.slice(2).flatMap((word) => word.split(/[,:=]/v));
-    const projects = new Set(SELECTING.has(argv[2] ?? '') ? words : findMatchingProjects([...words], nodes));
-    const rows = Array.sortWith(Record.values(taskResults), ({ task }) => task.id, Order.String).map(({ task: { id, target, overrides } }) => ({
+    const requests = new Map(
+        (selection ?? []).flatMap(({ id, target, named, dependencies }) => [
+            [id, named] as const,
+            ...dependencies
+                .filter((dependency) => {
+                    const part = taskResults[dependency]?.task.target;
+                    return part?.project === target.project && part.target.startsWith(`${target.target}--`);
+                })
+                .map((dependency) => [dependency, named] as const),
+        ]),
+    );
+    const rows = Array.sortWith(Record.values(taskResults), ({ task }) => task.id, Order.String).map(({ status, task: { id, target, overrides } }) => ({
         ...target,
         id,
+        status,
         forwarded: decodeForwarded(overrides).filter((word) => word !== '--'),
-        isRequested: words.some((word) => target.target === word || target.target.startsWith(`${word}--`)),
-        isNamed: projects.has(target.project),
-        ...NxWorkspace.placement(nodes[target.project]?.data.targets?.[target.target]?.metadata, target.configuration),
+        isRequested: requests.has(id),
+        isNamed: requests.get(id) === true,
+        ...NxWorkspace.placement(graph.nodes[target.project]?.data.targets?.[target.target]?.metadata, target.configuration),
     }));
     const { own = [], caller: callerRows = [], remote = [], none = [] } = Array.groupBy(rows, Struct.get('runsOn'));
-    const [remoteRequests, unreachedRemotes] = Array.partition(remote, (row) => (row.isRequested && row.isNamed ? Result.succeed(row) : Result.fail(row)));
+    const [remoteRequests, unreachedRemotes] = Array.partition(remote, (row) => (row.isNamed ? Result.succeed(row) : Result.fail(row)));
     const outermost = (candidates: typeof rows) => candidates.filter(({ project, target }) => !candidates.some((other) => other.project === project && target.startsWith(`${other.target}--`)));
-    const describeUnchecked = (candidates: typeof rows) => outermost(candidates.filter((row) => row.isRequested && row.isNamed)).map(({ id, platforms }) => `${id} (${platforms.join(', ')})`);
+    const describeUnchecked = (candidates: typeof rows) => outermost(candidates.filter(Struct.get('isNamed'))).map(({ id, platforms }) => `${id} (${platforms.join(', ')})`);
     const reachable = (platforms: readonly NodeJS.Platform[]) => platforms.find((system) => remotePlatforms.some((each) => each === system)) ?? '';
     const outermostRequests = outermost(remoteRequests);
     const uncheckedElsewhere = describeUnchecked(none);
@@ -188,8 +197,10 @@ const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot
     yield* Option.match(callerCall, {
         onNone: () => Effect.void,
         onSome: Effect.fnUntraced(function* ({ caller: { handBack: hand }, call: [verb, ...rest] }) {
-            const hasLocalRequest = [...own, ...callerRows].some(Struct.get('isRequested'));
-            const batches = Record.values(Array.groupBy(Record.values(Array.groupBy(outermostRequests, ({ project, configuration = '' }) => `${project}:${configuration}`)), (requests) => [reachable(requests[0].platforms), requests[0].configuration ?? '', ...requests.map(Struct.get('target'))].join()));
+            const hasLocalRequest = [...own, ...callerRows].some(({ isRequested, status, project, target }) => isRequested && status !== 'skipped' && graph.nodes[project]?.data.targets?.[target]?.executor !== 'nx:noop');
+            const batches = Record.values(
+                Array.groupBy(Record.values(Array.groupBy(outermostRequests, ({ project, configuration = '' }) => `${project}:${configuration}`)), (projectRequests) => [reachable(projectRequests[0].platforms), projectRequests[0].configuration ?? '', ...projectRequests.map(Struct.get('target'))].join()),
+            );
             yield* Effect.forEach(
                 batches,
                 (batch) => {
@@ -207,16 +218,16 @@ const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot
                     const manager = detectPackageManager(workspaceRoot);
                     const { ciInstall } = getPackageManagerCommand(manager, workspaceRoot);
                     const preparation = manager === 'pnpm' ? `{ pnpm --config.verify-deps-before-run=error exec true >/dev/null 2>&1 || ${ciInstall}; }` : ciInstall;
-                    const names = Record.keys(nodes);
-                    const edges = Record.values(dependencies).flatMap(Array.map(({ source, target }) => [source, target] as const));
+                    const names = Record.keys(graph.nodes);
+                    const edges = Record.values(graph.dependencies).flatMap(Array.map(({ source, target }) => [source, target] as const));
                     const selectedProjects = Array.intersection(Traversal(names, edges).reachable(returnedRows.map(Struct.get('project')), 'incoming'), rows.map(Struct.get('project')));
                     const excludePatterns = Array.min(
                         [Array.difference(names, selectedProjects), ['*', ...selectedProjects.map((name) => `!${name}`)]],
                         Order.mapInput(Order.Number, (patterns: readonly string[]) => patterns.join().length),
                     );
-                    const { tokens } = parseArgs({ args: rest, options: { exclude: { type: 'string' } }, strict: false, tokens: true });
-                    const excludeIndexes = new Set(tokens.flatMap((token) => (token.kind === 'option' && token.name === 'exclude' ? Array.range(token.index, token.index + globalThis.Number(token.inlineValue === false)) : [])));
-                    const call = SELECTING.has(verb) ? [...excludePatterns.slice(0, 1).map(() => `--exclude=${excludePatterns.join()}`), ...rest.filter((_, index) => !excludeIndexes.has(index))] : rest;
+                    const { tokens } = parseArgs({ args: rest, options: { exclude: { type: 'string' }, shard: { type: 'string' } }, strict: false, tokens: true });
+                    const selectionIndexes = new Set(tokens.flatMap((token) => (token.kind === 'option' && (token.name === 'exclude' || token.name === 'shard') ? Array.range(token.index, token.index + globalThis.Number(token.inlineValue === false)) : [])));
+                    const call = SELECTING.has(verb) ? [...excludePatterns.slice(0, 1).map(() => `--exclude=${excludePatterns.join()}`), ...rest.filter((_, index) => !selectionIndexes.has(index))] : rest;
                     return Effect.fromResult(CommandLine.join(['nx', verb, ...call])).pipe(Effect.flatMap((line) => hand(`${preparation} && ${line}`)));
                 },
             });
