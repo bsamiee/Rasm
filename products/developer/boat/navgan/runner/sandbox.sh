@@ -6,7 +6,7 @@ shopt -s lastpipe nullglob
 mode=${1:?mode} repo=${BOATPARTY_RUNNER_REPO:-/home/user/${2:?project}}
 shift 2 || exit
 
-nonce='' pack=0 wip='' head='' branch='' refs=keep history=full spec=''
+nonce='' pack=0 wip='' head='' object_format='' branch='' refs=keep history=full spec=''
 command='' workspace='' directory='' root='' input='' ready='' desktop='' window=600
 out=0 err=0 boot='' discard='' beside=''
 (($# == 0)) || declare -- "$@" || exit
@@ -132,7 +132,7 @@ stage() {
 
 create_repository() {
     [[ ! -d .git ]] || return 0
-    git init -q && printf '%s\n' '[core]' 'checkStat = minimal' 'trustctime = false' '[advice]' 'detachedHead = false' >>.git/config
+    git init -q --object-format="${object_format}" && printf '%s\n' '[core]' 'checkStat = minimal' 'trustctime = false' '[advice]' 'detachedHead = false' >>.git/config
 }
 
 needfull() {

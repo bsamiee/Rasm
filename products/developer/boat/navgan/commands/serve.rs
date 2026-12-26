@@ -141,8 +141,7 @@ impl CancelProbe for CapProbe<'_> {
 
 pub(crate) fn run(ctx: &Context, mut serve: ServeArgs) -> Result<u8, AppError> {
     serve.ready_port = serve.ready_port.or_else(|| serve.forwards.iter().find(|forward| forward.listen == 0).map(|forward| forward.target));
-    let workspace = Workspace::current()?;
-    let project = workspace.load_project(&ctx.paths)?;
+    let (workspace, project) = Workspace::open(&ctx.paths, None)?;
     Store::new(&ctx.paths, &project.name).load()?.working_member(&workspace.key(), None).map(|member| lease::check_ports(member, &serve.ports())).transpose()?;
     let (fixed, free): (Vec<_>, Vec<_>) = serve.forwards.iter_mut().partition(|forward| forward.listen != 0);
     serve.reserved = core::iter::chain(fixed, free).map(Forward::reserve_local).flatten_ok().collect::<Result<_, _>>().map_err(TransferError::from)?;
@@ -150,8 +149,7 @@ pub(crate) fn run(ctx: &Context, mut serve: ServeArgs) -> Result<u8, AppError> {
     let line = mem::take(&mut serve.line);
     match line.invocation() {
         Invocation::Sync => super::forward::hold(ctx, &Pool::of(ctx, workspace, project)?, serve),
-        invocation @ (Invocation::Shell(_) | Invocation::Arguments(_) | Invocation::Routed(_)) =>
-            Ok(super::run::execute(ctx, &invocation, Some(serve), Caller::default(), Ok((workspace, project, None))).0),
+        invocation @ (Invocation::Shell(_) | Invocation::Arguments(_) | Invocation::Routed(_)) => Ok(super::run::execute(ctx, &invocation, Some(serve), Caller::default(), Ok((workspace, project))).0),
     }
 }
 

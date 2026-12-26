@@ -1,13 +1,15 @@
 use core::time::Duration;
 
+use gix_hash::ObjectId;
 use itertools::Itertools as _;
 use jiff::Timestamp;
 use rasm_boat::{Provider, ProviderError, SavedSnapshot, SnapshotStatus};
-use rasm_worktrees::{GitError, TreeChanges, Worktree, changes, commit, commits_between};
+use rasm_worktrees::{GitError, TreeChanges};
 use serde::{Deserialize, Serialize};
+use serde_with::{DisplayFromStr, serde_as};
 
 use crate::config;
-use crate::project::{DEFINITION, Definition};
+use crate::project::{DEFINITION, Definition, Workspace};
 use crate::runner::{REMOTE_HOME, REMOTE_STATE_DIR};
 use crate::state::{BasePin, Member, Role};
 use crate::sync::Held;
@@ -18,10 +20,12 @@ const SAVED_EVERY: Duration = Duration::from_mins(20);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct BaseRecord {
     pub(crate) snapshot: String,
-    pub(crate) commit: String,
+    #[serde_as(as = "DisplayFromStr")]
+    pub(crate) commit: ObjectId,
     #[serde(flatten)]
     pub(crate) sync: Held,
     pub(crate) built_at: u64,
@@ -31,10 +35,12 @@ pub(crate) struct BaseRecord {
     pub(crate) recipe: Option<Recipe>,
 }
 
+#[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Recipe {
     pub(crate) digest: String,
-    pub(crate) head: String,
+    #[serde_as(as = "DisplayFromStr")]
+    pub(crate) head: ObjectId,
 }
 
 impl Recipe {
@@ -61,10 +67,10 @@ impl BaseRecord {
         }
     }
 
-    pub(crate) fn stale_reasons(&self, info: &Worktree, settings: &config::Base, now: u64) -> Result<Vec<String>, GitError> {
+    pub(crate) fn stale_reasons(&self, workspace: &Workspace, settings: &config::Base, now: u64) -> Result<Vec<String>, GitError> {
         let age = Duration::from_millis(now.saturating_sub(self.built_at));
-        let held = commit(&info.root, &self.commit)?.is_some();
-        let delta = held.then(|| changes(&info.root, &self.commit, &info.head, Some(&settings.stale_inputs))).transpose()?;
+        let held = workspace.worktree.has_commit(self.commit)?;
+        let delta = held.then(|| workspace.worktree.changes(Some(self.commit), workspace.head()?, Some(&settings.stale_inputs))).transpose()?;
         let changed = delta.iter().flat_map(TreeChanges::paths).map(String::from_utf8_lossy).join(", ");
         Ok([
             (!changed.is_empty()).then(|| format!("{changed} changed since the base")),
@@ -76,20 +82,16 @@ impl BaseRecord {
         .collect())
     }
 
-    pub(crate) fn definition_warning(&self, info: &Worktree, project: &Definition) -> Result<Option<String>, GitError> {
-        self.recipe
-            .as_ref()
-            .map(|saved| {
-                let own = project.base_recipe(&info.root, &self.commit, &info.head)?;
-                let distance = (own.digest != saved.digest).then(|| commits_between(&info.root, &info.head, &self.commit)).transpose()?.flatten();
-                Ok(distance.and_then(|behind| {
-                    (behind > 0).then(|| {
-                        format!("this checkout is {behind} behind commit {:.12}, where the base {} was saved, and its {DEFINITION} states other steps than that base holds", self.commit, self.snapshot)
-                    })
-                }))
-            })
-            .transpose()
-            .map(Option::flatten)
+    pub(crate) fn definition_warning(&self, workspace: &Workspace, project: &Definition) -> Result<Option<String>, GitError> {
+        let worktree = &workspace.worktree;
+        let distance = match &self.recipe {
+            Some(saved) if worktree.has_commit(self.commit)? && project.base_digest(worktree, self.commit)? != saved.digest => worktree.ahead(self.commit, workspace.head()?)?,
+            Some(_) | None => 0,
+        };
+        Ok((distance > 0).then(|| {
+            let commit = self.commit.to_hex_with_len(12);
+            format!("this checkout is {distance} behind commit {commit}, where the base {} was saved, and its {DEFINITION} states other steps than that base holds", self.snapshot)
+        }))
     }
 }
 

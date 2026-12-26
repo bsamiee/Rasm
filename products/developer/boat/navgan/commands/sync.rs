@@ -2,20 +2,20 @@ use core::fmt;
 use std::io;
 
 use bytesize::ByteSize;
-use rasm_worktrees::{History, Snapshot, Worktree};
+use rasm_worktrees::History;
 use serde::Serialize;
 use tokio::time::Instant;
 
-use super::session::{Connection, source};
+use super::session::Connection;
+use crate::Context;
 use crate::errors::{AppError, Failure};
 use crate::output::{self, Named, Seconds};
 use crate::pool::{Pool, Want};
-use crate::project::{Definition, Workspace};
+use crate::project::Workspace;
 use crate::runner::Spec;
 use crate::state::{Lease, LeaseKind};
 use crate::sync::{self, Held, PackRoute};
 use crate::transport::TransferError;
-use crate::{Context, SERVICE};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,15 +38,12 @@ struct Synced<'sync> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn run(ctx: &Context, revision: Option<&str>) -> Result<u8, AppError> {
-    let (began, workspace) = (Instant::now(), Workspace::current()?);
-    let info = source(&workspace, revision)?;
-    let (project, want) = match revision {
-        Some(_) => (Definition::committed(&ctx.paths, &info)?, Want::Spare),
-        None => (workspace.load_project(&ctx.paths)?, Want::Own),
-    };
+    let began = Instant::now();
+    let (workspace, project) = Workspace::open(&ctx.paths, revision)?;
+    let want = revision.map_or(Want::Own, |_| Want::Spare);
     let pool = Pool::of(ctx, workspace, project)?;
     let mut connection = Connection::open(&pool, want, Lease::new(LeaseKind::Session, "sync"))?;
-    let (status, sync) = match synced(ctx, &mut connection, began, revision.map(|_| info)) {
+    let (status, sync) = match synced(ctx, &mut connection, began) {
         Ok(sync) => (Ok(0), Some(sync)),
         Err(error) => (Err(error), None),
     };
@@ -54,22 +51,12 @@ pub(super) fn run(ctx: &Context, revision: Option<&str>) -> Result<u8, AppError>
     status
 }
 
-fn synced(ctx: &Context, connection: &mut Connection<'_>, began: Instant, committed: Option<Worktree>) -> Result<Held, AppError> {
+fn synced(ctx: &Context, connection: &mut Connection<'_>, began: Instant) -> Result<Held, AppError> {
     let Pool { workspace, project, .. } = connection.pool;
     let history = project.config.sync.history;
-    let (info, snapshot) = match committed {
-        Some(info) => {
-            let snapshot = Snapshot::committed(&info)?;
-            (info, snapshot)
-        }
-        None => {
-            let info = Worktree::read(&workspace.root)?;
-            let snapshot = Snapshot::capture(&info, SERVICE)?;
-            (info, snapshot)
-        }
-    };
+    let snapshot = workspace.snapshot()?;
     let spec = Spec::new(project);
-    let load = |held: &Connection<'_>| sync::mirror(&held.pool.host(&held.taken.target, &held.taken.member, Some(spec.clone()), None), &held.request(&info, &snapshot), &mut io::stderr());
+    let load = |held: &Connection<'_>| sync::mirror(&held.pool.host(&held.taken.target, &held.taken.member, Some(spec.clone()), None), &held.request(&snapshot), &mut io::stderr());
     let outcome = match load(connection) {
         Err(error) if connection.taken.warm && matches!(error.cause.as_ref(), Failure::Transfer(TransferError::Connection)) => {
             output::note(format_args!("the connection to {} was stale; reconnecting", connection.taken.member.name));
@@ -88,9 +75,9 @@ fn synced(ctx: &Context, connection: &mut Connection<'_>, began: Instant, commit
             workspace: &workspace.key(),
             member: Named::from(member),
             checkout: &project.checkout,
-            head: &info.head,
-            branch: info.branch.as_deref(),
-            wip: &snapshot.commit,
+            head: &snapshot.head.to_string(),
+            branch: snapshot.branch.as_deref(),
+            wip: &snapshot.commit.to_string(),
             tree: &outcome.end,
             history,
             sent: &outcome,
@@ -102,9 +89,9 @@ fn synced(ctx: &Context, connection: &mut Connection<'_>, began: Instant, commit
                 bytes => write!(out, "{}", ByteSize(bytes).display().iec()),
             });
             output::text(format_args!(
-                "loaded {} at {:.10} into {} {}: sent {bytes}{}, {seconds}",
-                info.branch.as_deref().unwrap_or("detached"),
-                info.head,
+                "loaded {} at {} into {} {}: sent {bytes}{}, {seconds}",
+                snapshot.branch.as_deref().unwrap_or("detached"),
+                snapshot.head.to_hex_with_len(10),
                 Named::from(member),
                 project.checkout,
                 match pack_route {

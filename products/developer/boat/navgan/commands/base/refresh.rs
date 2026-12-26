@@ -4,9 +4,11 @@ use std::io::Write as _;
 use std::process;
 
 use fs_err::OpenOptions;
+use gix_hash::ObjectId;
+use itertools::Itertools as _;
 use jiff::Timestamp;
 use rasm_boat::{Sandbox, SandboxState};
-use rasm_worktrees::{GitError, Worktree, commit, default_branch, is_ancestor, tracked_matches};
+use rasm_worktrees::GitError;
 use serde::Serialize;
 
 use super::build::build;
@@ -60,29 +62,32 @@ pub(in crate::commands) fn start(pool: &Pool<'_>) -> Result<(), AppError> {
     Ok(())
 }
 
-fn due(pool: &Pool<'_>) -> Result<Option<(String, Recipe)>, AppError> {
-    let info = (!pool.store.load()?.has_no_start(system::now_ms())).then(|| Worktree::read(&pool.workspace.root)).transpose()?;
-    match info {
-        Some(info) if default_branch(&info.root, DEFAULT_REMOTE, DEFAULT_BRANCHES)?.is_some_and(|(_, tip)| tip == info.head) && tracked_matches(&info.root, "HEAD")? =>
-            due_at_head(pool, &info).map(|recipe| recipe.map(|recipe| (info.head, recipe))),
+fn due(pool: &Pool<'_>) -> Result<Option<Recipe>, AppError> {
+    let worktree = &pool.workspace.worktree;
+    let candidate = (!pool.store.load()?.has_no_start(system::now_ms())).then(|| worktree.default_branch(DEFAULT_REMOTE, DEFAULT_BRANCHES)).transpose()?.flatten();
+    match candidate {
+        Some((head, _)) if head == pool.workspace.head()? && worktree.tracked_matches(head)? => due_at_head(pool, head),
         Some(_) | None => Ok(None),
     }
 }
 
-fn due_at_head(pool: &Pool<'_>, info: &Worktree) -> Result<Option<Recipe>, AppError> {
-    let Worktree { root, head, .. } = info;
-    let (name, wanted) = (pool.project.base_name(), pool.project.base_recipe(root, head, head)?);
+fn due_at_head(pool: &Pool<'_>, head: ObjectId) -> Result<Option<Recipe>, AppError> {
+    let worktree = &pool.workspace.worktree;
+    let name = pool.project.base_name();
+    let wanted = Recipe { digest: pool.project.base_digest(worktree, head)?, head };
     let saved = pool.provider.saved_snapshot(&name)?;
     let ProjectState { base: built, refresh, .. } = pool.store.load()?;
-    let held = saved.as_ref().map(|saved| BaseRecord::of(built.clone(), &pool.provider, saved)).transpose()?.flatten();
-    (held != built).then(|| pool.store.update(|project| project.base.clone_from(&held))).transpose()?;
-    let recipe = held.as_ref().and_then(|record| record.recipe.as_ref());
-    let commits = [held.as_ref().map(|record| &record.commit), recipe.map(|recipe| &recipe.head)];
+    let current_base = saved.as_ref().map(|saved| BaseRecord::of(built.clone(), &pool.provider, saved)).transpose()?.flatten();
+    (current_base != built).then(|| pool.store.update(|project| project.base.clone_from(&current_base))).transpose()?;
+    let recipe = current_base.as_ref().and_then(|record| record.recipe.as_ref());
+    let commits = [current_base.as_ref().map(|record| record.commit), recipe.map(|recipe| recipe.head)];
     let later = commits
         .into_iter()
         .flatten()
-        .map(|stored| Ok(stored != head && (commit(root, stored)?.is_none() || is_ancestor(root, head, stored)?)))
-        .try_fold(false, |later, next: Result<bool, GitError>| next.map(|next| later || next))?;
+        .unique()
+        .filter(|&stored| stored != head)
+        .map(|stored| Ok::<_, GitError>(!worktree.has_commit(stored)? || worktree.is_ancestor(head, stored)?))
+        .process_results(|mut results| results.any(core::convert::identity))?;
     let failed = match refresh {
         Some(Refresh::Failed { at, .. }) => Timestamp::from_millisecond(at.cast_signed()).ok(),
         Some(Refresh::Running { .. }) | None => None,
@@ -116,22 +121,22 @@ pub(crate) fn run(ctx: &Context, project: &str) -> Result<u8, AppError> {
     let pool = Pool::open(ctx)?;
     let lock = (pool.project.name == project).then(|| pool.store.try_lock(&super::lock_name(project))).transpose()?.flatten();
     let stale = lock.as_ref().map(|_| due(&pool)).transpose()?.flatten();
-    stale.map_or(Ok(0), |(commit, recipe)| {
+    stale.map_or(Ok(0), |recipe| {
         let record = |refresh| pool.store.update(|pool| pool.refresh = refresh);
         record(Some(Refresh::Running { pid: process::id(), at: system::now_ms() }))?;
-        let built = logged(&pool, &commit, recipe);
+        let built = logged(&pool, recipe);
         let failure = built.as_ref().err().filter(|error| !matches!(error.cause.as_ref(), Failure::Pool(PoolError::StartsSpent { .. })));
         record(failure.map(|error| Refresh::Failed { code: error.code().to_owned(), message: error.message().to_owned(), at: system::now_ms() }))?;
         built.map(|()| 0)
     })
 }
 
-fn logged(pool: &Pool<'_>, commit: &str, recipe: Recipe) -> Result<(), AppError> {
+fn logged(pool: &Pool<'_>, recipe: Recipe) -> Result<(), AppError> {
     let path = pool.paths.state.join(format!("base-refresh-{}.log", pool.project.name));
     let mut log = OpenOptions::new().append(true).create(true).open(path).map_err(TransferError::io("opening the base refresh log"))?;
     let mut write = |line: String| writeln!(log, "{} {line}", rfc3339(system::now_ms())).map_err(TransferError::io("writing the base refresh log"));
-    write(format!("building the base from {commit}"))?;
-    let built = build(pool, &crate::signals::install()?, commit, recipe);
+    write(format!("building the base from {}", recipe.head))?;
+    let built = build(pool, &crate::signals::install()?, recipe);
     write(built.as_ref().map_or_else(|error| format!("failed ({})", error.code()), |record| format!("saved {}", record.snapshot)))?;
     built.map(drop)
 }

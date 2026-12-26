@@ -10,6 +10,8 @@ pub enum GitError {
     NoWorktree(PathBuf),
     #[error("{} has no commit yet: {stderr}", root.display())]
     NoCommit { root: PathBuf, stderr: String },
+    #[error(transparent)]
+    Repository(#[from] gix_error::Error),
     #[error("{operation} failed")]
     Io { operation: String, source: io::Error },
     #[error("git {command} failed ({status}): {stderr}")]

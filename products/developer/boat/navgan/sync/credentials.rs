@@ -1,11 +1,10 @@
 use core::time::Duration;
 use std::error::Report;
-use std::path::Path;
 use std::process::Command;
 
 use data_encoding::HEXLOWER;
 use itertools::Itertools as _;
-use rasm_worktrees::identity;
+use rasm_worktrees::Worktree;
 
 use crate::transport::{output, text};
 
@@ -21,11 +20,8 @@ pub(crate) struct RunCredentials {
 
 impl RunCredentials {
     #[must_use]
-    pub(crate) fn gather(root: &Path, run: &crate::config::Run, passed: Vec<(String, String)>) -> Self {
-        let [git_name, git_email] = identity(root).unwrap_or_else(|error| {
-            tracing::debug!(error = %Report::new(&error), "Git identity unavailable");
-            [None, None]
-        });
+    pub(crate) fn gather(worktree: &Worktree, run: &crate::config::Run, passed: Vec<(String, String)>) -> Self {
+        let [git_name, git_email] = worktree.identity();
         let github_token = run
             .github_token
             .then(|| {

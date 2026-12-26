@@ -100,7 +100,7 @@ pub(crate) fn cancel_orphaned_runs(store: &Store, held: &Member, host: &Host, pr
     let id = held.id.as_deref().ok_or(PoolError::NoLease)?;
     let nonces = (!held.orphaned_runs.is_empty()).then(|| store.member(id, |member| mem::take(&mut member.orphaned_runs))).transpose()?.flatten().unwrap_or_default();
     nonces.iter().for_each(|nonce| {
-        sync::invoke(host, &["cancel-run", project, &format!("nonce={nonce}")].map(str::to_owned), &[], Duration::from_mins(1))
+        sync::invoke(host, &["cancel-run", project, &format!("nonce={nonce}")].map(str::to_owned), None, Duration::from_mins(1))
             .map_or_else(|error| output::note(format_args!("could not cancel the orphaned command: {error}")), drop)
     });
     Ok(nonces.len())

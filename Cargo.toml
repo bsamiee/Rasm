@@ -145,6 +145,17 @@ proj-sys          = "0.28.0"                                                    
 solar-positioning = "0.8.1"
 thermalcomfort    = "4.9.1"                                                                                                                                                # Adds a newer heapless beside the older copies
 
+# --- [GIT]
+
+gix        = { version = "0.91.0", default-features = false, features = ["parallel", "revision", "sha1", "sha256"] }
+gix-actor  = { version = "0.45.0", default-features = false }
+gix-config = "0.63.0"
+gix-error  = "0.5.3"
+gix-hash   = { version = "0.29.0", default-features = false }
+gix-path   = "0.14.2"
+gix-ref    = "0.70.0"
+gix-url    = "0.41.0"
+
 # --- [GRAPHICS]
 
 kurbo        = { version = "0.13.2", features = ["serde"] }

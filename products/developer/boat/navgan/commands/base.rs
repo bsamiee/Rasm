@@ -1,4 +1,4 @@
-use rasm_worktrees::{GitError, Worktree};
+use rasm_worktrees::GitError;
 use refresh::Progress;
 use serde::Serialize;
 
@@ -75,12 +75,11 @@ pub(super) fn summary(project: &Definition, workspace: &Workspace, held: &Projec
     let (name, config, refresh) = (&project.name, &project.config, Progress::of(held));
     Ok(match &held.base {
         Some(record) => {
-            let info = Worktree::read(&workspace.root)?;
-            let reasons = record.stale_reasons(&info, &config.base, system::now_ms())?;
-            let definition_warning = record.definition_warning(&info, project)?;
+            let reasons = record.stale_reasons(workspace, &config.base, system::now_ms())?;
+            let definition_warning = record.definition_warning(workspace, project)?;
             let stale = Some(!reasons.is_empty());
             let note = (stale == Some(true)).then(|| format!("the base {} is stale ({}); the next command of a checkout on the default branch saves it again", record.snapshot, reasons.join("; ")));
-            let saved = Saved { snapshot: record.snapshot.clone(), commit: record.commit.clone(), built_at: rfc3339(record.built_at) };
+            let saved = Saved { snapshot: record.snapshot.clone(), commit: record.commit.to_string(), built_at: rfc3339(record.built_at) };
             (Summary { present: true, stale, reasons, definition_warning, saved: Some(saved), refresh }, note)
         }
         None => {

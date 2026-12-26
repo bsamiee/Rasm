@@ -8,7 +8,7 @@ use crate::account::Account;
 use crate::cli::{Command, Task};
 use crate::errors::AppError;
 use crate::pool::Pool;
-use crate::project::{Definition, Workspace};
+use crate::project::Workspace;
 use crate::runner::{Host, SignedUpload, Spec};
 use crate::state::{Member, Refusal, Store};
 use crate::{Context, account, output, system};
@@ -84,14 +84,8 @@ fn supply(ctx: &Context, project: &str, revision: Option<&str>) -> Result<u8, Ap
 }
 
 fn supplied(ctx: &Context, project: &str, revision: Option<&str>, alone: std::fs::File) -> Result<(), AppError> {
-    let pool = match revision {
-        None => Pool::open(ctx)?,
-        Some(head) => {
-            let workspace = Workspace::current()?;
-            let definition = Definition::at(&ctx.paths, &workspace.root, head)?;
-            Pool::of(ctx, workspace, definition)?
-        }
-    };
+    let (workspace, definition) = Workspace::open(&ctx.paths, revision)?;
+    let pool = Pool::of(ctx, workspace, definition)?;
     match pool.project.name.as_str() {
         name if name == project => {
             env::expected_version(&pool)?;

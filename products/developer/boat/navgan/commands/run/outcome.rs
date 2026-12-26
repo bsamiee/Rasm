@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use bstr::BString;
 use itertools::Itertools as _;
 use rasm_boat::HostedPort;
 use rasm_worktrees::{Patch, PatchOutcome};
@@ -9,12 +10,13 @@ use super::{Ran, Run};
 use crate::SERVICE;
 use crate::cli::ServeArgs;
 use crate::commands::session::Connection;
+use crate::errors::AppError;
 use crate::output::{Named, Seconds};
 use crate::runner::{Finished, Resources};
 use crate::runs::{Allocation, Call, Outcome, Phases, Record, StepRun};
 use crate::state::Member;
 use crate::stream::Stream;
-use crate::sync::{self, FetchedPatch, PackRoute};
+use crate::sync::{self, PackRoute};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -90,36 +92,36 @@ pub(super) fn copied_back(run: &mut Run<'_>, connection: &Connection<'_>, ran: &
                 (_, Some(kills @ 1..)) => Some(format!("{kills} out-of-memory kills")),
                 _ => None,
             };
-            let host = connection.pool.host(&connection.taken.target, &connection.taken.member, None, None);
-            let fetched = sync::fetch_patch(&host, &connection.pool.project.name, ran.mirrored.nonce, *bytes, &connection.pool.paths.state).and_then(|FetchedPatch { patch, route, fallback }| {
+            let returned = Patch::new(&connection.pool.workspace.worktree, SERVICE).map_err(AppError::from).and_then(|patch| {
+                let host = connection.pool.host(&connection.taken.target, &connection.taken.member, None, None);
+                let (route, fallback) = sync::fetch_patch(&host, &connection.pool.project.name, ran.mirrored.nonce, *bytes, &patch.file)?;
                 fallback.iter().for_each(|reason| run.stream.note(format_args!("the signed download of the command's changes failed ({reason}); fetched them over SSH instead")));
-                let patch = Patch::store(&ran.info, SERVICE, &patch)?;
                 let changes = match (&run.record.commit, &killed) {
                     (None, None) => patch.apply(),
                     _ => patch.retain(),
                 }?;
                 Ok((changes, route))
             });
-            let applied = |stream: &mut Stream, files: &[String]| (!files.is_empty()).then(|| stream.note(format_args!("applied the command's changes locally: {}", files.iter().format(", "))));
-            match &fetched {
+            let applied = |stream: &mut Stream, files: &[BString]| (!files.is_empty()).then(|| stream.note(format_args!("applied the command's changes locally: {}", files.iter().format(", "))));
+            match &returned {
                 Ok((PatchOutcome::Applied { files }, _)) => _ = applied(&mut run.stream, files),
-                Ok((PatchOutcome::Conflict { files, applied: written, kept, reason }, _)) => {
+                Ok((PatchOutcome::Conflict { files, applied: written, patch, reason }, _)) => {
                     applied(&mut run.stream, written);
                     run.stream.note(format_args!(
                         "CONFLICT: the command changed {} but the local copy changed too; those files were left as they are and the patch is kept at {} ({reason})",
                         files.iter().format(", "),
-                        kept.display()
+                        patch.display()
                     ));
                 }
-                Ok((PatchOutcome::Kept { files, kept }, _)) => run.stream.note(format_args!(
+                Ok((PatchOutcome::Kept { files, patch }, _)) => run.stream.note(format_args!(
                     "the command {}, so its changes to {} were not applied; they are kept at {}",
                     killed.map_or_else(|| "ran on a commit".to_owned(), |how| format!("was killed ({how})")),
                     files.iter().format(", "),
-                    kept.display()
+                    patch.display()
                 )),
                 Err(error) => run.stream.note(format_args!("warning: could not bring the command's changes back: {error}")),
             }
-            fetched.map_or_else(|error| CopyBack::Failed { error: error.message().to_owned() }, |(changes, route)| CopyBack::Returned { changes, route })
+            returned.map_or_else(|error| CopyBack::Failed { error: error.message().to_owned() }, |(changes, route)| CopyBack::Returned { changes, route })
         }
         (Some(Finished { tree, .. }), false) if tree == "-" && !run.record.caller.beside => {
             let error = "the runner could not record the command's changes";

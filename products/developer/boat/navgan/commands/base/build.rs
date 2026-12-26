@@ -2,8 +2,9 @@ use core::cell::OnceCell;
 use core::time::Duration;
 use std::io::{self, Write as _};
 
+use gix_hash::ObjectId;
 use rasm_boat::{BusyReason, ErrorKind, SnapshotStatus};
-use rasm_worktrees::{Snapshot, Worktree};
+use rasm_worktrees::Snapshot;
 use tempfile::NamedTempFile;
 
 use crate::base::{self, BaseRecord, Recipe};
@@ -17,7 +18,7 @@ use crate::signals::Interrupts;
 use crate::state::{Lease, LeaseKind};
 use crate::sync::{self, Event, Held, LogSink, MirrorRequest, RunCredentials, RunEnd, RunInput, RunMode};
 use crate::transport::TransferError;
-use crate::{output, system};
+use crate::{SERVICE, output, system};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -25,22 +26,21 @@ const SAVE_LIMIT: Duration = Duration::from_hours(1);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn build(pool: &Pool<'_>, interrupts: &Interrupts, commit: &str, recipe: Recipe) -> Result<BaseRecord, AppError> {
-    output::note(format_args!("building the base of {} from {commit}", pool.project.name));
+pub(super) fn build(pool: &Pool<'_>, interrupts: &Interrupts, recipe: Recipe) -> Result<BaseRecord, AppError> {
+    output::note(format_args!("building the base of {} from {}", pool.project.name, recipe.head));
     let up = pool.builder(&Lease::new(LeaseKind::Session, "base build"))?;
-    let built = prepare(pool, &up, commit, interrupts).and_then(|sync| saved(pool, &up, sync, commit, recipe, interrupts));
+    let built = prepare(pool, &up, recipe.head, interrupts).and_then(|sync| saved(pool, &up, sync, recipe, interrupts));
     let cleaned = pool.release().and_then(|()| pool.discard(&up.member, Removal::Builder));
     built.and_then(|record| cleaned.map(|_| record).map_err(AppError::from))
 }
 
-fn prepare(pool: &Pool<'_>, up: &Provisioned, commit: &str, interrupts: &Interrupts) -> Result<Held, AppError> {
+fn prepare(pool: &Pool<'_>, up: &Provisioned, commit: ObjectId, interrupts: &Interrupts) -> Result<Held, AppError> {
     let project = &pool.project;
     output::note("running the setup and ensure steps and [base] warm on the builder");
     let command = project.config.base.warm.as_deref().unwrap_or("true");
-    let info = Worktree::read(&pool.workspace.root)?.at_commit(commit.to_owned());
-    let snapshot = Snapshot::committed(&info)?;
-    let credentials = RunCredentials::gather(&info.root, &project.config.run, Vec::new());
-    let request = MirrorRequest { project: &project.name, info: &info, snapshot: &snapshot, history: project.config.sync.history, held: &up.member.sync };
+    let snapshot = Snapshot::capture(&pool.workspace.worktree, SERVICE, Some(commit))?;
+    let credentials = RunCredentials::gather(snapshot.worktree, &project.config.run, Vec::new());
+    let request = MirrorRequest { project: &project.name, snapshot: &snapshot, history: project.config.sync.history, held: &up.member.sync };
     let spec = Spec::new(project);
     let settle = ["settle".to_owned(), project.name.clone(), format!("spec={}", spec.hash)];
     let host = pool.host(&up.target, &up.member, Some(spec), None);
@@ -69,15 +69,15 @@ fn prepare(pool: &Pool<'_>, up: &Provisioned, commit: &str, interrupts: &Interru
         });
         CommandError::PrepareFailed { member: up.member.name.clone(), step: failed.unwrap_or_else(|| command.to_owned()), code: finished.exit_code }
     })?;
-    let (settled, _) = sync::invoke(&host, &settle, &[], Duration::MAX)?;
+    let settled = sync::invoke(&host, &settle, None, Duration::MAX)?;
     stderr.lock().write_all(&settled.stderr).map_err(TransferError::io("writing settle output"))?;
     (settled.status.success() && String::from_utf8_lossy(&settled.stdout).contains("settled")).ok_or(CommandError::Unsettled(settled.status))?;
     Ok(ran.sync)
 }
 
-fn saved(pool: &Pool<'_>, up: &Provisioned, sync: Held, commit: &str, recipe: Recipe, interrupts: &Interrupts) -> Result<BaseRecord, AppError> {
+fn saved(pool: &Pool<'_>, up: &Provisioned, sync: Held, recipe: Recipe, interrupts: &Interrupts) -> Result<BaseRecord, AppError> {
     let id = &up.sandbox.id;
-    let stated = BaseRecord { snapshot: pool.project.base_name(), commit: commit.to_owned(), sync, built_at: system::now_ms(), builder_id: id.clone(), artifact: None, recipe: Some(recipe) };
+    let stated = BaseRecord { snapshot: pool.project.base_name(), commit: recipe.head, sync, built_at: system::now_ms(), builder_id: id.clone(), artifact: None, recipe: Some(recipe) };
     let mut file = NamedTempFile::new_in(&pool.paths.state).map_err(TransferError::io("writing the base's record"))?;
     serde_json::to_writer(&mut file, &stated).map_err(|error| TransferError::io("writing the base's record")(error.into()))?;
     pool.provider.upload_file(id, &base::record_path(), file.path(), upload_timeout)?;

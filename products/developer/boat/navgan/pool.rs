@@ -59,8 +59,7 @@ pub(crate) struct Pool<'host> {
 
 impl<'host> Pool<'host> {
     pub(crate) fn open(ctx: &'host Context) -> Result<Self, AppError> {
-        let workspace = Workspace::current()?;
-        let project = workspace.load_project(&ctx.paths)?;
+        let (workspace, project) = Workspace::open(&ctx.paths, None)?;
         Self::of(ctx, workspace, project)
     }
 

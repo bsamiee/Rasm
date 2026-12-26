@@ -1,5 +1,3 @@
-use core::cell::OnceCell;
-use core::convert::identity;
 use core::iter;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -7,13 +5,15 @@ use std::env;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use gix_hash::ObjectId;
 use itertools::Itertools as _;
 use rasm_settings::{Document, DocumentError};
-use rasm_worktrees::{GitError, TreeChanges, Worktree, blob, changes, empty_tree, root};
+use rasm_worktrees::{GitError, Snapshot, TreeChanges, Worktree};
 use xxhash_rust::xxh3::Xxh3Default;
 
+use crate::SERVICE;
 use crate::account::{self, Account, Settings};
-use crate::base::Recipe;
+use crate::commands::CommandError;
 use crate::config::{Config, SettingsError};
 use crate::errors::AppError;
 use crate::paths::Paths;
@@ -28,37 +28,48 @@ pub(crate) const DEFINITION: &str = concat!(env!("CARGO_PKG_NAME"), ".toml");
 
 #[derive(Debug, Clone)]
 pub(crate) struct Workspace {
-    pub(crate) root: PathBuf,
+    pub(crate) worktree: Worktree,
+    pub(crate) commit: Option<ObjectId>,
 }
 
 impl Workspace {
-    pub(crate) fn current() -> Result<Self, AppError> {
+    pub(crate) fn open(paths: &Paths, revision: Option<&str>) -> Result<(Self, Definition), AppError> {
         let folder = current_directory()?;
-        Self::containing(&folder)?.ok_or_else(|| GitError::NoWorktree(folder).into())
+        let worktree = Worktree::discover(&folder)?.ok_or(GitError::NoWorktree(folder))?;
+        let resolve = |name: &str| Ok::<_, AppError>(worktree.resolve(name)?.ok_or_else(|| CommandError::NoCommit { revision: name.to_owned() })?);
+        let commit = revision.map(resolve).transpose()?;
+        let workspace = Self { worktree, commit };
+        let project = workspace.load_with(account::load(paths)?)?;
+        Ok((workspace, project))
     }
 
     pub(crate) fn defined(folder: &Path) -> Result<Option<Self>, AppError> {
-        let declared = |dir: &Path| match fs_err::metadata(dir.join(DEFINITION)) {
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
-            metadata => metadata.map(|entry| entry.is_file()).map_err(TransferError::io("locating the project definition")),
+        let declared = |worktree: Worktree| match fs_err::metadata(worktree.root.join(DEFINITION)) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            metadata => Ok::<_, AppError>(metadata.map_err(TransferError::io("locating the project definition"))?.is_file().then_some(Self { worktree, commit: None })),
         };
-        let candidate = folder.ancestors().map(declared).process_results(|mut entries| entries.any(identity))?;
-        match candidate.then(|| Self::containing(folder)).transpose()?.flatten() {
-            Some(workspace) if declared(&workspace.root)? => Ok(Some(workspace)),
-            Some(_) | None => Ok(None),
-        }
+        Worktree::discover(folder)?.map_or(Ok(None), declared)
     }
 
-    fn containing(folder: &Path) -> Result<Option<Self>, AppError> {
-        let resolved = root(folder)?.map(fs_err::canonicalize).transpose().map_err(TransferError::io("resolving the Git root"))?;
-        Ok(resolved.map(|root| Self { root }))
+    pub(crate) fn key(&self) -> String { self.worktree.root.display().to_string() }
+
+    pub(crate) fn head(&self) -> Result<ObjectId, GitError> { self.commit.map_or_else(|| self.worktree.head().map(|(head, _)| head), Ok) }
+
+    pub(crate) fn snapshot(&self) -> Result<Snapshot<'_>, GitError> { Snapshot::capture(&self.worktree, SERVICE, self.commit) }
+
+    pub(crate) fn load_with(&self, account: Account) -> Result<Definition, AppError> {
+        let committed = self.commit.map(|id| self.worktree.blob(id, Path::new(DEFINITION))).transpose()?.flatten();
+        let revision = committed.as_ref().and(self.commit).map(|id| id.to_string());
+        let path = self.worktree.root.join(DEFINITION);
+        let document = match committed {
+            Some(bytes) => String::from_utf8(bytes).map(|text| Document { path, text: text.into() }).map_err(|source| std::io::Error::new(ErrorKind::InvalidData, source)),
+            None => Document::read(path),
+        };
+        let config = document.map_err(DocumentError::from).and_then(|document| document.decode::<Config>()).map_err(SettingsError::from)?;
+        let stated = &config.project.name;
+        let (name, settings) = account.for_project(stated, config.sandbox.machine)?;
+        Ok(Definition { name, checkout: format!("{REMOTE_HOME}/{stated}"), revision, config, settings })
     }
-
-    pub(crate) fn key(&self) -> String { self.root.display().to_string() }
-
-    pub(crate) fn load_project(&self, paths: &Paths) -> Result<Definition, SettingsError> { self.load_with(account::load(paths)?) }
-
-    pub(crate) fn load_with(&self, account: Account) -> Result<Definition, SettingsError> { Definition::load(&self.root, None, account) }
 }
 
 #[derive(Debug, Clone)]
@@ -71,25 +82,6 @@ pub(crate) struct Definition {
 }
 
 impl Definition {
-    fn load(root: &Path, committed: Option<Vec<u8>>, account: Account) -> Result<Self, SettingsError> {
-        let path = root.join(DEFINITION);
-        let config = match committed {
-            Some(bytes) => Document { path, text: String::from_utf8(bytes).map_err(|source| DocumentError::File(std::io::Error::new(ErrorKind::InvalidData, source)))?.into() },
-            None => Document::read(path).map_err(DocumentError::from)?,
-        }
-        .decode::<Config>()?;
-        let stated = &config.project.name;
-        let (name, settings) = account.for_project(stated, config.sandbox.machine)?;
-        Ok(Self { name, checkout: format!("{REMOTE_HOME}/{stated}"), revision: None, config, settings })
-    }
-
-    pub(crate) fn committed(paths: &Paths, info: &Worktree) -> Result<Self, AppError> { Self::at(paths, &info.root, &info.head) }
-
-    pub(crate) fn at(paths: &Paths, root: &Path, revision: &str) -> Result<Self, AppError> {
-        let content = blob(root, revision, Path::new(DEFINITION))?;
-        Ok(Self { revision: content.as_ref().map(|_| revision.to_owned()), ..Self::load(root, content, account::load(paths)?)? })
-    }
-
     pub(crate) fn passed_env(&self) -> Vec<(String, String)> {
         env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?))).filter(|(name, _)| self.config.run.passes(name)).sorted().collect()
     }
@@ -110,22 +102,15 @@ impl Definition {
         })
     }
 
-    pub(crate) fn base_recipe(&self, root: &Path, commit: &str, head: &str) -> Result<Recipe, GitError> {
+    pub(crate) fn base_digest(&self, worktree: &Worktree, commit: ObjectId) -> Result<String, GitError> {
         let settings = [format!("warm\0{}", self.config.base.warm.iter().format("")), format!("history\0{}", self.config.sync.history)];
         let text = self.step_sources().map(|(source, _)| source).chain(settings).join("\0\0");
-        let inputs = self.config.base.stale_inputs.as_slice();
-        let files = inputs.first().map(|_| changes(root, &empty_tree(root)?, commit, Some(inputs))).transpose()?;
-        Ok(Recipe { digest: digest(&text, files.as_ref()), head: head.to_owned() })
+        let files = worktree.changes(None, commit, Some(&self.config.base.stale_inputs))?;
+        Ok(digest(&text, &files))
     }
 
-    pub(crate) fn step_digests(&self, root: &Path, commit: &str) -> Result<BTreeSet<String>, GitError> {
-        let empty = OnceCell::new();
-        self.step_sources()
-            .map(|(text, paths)| {
-                let files = paths.first().map(|_| changes(root, empty.get_or_try_init(|| empty_tree(root))?, commit, Some(paths))).transpose()?;
-                Ok(digest(&text, files.as_ref()))
-            })
-            .collect()
+    pub(crate) fn step_digests(&self, worktree: &Worktree, tree: ObjectId) -> Result<BTreeSet<String>, GitError> {
+        self.step_sources().map(|(text, paths)| worktree.changes(None, tree, Some(paths)).map(|files| digest(&text, &files))).collect()
     }
 }
 
@@ -133,9 +118,9 @@ impl Definition {
 
 pub(crate) fn current_directory() -> Result<PathBuf, TransferError> { fs_err::canonicalize(".").map_err(TransferError::io("reading the current directory")) }
 
-fn digest(text: &str, changes: Option<&TreeChanges>) -> String {
+fn digest(text: &str, changes: &TreeChanges) -> String {
     let mut hasher = Xxh3Default::new();
     hasher.update(text.as_bytes());
-    changes.into_iter().for_each(|changes| hasher.update(changes.bytes()));
+    hasher.update(changes.bytes());
     format!("{:016x}", hasher.digest())
 }

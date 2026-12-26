@@ -69,17 +69,18 @@ impl Want {
             _ => {
                 let eligible =
                     state.pool().filter(|member| member.is_idle(now)).map(|member| (member, member.is_unowned())).filter(|&(member, spare)| no_start || spare && serves(member)).collect_vec();
-                let steps =
-                    eligible.iter().any(|(member, _)| member.steps.is_some()).then(|| caller.steps.get_or_try_init(|| project.step_digests(&caller.pool.workspace.root, "HEAD"))).transpose()?;
+                let checkout = &caller.pool.workspace;
+                let load_steps = || project.step_digests(&checkout.worktree, checkout.head()?);
+                let steps = eligible.iter().any(|(member, _)| member.steps.is_some()).then(|| caller.steps.get_or_try_init(load_steps)).transpose()?;
                 let rank = |&(member, spare): &(&Member, bool)| {
                     let fast = spare && project.settings.is_slow(member.thread_mib_per_second) != Some(true) && !member.is_overloaded();
-                    let prepared = member.steps.as_ref().zip(steps).map_or(0, |(done, wanted)| done.intersection(wanted).count());
+                    let matching_steps = member.steps.as_ref().zip(steps).map_or(0, |(done, wanted)| done.intersection(wanted).count());
                     let last = member.last_workspace.as_deref() == Some(workspace);
                     let recency = match member.last_workspace.as_deref() {
                         Some(previous) if spare && previous == workspace => member.last_used_at,
                         _ => u64::MAX - member.last_used_at,
                     };
-                    (spare, fast, last, prepared, member.last_workspace.is_none(), recency)
+                    (spare, fast, last, matching_steps, member.last_workspace.is_none(), recency)
                 };
                 Ok(match eligible.into_iter().max_by_key(rank) {
                     Some((member, true)) => Choice::Take(member, How::Spare),

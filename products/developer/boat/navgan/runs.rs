@@ -6,10 +6,12 @@ use std::error::Report;
 use std::io::{self, Write as _};
 use std::os::unix::process::parent_id;
 
+use gix_hash::ObjectId;
 use jiff::Timestamp;
 use rasm_boat::WindowUsage;
 use rasm_telemetry::rotation::{RotatingFile, Rotation};
 use serde::{Deserialize, Serialize};
+use serde_with::{DisplayFromStr, serde_as};
 
 use crate::output::Seconds;
 use crate::paths::Paths;
@@ -57,6 +59,7 @@ pub(crate) struct StepRun {
     pub(crate) why: Option<String>,
 }
 
+#[serde_as]
 #[derive(Default, Serialize)]
 pub(crate) struct Record {
     pub(crate) at: String,
@@ -68,7 +71,8 @@ pub(crate) struct Record {
     pub(crate) passed_env: Vec<String>,
     pub(crate) git_identity: Option<bool>,
     pub(crate) github_token: Option<bool>,
-    pub(crate) tree: Option<String>,
+    #[serde_as(as = "Option<DisplayFromStr>")]
+    pub(crate) tree: Option<ObjectId>,
     pub(crate) repeats: Option<usize>,
     #[serde(flatten, with = "crate::runs::seconds")]
     pub(crate) phases: Phases,
@@ -246,10 +250,10 @@ pub(crate) struct Served {
 impl Record {
     pub(crate) fn count_repeats(&self, paths: &Paths) -> io::Result<Option<usize>> {
         self.tree
-            .as_deref()
+            .map(|tree| tree.to_string())
             .zip(self.call.workspace.as_deref())
             .map(|(tree, workspace)| {
-                past(paths, tree, |record| record.tree.as_deref() == Some(tree) && record.workspace.as_deref() == Some(workspace) && record.command.as_ref() == Some(&self.call.command))
+                past(paths, &tree, |record| record.tree.as_ref() == Some(&tree) && record.workspace.as_deref() == Some(workspace) && record.command.as_ref() == Some(&self.call.command))
                     .map(|records| records.len())
             })
             .transpose()

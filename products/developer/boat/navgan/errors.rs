@@ -40,7 +40,7 @@ impl Failure {
             Self::Connection(error) => error.into(),
             Self::Git(GitError::NoWorktree(_) | GitError::NoCommit { .. }) => "workspace",
             Self::Git(GitError::Io { .. }) => "io",
-            Self::Git(GitError::Rejected { .. }) => "sync_failed",
+            Self::Git(GitError::Rejected { .. } | GitError::Repository(_)) => "sync_failed",
             Self::Pool(error) => error.into(),
             Self::Provider(error) => error.into(),
             Self::Route(error) => error.into(),

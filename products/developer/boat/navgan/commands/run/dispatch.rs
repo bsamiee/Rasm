@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use rasm_ssh::forward::{Bind, Direction, Forward};
 use rasm_ssh::{ForwardAction, Target};
-use rasm_worktrees::{Snapshot, Worktree};
+use rasm_worktrees::Snapshot;
 use tokio::time::Instant;
 
 use super::{Ran, Run};
@@ -19,10 +19,10 @@ use crate::output::Seconds;
 use crate::pool::{self, Taken, lease};
 use crate::runner::Spec;
 use crate::runs::{Outcome, Served, StepRun};
+use crate::signals;
 use crate::stream::Stream;
 use crate::sync::{self, Event, Reconnect, RunCredentials, RunEnd, RunInput, RunMode, Sink, Timing};
 use crate::transport::{self, TransferError, text};
-use crate::{SERVICE, signals};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -109,10 +109,15 @@ impl Sink for Watch<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn drive(run: &mut Run<'_>, info: Worktree, spec: &Spec, credentials: &RunCredentials, connection: &mut Connection<'_>) -> Result<Ran, AppError> {
+pub(super) fn drive(run: &mut Run<'_>, spec: &Spec, credentials: &RunCredentials, connection: &mut Connection<'_>) -> Result<Ran, AppError> {
     let interrupts = signals::install()?;
     let probe = CapProbe::new(&interrupts, run.serve.as_ref());
-    let attempt = |active: &mut Run<'_>, held: &Connection<'_>| dispatch(active, &info, spec, credentials, held, &probe);
+    run.lapped(|phases| &mut phases.load);
+    let pool = connection.pool;
+    let snapshot = pool.workspace.snapshot()?;
+    run.lapped(|phases| &mut phases.snapshot);
+    run.record.tree = Some(snapshot.tree);
+    let attempt = |active: &mut Run<'_>, held: &Connection<'_>| dispatch(active, &snapshot, spec, credentials, held, &probe);
     let (mirrored, seen) = attempt(run, connection)?;
     let lost = matches!((&mirrored.end, run.launched, mirrored.cancelled, interrupts.exit_status()), (RunEnd::Lost { status: Some(255) }, None, false, None));
     let repaired = lost && connection.taken.target.repair_master();
@@ -162,26 +167,26 @@ pub(super) fn drive(run: &mut Run<'_>, info: Worktree, spec: &Spec, credentials:
         served: run.serve.as_ref().map(|_| Served { capped: probe.fired(), ready_seconds: seen.ready }),
     };
     run.record.hand_back = seen.hand_back.filter(|_| end.is_some() && !outcome.cancelled && !mirrored.cancelled);
-    Ok(Ran { mirrored: sync::Outcome { end, ..mirrored }, outcome, info, interrupted })
+    Ok(Ran { mirrored: sync::Outcome { end, ..mirrored }, outcome, interrupted })
 }
 
-fn dispatch(run: &mut Run<'_>, info: &Worktree, spec: &Spec, credentials: &RunCredentials, connection: &Connection<'_>, probe: &CapProbe<'_>) -> Result<(sync::Outcome<RunEnd>, Progress), AppError> {
+fn dispatch(
+    run: &mut Run<'_>,
+    snapshot: &Snapshot<'_>,
+    spec: &Spec,
+    credentials: &RunCredentials,
+    connection: &Connection<'_>,
+    probe: &CapProbe<'_>,
+) -> Result<(sync::Outcome<RunEnd>, Progress), AppError> {
     let Taken { member, target, .. } = &connection.taken;
     run.serve.as_ref().map(|serve| lease::serve(&connection.pool.store, target.alias(), serve.service())).transpose()?;
-    run.lapped(|phases| &mut phases.load);
-    let snapshot = match &run.record.commit {
-        Some(_) => Snapshot::committed(info),
-        None => Snapshot::capture(info, SERVICE),
-    }?;
-    run.lapped(|phases| &mut phases.snapshot);
-    run.record.tree = Some(snapshot.tree.clone());
     fetch::send(target, &run.record.caller.paths)?;
     let dedicated = run.serve.as_mut().map(|serve| {
         serve.reserved.clear();
         serve.bindings().cloned().collect()
     });
 
-    let request = connection.request(info, &snapshot);
+    let request = connection.request(snapshot);
     let id = target.alias();
     let repair = || match stopped_state(connection) {
         Some(state) => Err(CommandError::SandboxStopped { id: id.to_owned(), state }.into()),
