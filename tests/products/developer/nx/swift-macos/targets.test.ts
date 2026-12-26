@@ -108,18 +108,19 @@ describe('targets of native and shader modules', () => {
             success,
             located: located.map((folders) => folders.map((folder) => folder !== undefined && existsSync(folder))),
         }).toStrictEqual({
-            launchers: ['clang-tidy-cache', 'clang-tidy', 'clang-tidy', 'clang-tidy-cache', 'clang-tidy-cache', 'clang-tidy-cache', 'clang-tidy-cache'],
+            launchers: ['clang-tidy-cache', 'clang-tidy-cache', 'clang-tidy', 'clang-tidy', 'clang-tidy', 'clang-tidy-cache', 'clang-tidy-cache', 'clang-tidy-cache'],
             flags: [
                 ['Sources/Native/src/anchor.c', '--', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0'],
-                ['Sources/Native/src/bridge.m', '--', '-fobjc-arc', '-fmodules', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0'],
-                ['Sources/Native/src/bridge.mm', '--', '-fobjc-arc', '-fmodules', '-fno-cxx-modules', '-ISources/Native/include', '-DNATIVE', '-std=c++2d', '-mmacosx-version-min=27.0'],
-                ['Sources/Native/include/native.h', '--', '-x', 'c-header', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0'],
-                expect.arrayContaining(['Sources/StandardCpp/standard.cpp', '-std=c++2b']),
-                expect.arrayContaining(['Sources/StandardCpp/include/standard.h', '-std=c2x']),
-                ['Sources/Projection/include/standalone.h', '--', '-x', 'c-header', '-ISources/Projection/include', '-std=c2x', '-mmacosx-version-min=27.0'],
+                ['Sources/Native/include/native.h', '--', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0', '-x', 'c-header'],
+                ['Sources/Native/src/bridge.m', '--', '-fobjc-arc', '-fmodules', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0', '-fmodule-name=Native'],
+                ['Sources/Native/include/native.h', '--', '-fobjc-arc', '-fmodules', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0', '-fmodule-name=Native', '-x', 'objective-c-header'],
+                ['Sources/Native/src/bridge.mm', '--', '-fobjc-arc', '-fmodules', '-ISources/Native/include', '-DNATIVE', '-std=c++2d', '-mmacosx-version-min=27.0', '-fmodule-name=Native'],
+                ['Sources/StandardCpp/include/standard.h', '--', '-ISources/StandardCpp/include', '-std=c2x', '-mmacosx-version-min=27.0', '-x', 'c-header'],
+                ['Sources/StandardCpp/standard.cpp', '--', '-ISources/StandardCpp/include', '-std=c++2b', '-mmacosx-version-min=27.0'],
+                ['Sources/Projection/include/standalone.h', '--', '-ISources/Projection/include', '-std=c2x', '-mmacosx-version-min=27.0', '-x', 'c-header'],
             ],
             success: true,
-            located: Array.makeBy(4, () => [true, true]),
+            located: Array.makeBy(5, () => [true, true]),
         });
     });
 
@@ -152,14 +153,14 @@ describe('targets of native and shader modules', () => {
 });
 
 describe('targets of benchmark packages', () => {
-    it('benches each executable of a benchmark package alone, linked to the modules it imports, and gives the package no bench, check, install, or pack target', ({ benchmarked: { graph } }) => {
+    it('checks the benchmark package and benches each executable with its imported modules', ({ benchmarked: { graph } }) => {
         expect({
             packaged: Array.intersection(['bench', 'check', 'install', 'pack'], Record.keys(graph.nodes['swift-benchmarks']?.data.targets ?? {})),
             suites: ['CoreBenchmarks', 'SmoothnessHost'].map((project) => Record.keys(graph.nodes[project]?.data.targets ?? {}).toSorted()),
             linked: [graph.dependencies['CoreBenchmarks']?.some(({ target }) => target === 'Core'), graph.dependencies['swift-benchmarks']?.some(({ target }) => target === 'CoreBenchmarks')],
             hashed: graph.nodes['CoreBenchmarks']?.data.targets?.['bench']?.inputs?.includes('{workspaceRoot}/packages/core/Sources/Core/**/*'),
         }).toStrictEqual({
-            packaged: [],
+            packaged: ['check'],
             suites: [
                 ['bench', 'build'],
                 ['bench', 'build'],

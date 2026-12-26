@@ -6,7 +6,7 @@ import { isCI } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import type { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Config, Duration, Effect, FileSystem, Glob, Option, Record, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
+import { Array, Config, Duration, Effect, FileSystem, Glob, Option, Record, Result, Schema, SemVer, Struct } from 'effect';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
 import { runDeveloperTool } from '#/run-developer-tool';
@@ -17,13 +17,14 @@ const DEFAULT_SOURCE_DIRS = ['Sources', 'Source', 'src', 'srcs'] as const;
 const SPECIAL_DIRS: Record.ReadonlyRecord<string, string> = { test: 'Tests', plugin: 'Plugins' };
 const FIXED_MODULE_TYPES: Record.ReadonlyRecord<string, 'SystemLibraryTarget' | 'PluginTarget' | 'BinaryTarget'> = { system: 'SystemLibraryTarget', plugin: 'PluginTarget', binary: 'BinaryTarget' };
 const FRAMEWORK_HOSTS = { Metal: 'metal', MetalFX: 'metal', Vision: 'vision' } as const;
-const CLANG_LANGUAGES = [
-    { extensions: ['.c'], language: 'c', flags: [] },
-    { extensions: ['.m'], language: 'c', flags: ['-fobjc-arc', '-fmodules'] },
-    { extensions: ['.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx'], language: 'cxx', flags: [] },
-    { extensions: ['.mm'], language: 'cxx', flags: ['-fobjc-arc', '-fmodules', '-fno-cxx-modules'] },
-] as const;
-const CLANG_EXTENSIONS: ReadonlySet<string> = new Set(CLANG_LANGUAGES.flatMap(({ extensions }) => extensions));
+const OBJC_FLAGS = ['-fobjc-arc', '-fmodules'] as const;
+const CLANG_LANGUAGES = {
+    c: { extensions: ['.c'], language: 'c', flags: [] },
+    'objective-c': { extensions: ['.m'], language: 'c', flags: OBJC_FLAGS },
+    'c++': { extensions: ['.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx'], language: 'cxx', flags: [] },
+    'objective-c++': { extensions: ['.mm'], language: 'cxx', flags: OBJC_FLAGS },
+} as const;
+const CLANG_EXTENSIONS: ReadonlySet<string> = new Set(Record.values(CLANG_LANGUAGES).flatMap(({ extensions }) => extensions));
 const COMPILER_RELEASE = /Swift version (?<major>\d+)\.(?<minor>\d+)/v;
 const TOOLS_RELEASE = /^\u{FEFF}?\/\/\s*swift-tools-version:\s*(?<major>\d+)\.(?<minor>\d+)/v;
 const LITERAL_PATH = /"(?<path>[^\n"\/\\]+(?:\/[^\n"\/\\]+)+)"/gv;
@@ -73,6 +74,7 @@ const Dumped = Schema.fromJsonString(
                 name: Schema.String,
                 type: Schema.String,
                 ...Struct.Record(['path', 'pkgConfig', 'publicHeadersPath'], Schema.String.pipe(Schema.NullOr, Schema.optionalKey)),
+                sources: Schema.Array(Schema.String).pipe(Schema.NullOr, Schema.optionalKey),
                 exclude: Strings,
                 resources: NxWorkspace.listOf(Schema.Struct({ path: Schema.String })),
                 settings: Settings,
@@ -108,6 +110,10 @@ const inspectToolchain = Effect.gen(function* () {
     return { installed: installedPaths, executables: ['swift', frontend[0]], compiler: Option.flatMap(version, parseRelease(COMPILER_RELEASE)) };
 }).pipe(Effect.cachedWithTTL(Duration.zero), Effect.runSync);
 
+const compilerFlags = (language: 'c' | 'cxx', flags: readonly string[], fallback?: string | null) => {
+    const standard = flags.findLastIndex((flag) => STANDARD_FLAG.test(flag) && flag.includes('++') === (language === 'cxx'));
+    return [...flags.filter((flag, index) => index === standard || !STANDARD_FLAG.test(flag)), ...(standard === -1 ? Array.fromNullishOr(fallback).map((name) => `-std=${name}`) : [])];
+};
 const binPath = (scratch: string, configuration: 'Debug' | 'Release') => posix.join(scratch, 'out', 'Products', configuration);
 const manifestGlobs = (file: string) => [escapeGlob(file), posix.join(escapeGlob(posix.dirname(file)), 'Package@swift-*.swift')];
 const scratchPath = (cacheRoot: string, folder: string) => posix.join(cacheRoot, 'swiftpm', folder, '.build');
@@ -118,7 +124,7 @@ const SwiftPackage = {
     sdk: SDK,
     toolchainInputs: [{ runtime: `xcrun --sdk ${SDK} swift-frontend -print-target-info | plutil -extract compilerVersion raw - && xcrun --sdk ${SDK} --show-sdk-build-version && uname -sm` }, { env: 'TOOLCHAINS' }, { env: 'EXTERNAL_TOOLCHAINS_DIR' }],
     buildCaching: BUILD_CACHING.flag,
-    clang: { languages: CLANG_LANGUAGES, extensions: CLANG_EXTENSIONS },
+    clang: { languages: CLANG_LANGUAGES, extensions: CLANG_EXTENSIONS, compilerFlags },
     home: { variable: 'HOME', links: ['Library/Caches/org.swift.swiftpm'], copies: ['Library/org.swift.swiftpm/configuration/*.json'] },
     manifestGlobs,
     scratchPath,
@@ -189,7 +195,8 @@ const SwiftPackage = {
                 const publishedGlobs = (yield* Effect.forEach(manifest, (manifestPath) => Effect.map(NxWorkspace.decodeFile(PublishedFiles, manifestPath, { root: workspaceRoot }), ({ files }) => files.map((entry) => Glob.make(posix.join(posix.dirname(manifestPath), entry)))))).flat();
                 const single = dump.targets.filter(({ type }) => type === 'regular' || type === 'executable').length === 1;
                 const deployment = dump.platforms.filter(({ platformName }) => platformName === 'macos').map(({ version }) => `-mmacosx-version-min=${version}`);
-                const standards = { c: dump.cLanguageStandard, cxx: dump.cxxLanguageStandard };
+                const searchPathsOf = (flags: readonly string[]) => Array.dedupe(flags.filter((flag) => flag.startsWith('-I') && flag.length > 2).map((flag) => flag.slice(2)));
+                const headerInputs = (paths: readonly string[]) => paths.filter(NxWorkspace.isWorkspacePath).map((dir) => NxWorkspace.fileset(dir, '**/*.{h,hh,hpp,hxx,inl,ipp,modulemap,apinotes,tpp}'));
                 const hasBenchmarks = dump.targets.some(({ pluginUsages }) => pluginUsages?.some(({ plugin }) => plugin?.[0] === BENCHMARK_PLUGIN));
                 const inputs = ['Package.swift', 'Package@swift-*.swift', '.swiftpm/configuration/*.json'].map((entry) => NxWorkspace.fileset(folder, entry));
                 const targetFolders = yield* Effect.forEach(
@@ -218,8 +225,11 @@ const SwiftPackage = {
                         const files = (folderFiles[index] ?? []).toSorted();
                         const isUnder = (paths: readonly string[]) => (entry: string) => paths.some((path) => NxWorkspace.isContained(posix.relative(posix.join(targetPath, path), entry)));
                         const excludes = isUnder(target.exclude);
+                        const resources = isUnder(target.resources.map(Struct.get('path')));
                         const sources = files.filter((entry) => !excludes(entry));
-                        const clang = !sources.some((entry) => extname(entry) === '.swift') && sources.some((entry) => CLANG_EXTENSIONS.has(extname(entry)));
+                        const selected = target.sources === undefined || target.sources === null ? sources : sources.filter(isUnder(target.sources));
+                        const compiled = target.resources.length === 0 ? selected : selected.filter((entry) => !resources(entry));
+                        const clang = !compiled.some((entry) => extname(entry) === '.swift') && compiled.some((entry) => CLANG_EXTENSIONS.has(extname(entry)));
                         const module = Record.get(FIXED_MODULE_TYPES, target.type).pipe(Option.getOrElse(() => (clang ? ('ClangTarget' as const) : ('SwiftTarget' as const))));
                         const headerRoots: Partial<Record<typeof module, string>> = { SystemLibraryTarget: targetPath, ClangTarget: posix.join(targetPath, target.publicHeadersPath ?? 'include') };
                         const headerRoot = headerRoots[module];
@@ -227,16 +237,21 @@ const SwiftPackage = {
                             .flat()
                             .filter(({ kind }) => kind.defaults === undefined);
                         const active = settings.filter(({ condition: { config = 'debug', platformNames = [] } = {} }) => config === 'debug' && (platformNames.length === 0 || platformNames.includes('macos')));
-                        const searchPaths = active.flatMap(({ kind: { headerSearchPath } }) => Array.fromNullishOr(headerSearchPath).map(({ value }) => posix.join(targetPath, value)));
-                        const flagsOf = (language: keyof typeof standards) => {
-                            const flags = active
+                        const flagsOf = (language: 'c' | 'cxx' | 'swift') => {
+                            const args = active
                                 .filter(({ tool }) => tool === language)
-                                .flatMap(({ kind: { define, headerSearchPath, unsafeFlags } }) => [...Array.fromNullishOr(define).map(({ value }) => `-D${value}`), ...Array.fromNullishOr(headerSearchPath).map(({ value }) => `-I${posix.join(targetPath, value)}`), ...(unsafeFlags?.value ?? [])]);
-                            const standard = flags.findLast((flag) => STANDARD_FLAG.test(flag)) ?? UndefinedOr.map(standards[language] ?? undefined, (standardName) => `-std=${standardName}`);
-                            return { plain: flags.filter((flag) => !STANDARD_FLAG.test(flag)), standard: Array.fromNullishOr(standard) };
+                                .flatMap(({ kind: { define, headerSearchPath, unsafeFlags } }) => [...Array.fromNullishOr(define).map(({ value }) => `-D${value}`), ...Array.fromNullishOr(headerSearchPath).map(({ value }) => `-I${resolve(workspaceRoot, targetPath, value)}`), ...(unsafeFlags?.value ?? [])]);
+                            const flags = language === 'swift' ? args.filter((_, position) => args[position - 1] === '-Xcc') : args;
+                            return flags.flatMap((flag, position) => {
+                                const path = flag.slice(2) || flags[position + 1];
+                                const argument = flag.startsWith('-I') && path !== undefined ? `-I${NxWorkspace.relativize(workspaceRoot, resolve(workspaceRoot, folder, path))}` : flag;
+                                return flags[position - 1] === '-I' ? [] : [argument];
+                            });
                         };
                         const c = flagsOf('c');
                         const cxx = flagsOf('cxx');
+                        const importer = flagsOf('swift');
+                        const searchPaths = searchPathsOf([...c, ...cxx]);
                         const usages = (target.pluginUsages ?? []).flatMap(({ plugin }) => Array.fromNullishOr(plugin));
                         const references = [
                             ...target.dependencies.flatMap(({ byName, target: sibling, product }) => [...Array.fromNullishOr(byName ?? sibling).map(([used]) => ({ used, owner: null, local: names.has(used) })), ...Array.fromNullishOr(product).map(([used, owner]) => ({ used, owner, local: false }))]),
@@ -265,7 +280,7 @@ const SwiftPackage = {
                                 ),
                             UNBOUNDED,
                         );
-                        const links = (yield* Effect.forEach(files.filter(isUnder(target.resources.map(Struct.get('path')))), (entry) => Effect.map(realPath(entry), (real) => ({ entry, real })), UNBOUNDED)).filter(({ entry, real }) => entry !== real);
+                        const links = (yield* Effect.forEach(files.filter(resources), (entry) => Effect.map(realPath(entry), (real) => ({ entry, real })), UNBOUNDED)).filter(({ entry, real }) => entry !== real);
                         const excludedPaths = (usages.length === 0 ? target.exclude : []).map((row) => posix.join(targetPath, row)).filter((path) => headerRoot === undefined || !NxWorkspace.isContained(posix.relative(headerRoot, path)));
                         const pkgConfig = target.pkgConfig?.match(/\S+/gv) ?? [];
                         const suite = hasBenchmarks && target.type === 'executable';
@@ -276,10 +291,11 @@ const SwiftPackage = {
                             pkgConfig,
                             searchPaths,
                             path: targetPath,
-                            sources: sources.map((entry) => posix.relative(targetPath, entry)),
+                            sources: (module === 'ClangTarget' ? compiled : sources).map((entry) => posix.relative(targetPath, entry)),
                             headerRoot,
                             headers: headerRoot === undefined ? [] : files.filter((entry) => NxWorkspace.isContained(posix.relative(headerRoot, entry))),
-                            compilerFlags: { c: [...c.plain, ...c.standard, ...deployment], cxx: [...c.plain, ...cxx.plain, ...cxx.standard, ...deployment] },
+                            compilerFlags: { c: [...compilerFlags('c', c, dump.cLanguageStandard), ...deployment], cxx: [...compilerFlags('cxx', [...c, ...cxx], dump.cxxLanguageStandard), ...deployment] },
+                            importer: { flags: importer, inputs: [...inputs, ...headerInputs(searchPathsOf(importer))] },
                             isSymlink: declaredPath !== targetPath,
                             hasCMakeLists: headerRoot !== undefined && files.includes(posix.join(targetPath, 'CMakeLists.txt')),
                             hasOwnProject: suite || (!hasBenchmarks && target.type !== 'test' && target.name !== dump.name),
@@ -297,7 +313,7 @@ const SwiftPackage = {
                                 NxWorkspace.fileset(targetPath, '**/*'),
                                 ...(target.resources.some(({ path }) => extname(path) === '.md') ? [] : [`!${NxWorkspace.fileset(targetPath, '**/*.md')}`]),
                                 ...excludedPaths.flatMap((row) => [`!${NxWorkspace.fileset(row)}`, `!${NxWorkspace.fileset(row, '**/*')}`]),
-                                ...searchPaths.filter(NxWorkspace.isWorkspacePath).map((dir) => NxWorkspace.fileset(dir, '**/*.{h,hh,hpp,hxx,inl,ipp,modulemap,apinotes,tpp}')),
+                                ...headerInputs(searchPaths),
                                 ...[...reads, ...links.map(Struct.get('real'))].map((path) => NxWorkspace.fileset(path)),
                                 ...(files.some((entry) => extname(entry) === '.metal') ? [{ runtime: `xcrun --sdk ${SDK} metal --version | head -n 1` }] : []),
                                 ...pkgConfig.map((library) => ({ runtime: `pkg-config --modversion ${library} && pkg-config --cflags --libs ${library}` })),

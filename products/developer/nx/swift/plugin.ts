@@ -149,6 +149,10 @@ const plugin = Plugin({
             [...locals, ...modules],
             links.map(({ from, to }) => [from, to] as const),
         );
+        const importers = Map.groupBy(
+            links.flatMap(({ from, to }) => ('moduleType' in from && from.moduleType === 'SwiftTarget' && 'moduleType' in to && to.moduleType === 'SystemLibraryTarget' ? [{ path: to.path, ...from.importer }] : [])),
+            Struct.get('path'),
+        );
         const inputsOf = (nodes: readonly PackageNode[]) => nodes.flatMap(Struct.get('inputs'));
         const projectContainers = new Map(containers.filter(Struct.get('released')).map((container) => [container.path, container] as const));
         const compilation = { weight: cores };
@@ -276,17 +280,27 @@ const plugin = Plugin({
                     const project = target.name === packageName ? { name, root } : { name: target.name, root: target.path };
                     const reachableNodes = reachable([target]);
                     const includeFlags = Array.dedupe(reachableNodes.flatMap((node) => ('headerRoot' in node ? Array.fromNullishOr(node.headerRoot) : []))).map((dir) => `-I${dir}`);
-                    const sources = Array.groupBy(
-                        target.sources.map((source) => posix.join(target.path, source)),
-                        extname,
-                    );
+                    const consumers = target.moduleType === 'SystemLibraryTarget' ? importers.get(target.path) : undefined;
+                    const sources = Array.groupBy(target.moduleType === 'ClangTarget' ? target.sources.map((source) => posix.join(target.path, source)) : [], extname);
                     const headers = Array.groupBy(target.headers, extname);
-                    const languages = { c: { filter: [], flags: [...includeFlags, ...target.compilerFlags.c] }, cxx: { filter: [`--header-filter=(^|/)${RegExp.escape(target.path)}/`], flags: [...includeFlags, ...target.compilerFlags.cxx] } } as const;
-                    const invocations = [
-                        ...SwiftPackage.clang.languages.map(({ extensions, language, flags }) => ({ files: extensions.flatMap((extension) => sources[extension] ?? []), language, flags })),
-                        { files: headers['.h'] ?? [], language: 'c' as const, flags: ['-x', 'c-header'] },
-                        { files: CXX_HEADERS.flatMap((extension) => headers[extension] ?? []), language: 'cxx' as const, flags: ['-x', 'c++-header'] },
-                    ].flatMap(({ files, language, flags }) => (files.length === 0 ? [] : [{ files, filter: languages[language].filter, flags: [...flags, ...languages[language].flags] }]));
+                    const units = Record.map(SwiftPackage.clang.languages, ({ extensions }) => extensions.flatMap((extension) => sources[extension] ?? []));
+                    const objcxx = units['objective-c++'].length > 0;
+                    const views = { c: true, 'objective-c': objcxx || units['objective-c'].length > 0, 'c++': !objcxx || units['c++'].length > 0, 'objective-c++': objcxx };
+                    const languages = { c: { filter: [], declarations: headers['.h'] ?? [] }, cxx: { filter: [`--header-filter=(^|/)${RegExp.escape(target.path)}/`], declarations: CXX_HEADERS.flatMap((extension) => headers[extension] ?? []) } } as const;
+                    const invocations = Record.collect(SwiftPackage.clang.languages, (dialect, { language, flags }) => {
+                        const { filter, declarations } = languages[language];
+                        const declared = target.compilerFlags[language];
+                        const configurations = consumers === undefined ? [declared] : Array.dedupe(consumers.map((consumer) => SwiftPackage.clang.compilerFlags(language, [...declared, ...consumer.flags])));
+                        return configurations.flatMap((configuration) => {
+                            const args = [...flags, ...includeFlags, ...configuration];
+                            const modular = args.lastIndexOf('-fmodules') > args.lastIndexOf('-fno-modules');
+                            const argumentsForUnit = modular && !args.some((flag) => flag.startsWith('-fmodule-name=')) ? [...args, `-fmodule-name=${target.name}`] : args;
+                            return [
+                                { files: units[dialect], filter, flags: argumentsForUnit },
+                                { files: views[dialect] ? declarations : [], filter, flags: [...argumentsForUnit, '-x', `${dialect}-header`] },
+                            ].filter(({ files }) => files.length > 0);
+                        });
+                    }).flat();
                     const lint = (isCached: boolean, ...extraFlags: readonly string[]) =>
                         invocations.map(({ files, filter, flags }): Argv => {
                             const argv = ['clang-tidy', '--experimental-custom-checks', '--allow-enabling-analyzer-alpha-checkers', '--checks=custom-*', '--quiet', ...filter, ...extraFlags, ...files, '--', ...flags] as const;
@@ -297,7 +311,10 @@ const plugin = Plugin({
                         invocations.length === 0 || !ownsCheck(target)
                             ? []
                             : [
-                                  runTarget('swift', 'check', { inputs: [...inputsOf(reachableNodes), ...lintConfigs, { runtime: 'clang-tidy --version' }, { runtime: `xcrun --sdk ${SwiftPackage.sdk} clang --version | head -n 1` }], options: { sdk: SwiftPackage.sdk, commands: [], checks: lint(true) } }),
+                                  runTarget('swift', 'check', {
+                                      inputs: [...Array.dedupe([...inputsOf(reachableNodes), ...(consumers?.flatMap(Struct.get('inputs')) ?? [])]), ...lintConfigs, { runtime: 'clang-tidy --version' }, { runtime: `xcrun --sdk ${SwiftPackage.sdk} clang --version | head -n 1` }],
+                                      options: { sdk: SwiftPackage.sdk, commands: [], checks: lint(true) },
+                                  }),
                                   runTarget('swift', 'fix', { options: { sdk: SwiftPackage.sdk, commands: lint(false, '--fix', '--warnings-as-errors=-*') } }),
                               ];
                     const { plist } = target;
@@ -770,7 +787,7 @@ const plugin = Plugin({
         const trackedPaths = {
             sources: [PROJECT_MARKERS, '**/xcshareddata/xcschemes/*.xcscheme', ...containers.flatMap(({ inputs, codegen }) => [...inputs.filter(NxWorkspace.isWorkspacePath).map(escapeGlob), ...codegen.flatMap(Struct.get('sources'))]), ...locals.flatMap(Struct.get('sources'))],
             listings: [PROJECT_MARKERS, ...sourceGlobs, ...locals.flatMap(Struct.get('listings'))],
-            installed: [...reader.installed, ...(missing ? ['/Applications/Xcode.app', '/Library/Developer/CommandLineTools'] : []), ...xcconfigInstalled, ...modules.flatMap(Struct.get('installed'))],
+            installed: [...reader.installed, ...(missing ? ['/Applications/Xcode.app', '/Library/Developer/CommandLineTools'] : []), ...xcconfigInstalled, ...modules.flatMap(Struct.get('installed')), ...containers.flatMap(({ codegen }) => codegen.flatMap(Struct.get('installed')))],
             environment: [...SwiftPackage.environment, 'XCODE_XCCONFIG_FILE'],
             executables: reader.executables,
         };
