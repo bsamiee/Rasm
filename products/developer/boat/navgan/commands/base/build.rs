@@ -16,7 +16,7 @@ use crate::runner::Spec;
 use crate::runs::Removal;
 use crate::signals::Interrupts;
 use crate::state::{Lease, LeaseKind};
-use crate::sync::{self, Event, Held, LogSink, MirrorRequest, RunCredentials, RunEnd, RunInput, RunMode};
+use crate::sync::{self, Event, LogSink, MirrorRequest, MirrorState, RunCredentials, RunEnd, RunInput, RunMode};
 use crate::transport::TransferError;
 use crate::{SERVICE, output, system};
 
@@ -34,7 +34,7 @@ pub(super) fn build(pool: &Pool<'_>, interrupts: &Interrupts, recipe: Recipe) ->
     built.and_then(|record| cleaned.map(|_| record).map_err(AppError::from))
 }
 
-fn prepare(pool: &Pool<'_>, up: &Provisioned, commit: ObjectId, interrupts: &Interrupts) -> Result<Held, AppError> {
+fn prepare(pool: &Pool<'_>, up: &Provisioned, commit: ObjectId, interrupts: &Interrupts) -> Result<MirrorState, AppError> {
     let project = &pool.project;
     output::note("running the setup and ensure steps and [base] warm on the builder");
     let command = project.config.base.warm.as_deref().unwrap_or("true");
@@ -75,7 +75,7 @@ fn prepare(pool: &Pool<'_>, up: &Provisioned, commit: ObjectId, interrupts: &Int
     Ok(ran.sync)
 }
 
-fn saved(pool: &Pool<'_>, up: &Provisioned, sync: Held, recipe: Recipe, interrupts: &Interrupts) -> Result<BaseRecord, AppError> {
+fn saved(pool: &Pool<'_>, up: &Provisioned, sync: MirrorState, recipe: Recipe, interrupts: &Interrupts) -> Result<BaseRecord, AppError> {
     let id = &up.sandbox.id;
     let stated = BaseRecord { snapshot: pool.project.base_name(), commit: recipe.head, sync, built_at: system::now_ms(), builder_id: id.clone(), artifact: None, recipe: Some(recipe) };
     let mut file = NamedTempFile::new_in(&pool.paths.state).map_err(TransferError::io("writing the base's record"))?;

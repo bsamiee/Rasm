@@ -81,12 +81,13 @@ fn due_at_head(pool: &Pool<'_>, head: ObjectId) -> Result<Option<Recipe>, AppErr
     (current_base != built).then(|| pool.store.update(|project| project.base.clone_from(&current_base))).transpose()?;
     let recipe = current_base.as_ref().and_then(|record| record.recipe.as_ref());
     let commits = [current_base.as_ref().map(|record| record.commit), recipe.map(|recipe| recipe.head)];
+    let repo = worktree.repo.to_thread_local();
     let later = commits
         .into_iter()
         .flatten()
         .unique()
         .filter(|&stored| stored != head)
-        .map(|stored| Ok::<_, GitError>(!worktree.has_commit(stored)? || worktree.is_ancestor(head, stored)?))
+        .map(|stored| Ok::<_, GitError>(!worktree.has_commit(stored)? || repo.is_ancestor(head, stored)?))
         .process_results(|mut results| results.any(core::convert::identity))?;
     let failed = match refresh {
         Some(Refresh::Failed { at, .. }) => Timestamp::from_millisecond(at.cast_signed()).ok(),

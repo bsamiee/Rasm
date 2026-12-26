@@ -12,7 +12,7 @@ use crate::config;
 use crate::project::{DEFINITION, Definition, Workspace};
 use crate::runner::{REMOTE_HOME, REMOTE_STATE_DIR};
 use crate::state::{BasePin, Member, Role};
-use crate::sync::Held;
+use crate::sync::MirrorState;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -27,7 +27,7 @@ pub(crate) struct BaseRecord {
     #[serde_as(as = "DisplayFromStr")]
     pub(crate) commit: ObjectId,
     #[serde(flatten)]
-    pub(crate) sync: Held,
+    pub(crate) sync: MirrorState,
     pub(crate) built_at: u64,
     pub(crate) builder_id: String,
     pub(crate) artifact: Option<String>,
@@ -85,7 +85,8 @@ impl BaseRecord {
     pub(crate) fn definition_warning(&self, workspace: &Workspace, project: &Definition) -> Result<Option<String>, GitError> {
         let worktree = &workspace.worktree;
         let distance = match &self.recipe {
-            Some(saved) if worktree.has_commit(self.commit)? && project.base_digest(worktree, self.commit)? != saved.digest => worktree.ahead(self.commit, workspace.head()?)?,
+            Some(saved) if worktree.has_commit(self.commit)? && project.base_digest(worktree, self.commit)? != saved.digest =>
+                worktree.repo.to_thread_local().ahead_behind_counts(self.commit, workspace.head()?)?.ahead,
             Some(_) | None => 0,
         };
         Ok((distance > 0).then(|| {

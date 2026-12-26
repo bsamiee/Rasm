@@ -169,10 +169,11 @@ bound_history() {
     case ${history} in
         head) ! git cat-file -e "${head}^{commit}" 2>/dev/null || grep -qxs "${head}" .git/shallow || echo "${head}" >>.git/shallow ;;
         full)
-            [[ -f .git/shallow ]] || return 0
-            mapfile -t -c 1 -C hold_boundary <.git/shallow || return
+            [[ ! -f .git/shallow ]] || mapfile -t -O "${#shallow[@]}" shallow <.git/shallow || return
+            ((${#shallow[@]})) || return 0
+            printf '%s\n' "${shallow[@]}" | sort -u | mapfile -t -c 1 -C hold_boundary || return
             ((${#kept[@]})) || {
-                rm .git/shallow; return
+                rm -f .git/shallow; return
             }
             printf '%s\n' "${kept[@]}" >.git/shallow
             ;;
@@ -219,10 +220,11 @@ apply_checkout() {
 }
 
 receive() {
-    local began=${EPOCHREALTIME} row remote='' origin installed added=() ignored=()
+    local began=${EPOCHREALTIME} row remote='' origin installed added=() ignored=() shallow=()
     local -A mirrored=()
     until { IFS= read -r row || return; } && [[ -z ${row} ]]; do
         case ${row} in
+            'shallow '*) shallow+=("${row#shallow }") ;;
             'new '*) added+=("${row#new }") ;;
             'ignore '*) ignored+=("${row#ignore }") ;;
             'remote '*) remote=${row#remote } ;;

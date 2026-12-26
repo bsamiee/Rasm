@@ -14,6 +14,9 @@ pub(crate) enum CommandError {
     NoProgram { program: OsString },
     #[error("cannot run {}", program.display())]
     NotStarted { program: PathBuf, source: std::io::Error },
+    #[strum(serialize = "workspace")]
+    #[error("{} is not inside a Git working tree", .0.display())]
+    NoWorktree(PathBuf),
     #[strum(serialize = "config")]
     #[error("{revision:?} does not name a local commit")]
     NoCommit { revision: String },

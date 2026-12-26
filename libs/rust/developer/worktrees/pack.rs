@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 
 use bstr::BString;
 use gix_hash::ObjectId;
+use gix_ref::Category;
 use itertools::Itertools as _;
 use tempfile::NamedTempFile;
 
@@ -26,21 +27,25 @@ pub struct Pack<'snapshot> {
     history: History,
     pub mut(self) tips: Vec<ObjectId>,
     branch: Option<(ObjectId, BString)>,
-    tags: Vec<(ObjectId, BString)>,
+    additional: Vec<(ObjectId, BString)>,
+    pub mut(self) shallow: Vec<ObjectId>,
 }
 
 impl<'snapshot> Pack<'snapshot> {
-    pub fn new(snapshot: &'snapshot Snapshot<'snapshot>, history: History, remote: &str, fallbacks: &[&str]) -> Result<Self, GitError> {
-        let (branch, tags) = (history == History::Full).then(|| snapshot.worktree.remote_refs(remote, fallbacks, true)).transpose()?.unwrap_or_default();
+    pub fn new(snapshot: &'snapshot Snapshot<'snapshot>, history: History, remote: &str, fallbacks: &[&str], include: &[Category<'_>]) -> Result<Self, GitError> {
+        let full = history == History::Full;
+        let (branch, additional) = full.then(|| snapshot.worktree.remote_refs(remote, fallbacks, include)).transpose()?.unwrap_or_default();
+        let boundary = full.then(|| snapshot.worktree.repo.to_thread_local().shallow_commits()).transpose()?.flatten();
+        let shallow = boundary.iter().flat_map(|ids| ids.iter().copied()).collect();
         let tips = iter::chain([snapshot.commit, snapshot.head], branch.as_ref().map(|&(id, _)| id)).unique().collect();
-        Ok(Self { snapshot, history, tips, branch, tags })
+        Ok(Self { snapshot, history, tips, branch, additional, shallow })
     }
 
-    pub fn references(&self) -> impl Iterator<Item = &(ObjectId, BString)> { iter::chain(&self.tags, &self.branch) }
+    pub fn references(&self) -> impl Iterator<Item = &(ObjectId, BString)> { iter::chain(&self.additional, &self.branch).unique_by(|(_, name)| name) }
 
     pub fn write(&self, known: Option<(History, &[ObjectId])>, include_refs: bool) -> Result<Option<NamedTempFile>, GitError> {
         let held: BTreeSet<_> = known.filter(|&(mode, _)| mode >= self.history).into_iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
-        let refs = include_refs.then_some(&self.tags).into_iter().flatten().map(|&(id, _)| id);
+        let refs = include_refs.then_some(&self.additional).into_iter().flatten().map(|&(id, _)| id);
         let wanted: BTreeSet<_> = self.tips.iter().copied().chain(refs).collect();
         (!wanted.is_subset(&held)).then(|| self.thin_pack(&wanted, &held)).transpose()
     }

@@ -35,7 +35,7 @@ pub(crate) struct Workspace {
 impl Workspace {
     pub(crate) fn open(paths: &Paths, revision: Option<&str>) -> Result<(Self, Definition), AppError> {
         let folder = current_directory()?;
-        let worktree = Worktree::discover(&folder)?.ok_or(GitError::NoWorktree(folder))?;
+        let worktree = Worktree::discover(&folder)?.ok_or(CommandError::NoWorktree(folder))?;
         let resolve = |name: &str| Ok::<_, AppError>(worktree.resolve(name)?.ok_or_else(|| CommandError::NoCommit { revision: name.to_owned() })?);
         let commit = revision.map(resolve).transpose()?;
         let workspace = Self { worktree, commit };

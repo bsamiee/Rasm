@@ -1,12 +1,13 @@
+use core::iter;
 use core::ops::ControlFlow::{Break, Continue};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::io;
 use std::path::PathBuf;
 
 use bstr::BString;
 use either::Either::{Left, Right};
 use itertools::Itertools as _;
-use serde_with::{DisplayFromStr, serde_as};
+use serde_with::DisplayFromStr;
 use tempfile::{Builder, NamedTempFile};
 
 use crate::command::{attempt, git, run};
@@ -14,26 +15,23 @@ use crate::{GitError, Worktree};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[serde_as]
+#[serde_with::apply(Vec<BString> => #[serde_as(as = "Vec<DisplayFromStr>")])]
+#[serde_with::serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, strum::IntoStaticStr)]
 #[serde(tag = "status", rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
 pub enum PatchOutcome {
     Applied {
-        #[serde_as(as = "Vec<DisplayFromStr>")]
         files: Vec<BString>,
     },
     Conflict {
-        #[serde_as(as = "Vec<DisplayFromStr>")]
         files: Vec<BString>,
-        #[serde_as(as = "Vec<DisplayFromStr>")]
         applied: Vec<BString>,
         patch: PathBuf,
         #[serde(skip)]
         reason: String,
     },
     Kept {
-        #[serde_as(as = "Vec<DisplayFromStr>")]
         files: Vec<BString>,
         patch: PathBuf,
     },
@@ -53,13 +51,13 @@ impl<'tree> Patch<'tree> {
     }
 
     pub fn retain(self) -> Result<PatchOutcome, GitError> {
-        self.process(|patch| Ok(PatchOutcome::Kept { files: paths(&patch.run(["--numstat", "-z"])?).map(BString::from).collect(), patch: patch.file.path().to_owned() }))
+        self.process(|patch| Ok(PatchOutcome::Kept { files: paths(&patch.statistics([])?).map(BString::from).collect(), patch: patch.file.path().to_owned() }))
     }
 
     pub fn apply(self) -> Result<PatchOutcome, GitError> {
         self.process(|patch| {
             let _lock = patch.worktree.lock(patch.namespace)?;
-            match attempt(patch.run(["--numstat", "-z", "--apply"]))? {
+            match attempt(patch.statistics(["--apply"]))? {
                 Continue(stats) => Ok(PatchOutcome::Applied { files: paths(&stats).map(BString::from).collect() }),
                 Break(_) => patch.apply_separately(),
             }
@@ -73,26 +71,29 @@ impl<'tree> Patch<'tree> {
     }
 
     fn apply_separately(&self) -> Result<PatchOutcome, GitError> {
-        let forward = self.run(["--numstat", "-z"])?;
-        let reversed = self.run(["--numstat", "-z", "--reverse"])?;
+        let forward = self.statistics([])?;
+        let reversed = self.statistics(["--reverse"])?;
+        let select = |path: &[u8], options: &[&str]| {
+            let escaped = path.iter().copied().flat_map(|byte| iter::chain(matches!(byte, b'\\' | b'[' | b'*' | b'?').then_some(b'\\'), [byte])).collect_vec();
+            let literal = gix_path::from_bstring(escaped)?;
+            attempt(self.run(iter::chain(options.iter().map(OsStr::new), [OsStr::new("--include"), literal.as_os_str()])))
+        };
         let outcomes = paths(&forward).zip(paths(&reversed).rev()).map(|(path, reverse)| {
-            let include = OsStr::new("--include");
-            let applied = attempt(self.run([include, &literal(path)?]))?;
-            let reverse_check = || attempt(self.run([OsStr::new("--check"), OsStr::new("--reverse"), include, &literal(reverse)?]));
-            let refused = applied.break_value().map(|reason| reverse_check().map(|check| check.is_break().then_some(reason))).transpose()?.flatten();
-            Ok::<_, GitError>((BString::from(path), refused))
-        });
-        let (applied, (files, reasons)): (Vec<_>, (Vec<_>, Vec<_>)) = outcomes.process_results(|results| {
-            results.partition_map(|(name, refused)| match refused {
+            let name = BString::from(path);
+            let refused = select(path, &[])?.break_value().map(|reason| select(reverse, &["--check", "--reverse"]).map(|check| check.is_break().then_some(reason))).transpose()?.flatten();
+            Ok::<_, GitError>(match refused {
                 None => Left(name),
                 Some(reason) => Right((name, reason)),
             })
-        })?;
+        });
+        let (applied, (files, reasons)): (Vec<_>, (Vec<_>, Vec<_>)) = outcomes.process_results(|results| results.partition_map(core::convert::identity))?;
         Ok(match &files {
             [] => PatchOutcome::Applied { files: applied },
             _ => PatchOutcome::Conflict { files, applied, patch: self.file.path().to_owned(), reason: reasons.join("\n") },
         })
     }
+
+    fn statistics(&self, options: impl IntoIterator<Item = &'static str>) -> Result<Vec<u8>, GitError> { self.run(iter::chain(["--numstat", "-z"], options)) }
 
     fn run(&self, options: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result<Vec<u8>, GitError> { run(git(self.worktree, &["apply"]).args(options).arg("--").arg(self.file.path())) }
 }
@@ -100,8 +101,3 @@ impl<'tree> Patch<'tree> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn paths(listed: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> { listed.split(|&byte| byte == 0).filter_map(|entry| entry.splitn(3, |&byte| byte == b'\t').nth(2)) }
-
-fn literal(path: &[u8]) -> Result<OsString, GitError> {
-    let escaped: Vec<_> = path.iter().copied().flat_map(|byte| core::iter::chain(matches!(byte, b'\\' | b'[' | b'*' | b'?').then_some(b'\\'), [byte])).collect();
-    Ok(gix_path::from_bstring(escaped)?.into_os_string())
-}

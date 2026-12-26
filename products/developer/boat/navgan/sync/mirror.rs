@@ -4,6 +4,7 @@ use std::error::Report;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use gix_ref::Category;
 use gix_url::{Scheme, Url};
 use itertools::Itertools as _;
 use rasm_worktrees::{History, Pack, Snapshot};
@@ -12,7 +13,7 @@ use uuid::Uuid;
 
 use super::credentials::RunCredentials;
 use super::exchange::{self, CancelProbe, Event, Exchange, NeverCancel, Sink, Spec, Stdin};
-use super::{DEFAULT_BRANCHES, DEFAULT_REMOTE, Held, arguments, detached, invoke};
+use super::{DEFAULT_BRANCHES, DEFAULT_REMOTE, MirrorState, arguments, detached, invoke};
 use crate::SERVICE;
 use crate::errors::AppError;
 use crate::runner::{Finished, Host, Trailer, content_hash};
@@ -25,7 +26,7 @@ pub(crate) struct MirrorRequest<'run> {
     pub(crate) project: &'run str,
     pub(crate) snapshot: &'run Snapshot<'run>,
     pub(crate) history: History,
-    pub(crate) held: &'run Held,
+    pub(crate) held: &'run MirrorState,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
@@ -50,7 +51,7 @@ pub(crate) struct Outcome<T> {
     #[serde(skip)]
     pub(crate) cancelled: bool,
     #[serde(skip)]
-    pub(crate) sync: Held,
+    pub(crate) sync: MirrorState,
     pub(crate) pack_route: PackRoute,
     pub(crate) upload_fallback: Option<String>,
 }
@@ -126,7 +127,7 @@ impl Session<'_> {
         let sent = Outcome { cancelled: exchange.cancelled, ..sent };
         match exchange.trailer {
             Some(Trailer::Done(_)) if !exchange.beside => {
-                let synced = Held { mode: history, known: self.pack.tips.clone(), refs_digest: Some(self.digest.clone()) };
+                let synced = MirrorState { mode: history, known: self.pack.tips.clone(), shallow: self.pack.shallow.clone(), refs_digest: Some(self.digest.clone()) };
                 Ok((exchange, Outcome { sync: synced, ..sent }))
             }
             None if !exchange.cancelled && exchange.runner_missing() && !sent.installed => {
@@ -142,7 +143,7 @@ impl Session<'_> {
 
     fn pack(&self, send_refs: bool, sent: Outcome<()>) -> Result<(Transfer, Outcome<()>), AppError> {
         let held = self.request.held;
-        let known = (!sent.full_retry).then_some((held.mode, held.known.as_slice()));
+        let known = (!sent.full_retry && held.shallow == self.pack.shallow).then_some((held.mode, held.known.as_slice()));
         match self.pack.write(known, send_refs)? {
             None => Ok((Transfer::Empty, sent)),
             Some(file) => {
@@ -195,14 +196,15 @@ impl Session<'_> {
             ("command", run.map(|run| run.command.to_owned())),
             ("workspace", run.and_then(|run| run.workspace).map(str::to_owned)),
         ];
-        let added = snapshot.added().filter(|path| !path.contains(&b'\n')).flat_map(|path| line(*b"new", path));
-        let ignored = snapshot.excludes().flat_map(|rule| line(*b"ignore", rule));
-        let remote = self.remote.iter().flat_map(|url| line(*b"remote", url.as_bytes()));
+        let shallow = self.pack.shallow.iter().flat_map(|id| line(*b"shallow", id.to_string().into_bytes()));
+        let added = snapshot.staged_additions().filter(|path| !path.contains(&b'\n')).flat_map(|path| line(*b"new", path.iter().copied()));
+        let ignored = snapshot.excludes().flat_map(|rule| line(*b"ignore", rule.iter().copied()));
+        let remote = self.remote.iter().flat_map(|url| line(*b"remote", url.bytes()));
         let credentials = run.into_iter().flat_map(|run| run.credentials.header());
         let spec = Spec {
             args: arguments(mode, project, iter::chain(named, stated)),
             nonce: &nonce,
-            header: credentials.chain(refs.into_iter().flatten().copied()).chain(added).chain(ignored).chain(remote).chain(*b"\n").collect(),
+            header: credentials.chain(refs.into_iter().flatten().copied()).chain(shallow).chain(added).chain(ignored).chain(remote).chain(*b"\n").collect(),
             pack: file,
             sync_limit: Some(Duration::from_secs(600 + sent.pack_bytes.div_ceil(1_000_000))),
             stdin,
@@ -278,8 +280,8 @@ pub(crate) fn fetch_patch(host: &Host, project: &str, nonce: Uuid, patch_bytes: 
 
 fn session(host: &Host, request: &MirrorRequest<'_>, run: Option<&RunInput<'_>>, sink: &mut dyn Sink, cancel: &dyn CancelProbe) -> Result<(Exchange, Outcome<()>), AppError> {
     let MirrorRequest { snapshot, history, held, .. } = *request;
-    let pack = Pack::new(snapshot, history, DEFAULT_REMOTE, DEFAULT_BRANCHES)?;
-    let listed: Vec<_> = pack.references().flat_map(|(id, name)| line(id.to_string().into_bytes(), name)).collect();
+    let pack = Pack::new(snapshot, history, DEFAULT_REMOTE, DEFAULT_BRANCHES, &[Category::Tag])?;
+    let listed: Vec<_> = pack.references().flat_map(|(id, name)| line(id.to_string().into_bytes(), name.iter().copied())).collect();
     let digest = content_hash(&[format!("{history} {}\n", snapshot.branch.iter().format("")).as_bytes(), &listed].concat());
     let remote = snapshot.worktree.remote_url(DEFAULT_REMOTE).unwrap_or_else(|error| {
         tracing::debug!(error = %Report::new(error), "cannot resolve the origin URL");
@@ -288,7 +290,7 @@ fn session(host: &Host, request: &MirrorRequest<'_>, run: Option<&RunInput<'_>>,
     Session { host, request, run, cancel, listed, digest, pack, remote: remote.as_ref().and_then(origin_url) }.send(sink, Outcome { sync: held.clone(), ..Outcome::default() }, None)
 }
 
-fn line(key: impl IntoIterator<Item = u8>, value: &[u8]) -> impl Iterator<Item = u8> { iter::chain(key, *b" ").chain(value.iter().copied()).chain(*b"\n") }
+fn line(key: impl IntoIterator<Item = u8>, value: impl IntoIterator<Item = u8>) -> impl Iterator<Item = u8> { iter::chain(key, *b" ").chain(value).chain(*b"\n") }
 
 fn origin_url(url: &Url) -> Option<String> {
     let path = String::from_utf8_lossy(url.path_query_fragment().path);

@@ -10,7 +10,7 @@ use crate::base::BaseRecord;
 use crate::pool::OVERLOADED_PERCENT;
 use crate::pool::starts::LimitsCache;
 use crate::provider::environment_warning;
-use crate::sync::Held;
+use crate::sync::MirrorState;
 use crate::system;
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -120,7 +120,7 @@ pub(crate) struct Member {
     pub(crate) cpu_steal_percent: Option<u8>,
     pub(crate) leases: Vec<Lease>,
     pub(crate) bringing_up: Option<BringingUp>,
-    pub(crate) sync: Held,
+    pub(crate) sync: MirrorState,
     pub(crate) created_at: u64,
     pub(crate) last_used_at: u64,
     pub(crate) commands: usize,

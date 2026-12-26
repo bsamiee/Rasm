@@ -23,7 +23,7 @@ pub(super) fn attempt(output: Result<Vec<u8>, GitError>) -> Result<ControlFlow<S
             Some(1) => Ok(ControlFlow::Break(stderr)),
             _ => Err(GitError::Rejected { command, status, stderr }),
         },
-        Err(error @ (GitError::NoWorktree(_) | GitError::NoCommit { .. } | GitError::Io { .. } | GitError::Repository(_))) => Err(error),
+        Err(error) => Err(error),
     }
 }
 

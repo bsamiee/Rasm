@@ -25,13 +25,14 @@ bench   = false
 bstr                     = { workspace = true, features = ["std"], public = true }
 either.workspace         = true
 fs-err.workspace         = true
-gix.workspace            = true
+gix                      = { workspace = true, public = true }
 gix-actor.workspace      = true
 gix-config.workspace     = true
 gix-error                = { workspace = true, public = true }
 gix-hash                 = { workspace = true, public = true }
+gix-index.workspace      = true
 gix-path.workspace       = true
-gix-ref.workspace        = true
+gix-ref                  = { workspace = true, public = true }
 gix-url                  = { workspace = true, public = true }
 itertools.workspace      = true
 rasm-files.workspace     = true

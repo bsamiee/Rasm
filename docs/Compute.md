@@ -150,7 +150,7 @@ A base is the named Boat snapshot `bp-<project>`, shared by the machine pools of
 
 ## [05]-[TRANSFERS]
 
-1. Navgan captures the working tree through a temporary Git index. Clean trees reuse HEAD. Head-only sync sends the current commit and any uncommitted changes. Full history adds ancestors, tags and the default remote branch for commands such as `nx affected`.
+1. Navgan captures the working tree through a temporary Git index. Clean trees reuse HEAD. Head-only sync sends the current commit and any uncommitted changes. Full history adds available ancestors, tags and the default remote branch for commands such as `nx affected`. Shallow checkouts carry their history boundaries to the sandbox.
 2. The client sends missing Git objects using a thin pack. Large packs can use a signed upload, with SSH as fallback. If the receiver lacks a required base object, the client retries once with a full pack. A fresh sandbox needs no GitHub clone.
 3. The runner applies changed files, leaves identical paths with their existing modification times, runs preparation and starts the command in the caller's relative working directory.
 4. Navgan maps the sandbox checkout path in command output to the local checkout. Tracked changes return as a Git patch. Navgan applies independent changes and leaves conflicting files untouched.

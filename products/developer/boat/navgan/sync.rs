@@ -28,10 +28,12 @@ pub(crate) const DEFAULT_BRANCHES: &[&str] = &["main", "master"];
 #[serde_as]
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
-pub(crate) struct Held {
+pub(crate) struct MirrorState {
     pub(crate) mode: History,
     #[serde_as(as = "Vec<DisplayFromStr>")]
     pub(crate) known: Vec<ObjectId>,
+    #[serde_as(as = "Vec<DisplayFromStr>")]
+    pub(crate) shallow: Vec<ObjectId>,
     pub(crate) refs_digest: Option<String>,
 }
 

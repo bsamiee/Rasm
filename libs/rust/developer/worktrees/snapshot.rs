@@ -1,9 +1,9 @@
-use std::io;
+use std::io::{self, BufWriter, Write as _};
 use std::path::Path;
 
 use bstr::ByteSlice as _;
-use gix::Commit;
 use gix::config::tree::Core;
+use gix::{Commit, Repository};
 use gix_actor::SignatureRef;
 use gix_hash::ObjectId;
 use gix_path::env;
@@ -27,24 +27,18 @@ pub struct Snapshot<'tree> {
 impl<'tree> Snapshot<'tree> {
     pub fn capture(worktree: &'tree Worktree, namespace: &str, revision: Option<ObjectId>) -> Result<Self, GitError> {
         let repo = worktree.repo.to_thread_local();
-        match revision {
-            Some(head) => Ok(Self { worktree, head, branch: None, tree: repo.find_commit(head)?.tree_id()?.detach(), commit: head, added: Vec::new(), excludes: [Vec::new(), Vec::new()] }),
-            None => {
-                let _lock = worktree.lock(namespace)?;
-                let (head, branch) = worktree.head()?;
-                let base = repo.find_commit(head)?;
-                let (tree, added) = capture_index(worktree, head)?;
-                let mut configured = |key: &str| env::var(key).filter(|path| !path.is_empty());
-                let global = repo.config_snapshot().trusted_path(Core::EXCLUDES_FILE)?.or_else(|| env::xdg_config("ignore", &mut configured));
-                let read = |path: &Path| rasm_files::read_optional(path).map(Option::unwrap_or_default).map_err(GitError::io("reading Git exclusions"));
-                let excludes = [global.map(|path| worktree.root.join(path)).as_deref().map(read).transpose()?.unwrap_or_default(), read(&repo.common_dir().join("info/exclude"))?];
-                let commit = (tree != base.tree_id()?.detach()).then(|| record(worktree, &base, namespace, tree)).transpose()?.unwrap_or(head);
-                Ok(Self { worktree, head, branch, tree, commit, added, excludes })
-            }
-        }
+        let live = revision.is_none();
+        let _lock = live.then(|| worktree.lock(namespace)).transpose()?;
+        let (head, branch) = revision.map_or_else(|| worktree.head(), |head| Ok((head, None)))?;
+        let base = repo.find_commit(head)?;
+        let committed_tree = base.tree_id()?.detach();
+        let (tree, added) = live.then(|| capture_index(worktree, &base)).transpose()?.unwrap_or((committed_tree, Vec::new()));
+        let excludes = live.then(|| exclusions(&repo, &worktree.root)).transpose()?.unwrap_or_default();
+        let commit = (tree != committed_tree).then(|| record(worktree, &base, namespace, tree)).transpose()?.unwrap_or(head);
+        Ok(Self { worktree, head, branch, tree, commit, added, excludes })
     }
 
-    pub fn added(&self) -> impl Iterator<Item = &[u8]> { self.added.split(|&byte| byte == 0).filter(|path| !path.is_empty()) }
+    pub fn staged_additions(&self) -> impl Iterator<Item = &[u8]> { self.added.split(|&byte| byte == 0).filter(|path| !path.is_empty()) }
 
     pub fn excludes(&self) -> impl Iterator<Item = &[u8]> {
         self.excludes.iter().flat_map(|bytes| bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes).lines()).filter(|line| !line.is_empty() && !line.starts_with(b"#"))
@@ -53,17 +47,32 @@ impl<'tree> Snapshot<'tree> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn capture_index(worktree: &Worktree, head: ObjectId) -> Result<(ObjectId, Vec<u8>), GitError> {
-    let scratch = tempfile::tempdir_in(worktree.repo.git_dir()).map_err(GitError::io("creating a private Git index directory"))?;
+fn exclusions(repo: &Repository, root: &Path) -> Result<[Vec<u8>; 2], GitError> {
+    let global = repo.config_snapshot().trusted_path(Core::EXCLUDES_FILE)?.or_else(|| env::xdg_config("ignore", &mut |key| env::var(key).filter(|path| !path.is_empty())));
+    let read = |path: &Path| rasm_files::read_optional(path).map(Option::unwrap_or_default).map_err(GitError::io("reading Git exclusions"));
+    Ok([global.map(|path| root.join(path)).as_deref().map(read).transpose()?.unwrap_or_default(), read(&repo.common_dir().join("info/exclude"))?])
+}
+
+fn capture_index(worktree: &Worktree, base: &Commit<'_>) -> Result<(ObjectId, Vec<u8>), GitError> {
+    let repo = base.repo();
+    let scratch = tempfile::tempdir_in(repo.git_dir()).map_err(GitError::io("creating a private Git index directory"))?;
     let index = scratch.path().join("index");
-    let copy = |source: fs_err::File| {
-        let target = fs_err::File::create(&index)?;
-        io::copy(&mut source.file(), &mut target.file())?;
-        target.set_modified(source.metadata()?.modified()?)
+    let file = fs_err::File::create(&index).map_err(GitError::io("creating the private Git index"))?;
+    let mut target = BufWriter::new(&file);
+    let modified = match gix_index::File::at_or_default(&worktree.index, repo.object_hash(), false, gix_index::decode::Options::default()) {
+        Ok(source) => {
+            source.write_to(&mut target, gix_index::write::Options::default())?;
+            source.timestamp().into()
+        }
+        Err(error) => {
+            error.downcast_any_ref::<gix_index::file::init::OpenError>().is_some_and(|err| err.source.kind() == io::ErrorKind::NotFound).ok_or(error)?;
+            let mut source = fs_err::File::open(&worktree.index).map_err(GitError::io("opening the alternate Git index"))?;
+            io::copy(&mut source, &mut target).and_then(|_| source.metadata()?.modified()).map_err(GitError::io("copying the alternate Git index"))?
+        }
     };
-    fs_err::File::open(&worktree.index).map_or_else(|error| (error.kind() == io::ErrorKind::NotFound).ok_or(error), copy).map_err(GitError::io("copying the Git index"))?;
+    target.flush().and_then(|()| file.set_modified(modified)).map_err(GitError::io("writing the private Git index"))?;
     let with_index = |args: &[&str]| run(git(worktree, &["--no-optional-locks", "-c", "core.splitIndex=false"]).env("GIT_INDEX_FILE", &index).args(args));
-    let added = with_index(&["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", &head.to_string(), "--"])?;
+    let added = with_index(&["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", &base.id.to_string(), "--"])?;
     with_index(&["add", "-A"])?;
     Ok((ObjectId::from_hex(with_index(&["write-tree"])?.trim())?, added))
 }

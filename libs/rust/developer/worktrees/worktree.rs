@@ -3,9 +3,9 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use bstr::{BString, ByteSlice as _};
-use gix::ThreadSafeRepository;
 use gix::config::tree::User;
 use gix::remote::Direction;
+use gix::{Repository, ThreadSafeRepository};
 use gix_config::Source;
 use gix_hash::ObjectId;
 use gix_ref::Category;
@@ -21,29 +21,31 @@ use crate::command::{attempt, git, run, text};
 pub struct Worktree {
     pub mut(self) root: PathBuf,
     pub(super) index: PathBuf,
-    pub(super) repo: ThreadSafeRepository,
+    pub mut(self) repo: ThreadSafeRepository,
 }
 
 impl Worktree {
     pub fn discover(directory: &Path) -> Result<Option<Self>, GitError> {
-        match gix::discover_with_environment_overrides(directory) {
-            Err(error) => error.is_not_found().then_some(None).ok_or(GitError::Repository(error)),
-            Ok(mut repo) => {
-                repo.make_paths_absolute()?;
-                let root = repo.workdir().map(fs_err::canonicalize).transpose().map_err(GitError::io("resolving the Git worktree"))?;
-                Ok(root.map(|root| Self { root, index: repo.index_path(), repo: repo.into_sync() }))
-            }
-        }
+        gix::discover_with_environment_overrides(directory).map_or_else(|error| error.is_not_found().then_some(None).ok_or(GitError::Repository(error)), Self::open)
+    }
+
+    pub fn open(mut repo: Repository) -> Result<Option<Self>, GitError> {
+        repo.make_paths_absolute()?;
+        let root = repo.workdir().map(fs_err::canonicalize).transpose().map_err(GitError::io("resolving the Git worktree"))?;
+        Ok(root.map(|root| Self { root, index: repo.index_path(), repo: repo.into_sync() }))
     }
 
     pub fn head(&self) -> Result<(ObjectId, Option<String>), GitError> {
-        let bytes = run(&mut git(self, &["rev-parse", "HEAD^{commit}", "--symbolic-full-name", "HEAD"])).map_err(|error| match error {
-            GitError::Rejected { stderr, .. } => GitError::NoCommit { root: self.root.clone(), stderr },
-            error => error,
-        })?;
-        let mut lines = bytes.lines();
-        let head = ObjectId::from_hex(lines.next().unwrap_or_default())?;
-        Ok((head, lines.next().and_then(|name| name.strip_prefix(Category::LocalBranch.prefix().as_bytes())).map(text)))
+        let repo = self.repo.to_thread_local();
+        let (id, name) = match repo.head() {
+            Ok(head) => {
+                let name = head.referent_name().map(|name| name.as_bstr().to_owned());
+                (head.try_into_peeled_id()?.map(gix::Id::detach), name)
+            }
+            Err(_) => (self.resolve("HEAD")?, attempt(run(&mut git(self, &["symbolic-ref", "-q", "HEAD"])))?.continue_value().map(|name| BString::from(name.trim()))),
+        };
+        let branch = name.as_ref().and_then(|name| name.strip_prefix(Category::LocalBranch.prefix().as_bytes())).map(str::from_utf8).transpose().map_err(gix_error::Error::from_error)?;
+        Ok((id.ok_or_else(|| GitError::NoCommit(self.root.clone()))?, branch.map(str::to_owned)))
     }
 
     pub fn resolve(&self, revision: &str) -> Result<Option<ObjectId>, GitError> {
@@ -69,27 +71,23 @@ impl Worktree {
         Ok(repo.try_find_remote(remote).transpose()?.and_then(|remote| remote.url(Direction::Fetch).cloned()))
     }
 
-    pub fn default_branch(&self, remote: &str, fallbacks: &[&str]) -> Result<Option<(ObjectId, BString)>, GitError> { self.remote_refs(remote, fallbacks, false).map(|(branch, _)| branch) }
+    pub fn default_branch(&self, remote: &str, fallbacks: &[&str]) -> Result<Option<(ObjectId, BString)>, GitError> { self.remote_refs(remote, fallbacks, &[]).map(|(branch, _)| branch) }
 
-    pub(super) fn remote_refs(&self, remote: &str, fallbacks: &[&str], include_tags: bool) -> Result<(Option<(ObjectId, BString)>, Vec<(ObjectId, BString)>), GitError> {
+    pub(super) fn remote_refs(&self, remote: &str, fallbacks: &[&str], additional: &[Category<'_>]) -> Result<(Option<(ObjectId, BString)>, Vec<(ObjectId, BString)>), GitError> {
         let names = iter::chain(["HEAD"], fallbacks.iter().copied()).map(|branch| format!("{}{remote}/{branch}", Category::RemoteBranch.prefix())).collect_vec();
-        let tag_prefix = Category::Tag.prefix();
-        let output = run(git(self, &["for-each-ref", "--format=%(objectname) %(refname) %(symref)", "--"]).args(&names).args(include_tags.then(|| tag_prefix.to_string())))?;
+        let prefixes = additional.iter().map(Category::prefix).collect_vec();
+        let output = run(git(self, &["for-each-ref", "--format=%(objectname) %(refname) %(symref)", "--"]).args(&names).args(prefixes.iter().map(ToString::to_string)))?;
         let rows = output.lines().filter_map(|line| line.splitn(3, |&byte| byte == b' ').collect_array::<3>());
         let decode = |id, name: &[u8]| ObjectId::from_hex(id).map(|id| (id, BString::from(name)));
         let find = |name: &String| rows.clone().find(|[_, branch, _]| *branch == name.as_bytes());
         let symbolic = names.first().and_then(find).filter(|[_, _, target]| !target.is_empty()).map(|[id, _, target]| decode(id, target));
         let fallback = || names.iter().skip(1).find_map(find).map(|[id, name, _]| decode(id, name));
         let branch = symbolic.or_else(fallback).transpose()?;
-        let tags = rows.filter(|[_, name, _]| name.starts_with(tag_prefix.as_bytes())).map(|[id, name, _]| decode(id, name)).collect::<Result<_, _>>()?;
-        Ok((branch, tags))
+        let references = rows.filter(|[_, name, _]| prefixes.iter().any(|prefix| name.starts_with(prefix.as_bytes()))).map(|[id, name, _]| decode(id, name)).collect::<Result<_, _>>()?;
+        Ok((branch, references))
     }
 
     pub fn has_commit(&self, id: ObjectId) -> Result<bool, GitError> { Ok(self.repo.to_thread_local().try_find_header(id)?.is_some_and(|header| header.kind().is_commit())) }
-
-    pub fn is_ancestor(&self, ancestor: ObjectId, descendant: ObjectId) -> Result<bool, GitError> { Ok(self.repo.to_thread_local().is_ancestor(ancestor, descendant)?) }
-
-    pub fn ahead(&self, tip: ObjectId, base: ObjectId) -> Result<usize, GitError> { Ok(self.repo.to_thread_local().ahead_behind_counts(tip, base)?.ahead) }
 
     pub fn tracked_matches(&self, commit: ObjectId) -> Result<bool, GitError> {
         Ok(attempt(run(&mut git(self, &["--no-optional-locks", "diff", "--quiet", "--end-of-options", &commit.to_string(), "--"])))?.is_continue())

@@ -22,7 +22,7 @@ use crate::runner::{Finished, RouteError, Spec};
 use crate::runs::{self, Allocation, Call, End, Outcome, Phases, Record, Started};
 use crate::state::{Lease, LeaseKind, ServiceSpec};
 use crate::stream::Stream;
-use crate::sync::{self, Caller, Held, RunCredentials};
+use crate::sync::{self, Caller, MirrorState, RunCredentials};
 use crate::transport::{TransferError, shell_quote};
 use crate::{Context, system, telemetry};
 
@@ -168,7 +168,7 @@ impl Run<'_> {
         dispatch::drive(self, spec, &credentials, connection)
     }
 
-    fn ended(&mut self, connection: &Connection<'_>, ran: Ran) -> (u8, Option<Held>) {
+    fn ended(&mut self, connection: &Connection<'_>, ran: Ran) -> (u8, Option<MirrorState>) {
         let status = ran.mirrored.end.as_ref().map(|finished| finished.exit_code);
         let copy_back = outcome::copied_back(self, connection, &ran);
         let brought = super::fetch::bring_back(&connection.taken.target, &self.record.caller.paths);

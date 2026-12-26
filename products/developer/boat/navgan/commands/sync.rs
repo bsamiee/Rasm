@@ -14,7 +14,7 @@ use crate::pool::{Pool, Want};
 use crate::project::Workspace;
 use crate::runner::Spec;
 use crate::state::{Lease, LeaseKind};
-use crate::sync::{self, Held, PackRoute};
+use crate::sync::{self, MirrorState, PackRoute};
 use crate::transport::TransferError;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -51,7 +51,7 @@ pub(super) fn run(ctx: &Context, revision: Option<&str>) -> Result<u8, AppError>
     status
 }
 
-fn synced(ctx: &Context, connection: &mut Connection<'_>, began: Instant) -> Result<Held, AppError> {
+fn synced(ctx: &Context, connection: &mut Connection<'_>, began: Instant) -> Result<MirrorState, AppError> {
     let Pool { workspace, project, .. } = connection.pool;
     let history = project.config.sync.history;
     let snapshot = workspace.snapshot()?;
