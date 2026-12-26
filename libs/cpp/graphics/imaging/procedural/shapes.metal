@@ -189,9 +189,9 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
         const bool read = side == 0U || !facing_of(slot).upright();
         return Tap{placed(slot, copies.latest[slot].offset + pixel * beside[side]) / copies.latest[slot].scale, slot, side, read ? parameters.program.count : 0U};
     };
-    fold_groups(Steps<copies_steps>(), count * copies_taps, Field_stack<>{instructions}, opened, [&](const Tap tap, const uint step, const Field_stack<> held) {
+    fold_groups(Steps<copies_steps>(), count * copies_taps, Field_stack<>{instructions}, opened, [&](const Tap tap, const uint step, const Field_stack<> held) __attribute__((always_inline)) {
         const Field_stack<> stack = (step == 0U ? Field_stack<>{instructions} : held).stepped(tap.point);
-        const auto closed = [&] {
+        const auto closed = [&]() __attribute__((always_inline)) {
             const float scale = copies.latest[tap.slot].scale;
             const float risen = (tap.side % 2U == 1U ? scale : -scale) * stack.samples[0].distance;
             copies.fields[tap.slot] = tap.side == 0U ? Field_sample{stack.samples[0].distance * scale, stack.samples[0].width * scale} : copies.fields[tap.slot];
@@ -200,7 +200,7 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
         };
         return step + 1U == tap.count ? closed() : stack;
     });
-    const auto styled = [&](const uint slot) {
+    const auto styled = [&](const uint slot) __attribute__((always_inline)) {
         return with<&Shape_layer::band>(style, style.band * (facing_of(slot).upright() ? 1.0F : metal::max(metal::length(copies.slopes[slot]) / pixel, 1.0F)));
     };
     const auto oriented = [&](const uint slot) { return inverted ? field_inverted(copies.fields[slot]) : copies.fields[slot]; };

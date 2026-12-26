@@ -512,23 +512,25 @@ auto set_apertures(Scene& state,
     Clock::time_point now) -> std::expected<void, values::Rhino_error> {
     const auto channel = values::borrowed(pipeline.ChannelAttrs()).transform(&CChannelAttributes::m_nActiveChannel).value_or(0U);
     const bool live = !output_pass(pipeline) && !pipeline.InQuickDrawSurface() && !pipeline.IsCloned();
-    return values::require(live && channel_stages.decode(channel) == stage, values::Rhino_error::declined).and_then([&] { return state.lists.copy(handle); }).and_then([&](const std::shared_ptr<List>& list) {
-        return values::require(list->current(definition) && list->read_depth() == 0U, values::Rhino_error::mismatched).and_then([&] {
-            return list->read(now, [&] {
-                return values::present(in_frame(*list, pipeline, now, false, false), values::Rhino_error::declined).and_then([&](Evaluation& evaluation) {
-                    std::erase_if(evaluation.apertures, [channel](const Aperture_batch& batch) { return batch.channel == channel; });
-                    const auto copy = [&] {
-                        const auto target = viewport::viewport_of(evaluation.viewport);
-                        const bool visible = target && target->ViewportId() == evaluation.view.id && target->DocumentRuntimeSerialNumber() == evaluation.view.document
-                                             && !magic_enum::enum_flags_test(list->rows->presence, rhino_presence_flags_hidden) && hosted(state, list->handle, *target, &Host::shows);
-                        return values::require(visible && std::ranges::all_of(apertures, [&](const auto& row) { return usable(*list->rows, row, vertices); }), values::Rhino_error::mismatched)
-                            .transform([&] { evaluation.apertures.emplace_back(apertures | std::ranges::to<std::vector>(), vertices | std::ranges::to<std::vector>(), stage, channel); });
-                    };
-                    return apertures.empty() ? values::all() : copy();
+    return values::require(live && channel_stages.decode(channel) == stage, values::Rhino_error::declined)
+        .and_then([&] { return state.lists.copy(handle); })
+        .and_then([&](const std::shared_ptr<List>& list) {
+            return values::require(list->current(definition) && list->read_depth() == 0U, values::Rhino_error::mismatched).and_then([&] {
+                return list->read(now, [&] {
+                    return values::present(in_frame(*list, pipeline, now, false, false), values::Rhino_error::declined).and_then([&](Evaluation& evaluation) {
+                        std::erase_if(evaluation.apertures, [channel](const Aperture_batch& batch) { return batch.channel == channel; });
+                        const auto copy = [&] {
+                            const auto target = viewport::viewport_of(evaluation.viewport);
+                            const bool visible = target && target->ViewportId() == evaluation.view.id && target->DocumentRuntimeSerialNumber() == evaluation.view.document
+                                                 && !magic_enum::enum_flags_test(list->rows->presence, rhino_presence_flags_hidden) && hosted(state, list->handle, *target, &Host::shows);
+                            return values::require(visible && std::ranges::all_of(apertures, [&](const auto& row) { return usable(*list->rows, row, vertices); }), values::Rhino_error::mismatched)
+                                .transform([&] { evaluation.apertures.emplace_back(apertures | std::ranges::to<std::vector>(), vertices | std::ranges::to<std::vector>(), stage, channel); });
+                        };
+                        return apertures.empty() ? values::all() : copy();
+                    });
                 });
             });
         });
-    });
 }
 
 auto aperture_hit(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection) -> std::optional<Hit> { return sample_apertures(list, viewport, pointer, selection); }

@@ -209,7 +209,7 @@ inline auto diffraction_intensity(const Diffraction_spread spread, const float2 
             const auto subpixel_position = [&](const int lane) { return offset + places(index[lane]).square - 0.5F; };
             const float4 frequency = scale / metal::mix(float4(1.0F), at.length / photopic_wavelength, spread.dispersion);
             return use_airy_integral ? float4(airy_pixel_energy(frequency.x), airy_pixel_energy(frequency.y), airy_pixel_energy(frequency.z), airy_pixel_energy(frequency.w))
-                        : power(frequency, metal::transpose(metal::float4x2(subpixel_position(0), subpixel_position(1), subpixel_position(2), subpixel_position(3))));
+                                     : power(frequency, metal::transpose(metal::float4x2(subpixel_position(0), subpixel_position(1), subpixel_position(2), subpixel_position(3))));
         };
         return observed(range, illuminant_d65, light).reflectance(spread.gamut);
     };

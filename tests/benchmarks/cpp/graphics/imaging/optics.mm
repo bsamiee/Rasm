@@ -618,7 +618,7 @@ auto local_tone_workload(const Compute_harness& harness, const benchmark::State&
 auto warped_workload(const Compute_harness& harness, const benchmark::State& state, Warp_kind kind) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const auto samples = static_cast<std::uint32_t>(state.range(2));
-    const float weight = static_cast<float>(samples);
+    const auto weight = static_cast<float>(samples);
     const auto maps = [&](std::uint32_t at) { return warp_maps_of(kind, extent, 1.0F + 0.25F * static_cast<float>(at)); };
     const auto upload = [&](const auto& record, const auto& steps) {
         const auto bytes = record_bytes(record, steps);
@@ -643,8 +643,14 @@ auto warped_workload(const Compute_harness& harness, const benchmark::State& sta
         };
         return lift(
             [&](const std::vector<id<MTLTexture>>& points, const std::vector<id<MTLTexture>>& sums, const std::vector<id<MTLBuffer>>& fields) {
-                const auto record = record_bytes(Placed_map_parameters{.map = map_of(coordinate_map_code_placed),
-                    .center = table_handle(points[0]), .left = table_handle(points[1]), .right = table_handle(points[2]), .top = table_handle(points[3]), .bottom = table_handle(points[4])});
+                const auto record = record_bytes(Placed_map_parameters{
+                    .map = map_of(coordinate_map_code_placed),
+                    .center = table_handle(points[0]),
+                    .left = table_handle(points[1]),
+                    .right = table_handle(points[2]),
+                    .top = table_handle(points[3]),
+                    .bottom = table_handle(points[4])
+                });
                 return upload(settings(1U), sampled(record)).and_then([&](id<MTLBuffer> buffer) {
                     return sampled_workload(harness, extent, sums[(samples - 1U) % sums.size()], {.alpha = metal_pixel_alpha_premultiplied}, [&](id<MTLTexture> source) {
                         const auto dispatch = [&](std::size_t index) -> Step {
@@ -661,7 +667,9 @@ auto warped_workload(const Compute_harness& harness, const benchmark::State& sta
                     });
                 });
             },
-            planes(offsets.size()), planes(std::min(samples, 2U)), test::metal::collected(std::views::indices(samples * offsets.size()) | std::views::transform(coordinates)));
+            planes(offsets.size()),
+            planes(std::min(samples, 2U)),
+            test::metal::collected(std::views::indices(samples * offsets.size()) | std::views::transform(coordinates)));
     };
     return kind == Warp_kind::turbulence ? placed() : grouped();
 }

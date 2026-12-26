@@ -8,7 +8,7 @@ import { evaluate } from '@rasm/nx/evaluate';
 import { Plugin } from '@rasm/nx/plugin';
 import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, Effect, Function, Match, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Function, Match, Number, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { matchGlobPaths } from 'nx/src/native';
 import { openSolution } from '#/open-solution';
 import { resolveConfig } from '#/resolve-config';
@@ -50,6 +50,12 @@ const KnipPlugins = Schema.Struct({
     ),
 });
 const JscpdJson = Schema.fromJsonString(Schema.Struct({ pattern: Schema.String.pipe(Schema.NullOr, Schema.optionalKey), ignore: Schema.Array(Schema.String).pipe(Schema.optionalKey) }));
+const SolutionAnswer = Schema.Struct({
+    configs: Schema.Array(Schema.Struct({ path: Schema.String, files: Schema.Array(Schema.String), types: Schema.Array(Schema.String), references: Schema.Array(Schema.String) })),
+    tracked: Schema.Array(Schema.String),
+    installed: Schema.Array(Schema.String),
+    listings: Schema.Array(Schema.String),
+});
 const decodeKnipPlugins = Schema.decodeUnknownEffect(KnipPlugins);
 const decodePaths = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 
@@ -79,15 +85,46 @@ const plugin = Plugin({
         const present = (config: string) => existsSync(join(workspaceRoot, config));
         const sourcesOf = Map.groupBy(present(SOLUTION) ? (yield* glob(['**/*.{ts,tsx,mts,cts}'])).flat() : [], owner);
         const compiles = missed.some((file) => sourcesOf.has(posix.dirname(file)));
-        const programs = compiles ? yield* openSolution(workspaceRoot, context.options.compiler, SOLUTION).pipe(Effect.map(Struct.get('parsedConfigs')), Effect.scoped) : [];
-        const runtimes = programs.map(({ files, options, path, references }) => {
+        const solutionAnswer = compiles
+            ? yield* context
+                  .answers({
+                      name: `${context.pluginName}-solution`,
+                      key: context.options.compiler,
+                      schema: SolutionAnswer,
+                      files: [SOLUTION],
+                      tracks: ({ tracked, installed, listings }) => ({ sources: tracked, installed, listings }),
+                      answer: () =>
+                          Effect.result(
+                              openSolution(workspaceRoot, context.options.compiler, SOLUTION).pipe(
+                                  Effect.map(({ parsedConfigs }) => {
+                                      const chains = parsedConfigs.map(({ path }) => Plugin.extendedConfigs(path));
+                                      const [workspaceConfigs, installedConfigs] = Array.partition(new Set(chains.flatMap(Struct.get('read'))), (file) => Result.liftPredicate(relativize(file), NxWorkspace.isWorkspacePath, () => file));
+                                      const unreadable = chains.flatMap(Struct.get('unreadable')).map(relativize);
+                                      return {
+                                          configs: parsedConfigs.map(({ path, files, options, references }) => ({ path, files: [...files], types: [...(options.types ?? [])], references: [...references] })),
+                                          tracked: Array.dedupe([SOLUTION, ...workspaceConfigs, ...unreadable]).map(escapeGlob),
+                                          installed: Array.dedupe([...installedConfigs, ...Array.fromNullishOr(NxWorkspace.findManifest(context.options.compiler, base))]),
+                                          listings: ['**/*.{ts,tsx,mts,cts}', ...Array.dedupe(workspaceConfigs.map((configFile) => posix.join(escapeGlob(posix.dirname(configFile)), '*.json')))],
+                                      };
+                                  }),
+                                  Effect.scoped,
+                              ),
+                          ).pipe(Effect.map((result) => ({ [SOLUTION]: result }))),
+                  })
+                  .pipe(
+                      Effect.flatMap((answers) => Effect.fromNullishOr(answers.get(SOLUTION))),
+                      Effect.flatMap(Effect.fromResult),
+                  )
+            : undefined;
+        const programs = solutionAnswer?.configs ?? [];
+        const runtimes = programs.map(({ files, types, path, references }) => {
             const extendedConfigs = Plugin.extendedConfigs(path);
             return {
                 path,
                 references,
                 ...extendedConfigs,
                 projects: new Set(files.values().map((file) => owner(relativize(file)))),
-                types: options.types ?? [],
+                types,
                 lists: extendedConfigs.read.flatMap((config) => {
                     const fileLists = readJsonFile<Partial<Record.ReadonlyRecord<(typeof FILE_LISTS)[number], readonly string[]>>>(config);
                     return FILE_LISTS.flatMap((field) =>
@@ -244,8 +281,9 @@ const plugin = Plugin({
                     installed: [...Option.toArray(oxlintManifest), ...lintConfigs.flatMap(Struct.get('installed'))],
                 };
             });
+            const executorSync = members.get(root)?.manifest.executors === undefined ? {} : { syncGenerators: [context.nxExecutor('executor-schemas')] };
             const compileTarget = (folder: string, options: object, description: string) =>
-                ({ executor: executor('build'), options: { compiler: context.options.compiler, outDir: posix.join(folder, context.options.outDir), ...options }, ...target, outputs: ['{options.outDir}'], metadata: { description } }) satisfies TargetConfiguration;
+                ({ executor: executor('build'), options: { compiler: context.options.compiler, outDir: posix.join(folder, context.options.outDir), ...options }, ...target, ...executorSync, outputs: ['{options.outDir}'], metadata: { description } }) satisfies TargetConfiguration;
             const rows: readonly Plugin['TargetRow'][] = [
                 hasBuildTarget(root)
                     ? { verb: 'build', technology: 'typescript', target: compileTarget(root, {}, 'Checks the project and emits the JavaScript and declarations its tarball holds') }
@@ -262,7 +300,13 @@ const plugin = Plugin({
                             verb: 'check',
                             merge: true,
                             technology: 'oxlint',
-                            target: { ...commonTarget, options: { ...data.options, ...(data.typeCheck && { typeCheck: true }) }, cache: true, metadata: { description: data.typeCheck ? 'Checks Oxlint rules and TypeScript diagnostics in the editor program' : 'Checks Oxlint rules on project files', help: command } },
+                            target: {
+                                ...commonTarget,
+                                ...(data.typeAware && { weight: Number.min(4, context.cores) }),
+                                options: { ...data.options, ...(data.typeCheck && { typeCheck: true }) },
+                                cache: true,
+                                metadata: { description: data.typeCheck ? 'Checks Oxlint rules and TypeScript diagnostics in the editor program' : 'Checks Oxlint rules on project files', help: command },
+                            },
                         },
                         {
                             verb: 'fix',
@@ -503,6 +547,7 @@ const plugin = Plugin({
                                   technology: 'npm',
                                   target: {
                                       executor: executor('pack'),
+                                      ...(manifest?.executors !== undefined && { syncGenerators: [context.nxExecutor('executor-schemas')] }),
                                       options: { outputPath: archive, outDir: context.options.outDir, ...(packageFiles !== undefined && { files: packageFiles }) },
                                       dependsOn: ['...', ...(hasBuildTarget(root) ? [targetName('build')] : []), codegen],
                                       cache: true,

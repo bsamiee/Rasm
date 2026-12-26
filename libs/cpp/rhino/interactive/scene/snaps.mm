@@ -218,10 +218,9 @@ auto snap(List& list, const CRhinoObject& object, const CRhinoSnapContext& conte
     const auto requested = [&] {
         const auto owner = context.m_view == nullptr ? document : context.m_view->DocumentRuntimeSerialNumber();
         const auto found = viewport::resolve_viewport(owner, std::bit_cast<rhino_uuid>(context.m_snap_viewport_id));
-        return found ? &found->get() : nullptr;
+        return found ? std::optional<const CRhinoViewport&>{found->get()} : std::nullopt;
     };
-    const auto viewport = values::borrowed<const CRhinoViewport>(
-        ON_UuidIsNil(context.m_snap_viewport_id) ? (context.m_view == nullptr ? nullptr : &context.m_view->ActiveViewport()) : requested());
+    const auto viewport = ON_UuidIsNil(context.m_snap_viewport_id) ? values::borrowed<const CRhinoViewport>(context.m_view == nullptr ? nullptr : &context.m_view->ActiveViewport()) : requested();
     return &object != context.m_do_not_snap_to_me && list.read(now, [&] {
         return viewport
             .and_then([&](const CRhinoViewport& port) {

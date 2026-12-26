@@ -24,19 +24,18 @@ class MaterialLibraryHook(BuildHookInterface[BuilderConfig]):
             return str(shaders), str(shaders.with_suffix(".json")), str(shaders.with_name(f"lib{shaders.stem}.dylib"))
 
         target = Path("materials/shaders/materials.metallib")
-        held = Path(self.root, target)
-        project, meshes = self.config["projects"]
-        roots = (root for root in Path(self.root).parents if (root / "CMakePresets.json").is_file())
-        build = next((root / ".artifacts" / "cmake" / "xcode" for root in roots), None)
-        native = target.with_name("libmeshes.dylib")
-        shaders, geometry = (
-            (held, Path(self.root, native))
-            if held.is_file() or build is None
-            else (build / project / f"{project}.metallib", build / meshes / f"lib{meshes}.dylib")
-        )
-        self.build_config.build_force_include.update(zip((*files(shaders), str(geometry)), (*files(target), str(native)), strict=True))
         if self.target_name == "wheel":
             build_data.update(infer_tag=True, pure_python=False)
+        if Path(self.root, target).is_file():
+            return
+
+        project, meshes = self.config["projects"]
+        root = next(root for root in Path(self.root).parents if (root / "CMakePresets.json").is_file())
+        build = root / ".artifacts" / "cmake" / "xcode"
+        shaders = build / project / f"{project}.metallib"
+        geometry = build / meshes / f"lib{meshes}.dylib"
+        self.build_config.build_force_include.update(zip(files(shaders), files(target), strict=True))
+        self.build_config.build_force_include[str(geometry)] = str(target.with_name("libmeshes.dylib"))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -141,7 +141,7 @@ static inline auto air_path(const float projection, const shading::Ray_interval 
 }
 
 template <typename Direct, typename Diffuse>
-static inline auto sky_radiance(
+[[gnu::always_inline]] static inline auto sky_radiance(
     const float3 origin, const float3 ray, const float farthest, const float3 sun, const shader_sky_medium medium, const uint samples, const float2 phases, const Direct direct, const Diffuse diffuse)
     -> shading::Transported {
     const float radius = metal::precise::length(origin);
@@ -167,7 +167,8 @@ static inline auto sky_radiance(
 
 // --- [LOOKUPS]
 
-static inline auto solar_transport(const float3 point, const float3 sun, const shader_sky_medium medium, const metal::texture2d<float> depth, const float radius = 0.0F) -> float3 {
+[[gnu::always_inline]] static inline auto solar_transport(const float3 point, const float3 sun, const shader_sky_medium medium, const metal::texture2d<float> depth, const float radius = 0.0F)
+    -> float3 {
     const Transmittance_mapping mapping = Transmittance_mapping::covering(medium);
     const float distance = metal::precise::length(point);
     const float projection = metal::dot(point, sun);

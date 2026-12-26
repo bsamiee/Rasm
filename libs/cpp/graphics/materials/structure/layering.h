@@ -175,14 +175,13 @@ struct Ply_section {
             const Dual<2> bond = reach - beyond;
             const Surface_state other = beyond.value > 0.0F ? ply(neighbor) : face;
             const Surface_state seam = bond.value > 0.0F ? binder(metal::min(index, neighbor)) : face;
-            const auto section = [&](const auto a, const auto b, const auto glue) {
-                return a + (b - a) * beyond + (glue - a) * bond;
-            };
+            const auto section = [&](const auto a, const auto b, const auto glue) { return a + (b - a) * beyond + (glue - a) * bond; };
             const Surface_state sides = face.replaced(other.surface, safe_div(beyond.value, 1.0F - bond.value), other.constituent);
             return sides.replaced(seam.surface, bond, seam.constituent)
-                .with<&Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::local_visibility, &Surface_state::element>(
-                    section(face.height, other.height, seam.height), section(face.coat, other.coat, seam.coat),
-                    section(face.pores, other.pores, seam.pores).value, section(face.local_visibility, other.local_visibility, seam.local_visibility).value,
+                .with<&Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::local_visibility, &Surface_state::element>(section(face.height, other.height, seam.height),
+                    section(face.coat, other.coat, seam.coat),
+                    section(face.pores, other.pores, seam.pores).value,
+                    section(face.local_visibility, other.local_visibility, seam.local_visibility).value,
                     bond.value > 0.5F ? seam.element : face.element);
         };
         return reach.value > 0.0F ? bonded() : face;

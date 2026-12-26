@@ -68,6 +68,7 @@ auto transposed(const uint bits, const uint lane) -> uint {
         uint coverage;
         uint checkpoint;
     };
+
     struct Counts {
         uint segments;
         uint dense;
@@ -85,8 +86,13 @@ auto transposed(const uint bits, const uint lane) -> uint {
         const Counts counts = fold(steps, Counts{}, [&](const uint column, const Counts sum) {
             const uint count = held[column].count;
             const bool partitioned = count > vector_dense_segments;
-            return Counts{metal::addsat(sum.segments, count), sum.dense + uint(count > vector_tile_segments && !partitioned), metal::max(sum.most, count),
-                sum.coverage + coverage_planes(count), sum.checkpoints + uint(partitioned)};
+            return Counts{
+                metal::addsat(sum.segments, count),
+                sum.dense + uint(count > vector_tile_segments && !partitioned),
+                metal::max(sum.most, count),
+                sum.coverage + coverage_planes(count),
+                sum.checkpoints + uint(partitioned)
+            };
         });
         const Row start{
             0,

@@ -74,9 +74,7 @@ inline auto material_terrazzo::operator()(const Surface_state substrate) const -
             const material_particle_kind stone = chips.parts[index].kind;
             return other.with<&Surface_state::surface, &Surface_state::constituent>(polished(chips.surface(section, stone), stone.abrasion), 2U + index).raised(Dual<2>(-wear * stone.abrasion));
         };
-        return weights.x > 0.0F
-                   ? slab()
-                   : other.with<&Surface_state::surface, &Surface_state::constituent>(polished(surfaced(stated(strip, binder)), 1.0F), 2U + uint(material_particle_kinds));
+        return weights.x > 0.0F ? slab() : other.with<&Surface_state::surface, &Surface_state::constituent>(polished(surfaced(stated(strip, binder)), 1.0F), 2U + uint(material_particle_kinds));
     };
     const Dual<2> area = unit_coverage(ground.edge);
     const Surface_state inside = area.value > 0.0F ? poured() : ground;

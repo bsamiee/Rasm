@@ -77,10 +77,7 @@ class Plate(msgspec.Struct, frozen=True):
         def row(y: float, /) -> tuple[MaterialMaps, Plane]:
             points = numpy.column_stack((columns, numpy.full_like(columns, y)))
             lanes = self.formed(points, width)
-            maps = MaterialMaps.of(self.listing, (
-                (name, lanes[None, :, channel.property : channel.property + channel.lanes].copy())
-                for name, channel in stored.items()
-            ))
+            maps = MaterialMaps.of(self.listing, ((name, lanes[None, :, channel.property : channel.property + channel.lanes].copy()) for name, channel in stored.items()))
             return maps, lanes[:, -4:].copy()
 
         with ThreadPoolExecutor() as pool:
@@ -103,10 +100,9 @@ class Plate(msgspec.Struct, frozen=True):
         points = numpy.random.default_rng(1).random((64 * 64, 2), numpy.float32) * patch.across + patch.origin
         means = numpy.array([self.formed(points, width)[:, -4:-1].mean(0) for width in (0.25e-3, 1e-3, 4e-3)])
         width = patch.across / patch.texels
-        shifted = [
-            xyz_to_oklab(self.formed(points + (shift * width / 16.0, 0.0), width)[:, -4:-1] @ BT709_RGB_TO_XYZ.T)[..., 0] for shift in range(16)
-        ]
+        shifted = [xyz_to_oklab(self.formed(numpy.add(points, (shift * width / 16.0, 0.0)), width)[:, -4:-1] @ BT709_RGB_TO_XYZ.T)[..., 0] for shift in range(16)]
         return {"drift": float(numpy.ptp(means, 0).max() / max(float(means.mean()), 1e-4)), "flicker": float(numpy.std(shifted, 0).mean())}
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -144,10 +140,7 @@ def formed(plate: Plate, patch: Patch, /) -> tuple[Outcome[bpy.types.Material], 
     """Bakes a patch into a material, with its color, roughness and height in meters and what makes it void."""
     maps, appearance = plate.baked(patch)
     terms = SurfaceFields.from_maps(maps, uv_map="UVMap", name="plate").outputs(1.0)
-    planes = {
-        Channel.COLOR: appearance[..., :3], Channel.ROUGHNESS: appearance[..., 3],
-        Channel.HEIGHT: numpy.broadcast_to(maps["coat_height"][..., 0], maps.extent),
-    }
+    planes = {Channel.COLOR: appearance[..., :3], Channel.ROUGHNESS: appearance[..., 3], Channel.HEIGHT: numpy.broadcast_to(maps["coat_height"][..., 0], maps.extent)}
     motion = plate.moved(patch) if patch.frames[0].moving else {}
     facts = Facts(faults=faults(maps, planes[Channel.COLOR]), motion=motion, settings={"binary": plate.binary})
     return installed(terms["surface"], terms["displacement"], terms.get("thickness")), planes, facts
@@ -256,9 +249,6 @@ def lit(scene: bpy.types.Scene, frame: Frame, light: Light, across: float, /) ->
 
     Lamps are suns of the angle each spans, which light the whole patch alike and turn with a film.
     The first stands where the plane mirrors it into the camera in a view that asks for it.
-
-    Raises:
-        TypeError: Lamp Blender made of another type than it was asked for.
     """
     rig, shot = light.rig, frame.shot
     previous = tuple(held for held in scene.objects if held.name.startswith("lit"))
@@ -279,6 +269,7 @@ def lit(scene: bpy.types.Scene, frame: Frame, light: Light, across: float, /) ->
                 placed(scene, "lit", sun).rotation_euler = toward(elevation, azimuth).to_track_quat("Z", "Y").to_euler()
             case refused:
                 raise TypeError(refused)
+
     seq.iter(placed_lamp)(enumerate(rig.lamps))
     match rig.flag:
         case None:
@@ -317,6 +308,7 @@ def mapped(channel: Channel, plane: Plane, path: Path, /) -> None:
     image.file_format = "PNG"
     image.save(filepath=str(path))
 
+
 # --- [RENDERING]
 
 
@@ -328,12 +320,17 @@ def rendered(here: Path, shared: Path, /) -> None:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.data.scenes.new("patch")
     cycles: dict[str, str | int | bool] = {"device": "CPU", "use_denoising": False, "samples": 64}
-    required(assigned(scene, {
-        ("render", "engine"): "CYCLES",
-        ("display_settings", "display_device"): "sRGB",
-        ("view_settings", "view_transform"): "Standard",
-        **{("cycles", name): value for name, value in cycles.items()},
-    }))
+    required(
+        assigned(
+            scene,
+            {
+                ("render", "engine"): "CYCLES",
+                ("display_settings", "display_device"): "sRGB",
+                ("view_settings", "view_transform"): "Standard",
+                **{("cycles", name): value for name, value in cycles.items()},
+            },
+        )
+    )
     scene.render.use_persistent_data = True
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format, scene.render.image_settings.color_mode = "PNG", "RGB"
@@ -345,13 +342,14 @@ def rendered(here: Path, shared: Path, /) -> None:
     seq.iter(lambda channel: numpy.save(out / f"{channel}.npy", planes[channel], allow_pickle=False))(channel for channel in planes if first.crop or first.view is View.MAPS)
     settings = {
         **{name.removeprefix("use_"): str(resolve_path(scene, ("cycles", name), coerce=True)) for name in cycles},
-        "exposure": str(scene.view_settings.exposure), "gamma": str(scene.view_settings.gamma),
-        "look": scene.view_settings.look, "view_transform": scene.view_settings.view_transform,
+        "exposure": str(scene.view_settings.exposure),
+        "gamma": str(scene.view_settings.gamma),
+        "look": scene.view_settings.look,
+        "view_transform": scene.view_settings.view_transform,
         **facts.settings,
     }
     produced = msgspec.structs.replace(
-        facts, settings=settings, renderer=f"Blender {bpy.app.version_string} {bpy.app.build_hash.decode()} {scene.render.engine}",
-        output_transform=scene.display_settings.display_device,
+        facts, settings=settings, renderer=f"Blender {bpy.app.version_string} {bpy.app.build_hash.decode()} {scene.render.engine}", output_transform=scene.display_settings.display_device
     )
     out.joinpath("facts.json").write_bytes(msgspec.json.encode(produced))
 
@@ -366,6 +364,7 @@ def rendered(here: Path, shared: Path, /) -> None:
 
     seq.iter(exposed)(job.patch.frames)
 
+
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
@@ -375,6 +374,8 @@ def drawn(shared: str, /) -> None:
     root.joinpath("out").mkdir()
     seq.iter(lambda folder: rendered(folder, root))(sorted(root.joinpath("jobs").iterdir()))
 
+
 # --- [EXPORTS] --------------------------------------------------------------------------
+
 
 __all__ = ["drawn"]

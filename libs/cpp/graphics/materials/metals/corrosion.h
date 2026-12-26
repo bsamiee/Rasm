@@ -195,7 +195,9 @@ inline auto material_corrosion::over(const Surface_state held, const Front opene
         const Dual<2> loss = loss_after(first_year, system.metal, since);
         const auto layer = [&](const material_corrosion_product& product, const Deposit_variation place) -> Deposit {
             const Dual<2> later = loss - loss_after(first_year, system.metal, min(since, product.onset));
-            return {saturating_growth(corrosion_product_depth(product, later, system.metal.density) * metal::exp(place.ageing), product.limit), metal::max(since.value - product.onset, 0.0F), place, 0.0F};
+            return {
+                saturating_growth(corrosion_product_depth(product, later, system.metal.density) * metal::exp(place.ageing), product.limit), metal::max(since.value - product.onset, 0.0F), place, 0.0F
+            };
         };
         const Deposit crust = grow_crust(system.crust, system.attack, held, since, layer(system.outer, {}));
         const Corrosion_layers mounded{loss, 0.0F, layer(system.inner, crust.mottle), crust};

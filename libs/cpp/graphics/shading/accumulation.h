@@ -83,7 +83,8 @@ struct Reprojected_history {
 
 static inline auto history_decay(const float interval, const float half_life) -> float { return half_life > 0.0F ? metal::exp2(-interval / half_life) : 0.0F; }
 
-[[gnu::always_inline]] static inline auto accumulated(const metal_accumulation settings, const thread metal::array<float4, 9>& window, const History prior, const float reference_luminance) -> History {
+[[gnu::always_inline]] static inline auto accumulated(const metal_accumulation settings, const thread metal::array<float4, 9>& window, const History prior, const float reference_luminance)
+    -> History {
     const auto weighed = [&](const uint tap) {
         const bool given = present(window[tap]);
         const uint2 tent = 2U - metal::absdiff(uint2(tap % 3U, tap / 3U), uint2(1U));

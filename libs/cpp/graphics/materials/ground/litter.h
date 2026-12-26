@@ -81,9 +81,8 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
     const Blade_profile profile{widest, slimness};
     const Steps<material_litter_kinds> choices;
     const auto weight = [&](const uint index) { return kinds[index].share; };
-    const float4 cumulative = lanes_of<material_litter_kinds, float>([&](const int lane) {
-        return unrolled<0, material_litter_kinds>(0.0F, [&](const int index, const float total) { return index <= lane ? total + weight(uint(index)) : total; });
-    });
+    const float4 cumulative = lanes_of<material_litter_kinds, float>(
+        [&](const int lane) { return unrolled<0, material_litter_kinds>(0.0F, [&](const int index, const float total) { return index <= lane ? total + weight(uint(index)) : total; }); });
     const float population = cumulative.w;
     const auto kind = [&](const float rank) { return uint(metal::dot(float3(cumulative.xyz <= metal::min(rank, 1.0F - FLT_EPSILON) * population), float3(1.0F))); };
     const Surface_location at = substrate.stock;
@@ -187,8 +186,8 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
         const float visits = layers * reach * reach;
         const float seen = noise_visibility(metal::max(pixel / (length * width), visits / float(strewn_visits)));
         const auto laid = [&](const Litter_piece top) {
-            const Surface_state leaf = substrate.raised(top.rise - ground)
-                .with<&Surface_state::surface, &Surface_state::element, &Surface_state::constituent>(surfaced(top.matter), top.name, top.kind);
+            const Surface_state leaf =
+                substrate.raised(top.rise - ground).with<&Surface_state::surface, &Surface_state::element, &Surface_state::constituent>(surfaced(top.matter), top.name, top.kind);
             return covered(substrate, leaf, top.cover);
         };
         const auto individual = [&] {

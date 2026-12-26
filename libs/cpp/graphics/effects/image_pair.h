@@ -258,7 +258,7 @@ template <typename Transition, typename Pictures>
 
 template <typename Transition, typename Pictures>
 [[gnu::always_inline]] static inline auto exposed(const Transition& transition, const Exposures<Transition> shots, const Pictures pictures, long) -> metal::float2x4 {
-    return shots.gathered([&](const Transition_location at) { return transition(at, pictures); });
+    return shots.gathered([&](const Transition_location at) __attribute__((always_inline)) { return transition(at, pictures); });
 }
 
 template <typename Transition, typename Pictures>

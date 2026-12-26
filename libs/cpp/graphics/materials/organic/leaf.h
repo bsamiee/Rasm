@@ -204,8 +204,7 @@ static inline auto sample_venation(const material_venation veins, const Surface_
         const Dual<2> share = sides.share();
         const Leaf_veins side = run(sides.nearest() * upright * veins.spacing, veins.side * rooted * metal::sqrt(1.0F - place.outward), gap, gap);
         const Leaf_veins branches = side + (veins.cross * veins.rung > 0.0F ? joined() : Leaf_veins{});
-        return with<&Leaf_veins::cushion, &Leaf_veins::tooth>(
-            branches, share * (1.0F - share) * (4.0F * domed) + hidden(order, 16.0F / 3.0F, domed), squared(share) * domed + (1.0F - domed) / 3.0F);
+        return with<&Leaf_veins::cushion, &Leaf_veins::tooth>(branches, share * (1.0F - share) * (4.0F * domed) + hidden(order, 16.0F / 3.0F, domed), squared(share) * domed + (1.0F - domed) / 3.0F);
     };
     const auto meshed = [&] {
         const Place<2, 2, true> cell{{{{place.along * (1.0F / veins.mesh), place.beside * (1.0F / veins.mesh)}}}, metal::float2x2(1.0F), int2(0), branch(veins.seed, 4U + uint(place.hand)), 0U};
@@ -252,18 +251,26 @@ inline auto material_leaf::operator()(const Surface_state held) const -> Surface
     const Dual<2> beside = abs(blade_shape.beside);
     const float half_width = 0.5F * outline.width * blade_shape.fullness.value;
     const Dual<2> within = max(beside - (0.5F * outline.width + outline.tooth), max(-along, along - outline.length));
-    const Leaf_veins net = within.value > pixel ? Leaf_veins{} : sample_venation(veins, at, {along, beside, metal::saturate(safe_div(beside.value, half_width)), blade_shape.run.value, float(blade_shape.beside.value > 0.0F)});
+    const Leaf_veins net = within.value > pixel
+                               ? Leaf_veins{}
+                               : sample_venation(veins, at, {along, beside, metal::saturate(safe_div(beside.value, half_width)), blade_shape.run.value, float(blade_shape.beside.value > 0.0F)});
     const Dual<2> radius = 0.5F * outline.width + outline.tooth * net.tooth;
     const Dual<2> blade_edge = blade_shape.margin(radius);
     const Dual<2> stalk_edge = outline.stalk * veins.midrib > 0.0F ? max(abs(across) - 0.5F * veins.midrib, max(-along - outline.stalk, along)) : Dual<2>(FLT_MAX);
     const Dual<2> edge = min(blade_edge, stalk_edge);
+
     struct Grazing_damage {
         Dual<2> rim = -FLT_MAX;
         float missing = 0.0F;
     };
+
     const auto eaten = [&] {
         const Strewing law{.share = grazing, .size = bite, .least = 0.25F, .levels = 2U, .stray = 0.3F};
-        return strewn<2>(law, at, branch(veins.seed, 5U), Grazing_damage{},
+        return strewn<2>(
+            law,
+            at,
+            branch(veins.seed, 5U),
+            Grazing_damage{},
             [](const Grazing_damage seen, const Strewn<2> mark) {
                 const Dual<2> hole = (1.0F - length(mark.local)) * mark.radius;
                 return Grazing_damage{max(seen.rim, hole), 0.0F};
@@ -291,7 +298,8 @@ inline auto material_leaf::operator()(const Surface_state held) const -> Surface
     const auto formed = with<&metal_surface_properties::ior, &metal_surface_properties::roughness, &metal_surface_properties::opacity, &metal_surface_properties::thickness>(
         shade_leaf_tissue(dielectric_surface(), stacked(half_of(side), half_of(-side))), tissue.ior, metal::mix(roughness, roughness_beneath, float(beneath)), occupied, deep);
     return held
-        .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::constituent>(formed, chewed, uint(net.cover.value > 0.5F ? material_leaf_constituent_vein : material_leaf_constituent_blade))
+        .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::constituent>(
+            formed, chewed, uint(net.cover.value > 0.5F ? material_leaf_constituent_vein : material_leaf_constituent_blade))
         .raised(net.rise * metal::mix(relief, relief_beneath, float(beneath)) + net.cushion * (side * cushion));
 }
 

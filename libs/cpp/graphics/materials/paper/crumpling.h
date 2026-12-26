@@ -81,8 +81,7 @@ inline auto material_crumpling::operator()(const Surface_state held) const -> Su
     };
     const Crumple_relief flat{plane_axis(at, float2(0.0F, 1.0F)), plane_axis(at, float2(1.0F, 0.0F))};
     const Crumple_relief sheet = fold(Steps<material_crumpling_generations>(generations), flat, crushed);
-    return held.with<&Surface_state::surface, &Surface_state::wear>(
-                   shade_crease(held.surface, cracking * sheet.crease.value, rupture * sheet.crease.value), metal::max(held.wear, sheet.crease.value))
+    return held.with<&Surface_state::surface, &Surface_state::wear>(shade_crease(held.surface, cracking * sheet.crease.value, rupture * sheet.crease.value), metal::max(held.wear, sheet.crease.value))
         .raised(sheet.rise + sheet.crease * ridge);
 }
 

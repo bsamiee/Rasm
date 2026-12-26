@@ -74,7 +74,9 @@ struct Storing {
         return resource;
     }
 
-    auto image(const Shape& shape) -> id<MTLTexture> { return kept([&] { return texture(device, shape); }); }
+    auto image(const Shape& shape) -> id<MTLTexture> {
+        return kept([&] { return texture(device, shape); });
+    }
 
     template <typename Item>
     auto room(std::size_t count, MTLResourceOptions options = MTLResourceStorageModePrivate) -> id<MTLBuffer> {

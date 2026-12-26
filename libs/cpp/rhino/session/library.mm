@@ -164,9 +164,7 @@ constexpr values::Overloaded session_member{
 template <auto... Path, typename Work>
 auto with_session(std::optional<std::uintptr_t> key, Work&& work [[clang::lifetimebound]]) noexcept {
     return [key, &work](auto&... inputs) {
-        return Sessions::pin(key).and_then([&](const std::shared_ptr<Session>& session) {
-            return std::invoke(std::forward<Work>(work), session_member(*session, Path...), inputs...);
-        });
+        return Sessions::pin(key).and_then([&](const std::shared_ptr<Session>& session) { return std::invoke(std::forward<Work>(work), session_member(*session, Path...), inputs...); });
     };
 }
 
@@ -403,9 +401,8 @@ extern "C" rhino_status rhino_host_add(rhino_session* session, rhino_handle list
 }
 
 extern "C" rhino_status rhino_host_rebind(rhino_session* session, rhino_handle host, rhino_uuid from, rhino_uuid to) noexcept {
-    return entry<&Session::interactive, &interactive::State::scene>(session_key_of(session), [=](interactive::scene::Scene& scene) {
-        return scene.hosts.copy(host).and_then([&](const std::shared_ptr<interactive::scene::Host>& held) { return held->rebind(from, to); });
-    });
+    return entry<&Session::interactive, &interactive::State::scene>(session_key_of(session),
+        [=](interactive::scene::Scene& scene) { return scene.hosts.copy(host).and_then([&](const std::shared_ptr<interactive::scene::Host>& held) { return held->rebind(from, to); }); });
 }
 
 extern "C" rhino_status rhino_host_focus(rhino_session* session, uint32_t document) noexcept {

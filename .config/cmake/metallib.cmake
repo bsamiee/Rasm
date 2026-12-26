@@ -18,13 +18,7 @@ find_program(node node REQUIRED)
 
 function(compile_metal units includes)
     set(config "${CMAKE_SOURCE_DIR}/.config/metal.cfg")
-    set(arguments
-        --config
-        "${config}"
-        "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}"
-        ${library_OPTIONS}
-        "$<LIST:TRANSFORM,$<REMOVE_DUPLICATES:$<PATH:NORMAL_PATH,${includes}>>,PREPEND,-I>"
-    )
+    set(arguments "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" ${library_OPTIONS} "$<LIST:TRANSFORM,$<REMOVE_DUPLICATES:$<PATH:NORMAL_PATH,${includes}>>,PREPEND,-I>")
     string(SHA256 variant "${arguments}")
     foreach(unit IN LISTS units)
         cmake_path(ABSOLUTE_PATH unit NORMALIZE)
@@ -37,14 +31,8 @@ function(compile_metal units includes)
         endif()
         add_custom_command(
             OUTPUT "${air}"
-            COMMAND "${node}" "${driver}" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${unit}" "${air}" "$<$<NOT:${debug_info}>:-strip-debug>" "${arguments}"
-            DEPENDS
-                "${unit}"
-                "${config}"
-                ${driver_sources}
-                "${nx}/cpp/includes.ts"
-                "${nx}/metal/textures/module.modulemap"
-                "${nx}/metal/textures/textures.h"
+            COMMAND "${node}" "${driver}" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${unit}" "${air}" "$<$<NOT:${debug_info}>:-strip-debug>" --config "${config}" "${arguments}"
+            DEPENDS "${unit}" "${config}" ${driver_sources} "${nx}/cpp/includes.ts" "${nx}/metal/textures/module.modulemap" "${nx}/metal/textures/textures.h"
             DEPFILE "${air}.d"
             COMMAND_EXPAND_LISTS
             VERBATIM
@@ -152,7 +140,9 @@ function(target_metallib target)
     string(REGEX REPLACE "^.+$" CODEGEN codegen "${library_EMBEDDED_IN}")
     add_custom_command(
         OUTPUT "${output}"
-        COMMAND "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}" "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" "$<${debug_info}:-frecord-sources>" -- ${air_files}
+        COMMAND
+            "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}" "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" "$<${debug_info}:-frecord-sources>" --
+            ${air_files}
         DEPENDS ${air_files} ${driver_sources} ${codegen}
         COMMAND_EXPAND_LISTS
         VERBATIM

@@ -97,7 +97,8 @@ struct Lit_texel {
     static constexpr constant float grazing_cosine = 0x1p-7F;
     static constexpr constant float clearest_variance = 0x1p-13F;
 
-    [[gnu::always_inline]] static auto facing(const material_texel texel, const Tangent_plane plane, const float3 toward, const float2 place = float2(0.0F), const float2 footprint = float2(0.0F)) -> Lit_texel {
+    [[gnu::always_inline]] static auto facing(const material_texel texel, const Tangent_plane plane, const float3 toward, const float2 place = float2(0.0F), const float2 footprint = float2(0.0F))
+        -> Lit_texel {
         const float side = 1.0F - 2.0F * float(metal::dot(plane.outward, toward) < 0.0F);
         const float3 outward = side * plane.outward;
         const float3 geometric_normal = plane.geometric_normal();
@@ -142,10 +143,8 @@ struct Lit_texel {
         const auto& held = texel.surface;
         const float depth = metal::fdim(texel.coat_height, texel.height);
         const float pooled = held.coat_thickness > 0.0F && depth > 0.0F ? depth / held.coat_thickness : 1.0F;
-        return with<&metal_surface_properties::coat, &metal_surface_properties::anisotropy, &metal_surface_properties::coat_anisotropy>(held,
-            float4(metal::powr(held.coat.rgb, float3(pooled)), held.coat.a),
-            held.anisotropy * upward,
-            held.coat_anisotropy * upward);
+        return with<&metal_surface_properties::coat, &metal_surface_properties::anisotropy, &metal_surface_properties::coat_anisotropy>(
+            held, float4(metal::powr(held.coat.rgb, float3(pooled)), held.coat.a), held.anisotropy * upward, held.coat_anisotropy * upward);
     }
 
     // --- [LIGHT]

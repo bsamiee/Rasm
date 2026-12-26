@@ -440,8 +440,7 @@ struct Scene {
     // --- [SURFACES]
 
     template <typename Response>
-    auto left(const thread Scattering_response<Response>& lit, const material_path path, const thread Shading_point& at, const float distance, const metal::float3x4 random) const
-        -> material_path {
+    auto left(const thread Scattering_response<Response>& lit, const material_path path, const thread Shading_point& at, const float distance, const metal::float3x4 random) const -> material_path {
         const Lamps<>::Choice lamp = lamps().sample(at.patch.point, float3(random[1].zw, random[2].w));
         const float3 direct = illuminated(lit, at, path, Environment{view->environment}.sample(at.patch.point, random[1].xy), lamp.light);
         const float3 emitted = safe_div(lit.response.emitted(), float3(view->shot.white_luminance));
@@ -487,7 +486,9 @@ struct Scene {
             return with<&Shading_point::texel>(met, with<&Lit_texel::glints>(met.texel, Glints{met.patch.place, footprint, facets.x * area, facets.y}));
         };
         const auto continued = [&] {
-            return emerging ? with<&Shading_point::texel>(met, with<&Lit_texel::surface, &Lit_texel::base_slope_covariance, &Lit_texel::coat_slope_covariance>(met.texel, diffuse_exit_surface(), float3(0.0F), float3(0.0F))) : met;
+            return emerging ? with<&Shading_point::texel>(
+                                  met, with<&Lit_texel::surface, &Lit_texel::base_slope_covariance, &Lit_texel::coat_slope_covariance>(met.texel, diffuse_exit_surface(), float3(0.0F), float3(0.0F)))
+                            : met;
         };
         const Shading_point at = path.bounce == 0U ? flashing() : continued();
         path.bounce == 0U ? record(at) : void();
@@ -557,7 +558,8 @@ struct Scene {
 auto projected(const material_camera camera, const float3 point) -> float3 {
     const float3 toward = point - float3(camera.eye);
     const float along = metal::dot(toward, float3(camera.forward));
-    const float2 place(safe_div(metal::dot(toward, float3(camera.across)), metal::length_squared(float3(camera.across))), safe_div(metal::dot(toward, float3(camera.up)), metal::length_squared(float3(camera.up))));
+    const float2 place(
+        safe_div(metal::dot(toward, float3(camera.across)), metal::length_squared(float3(camera.across))), safe_div(metal::dot(toward, float3(camera.up)), metal::length_squared(float3(camera.up))));
     const float linear = (camera.farthest - along) / (camera.farthest - camera.nearest);
     const float inverse = safe_div(1.0F, metal::mix(1.0F, along, camera.perspective));
     return float3(place * inverse, metal::saturate(linear * metal::mix(1.0F, camera.nearest, camera.perspective) * inverse));

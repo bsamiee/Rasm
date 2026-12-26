@@ -20,7 +20,7 @@ process.exitCode = await NxRuntime(
         const { compile, link, xcrun } = yield* MetalCompiler(root, toolchain);
         const separator = words.indexOf('--');
         const { at, files, text, failed } = yield* linking
-            ? link(words.slice(separator + 1), words.slice(0, separator))
+            ? link(words.slice(separator + 1), separator === -1 ? [] : words.slice(0, separator))
             : compile(relative(root, unit), words.filter((word) => word !== STRIP));
         const place = Effect.gen(function* () {
             const directory = dirname(output);

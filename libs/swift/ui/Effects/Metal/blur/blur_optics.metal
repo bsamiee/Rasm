@@ -52,19 +52,19 @@ struct Layer_picture {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto linear_taps(const Layer_site at, const shader_blur_edge edge) { return Layer_picture{at}.taps(edge); }
+[[gnu::always_inline]] static inline auto linear_taps(const Layer_site at, const shader_blur_edge edge) { return Layer_picture{at}.taps(edge); }
 
 template <typename Record>
 struct Layer_blur {
     Record record;
 
-    auto operator()(const Layer_site at) const -> half4 { return blurred(record, Layer_picture{at}); }
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 { return blurred(record, Layer_picture{at}); }
 };
 
 struct Backdrop_blur {
     shader_backdrop_blur record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const half4 color = blurred(record, Layer_picture{at});
         const bool sdr = transferred(at.site.encoding) && metal::all(color.rgb >= 0.0H) && metal::all(color.rgb <= color.a);
         const float3 lift = pixel_sequence(at.site.position, at.site.pixel).triple(0U) - 0.5F;
@@ -77,7 +77,7 @@ struct Backdrop_blur {
 struct Kuwahara {
     shader_kuwahara record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const half4 center = at.center();
         const float radius = metal::abs(varied(record.radius, at, [&] { return center; }));
         const auto painted = [&] {
@@ -96,7 +96,7 @@ struct Kuwahara {
 struct Sharpen {
     Adaptive_sharpen_parameters record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const half4 center = at.center();
         const float4 sharpened = adaptively_sharpened(at.site.linear(center), record, [&](const float2 offset) { return at.site.linear(at.clamped(at.site.position + offset)); });
         return at.site.shown(sharpened);
@@ -108,7 +108,7 @@ struct Sharpen {
 struct Starburst {
     shader_diffraction record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const auto sample = linear_taps(at, shader_blur_edge_transparent);
         const device float4* const profile = at.site.items<float4>();
         const float4 center = sample(at.site.position, 1.0F)[0];

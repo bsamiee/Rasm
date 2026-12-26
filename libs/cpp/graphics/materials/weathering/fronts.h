@@ -260,7 +260,9 @@ inline auto material_fronts::operator()(const Surface_state held, const Dual<2> 
             return fold(Steps<16U>(uint(span * span)), before, [&](const uint index, const Nearest_arrivals best) {
                 const int3 site(base + int2(int(index) % span, int(index) / span), size);
                 const float arrival = runner(site, outline).arrival.value;
-                return arrival < best.arrival.x ? Nearest_arrivals{float2(arrival, best.arrival.x), site, best.winner} : arrival < best.arrival.y ? Nearest_arrivals{float2(best.arrival.x, arrival), best.winner, site} : best;
+                return arrival < best.arrival.x   ? Nearest_arrivals{float2(arrival, best.arrival.x), site, best.winner}
+                       : arrival < best.arrival.y ? Nearest_arrivals{float2(best.arrival.x, arrival), best.winner, site}
+                                                  : best;
             });
         });
         const Front_arrival point = runner(race.winner, ground.strayed(race.winner.z));

@@ -22,12 +22,7 @@
                 }
             },
             "corrosion": { "system": "underfilm_steel" },
-            "leaks": {
-                "matter": { "fresh": { "color": [0.34, 0.11, 0.024] }, "aged": { "color": [0.21, 0.054, 0.009] }, "turning": 4.0 },
-                "run": { "length": 0.105, "width": 0.0028, "spreading": 0.018, "filling": 2.0 },
-                "retention": 0.0018,
-                "thickness": 7e-6
-            },
+            "leaks": { "matter": { "fresh": { "color": [0.34, 0.11, 0.024] }, "aged": { "color": [0.21, 0.054, 0.009] }, "turning": 4.0 }, "run": { "length": 0.105, "width": 0.0028, "spreading": 0.018, "filling": 2.0 }, "retention": 0.0018, "thickness": 7e-6 },
             "failure": {
                 "preference": { "seam": 1.95, "pit": 1.5, "moisture": 1.4, "runoff": 1.7, "reach": 0.007, "clustering": 0.73, "cluster": 0.54 },
                 "sites": { "spacing": 0.235, "delay": 78.0, "speed": 0.00135, "speed_spread": 2.1, "raggedness": 0.21, "generations": 6 },

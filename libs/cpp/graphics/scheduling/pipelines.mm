@@ -43,7 +43,8 @@ auto archive_files(const std::filesystem::path& folder) -> std::vector<Archive_f
         std::error_code refused{};
         const auto modified = entry.last_write_time(refused);
         return !refused && entry.path().extension() == archive_suffix && std::filesystem::is_regular_file(entry.symlink_status(refused))
-                   ? std::optional{Archive_file{.path = entry.path(), .modified = modified}} : std::nullopt;
+                   ? std::optional{Archive_file{.path = entry.path(), .modified = modified}}
+                   : std::nullopt;
     };
     auto files = std::filesystem::directory_iterator{folder, error} | std::views::transform(archive) | std::views::join | std::ranges::to<std::vector>();
     std::ranges::sort(files, std::greater{}, &Archive_file::modified);
@@ -58,7 +59,8 @@ auto Cost::estimate(double work) const -> double { return measured > 0.0 ? std::
 
 // --- [BINDING_REFLECTION]
 
-Pipeline::Pipeline(id<MTLComputePipelineState> compiled) : state_{compiled} {
+Pipeline::Pipeline(id<MTLComputePipelineState> compiled)
+    : state_{compiled} {
     [compiled.reflection.bindings enumerateObjectsUsingBlock:[this](id<MTLBinding> binding, NSUInteger, BOOL*) {
         const bool written = binding.used && binding.access != MTLBindingAccessReadOnly;
         const bool image = binding.type == MTLBindingTypeTexture;
@@ -198,8 +200,7 @@ auto Pipelines::known(const Kernel& kernel) const -> std::optional<const Pipelin
 
 auto Pipelines::find(const Kernel& kernel) -> std::expected<std::reference_wrapper<const Pipeline>, Failure> {
     const auto found = known(kernel);
-    return found ? std::expected<std::reference_wrapper<const Pipeline>, Failure>{std::cref(*found)}
-                 : prepare(std::span{&kernel, 1UZ}).transform([&] { return std::cref(*known(kernel)); });
+    return found ? std::expected<std::reference_wrapper<const Pipeline>, Failure>{std::cref(*found)} : prepare(std::span{&kernel, 1UZ}).transform([&] { return std::cref(*known(kernel)); });
 }
 
 auto Pipelines::prepare(std::span<const Kernel> kernels) -> std::expected<void, Failure> {
@@ -234,7 +235,7 @@ auto Pipelines::prepare(std::span<const Kernel> kernels) -> std::expected<void, 
     const auto started = each(wanted, [&](const Kernel& kernel) { return describe_pipeline(kernel).transform(start); });
     const bool completed = dispatch_group_wait(compiling, dispatch_time(DISPATCH_TIME_NOW, compilation_timeout_seconds * static_cast<std::int64_t>(NSEC_PER_SEC))) == 0;
     return !completed ? failure(Cause::failed, std::format("the shader compiler has not answered after {} s", compilation_timeout_seconds))
-                   : each(std::views::zip(wanted, tasks), keep).and_then([&] { return started; });
+                      : each(std::views::zip(wanted, tasks), keep).and_then([&] { return started; });
 }
 
 auto Pipelines::describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4ComputePipelineDescriptor*, Failure> {

@@ -24,9 +24,7 @@ struct Mask_product {
 
     static auto start(const uint first) -> Mask_product { return {1.0F, 1.0F, 0U, first, Pixel_samples::whole()}; }
 
-    static auto read(const device vector_mask_cursor& held) -> Mask_product {
-        return {held.opacity, held.area, held.partial, held.next, Pixel_samples::read(held.rows)};
-    }
+    static auto read(const device vector_mask_cursor& held) -> Mask_product { return {held.opacity, held.area, held.partial, held.next, Pixel_samples::read(held.rows)}; }
 
     auto write(device vector_mask_cursor& held) const -> void {
         held.opacity = opacity;
@@ -51,21 +49,24 @@ struct Vector_layers {
         const uint paint = outlines.shapes[shape].paint;
         const vector_placement placement = outlines.placements[shape];
         const device uint* const cached = placement.mesh.rounds > 0U ? outlines.areas + mesh_offset(view, placement, pixel) : nullptr;
-        return paint == vector_none ? float4(1.0F) : paint_color<Meshes>(paints[paint], stops, mesh, hulls, view.encoding, view.dither, shading::sample_position(pixel), unprojected,
-            cached);
+        return paint == vector_none ? float4(1.0F) : paint_color<Meshes>(paints[paint], stops, mesh, hulls, view.encoding, view.dither, shading::sample_position(pixel), unprojected, cached);
     }
 
     auto masked(const Mask_product start, const uint stop, const uint2 pixel) const -> Mask_product {
-        return fold(Steps<Masks>(), start, [&](const uint, const Mask_product held) {
-            const vector_tile_reference at = outlines.reference(held.next, pixel);
-            const vector_tile_range shown = outlines.placements[held.next].shown;
-            const float area = metal::all(pixel / outlines.view.tile_size - shown.first < shown.extent) ? outlines.area(at, pixel) : 0.0F;
-            const float opacity = area > 0.0F ? held.opacity * ink(held.next, pixel).a : 0.0F;
-            const bool partial = area > 0.0F && area < 1.0F;
-            const Pixel_samples covered = partial && opacity > 0.0F ? held.samples.shared(outlines.samples(at, pixel)) : held.samples;
-            const uint cuts = held.partial + uint(partial);
-            return Mask_product{cuts > 1U && !covered.any() ? 0.0F : opacity, held.area * area, cuts, outlines.shapes[held.next].mask, covered};
-        }, [&](const Mask_product held) { return held.next != stop && held.next < outlines.view.shape_count && held.opacity > 0.0F; });
+        return fold(
+            Steps<Masks>(),
+            start,
+            [&](const uint, const Mask_product held) {
+                const vector_tile_reference at = outlines.reference(held.next, pixel);
+                const vector_tile_range shown = outlines.placements[held.next].shown;
+                const float area = metal::all(pixel / outlines.view.tile_size - shown.first < shown.extent) ? outlines.area(at, pixel) : 0.0F;
+                const float opacity = area > 0.0F ? held.opacity * ink(held.next, pixel).a : 0.0F;
+                const bool partial = area > 0.0F && area < 1.0F;
+                const Pixel_samples covered = partial && opacity > 0.0F ? held.samples.shared(outlines.samples(at, pixel)) : held.samples;
+                const uint cuts = held.partial + uint(partial);
+                return Mask_product{cuts > 1U && !covered.any() ? 0.0F : opacity, held.area * area, cuts, outlines.shapes[held.next].mask, covered};
+            },
+            [&](const Mask_product held) { return held.next != stop && held.next < outlines.view.shape_count && held.opacity > 0.0F; });
     }
 
     auto footprint(const vector_tile_reference own, const uint2 pixel) const -> float2 {

@@ -102,11 +102,14 @@ class MappedMaterial(msgspec.Struct, frozen=True, eq=False):
 
     def written(self, path: Path, /) -> Outcome[Path]:
         """Writes every baked plane and its sampling settings. The raster itself states its extent."""
-        return self.maps.written(path, metadata={
-            PITCH if key == "pitch" else f"material:{key}": value if isinstance(value, str) else msgspec.json.encode(value).decode()
-            for key, value in msgspec.structs.asdict(self.atlas).items()
-            if key != "texels" and value is not None
-        })
+        return self.maps.written(
+            path,
+            metadata={
+                PITCH if key == "pitch" else f"material:{key}": value if isinstance(value, str) else msgspec.json.encode(value).decode()
+                for key, value in msgspec.structs.asdict(self.atlas).items()
+                if key != "texels" and value is not None
+            },
+        )
 
     def install(
         self,
@@ -138,16 +141,19 @@ class MappedMaterial(msgspec.Struct, frozen=True, eq=False):
         def shaded(held: bpy.types.Material, /) -> Outcome[bpy.types.Material]:
             with ExitStack() as rollback:
                 assigned = Ok(None) if receiver is None else assign_material(rollback, receiver, held)
-                applied = assigned.bind(lambda _: install_surface(
-                    held, terms["surface"], namespace, displacement=terms["displacement"], thickness=terms.get("thickness"), method="BUMP" if edge is None else "BOTH", scope=Some(rollback)
-                ))
+                applied = assigned.bind(
+                    lambda _: install_surface(
+                        held, terms["surface"], namespace, displacement=terms["displacement"], thickness=terms.get("thickness"), method="BUMP" if edge is None else "BOTH", scope=Some(rollback)
+                    )
+                )
                 return retained(applied if receiver is None else applied.bind(lambda made: attempt(receiver, _diced, rollback, receiver, made, namespace, edge)), rollback)
 
         match into, receiver:
             case None, _:
                 return kept_block(attempt(name, bpy.data.materials.new, name), lambda made: emptied(made).bind(lambda _: shaded(made)))
             case bpy.types.Material(), bpy.types.Object(data=data) if (
-                into.library is not None or into.users > 1 + into.use_fake_user
+                into.library is not None
+                or into.users > 1 + into.use_fake_user
                 or (data is not None and data.users > 1 and any(slot.link == "DATA" and slot.material == into for slot in receiver.material_slots))
             ):
                 return kept_block(copied_block(into), shaded)
@@ -173,8 +179,10 @@ def baked_material(
 ) -> Outcome[bpy.types.Material]:
     """Bakes and installs the receiving slot or builds a repeating material without a receiver."""
     title = name or bpy.path.display_name(surface.substance.key)
-    return (atlas or Atlas()).bake(context, surface, receiver, **options).bind(
-        lambda mapped: mapped.install(context, receiver, into=into, name=title, white_luminance=white_luminance, namespace=namespace)
+    return (
+        (atlas or Atlas())
+        .bake(context, surface, receiver, **options)
+        .bind(lambda mapped: mapped.install(context, receiver, into=into, name=title, white_luminance=white_luminance, namespace=namespace))
     )
 
 
@@ -198,8 +206,14 @@ def _diced(scope: ExitStack, receiver: bpy.types.Object, material: bpy.types.Mat
                 scope.callback(receiver.modifiers.remove, dicing)
             basis = numpy.asarray(receiver.matrix_world.to_3x3(), dtype=numpy.float64)
             temporary(
-                scope, dicing, subdivision_type="SIMPLE", uv_smooth="NONE", levels=0, use_adaptive_subdivision=True,
-                adaptive_space="OBJECT", adaptive_object_edge_length=distance / numpy.linalg.norm(basis, ord=2),
+                scope,
+                dicing,
+                subdivision_type="SIMPLE",
+                uv_smooth="NONE",
+                levels=0,
+                use_adaptive_subdivision=True,
+                adaptive_space="OBJECT",
+                adaptive_object_edge_length=distance / numpy.linalg.norm(basis, ord=2),
             )
             receiver[key] = dicing.persistent_uid
     if edge is not None:

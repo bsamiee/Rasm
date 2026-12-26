@@ -169,9 +169,7 @@ struct Cell_path {
         };
         const auto advanced = [&](const uint, const Cursor prior) {
             const Held held = step(float2(prior.at, prior.row), prior.value);
-            return prior.at != prior.last ? Cursor{prior.row, prior.at + sense.x, prior.last, held}
-                : prior.row != rows.y ? opened(prior.row + sense.y, held)
-                                      : Cursor{-1.0F, 0.0F, 0.0F, held};
+            return prior.at != prior.last ? Cursor{prior.row, prior.at + sense.x, prior.last, held} : prior.row != rows.y ? opened(prior.row + sense.y, held) : Cursor{-1.0F, 0.0F, 0.0F, held};
         };
         const auto pending = [&](const Cursor held) {
             const float2 entry = (float2(held.at, held.row) + boundary - start) * inverse;
@@ -199,7 +197,7 @@ static inline auto backed(const float4 color, const float4 back) -> float4 { ret
 // --- [SOLIDS]
 
 template <typename Solid, typename Walk>
-static inline auto nearest(const Walk walk, const shading::Ray_segment ray) -> Traced<Solid> {
+[[gnu::always_inline]] static inline auto nearest(const Walk walk, const shading::Ray_segment ray) -> Traced<Solid> {
     const Traced<Solid> found = walk(Traced<Solid>{{}, {.near = INFINITY, .far = -INFINITY}, float3(0.0F)}, [&](const Solid solid, const Traced<Solid> held) {
         const Solid_hit hit = solid.bounds().passed(ray).margin >= 0.0F ? solid.cut(ray) : held.hit;
         return hit.met() && hit.near < held.hit.near ? Traced<Solid>{solid, hit, held.point} : held;
@@ -208,7 +206,7 @@ static inline auto nearest(const Walk walk, const shading::Ray_segment ray) -> T
 }
 
 template <typename Walk>
-static inline auto shaded(const Walk walk, const Lamp lamp, const float3 point, const float footprint) -> float {
+[[gnu::always_inline]] static inline auto shaded(const Walk walk, const Lamp lamp, const float3 point, const float footprint) -> float {
     return walk(0.0F, [&](const auto solid, const float held) {
         const shading::Ray_segment ray{point, lamp.direction};
         const Bounds_pass pass = solid.bounds().passed(ray);
@@ -224,7 +222,7 @@ static inline auto shaded(const Walk walk, const Lamp lamp, const float3 point, 
 }
 
 template <typename Solid, typename Shown>
-static inline auto printed(const Transition_location at, const float perspective, const Traced<Solid> found, const Shown shown) -> float4 {
+[[gnu::always_inline]] static inline auto printed(const Transition_location at, const float perspective, const Traced<Solid> found, const Shown shown) -> float4 {
     return printed(at, perspective, [&](const Eye_ray eye) { return found.solid.source(eye.met(found.hit.normal, found.point), found.hit.face); }, shown);
 }
 
@@ -328,7 +326,7 @@ struct Prism {
 };
 
 template <typename Pictures>
-static inline auto prism_delay(const shader_prism_transition& settings, const Transition_location at, const uint2 index, const Pictures& pictures) -> float {
+[[gnu::always_inline]] static inline auto prism_delay(const shader_prism_transition& settings, const Transition_location at, const uint2 index, const Pictures& pictures) -> float {
     const Prism_form form = Prism_form::of(settings, at);
     const auto field = Order_field<Pictures>::of(settings.order, settings.frame.seed, at, pictures);
     const float2 home = form.home(float2(form.indices(index)));
@@ -336,7 +334,8 @@ static inline auto prism_delay(const shader_prism_transition& settings, const Tr
 }
 
 template <uint Columns_per_boundary = 3U, typename Pictures, typename Wait>
-static inline auto prisms_drawn(const shader_prism_transition& settings, const Prism_form& form, const Transition_location at, const Pictures& pictures, const Wait wait) -> float4 {
+[[gnu::always_inline]] static inline auto prisms_drawn(const shader_prism_transition& settings, const Prism_form& form, const Transition_location at, const Pictures& pictures, const Wait wait)
+    -> float4 {
     const shader_transition_light& light = settings.light;
     const float bottom = at.half_size().y;
     const float away = at.excursion() * settings.recede;
@@ -424,7 +423,7 @@ static inline auto prisms_drawn(const shader_prism_transition& settings, const P
 }
 
 template <typename Pictures>
-inline auto shader_prism_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+[[gnu::always_inline]] inline auto shader_prism_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     const Prism_form form = Prism_form::of(*this, at);
     const auto field = Order_field<Pictures>::of(order, frame.seed, at, pictures);
     return prisms_drawn(*this, form, at, pictures, [&](const float2, const float2 home) { return field(Transition_location{at.frame_uv(home), at.extent, at.pixel}); });
@@ -462,7 +461,7 @@ struct Panel {
 };
 
 template <typename Pictures>
-inline auto shader_panel_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+[[gnu::always_inline]] inline auto shader_panel_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     const float3 heading(bearing(angle), 0.0F);
     const float2 whole = extent_along(heading.xy, at.half_size());
     const Lamp lamp = Lamp::leaving(light, at.progress);
@@ -580,7 +579,7 @@ struct Page {
 };
 
 template <typename Pictures>
-inline auto shader_page_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+[[gnu::always_inline]] inline auto shader_page_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     const Page page = Page::of(*this, at);
     const Lamp lamp = Lamp::leaving(light, at.progress);
     const Eye_ray sight = Eye_ray::through(at, Eye_ray::clear_of(2.0F * radius, perspective), at.jitter);

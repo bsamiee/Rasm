@@ -72,19 +72,19 @@
         <PropertyGroup>
             <_MetalLayout>$(_MetalObjects)%(_ShaderLayoutHeader.StatedBy).layout</_MetalLayout>
         </PropertyGroup>
-        <WriteLinesToFile File="$(_MetalLayout).inputs" Lines="$(_NativeIncludeRoot);@(_ShaderLayoutHeader)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(_MetalLayout).inputs" Lines="$(_NativeIncludeRoot);$(MACOSX_DEPLOYMENT_TARGET);@(_ShaderLayoutHeader)" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ReadLinesFromFile File="$(_MetalLayout).headers">
-            <Output TaskParameter="Lines" PropertyName="_MetalLayoutHeaders" />
+            <Output TaskParameter="Lines" ItemName="_MetalLayoutHeader" />
         </ReadLinesFromFile>
         <ItemGroup>
-            <_MetalLayoutInput Include="@(_InterfaceDigestScript);$(_MetalLayout).inputs;$(_MetalLayout).metal;$(_MetalLayout).cs;$([MSBuild]::Unescape('$(_MetalLayoutHeaders)'))" StatedBy="%(_ShaderLayoutHeader.StatedBy)" />
+            <_MetalLayoutInput Include="@(_InterfaceDigestScript);$(_MetalLayout).inputs;$(_MetalLayout).metal;$(_MetalLayout).cs;@(_MetalLayoutHeader)" StatedBy="%(_ShaderLayoutHeader.StatedBy)" />
             <FileWrites Include="$(_MetalLayout).inputs;$(_MetalLayout).headers;$(_MetalLayout).metal;$(_MetalLayout).cs" />
             <Compile Include="$(_MetalLayout).cs" />
         </ItemGroup>
     </Target>
 
     <Target Name="_StampMetalLayouts" Condition="'@(_ShaderLayoutHeader)' != ''" Inputs="@(_ShaderLayoutHeader);@(_MetalLayoutInput);$(MSBuildThisFileFullPath)" Outputs="$(_MetalObjects)%(StatedBy).layout.headers">
-        <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_ShaderLayoutHeader)&quot; &quot;-Dinterface_root:PATH=$(_NativeIncludeRoot)&quot; &quot;-Dinterface_output:STRING=%(_ShaderLayoutHeader.StatedBy).layout.metal;%(_ShaderLayoutHeader.StatedBy).layout.cs;%(_ShaderLayoutHeader.StatedBy).layout.headers&quot; &quot;-Dinterface_content:STRING=[[visible]] void layout_@digest@() {};[assembly: System.Reflection.AssemblyMetadata(\&quot;layout %(_ShaderLayoutHeader.StatedBy)\&quot;, \&quot;@digest@\&quot;)];@headers@&quot; -P &quot;@(_InterfaceDigestScript)&quot;"
+        <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_ShaderLayoutHeader)&quot; &quot;-Dinterface_root:PATH=$(_NativeIncludeRoot)&quot; &quot;-Dinterface_output:STRING=%(_ShaderLayoutHeader.StatedBy).layout.metal;%(_ShaderLayoutHeader.StatedBy).layout.cs;%(_ShaderLayoutHeader.StatedBy).layout.headers&quot; &quot;-Dinterface_content:STRING=[[visible]] void layout_@digest@() {};[assembly: System.Reflection.AssemblyMetadata(\&quot;layout %(_ShaderLayoutHeader.StatedBy)\&quot;, \&quot;@digest@\&quot;)];@header_lines@&quot; -P &quot;@(_InterfaceDigestScript)&quot;"
             WorkingDirectory="$(_MetalObjects)" StandardOutputImportance="low" />
         <Touch Files="$(_MetalObjects)%(_ShaderLayoutHeader.StatedBy).layout.headers" />
     </Target>

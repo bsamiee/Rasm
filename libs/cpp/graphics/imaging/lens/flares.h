@@ -152,7 +152,7 @@ PRESET Lens_focus lens_focus_triplet = {.focal_length = 0.05F, .f_number = 5.0F,
 
 // --- [SOURCES]
 
-static inline auto anchor_point(const Anchor_parameters anchor) -> float3 {
+[[gnu::always_inline]] static inline auto anchor_point(const Anchor_parameters anchor) -> float3 {
     const float4 target = float4(anchor.target);
     const Projected source = anchor.projected == 0U ? Projected{float2(anchor.position), INFINITY}
                              : target.w == 0.0F     ? distant(anchor.camera, target.xyz)

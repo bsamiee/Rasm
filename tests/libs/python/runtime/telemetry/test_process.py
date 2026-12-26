@@ -47,6 +47,7 @@ class Scope(Protocol):
         scopes: Sequence[str] = ...,
         span_processors: Sequence[SpanProcessor] = ...,
         log_record_processors: Sequence[LogRecordProcessor] = ...,
+        system_metrics: bool = ...,
         release: timedelta = ...,
     ) -> AbstractContextManager[Callable[[LogSettings], None]]:
         """Returns the scope over the options given, every other option its fixture default."""

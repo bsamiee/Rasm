@@ -108,13 +108,9 @@ struct Strand_section {
     auto power(const float t) const -> float {
         const float s = t * t;
         const float3 a(-2.0F * (2.0F + shoulder), 4.0F * (1.0F + 2.0F * shoulder), -6.0F * shoulder);
-        const float symmetrical = t * s
-                                  * (a.x * a.x / 3.0F
-                                      + s * (2.0F * a.x * a.y / 5.0F
-                                          + s * ((a.y * a.y + 2.0F * a.x * a.z) / 7.0F + s * (2.0F * a.y * a.z / 9.0F + s * a.z * a.z / 11.0F))));
-        const float cross = 1.5F * a.x
-                            + s * ((-10.0F * a.x + 3.0F * a.y) / 3.0F
-                                + s * ((7.0F * a.x - 10.0F * a.y + 3.0F * a.z) / 4.0F + s * ((7.0F * a.y - 10.0F * a.z) / 5.0F + s * (7.0F * a.z / 6.0F))));
+        const float symmetrical = t * s * (a.x * a.x / 3.0F + s * (2.0F * a.x * a.y / 5.0F + s * ((a.y * a.y + 2.0F * a.x * a.z) / 7.0F + s * (2.0F * a.y * a.z / 9.0F + s * a.z * a.z / 11.0F))));
+        const float cross =
+            1.5F * a.x + s * ((-10.0F * a.x + 3.0F * a.y) / 3.0F + s * ((7.0F * a.x - 10.0F * a.y + 3.0F * a.z) / 4.0F + s * ((7.0F * a.y - 10.0F * a.z) / 5.0F + s * (7.0F * a.z / 6.0F))));
         const float asymmetric = 9.0F / 5.0F + s * (-60.0F / 7.0F + s * (142.0F / 9.0F + s * (-140.0F / 11.0F + s * (49.0F / 13.0F))));
         return symmetrical + bias * s * s * (bias * t * asymmetric - cross);
     }
@@ -229,9 +225,7 @@ static inline auto empty_strands() -> Strand_sample { return {}; }
 
 // --- [UNRESOLVED_SLOPES]
 
-static inline auto hidden(const float3 spread) -> Dual<2> {
-    return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, metal::float2x2(spread.x, spread.z, spread.z, spread.y)};
-}
+static inline auto hidden(const float3 spread) -> Dual<2> { return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, metal::float2x2(spread.x, spread.z, spread.z, spread.y)}; }
 
 static inline auto roughened(const metal_surface_properties surface, const float3 spread, const Surface_location at) -> metal_surface_properties {
     const Dual<2> lost = metric_relief(at, hidden(spread));
@@ -281,7 +275,8 @@ inline auto material_strands::drawn(const Strand_guide guide) const -> Strand_sa
         const float cutting = metal::rsqrt(metal::max(section.shoulder, 1.0F));
         const float met = density * (1.0F - sparing * 2.0F * cutting * (1.0F - cutting));
         const float shown = metal::mix(1.0F, shading::survival_integral(met), effaced);
-        const float power = density * shown * (section.power(1.0F) - section.power(-1.0F)) * bounded_moment(2.0F * depth_spread - width_spread) / bounded_moment(width_spread) * (depth * depth) / (width * width);
+        const float power =
+            density * shown * (section.power(1.0F) - section.power(-1.0F)) * bounded_moment(2.0F * depth_spread - width_spread) / bounded_moment(width_spread) * (depth * depth) / (width * width);
         const float3 lie = power * float3(1.0F - turned.x, 1.0F + turned.x, -turned.y);
         const float raised = density * metal::sqrt(shown) * depth * (8.0F / 15.0F) * (1.0F - displaced) * bounded_moment(depth_spread + width_spread) / bounded_moment(width_spread)
                              * (1.0F - (1.0F - squared_fullness) * taper) / (1.0F - 0.5F * taper);
@@ -361,7 +356,8 @@ inline auto material_strands::drawn(const Strand_guide guide) const -> Strand_sa
             const uint rows = Steps<Candidates / 2U>(metal::floor((lattice.y + beyond) / level.spacing) - lowest + 1.0F).count;
             const float position = closed ? lattice.x : lattice.x / level.columns;
             const float edge = 0.5F * widest * level.scale * (1.0F + 0.5F * finest + 0.75F * metal::max(1.0F, 2.0F * pixel / (shortest * level.scale))) + 0.5F * pixel;
-            return {level,
+            return {
+                level,
                 rows,
                 pcg(uint3(seed, own, as_type<uint>(level.scale))).x,
                 closed ? orientation + side : -bin.y,
@@ -374,11 +370,10 @@ inline auto material_strands::drawn(const Strand_guide guide) const -> Strand_sa
                 position,
                 metal::floor(position - 0.5F),
                 edge * slant_limit + 0.25F * pixel * widest * curvature_limit,
-                metric * axes};
+                metric * axes
+            };
         };
-        const auto bundle_at = [&](const Family among, const float line) {
-            return density_spread > 0.0F ? int(metal::floor((line + 0.5F) * among.bundle_step)) : 0;
-        };
+        const auto bundle_at = [&](const Family among, const float line) { return density_spread > 0.0F ? int(metal::floor((line + 0.5F) * among.bundle_step)) : 0; };
         const auto richness = [&](const uint key, const int column, const int bundle) {
             const float draw = unit_draws(pcg(uint3(as_type<uint2>(int2(column, bundle)), ~key))).x;
             return metal::fast::exp2(density_spread * (triangular_quantile(draw) - 1.0F)) * richest;
@@ -389,9 +384,7 @@ inline auto material_strands::drawn(const Strand_guide guide) const -> Strand_sa
             const int base = int(among.base);
             const float line = among.lowest + float(row);
             const int bundle = bundle_at(among, line);
-            const float2 odds = density_spread > 0.0F && (row == 0U || bundle != batch.bundle)
-                                    ? float2(richness(among.key, base, bundle), richness(among.key, base + 1, bundle))
-                                    : batch.odds;
+            const float2 odds = density_spread > 0.0F && (row == 0U || bundle != batch.bundle) ? float2(richness(among.key, base, bundle), richness(among.key, base + 1, bundle)) : batch.odds;
             const auto words = [&](const float site) { return pcg(uint4(as_type<uint2>(int2(int(site), int(line))), among.key, 0U)).xy; };
             const uint2 left_column = words(among.base);
             const uint2 right_column = words(among.base + 1.0F);
@@ -516,9 +509,7 @@ inline auto material_strands::drawn(const Strand_guide guide) const -> Strand_sa
             const auto visited = [&]() __attribute__((always_inline)) -> Laid {
                 const uint index = laid.row % rows_per_batch;
                 const bool scan = laid.row < laid.among.rows && (index != 0U || laid.batch.mask == 0U);
-                const auto pair = [&]() __attribute__((always_inline)) -> Batch {
-                    return closed ? Batch{laid.batch.mask | (3U << (2U * index))} : scanned(laid.among, laid.row, laid.batch);
-                };
+                const auto pair = [&]() __attribute__((always_inline)) -> Batch { return closed ? Batch{laid.batch.mask | (3U << (2U * index))} : scanned(laid.among, laid.row, laid.batch); };
                 const Batch batch = scan ? pair() : laid.batch;
                 const uint row = laid.row + uint(scan);
                 const bool draw = !scan || (batch.mask >> (2U * index)) == 3U;
@@ -532,10 +523,8 @@ inline auto material_strands::drawn(const Strand_guide guide) const -> Strand_sa
             return laid.row < laid.among.rows || laid.batch.mask != 0U ? visited() : entered();
         };
         const auto pending = [&](const Laid laid) { return laid.row < laid.among.rows || laid.batch.mask != 0U || laid.next < levels * families; };
-        const Laid laid = fold(Steps<Candidates + 2U * most_families>(),
-            Laid{Strand_sample{Dual<2>(0.0F), spread_mean * left, metal::exp(-density * left)}, Dual<2>(0.0F), {}, 0U, 0U, {}},
-            advanced,
-            pending);
+        const Laid laid =
+            fold(Steps<Candidates + 2U * most_families>(), Laid{Strand_sample{Dual<2>(0.0F), spread_mean * left, metal::exp(-density * left)}, Dual<2>(0.0F), {}, 0U, 0U, {}}, advanced, pending);
         return with<&Strand_sample::height, &Strand_sample::clear>(laid.sum, laid.finer + laid.sum.height + raised * left, metal::saturate(laid.sum.clear));
     };
     return metal::min3(density, width, length) > 0.0F ? populated() : empty_strands();

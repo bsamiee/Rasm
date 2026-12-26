@@ -73,7 +73,9 @@ TOTAL_INK: Final = Socket(
     key="total_ink", kind=bpy.types.NodeSocketFloat, description="Combined ink coverage limit, 1.0 for one solid", min_value=0.0, max_value=len(SEPARATIONS), default_value=float(len(SEPARATIONS))
 )
 PLATE: Final = Socket(
-    key="plate", kind=bpy.types.NodeSocketMenu, description="Overprint on paper or an individual screen as black ink on white",
+    key="plate",
+    kind=bpy.types.NodeSocketMenu,
+    description="Overprint on paper or an individual screen as black ink on white",
     items=(MenuItem(name="Proof"), *(MenuItem(name=f"{ink.title} Plate") for ink in SEPARATIONS)),
 )
 PROCESS: Final = InterfacePanel.of("process", Interface(inputs=(BLACK_GENERATION, TOTAL_INK, PLATE), panels=SEPARATIONS), description="Prepares and proofs cyan, magenta, yellow, and black screens")
@@ -229,9 +231,7 @@ class Pattern(CompositorRecord, frozen=True, kw_only=True):
         process = partial(shell.input, HALFTONE, PROCESS)
         plates = process_plates(source, process(BLACK_GENERATION), process(TOTAL_INK))
         coverage = {
-            ink.key: screened(
-                plates.at(ink.key), instance, process(ink, DOT_GAIN), offset=process(ink, OFFSET), multiple=process(ink, SCALE), turn=process(ink, TURN)
-            ).keyed(f"{ink.key}_screen")
+            ink.key: screened(plates.at(ink.key), instance, process(ink, DOT_GAIN), offset=process(ink, OFFSET), multiple=process(ink, SCALE), turn=process(ink, TURN)).keyed(f"{ink.key}_screen")
             for instance, ink in enumerate(SEPARATIONS)
         }
         proof = reduce(lambda stock, ink: mixed(coverage[ink.key], stock, process(ink, DOT_COLOR), blend="MULTIPLY"), SEPARATIONS, paper)

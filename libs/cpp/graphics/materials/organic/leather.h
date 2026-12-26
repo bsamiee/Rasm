@@ -78,8 +78,15 @@ inline auto material_perforation::operator()(const Surface_state held) const -> 
         const Dual<2> height = held.height + mix(bent, Dual<2>(-thickness), open);
         const Dual<2> coat = height + (held.coat - held.height) * (1.0F - open);
         const float visible = held.local_visibility * (1.0F - backing * open.value * fiber_horizon(thickness, radius));
-        return held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::pores, &Surface_state::local_visibility>(
-            phase_mixed(held.surface, cloth, open.value), held.constituent + uint(open.value > 0.5F), height, coat, max(held.edge, -outside), metal::mix(held.pores, 1.0F - backing, open.value), visible);
+        return held
+            .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::pores, &Surface_state::local_visibility>(
+                phase_mixed(held.surface, cloth, open.value),
+                held.constituent + uint(open.value > 0.5F),
+                height,
+                coat,
+                max(held.edge, -outside),
+                metal::mix(held.pores, 1.0F - backing, open.value),
+                visible);
     };
     return radius > 0.0F && rows.laid() ? punched() : held;
 }

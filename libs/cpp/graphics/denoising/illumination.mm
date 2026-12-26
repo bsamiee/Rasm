@@ -109,15 +109,24 @@ auto swizzle_texture(id<MTLTexture> source, MTLTextureSwizzleChannels order) -> 
     return [source newTextureViewWithPixelFormat:source.pixelFormat textureType:MTLTextureType2D levels:NSMakeRange(0U, 1U) slices:NSMakeRange(0U, 1U) swizzle:order];
 }
 
-auto allocate_texture(id<MPSSVGFTextureAllocator> textures, id<MTLTexture> like) -> id<MTLTexture> { return [textures textureWithPixelFormat:MTLPixelFormatRGBA16Float width:like.width height:like.height]; }
+auto allocate_texture(id<MPSSVGFTextureAllocator> textures, id<MTLTexture> like) -> id<MTLTexture> {
+    return [textures textureWithPixelFormat:MTLPixelFormatRGBA16Float width:like.width height:like.height];
+}
 
 // --- [TEMPORAL_HISTORY]
 
 auto create_history(id<MTLCommandQueue> queue, id<MTLTexture> like, const metal_illumination_request& request, std::array<bool, 3> layers) -> Temporal_history {
     MPSSVGFDenoiser* const denoiser = [[MPSSVGFDenoiser alloc] initWithDevice:queue.device];
     const auto textures = denoiser.textureAllocator;
-    return {.denoiser = denoiser, .guides = {allocate_texture(textures, like), allocate_texture(textures, like)}, .queue = queue, .finished = [queue.device newSharedEvent],
-            .irradiance_scale = request.input_scale, .depth_scale = 1.0F / request.depth_tolerance, .layers = layers};
+    return {
+        .denoiser = denoiser,
+        .guides = {allocate_texture(textures, like), allocate_texture(textures, like)},
+        .queue = queue,
+        .finished = [queue.device newSharedEvent],
+        .irradiance_scale = request.input_scale,
+        .depth_scale = 1.0F / request.depth_tolerance,
+        .layers = layers
+    };
 }
 
 // --- [REQUEST_DECODING]
@@ -130,13 +139,13 @@ auto validate_request(const metal_illumination_request& request, id<MTLDevice> d
     const std::array weights{request.input_scale, request.depth_tolerance, request.normal_exponent, request.luminance_tolerance};
     const auto fits = [&](void* handle) { return handle == nullptr || (texture(handle).device == device && texture(handle).width == output.width && texture(handle).height == output.height); };
     const auto positive = [](float weight) static { return std::isfinite(weight) && weight > 0.0F; };
-    return valid({
-        {.holds = !std::ranges::contains(required, nullptr), .reason = "missing light, depth, normal or output"},
-        {.holds = output.device == device && std::ranges::all_of(read, fits), .reason = "illumination textures must share one device and extent"},
-        {.holds = std::ranges::all_of(weights, positive) && std::isfinite(1.0F / request.depth_tolerance) && std::isfinite(1.0F / request.input_scale), .reason = "input scale, tolerances and normal exponent must be finite and positive"},
-        {.holds = std::abs(request.renewal - 0.5F) <= 0.5F, .reason = "renewal lies outside 0 to 1"},
-        {.holds = request.rounds >= metal_illumination_fewest_rounds && request.rounds <= metal_illumination_most_rounds, .reason = "the filter takes 2 to 16 rounds"}
-    });
+    return valid(
+        {{.holds = !std::ranges::contains(required, nullptr), .reason = "missing light, depth, normal or output"},
+            {.holds = output.device == device && std::ranges::all_of(read, fits), .reason = "illumination textures must share one device and extent"},
+            {.holds = std::ranges::all_of(weights, positive) && std::isfinite(1.0F / request.depth_tolerance) && std::isfinite(1.0F / request.input_scale),
+                .reason = "input scale, tolerances and normal exponent must be finite and positive"},
+            {.holds = std::abs(request.renewal - 0.5F) <= 0.5F, .reason = "renewal lies outside 0 to 1"},
+            {.holds = request.rounds >= metal_illumination_fewest_rounds && request.rounds <= metal_illumination_most_rounds, .reason = "the filter takes 2 to 16 rounds"}});
 }
 
 // --- [COMMAND_BUFFER_RESOURCES]
@@ -163,7 +172,8 @@ auto retain_with_commands(id<MTLCommandBuffer> commands) -> NSMutableArray* _Nul
 auto metal_illumination_filter::encode(const metal_illumination_request& request, id<MTLCommandBuffer> commands) -> std::expected<void, Failure> {
     const id<MTLTexture> output = texture(request.output);
     const std::array layout{request.layers[0].albedo != nullptr, request.layers[1].light != nullptr, request.layers[1].albedo != nullptr};
-    const bool continuing = previous && previous->can_reproject(commands, output) && request.renewal < 1.0F && previous->layers == layout && !std::islessgreater(previous->irradiance_scale, request.input_scale);
+    const bool continuing =
+        previous && previous->can_reproject(commands, output) && request.renewal < 1.0F && previous->layers == layout && !std::islessgreater(previous->irradiance_scale, request.input_scale);
     auto& history = continuing ? *previous : previous.emplace(create_history(commands.commandQueue, output, request, layout));
     auto& guides = history.guides;
     const auto denoiser = history.denoiser;
@@ -216,9 +226,7 @@ auto metal_illumination_filter::encode(const metal_illumination_request& request
         [denoiser encodeToCommandBuffer:commands
                           sourceTexture:layers[0]->irradiance
                      destinationTexture:&filtered_diffuse
-                         sourceTexture2:(layers[1] ? layers[1]->irradiance : nil)
-                    destinationTexture2:(layers[1] ? &filtered_specular : nullptr)
-                    motionVectorTexture:texture(request.pixels_moved)
+                         sourceTexture2:(layers[1] ? layers[1]->irradiance : nil)destinationTexture2:(layers[1] ? &filtered_specular : nullptr)motionVectorTexture:texture(request.pixels_moved)
                      depthNormalTexture:guides[0]
              previousDepthNormalTexture:(continuing ? guides[1] : nil)];
         const std::array<id<MTLTexture>, 2> filtered_layers{filtered_diffuse, filtered_specular};
@@ -263,11 +271,10 @@ extern "C" metal_status metal_illumination_filter_encode(
     metal_illumination_filter* _Nullable filter, const metal_illumination_request* _Nullable request, const metal_error* _Nullable* _Nullable error) noexcept {
     return graphics::denoising::report_status(graphics::scheduling::target_of(error), [&] -> std::expected<void, Failure> {
         const auto encode = [&](id<MTLCommandBuffer> commands) {
-            return valid({
-                {.holds = commands.device == filter->device, .reason = "illumination command buffer and filter must share a device"},
-                {.holds = commands.status <= MTLCommandBufferStatusEnqueued, .reason = "illumination requires a command buffer still open for encoding"}
-            }).and_then([&] { return validate_request(*request, filter->device); })
-              .and_then([&] { return graphics::scheduling::exclusive(filter->encoding, [&] { return filter->encode(*request, commands); }); });
+            return valid({{.holds = commands.device == filter->device, .reason = "illumination command buffer and filter must share a device"},
+                             {.holds = commands.status <= MTLCommandBufferStatusEnqueued, .reason = "illumination requires a command buffer still open for encoding"}})
+                .and_then([&] { return validate_request(*request, filter->device); })
+                .and_then([&] { return graphics::scheduling::exclusive(filter->encoding, [&] { return filter->encode(*request, commands); }); });
         };
         return filter == nullptr || request == nullptr ? failure(Cause::invalid, "missing filter or request")
                                                        : graphics::scheduling::required((__bridge id<MTLCommandBuffer>)request->commands, nil, "missing commands", Cause::invalid).and_then(encode);

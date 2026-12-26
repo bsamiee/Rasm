@@ -119,8 +119,9 @@ class Kit(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
         references = {frame.match: frame for frame in self.frames if frame.side is Side.REFERENCE}
         return tuple(
-            (frame, other) for frame in self.frames if compatible and frame.side is Side.OURS
-            and (other := references.get(frame.match)) is not None and frame.source != other.source and comparable(frame, other)
+            (frame, other)
+            for frame in self.frames
+            if compatible and frame.side is Side.OURS and (other := references.get(frame.match)) is not None and frame.source != other.source and comparable(frame, other)
         )
 
     @cached_property
@@ -146,10 +147,12 @@ class Kit(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         sides = tuple(tuple(frame for frame in matched if frame.side is side) for side in Side)
         absent = dict.fromkeys(item for frames in sides for item in gaps(self.kind, frames))
         repeated = tuple(
-            f"{side} still reused for several conditions" for side in self.captures
+            f"{side} still reused for several conditions"
+            for side in self.captures
             if len(set(stills := tuple(frame.source for frame in matched if frame.side is side and not frame.crop and not frame.moving and frame.channel is None))) < len(stills)
         )
         return (f"{missing} unmatched images", *absent, *repeated) if missing else (*absent, *repeated)
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -158,12 +161,16 @@ class Kit(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 def comparable(first: Frame, second: Frame, /) -> bool:
     """Compares native frames of the same size, physical span, angle and cadence."""
+
     def close(left: float | None, right: float | None, /) -> bool:
         return left is right if left is None or right is None else math.isclose(left, right, rel_tol=0.02)
 
     return (
-        (first.columns, first.rows) == (second.columns, second.rows) and first.form is second.form
-        and close(first.width, second.width) and close(first.elevation, second.elevation) and close(first.rate, second.rate)
+        (first.columns, first.rows) == (second.columns, second.rows)
+        and first.form is second.form
+        and close(first.width, second.width)
+        and close(first.elevation, second.elevation)
+        and close(first.rate, second.rate)
     )
 
 
@@ -172,8 +179,12 @@ def continuous(frames: tuple[Frame, ...], /, *, seconds: float = 0.0, minimum: f
     times = sorted(frame.time for frame in frames if frame.time is not None)
     rate = next((frame.rate for frame in frames if frame.rate is not None), None)
     return (
-        rate is not None and rate >= minimum and len(times) == len(frames) >= max(2, round(seconds * rate))
-        and len({frame.track for frame in frames}) == 1 and len({frame.content for frame in frames}) > 1 and all(frame.rate == rate for frame in frames)
+        rate is not None
+        and rate >= minimum
+        and len(times) == len(frames) >= max(2, round(seconds * rate))
+        and len({frame.track for frame in frames}) == 1
+        and len({frame.content for frame in frames}) > 1
+        and all(frame.rate == rate for frame in frames)
         and all(abs((second - first) * rate - 1.0) <= 0.05 for first, second in pairwise(times))
     )
 
@@ -182,9 +193,13 @@ def covered(view: View, frames: tuple[Frame, ...], /) -> bool:
     """Requires independent full-sized locations or a continuous camera path at the native scale."""
     shot = view.shot
     direct = tuple(
-        frame for frame in frames if frame.form is shot.form and frame.width is not None
+        frame
+        for frame in frames
+        if frame.form is shot.form
+        and frame.width is not None
         and min(frame.columns, frame.rows, frame.resolution or 0) >= shot.pixels
-        and frame.elevation is not None and abs(math.radians(frame.elevation) - shot.elevation) <= math.radians(2)
+        and frame.elevation is not None
+        and abs(math.radians(frame.elevation) - shot.elevation) <= math.radians(2)
     )
     match shot.seconds:
         case 0:
@@ -211,7 +226,9 @@ def gaps(kind: Kind, frames: tuple[Frame, ...], /) -> tuple[str, ...]:
     match kind:
         case Kind.MATERIAL:
             return tuple(
-                f"{view}/{item}" for view in View for item in view.shot.lights or tuple(Channel)
+                f"{view}/{item}"
+                for view in View
+                for item in view.shot.lights or tuple(Channel)
                 if not covered(view, tuple(frame for frame in wholes if frame.view is view and (frame.light or frame.channel) is item))
             )
         case Kind.SCENE:
@@ -225,7 +242,9 @@ def gaps(kind: Kind, frames: tuple[Frame, ...], /) -> tuple[str, ...]:
         case Kind.FILM | Kind.EFFECT:
             settings = ("skin", "gray-ramp", "point-light", "moving-edge") if kind is Kind.FILM else ("black", "gray", "white", "plate")
             return tuple(
-                setting for setting in settings if not (
+                setting
+                for setting in settings
+                if not (
                     continuous(clip := track(setting), seconds=8 * (kind is Kind.FILM), minimum=60 * (kind is Kind.EFFECT))
                     and all(frame.columns >= STILL and min(frame.rows, frame.resolution or 0) >= 2160 for frame in clip)
                 )
@@ -233,8 +252,10 @@ def gaps(kind: Kind, frames: tuple[Frame, ...], /) -> tuple[str, ...]:
         case Kind.PRINT | Kind.PATTERN:
             direct = tuple(frame for frame in wholes if (frame.resolution or 0) >= CROP)
             required = (
-                *((name, any(frame.setting == name and math.isclose(frame.width or 0.0, view.shot.across, rel_tol=0.02) for frame in direct))
-                  for name, view in (("10cm", View.HAND), ("1cm", View.LENS), ("1mm", View.PORE))),
+                *(
+                    (name, any(frame.setting == name and math.isclose(frame.width or 0.0, view.shot.across, rel_tol=0.02) for frame in direct))
+                    for name, view in (("10cm", View.HAND), ("1cm", View.LENS), ("1mm", View.PORE))
+                ),
                 ("sheet", any(frame.setting == "sheet" for frame in direct)),
                 ("tilted", any(frame.setting == "tilted" and frame.elevation is not None and abs(frame.elevation) < 90 for frame in direct)),
                 ("raking", any(frame.light is Light.RAKING for frame in direct)),
@@ -340,17 +361,18 @@ def paired(kit: Kit, draw: numpy.random.Generator, /) -> Iterator[Pair]:
     swapped = tuple((Role.EXCHANGED, own, real, not changed, index) for index, (own, real, changed) in enumerate(original))
     real = tuple(frame for _, frame in unique if kit.real_reference)
     similar = ((a, b) for a, b in combinations(real, 2) if (a.view, a.light, a.setting) == (b.view, b.light, b.setting) and comparable(a, b))
-    controls = (
-        *((Role.REAL, a.file, b.file, bool(draw.integers(2)), -1) for a, b in islice(similar, 2)),
-        *((Role.BAD, frame.file, frame.file, bool(draw.integers(2)), -1) for frame in real[:1]),
-    )
+    controls = (*((Role.REAL, a.file, b.file, bool(draw.integers(2)), -1) for a, b in islice(similar, 2)), *((Role.BAD, frame.file, frame.file, bool(draw.integers(2)), -1) for frame in real[:1]))
     rounds = (*blind, *swapped, *controls)
     order = tuple(rounds[index] for index in draw.permutation(len(rounds)))
     names = {index: f"pair-{at:02}.png" for at, (role, _, _, _, index) in enumerate(order, 1) if role is Role.BLIND}
     return (
         Pair(
-            file=f"pair-{at:02}.png", role=role, left=other if exchange else own, right=own if exchange else other,
-            made=None if role is Role.REAL else Half.RIGHT if exchange else Half.LEFT, twin=names[index] if role is Role.EXCHANGED else "",
+            file=f"pair-{at:02}.png",
+            role=role,
+            left=other if exchange else own,
+            right=own if exchange else other,
+            made=None if role is Role.REAL else Half.RIGHT if exchange else Half.LEFT,
+            twin=names[index] if role is Role.EXCHANGED else "",
         )
         for at, (role, own, other, exchange, index) in enumerate(order, 1)
     )
@@ -364,6 +386,7 @@ def degraded(codes: Codes, /) -> Codes:
 
 def marked(kit: Kit, frame: Frame, at: tuple[int, int], across: int, target: Path, /) -> Outcome[Path]:
     """Writes a diagnostic crop centered on a position in the named displayed picture."""
+
     def ringed(codes: Codes, /) -> Outcome[Path]:
         (x, y), reach = at, max(across // 2 + 8, 16)
         left, top, size = frame.region(x, y, max(CROP // 2, 2 * (reach + 8)))
@@ -374,6 +397,8 @@ def marked(kit: Kit, frame: Frame, at: tuple[int, int], across: int, target: Pat
 
     return read(kit.path(frame.file)).bind(ringed)
 
+
 # --- [EXPORTS] --------------------------------------------------------------------------
+
 
 __all__ = ()

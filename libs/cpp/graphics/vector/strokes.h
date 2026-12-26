@@ -538,7 +538,7 @@ struct Outline_source {
 };
 
 template <typename Emit>
-static inline auto stroke_outline(const Outline_source source,
+[[gnu::always_inline]] static inline auto stroke_outline(const Outline_source source,
     const vector_stroke stroke,
     const uint index,
     const uint slice,

@@ -60,7 +60,9 @@ inline auto material_joint::bedded(const Surface_state unit) const -> Surface_st
 
 // --- [MORTAR_PLACEMENT]
 
-static inline auto rimmed(const Surface_state unit) -> Surface_state { return unit.raised(unit_coverage(-unit.edge).without_unresolved_variance() * unit.gap_depth).with<&Surface_state::gap_depth>(0.0F); }
+static inline auto rimmed(const Surface_state unit) -> Surface_state {
+    return unit.raised(unit_coverage(-unit.edge).without_unresolved_variance() * unit.gap_depth).with<&Surface_state::gap_depth>(0.0F);
+}
 
 static inline auto pointed(const Surface_state unit, const Surface_state filling) -> Surface_state {
     const Surface_state rim = rimmed(unit);

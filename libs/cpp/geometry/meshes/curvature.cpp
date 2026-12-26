@@ -31,8 +31,8 @@ struct Curvature_fit {
         const auto project = [&](const Eigen::Vector3d& vector) { return Eigen::Vector2d{tangent.dot(vector), bitangent.dot(vector)}; };
         const auto edge = project(offset);
         return edge.squaredNorm() > fit_tolerance * offset.squaredNorm()
-                 ? Curvature_fit{.edge_covariance = edge_covariance + edge * edge.transpose(), .normal_edge_covariance = normal_edge_covariance + project(normal_delta) * edge.transpose()}
-                 : *this;
+                   ? Curvature_fit{.edge_covariance = edge_covariance + edge * edge.transpose(), .normal_edge_covariance = normal_edge_covariance + project(normal_delta) * edge.transpose()}
+                   : *this;
     }
 
     auto principal_curvatures() const -> Eigen::Vector2f {
@@ -70,9 +70,7 @@ auto estimate(Eigen::Map<const Eigen::Matrix3Xf> positions,
     const auto count = static_cast<std::size_t>(positions.cols());
     const auto fit = [&] {
         std::vector<Curvature_fit> fits(count);
-        const auto usable = [&](std::uint32_t vertex) {
-            return positions.col(vertex).allFinite() && normals.col(vertex).allFinite() && normals.col(vertex).cast<double>().squaredNorm() > 0.0;
-        };
+        const auto usable = [&](std::uint32_t vertex) { return positions.col(vertex).allFinite() && normals.col(vertex).allFinite() && normals.col(vertex).cast<double>().squaredNorm() > 0.0; };
         const auto usable_edge = [&](Eigen::Index index) { return usable(edges(0, index)) && usable(edges(1, index)); };
         std::ranges::for_each(std::views::indices(edges.cols()) | std::views::filter(usable_edge), [&](Eigen::Index index) {
             const auto first = edges(0, index);

@@ -92,10 +92,7 @@ async def graded(
                 return Error(Fault.of(Reason.INVALID, reference or "", member="one reference subject"))
 
     async def shown(plan: Study, subject: Subject, chosen: Subject | None, /) -> bool:
-        beside = (
-            mapped(library, subject.title, subject.width).map(lambda maps: Subject(name=subject.title, token=subject.title, source=maps))
-            if chosen is None and subject.title else Ok(chosen)
-        )
+        beside = mapped(library, subject.title, subject.width).map(lambda maps: Subject(name=subject.title, token=subject.title, source=maps)) if chosen is None and subject.title else Ok(chosen)
         outcome = await beside.abind(lambda real: compare(plan, subject, real))
 
         def logged(grade: Grade, /) -> Outcome[Grade]:
@@ -143,6 +140,8 @@ async def graded(
             sys.stderr.writelines(f"{fault.message}\n" for outcome in refused if isinstance(outcome, Error) for fault in outcome.error)
             return 1
 
+
 # --- [EXPORTS] --------------------------------------------------------------------------
+
 
 __all__ = ["app"]

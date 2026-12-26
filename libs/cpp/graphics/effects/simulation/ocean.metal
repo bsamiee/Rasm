@@ -153,9 +153,8 @@ static inline auto ocean_gain() -> float { return float(ocean_side) / float(ocea
     const uint3 local [[thread_position_in_threadgroup]],
     const uint3 lanes [[threads_per_threadgroup]]) {
     const uint3 index = grid_index();
-    Transform{
-        {ocean_side, {local.x, lanes.x}}, scratch
-    }(local.y, [&](const uint row) { return maps.read(uint2(index.y, row), index.z); }, [&](const uint row, const float4 value) { maps.write(value / ocean_gain(), uint2(index.y, row), index.z); });
+    Transform{{ocean_side, {local.x, lanes.x}}, scratch}(
+        local.y, [&](const uint row) { return maps.read(uint2(index.y, row), index.z); }, [&](const uint row, const float4 value) { maps.write(value / ocean_gain(), uint2(index.y, row), index.z); });
 }
 
 [[kernel]] void ocean_foam(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],

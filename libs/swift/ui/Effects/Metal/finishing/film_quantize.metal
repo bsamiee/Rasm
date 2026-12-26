@@ -21,9 +21,9 @@ struct Mosaic_cell {
     float2 pitch;
     float2 local;
 
-    auto sample(const Layer_site at, const float2 offset) const -> float4 { return at.site.linear(at.clamped(center + offset * pitch)); }
+    [[gnu::always_inline]] auto sample(const Layer_site at, const float2 offset) const -> float4 { return at.site.linear(at.clamped(center + offset * pitch)); }
 
-    auto mean(const Layer_site at) const -> float4 {
+    [[gnu::always_inline]] auto mean(const Layer_site at) const -> float4 {
         constexpr uint most_across = 6U;
         const uint2 taps = uint2(metal::clamp(metal::ceil(0.5F * pitch / at.site.pixel), 1.0F, float(most_across)));
         const float4 sum = fold(Steps<most_across * most_across>(taps.x * taps.y), float4(0.0F), [&](const uint tap, const float4 held) {
@@ -58,7 +58,7 @@ struct Damaged {
 struct Phosphor {
     uint reserved;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
         const device shader_tube_display* const set = site.items<shader_tube_display>();
         const display::Raster raster{&set->tube};
@@ -80,11 +80,11 @@ struct Phosphor {
 struct Tape_static {
     shader_tape_static record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         constexpr float samples_per_cycle = 2.5F;
         const Site site = at;
         const Video_raster raster = record.path.standard.raster;
-        const auto dropouts = [&] {
+        const auto dropouts = [&]() __attribute__((always_inline)) {
             Video_path path = record.path;
             path.tape.dropouts = record.dropouts.least < 1.0F ? varied(record.dropouts, site, [&] { return at.center(); }) : record.dropouts.value;
             return path;
@@ -110,7 +110,7 @@ struct Tape_static {
 struct Glitched {
     Glitch record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
         const bool coded = transferred(site.encoding);
         const float2 extent = site.extent() / site.pixel;
@@ -169,7 +169,7 @@ static inline auto mosaic_cell(const Site at, const float spacing) -> Mosaic_cel
 struct Mosaic {
     shader_mosaic record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
         const Mosaic_cell cell = mosaic_cell(site, record.block);
         const float3 edge = cell_seam(cell.local, cell.pitch / site.pixel);
@@ -183,7 +183,7 @@ struct Mosaic {
 struct Glyph_mosaic {
     shader_glyph_mosaic record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
         const auto printed = [&] {
             constexpr metal::sampler glyphs(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);

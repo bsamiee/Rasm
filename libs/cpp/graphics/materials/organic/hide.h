@@ -499,7 +499,8 @@ inline auto material_hide::operator()(const Surface_state held) const -> Surface
                .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::wear, &Surface_state::edge, &Surface_state::local_visibility>(roughened(surface, healed.spread, held.stock),
                    metal::mix(1.0F - uptake, 1.0F, metal::max(open, sueding.sanding)),
                    metal::max(folds.strain * bent.openness, grain.strain * cells.openness) * left,
-                   max(cells.edge, bent.edge), held.local_visibility * (1.0F - hairs.raised * left))
+                   max(cells.edge, bent.edge),
+                   held.local_visibility * (1.0F - hairs.raised * left))
            >> sueding;
 }
 

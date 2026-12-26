@@ -34,8 +34,15 @@ static_assert(sizeof(material_mixture) == 16U && sizeof(material_layer) == 16U);
     const float width = safe_div(mean(first.glint_density * first.glint_roughness * first.glint_roughness, second.glint_density * second.glint_roughness * second.glint_roughness), density);
     const auto& a = first.surroundings;
     const auto& b = second.surroundings;
-    const auto around = with<&Surface_surroundings::sky, &Surface_surroundings::runoff, &Surface_surroundings::loose, &Surface_surroundings::water, &Surface_surroundings::worn, &Surface_surroundings::washed>(
-        seen.surroundings, metal::mix(a.sky, b.sky, share.value), metal::mix(a.runoff, b.runoff, share.value), mix(a.loose, b.loose, share), mix(a.water, b.water, share), mix(a.worn, b.worn, share), mean(a.washed, b.washed));
+    const auto around =
+        with<&Surface_surroundings::sky, &Surface_surroundings::runoff, &Surface_surroundings::loose, &Surface_surroundings::water, &Surface_surroundings::worn, &Surface_surroundings::washed>(
+            seen.surroundings,
+            metal::mix(a.sky, b.sky, share.value),
+            metal::mix(a.runoff, b.runoff, share.value),
+            mix(a.loose, b.loose, share),
+            mix(a.water, b.water, share),
+            mix(a.worn, b.worn, share),
+            mean(a.washed, b.washed));
     return seen.with<&Surface_state::surface,
         &Surface_state::surroundings,
         &Surface_state::height,
@@ -72,9 +79,8 @@ inline auto material_mixture::operator()(const Surface_state held, const Surface
         const Dual<2> shifted = offset + rise * (0.25F - squared(offset));
         const float shared = 4.0F * rise.value * offset.value;
         const auto crossing = Dual<2>::outer(offset.slope, rise.slope * offset.variance);
-        return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(shifted,
-            metal::fdim(shifted.variance, shared * offset.variance),
-            shifted.slope_covariance + shared * (crossing + metal::transpose(crossing) - offset.slope_covariance));
+        return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(
+            shifted, metal::fdim(shifted.variance, shared * offset.variance), shifted.slope_covariance + shared * (crossing + metal::transpose(crossing) - offset.slope_covariance));
     };
     const Dual<2> centered = relief > 0.0F ? raised() : offset;
     const float width = metal::max(metal::length(float2(1.0F - contrast, metal::length(centered.slope))), metal::sqrt(FLT_MIN));

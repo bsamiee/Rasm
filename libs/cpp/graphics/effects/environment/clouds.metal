@@ -9,13 +9,13 @@
 
 namespace {
 
-auto atmospheric_view(const metal_depth_view scene, const float altitude) -> metal_depth_view {
+[[gnu::always_inline]] auto atmospheric_view(const metal_depth_view scene, const float altitude) -> metal_depth_view {
     const auto axes = scene.camera.view_to_world;
     const metal_packed_float4x4 placed{{axes.rows[0], axes.rows[1], axes.rows[2], packed_float4(0.0F, altitude, 0.0F, 1.0F)}};
     return {{placed, scene.camera.lens}, scene.depth, scene.jitter};
 }
 
-auto pixel_footprint(const metal_camera_parameters camera, const float2 at, const uint2 size, const Ray sight) -> float2 {
+[[gnu::always_inline]] auto pixel_footprint(const metal_camera_parameters camera, const float2 at, const uint2 size, const Ray sight) -> float2 {
     const float2 pitch = extent_of(camera.lens) / float2(size);
     const auto span = [&](const float2 offset) {
         const Ray adjacent = world_ray(camera, at + offset);
@@ -24,7 +24,7 @@ auto pixel_footprint(const metal_camera_parameters camera, const float2 at, cons
     return metal::sqrt(metal::max(span(float2(pitch.x, 0.0F)), span(float2(0.0F, pitch.y))));
 }
 
-auto camera_position(const uint2 pixel, const uint2 size, const metal_camera_parameters camera) -> float2 {
+[[gnu::always_inline]] auto camera_position(const uint2 pixel, const uint2 size, const metal_camera_parameters camera) -> float2 {
     return shading::sample_position(pixel) * extent_of(camera.lens) / float2(size);
 }
 

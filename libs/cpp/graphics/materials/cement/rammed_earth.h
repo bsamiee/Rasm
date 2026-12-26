@@ -42,8 +42,7 @@ inline auto material_rammed_earth::operator()(const Surface_state substrate) con
         };
         const Dual<2> run = erosion > 0.0F && ties.laid() ? tie_runoff() : Dual<2>();
         const Dual<2> erosion_depth = openness * (run + wall.surroundings.washed) * erosion;
-        const material_bed compacted = with<&material_bed::porosity, &material_bed::moisture>(soil,
-            soil.porosity * openness.value, metal::saturate(soil.moisture + run.value * openness.value));
+        const material_bed compacted = with<&material_bed::porosity, &material_bed::moisture>(soil, soil.porosity * openness.value, metal::saturate(soil.moisture + run.value * openness.value));
         const Particle_bed ground = compacted.formed(wall, openness);
         const Dual<2> washed = openness * stones.exposure.recess + erosion_depth;
         const float3 slope = surface_gradient(wall.stock, washed);

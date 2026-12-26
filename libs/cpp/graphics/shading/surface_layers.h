@@ -168,13 +168,9 @@ struct Lacquer {
 
     auto index() const -> float { return interface.beneath / interface.ambient; }
 
-    auto entered() const -> float3 {
-        return index() < 1.0F ? float3(1.0F - mean_dielectric_fresnel(index())) : interface.entered(facets.visible());
-    }
+    auto entered() const -> float3 { return index() < 1.0F ? float3(1.0F - mean_dielectric_fresnel(index())) : interface.entered(facets.visible()); }
 
-    auto entered(const float3 direction) const -> float3 {
-        return refraction_cosine(direction.z, index()) > 0.0F ? interface.entered(facets.visible(direction)) : float3(0.0F);
-    }
+    auto entered(const float3 direction) const -> float3 { return refraction_cosine(direction.z, index()) > 0.0F ? interface.entered(facets.visible(direction)) : float3(0.0F); }
 
     auto trapped(const float alpha_beneath) const -> float { return coat_trapped_energy(index(), alpha_beneath); }
 
@@ -650,7 +646,7 @@ struct Over<Layer<Lobe>, Below> {
         if constexpr (Lobe::media == 1U) {
             return {{below(passage)}};
         } else {
-            const auto coated = [&] {
+            const auto coated = [&]() __attribute__((always_inline)) {
                 const auto spread = passage.variance * (1.0F / (index * index)) + top.lobe.facets.tensor(top.frame) * crossing_spread(1.0F - 1.0F / index);
                 return below(with<&Passage::view, &Passage::ior, &Passage::variance>(passage, refracted(passage.view, top.frame[2], index), passage.ior * index, spread));
             };

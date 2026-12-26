@@ -107,7 +107,8 @@ static inline auto gouged(const material_gouging cuts, const Surface_location at
     return (lowest * seen - 0.5F * M_PI_4_F * (1.0F - seen) + hidden(along, power, seen) + hidden(across, power, seen)) * cuts.depth;
 }
 
-inline auto material_tooling::operator()(const Surface_state blank, const Surface_location face, const uint key, const material_sawing sawing, const material_log wood, const Dual<2> eased) const -> Wood_sample {
+inline auto material_tooling::operator()(const Surface_state blank, const Surface_location face, const uint key, const material_sawing sawing, const material_log wood, const Dual<2> eased) const
+    -> Wood_sample {
     const auto cut = [&](const material_gouging tool, const uint lane) { return tool.depth * tool.width * tool.length > 0.0F ? gouged(tool, face, branch(key, lane)) : Dual<2>(); };
     const Strand_sample marks = scratches(straight_guide(face, 0.0F));
     const Dual<2> shape = cut(blade, 1U) + cut(feed, 2U) + marks.height;

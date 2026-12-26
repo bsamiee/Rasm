@@ -58,9 +58,7 @@ struct Void_candidates {
     constexpr uint capacity = 8U;
     metal::array<float4, capacity> cached_density;
     const bool cached = tile_texels.count <= capacity;
-    const auto store = [&](const uint slot, const uint2 at, const float4 value) {
-        cached ? static_cast<void>(cached_density[slot] = value) : state.write(value, at);
-    };
+    const auto store = [&](const uint slot, const uint2 at, const float4 value) { cached ? static_cast<void>(cached_density[slot] = value) : state.write(value, at); };
     const Void_candidates initial = fold(tile_texels, Void_candidates::none(), [&](const uint slot, const Void_candidates minimum) {
         const uint2 at = texture_position(tile_texel(slot));
         const float4 density = parameters.first == 0U ? FLT_EPSILON * FLT_EPSILON * unit_draws(pcg(uint4(at, parameters.seed, 0U))) : state.read(at);

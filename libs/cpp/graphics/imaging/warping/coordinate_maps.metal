@@ -71,7 +71,8 @@ template <uint Most, uint Maps, uint Axis>
         const device uchar* const first = payload_after<Warp_sample_parameters>(sample);
         const device uchar* const end = next_record(sample);
         const auto trace = [&](const float2 at) { return map_coordinate<Coordinate_map_visitor<Maps>>(first, end, float3(at, 1.0F), frame, applies); };
-        return resample_warp<Coordinate_map_visitor<Maps>, Axis * Axis>(first, pixel, frame, trace(pixel), [&](const float2 at) { return trace(at).point; }, share_at, picture, strength, spatial_weight);
+        return resample_warp<Coordinate_map_visitor<Maps>, Axis * Axis>(
+            first, pixel, frame, trace(pixel), [&](const float2 at) { return trace(at).point; }, share_at, picture, strength, spatial_weight);
     };
 
     struct Warp_accumulator {

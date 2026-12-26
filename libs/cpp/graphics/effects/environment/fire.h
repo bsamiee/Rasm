@@ -65,14 +65,14 @@ struct Sight {
     float3 direction;
     float projection;
 
-    static auto through(const metal_depth_view view, const float2 pixel) -> Sight {
+    [[gnu::always_inline]] static auto through(const metal_depth_view view, const float2 pixel) -> Sight {
         const metal_projection_parameters lens = view.camera.lens;
         const metal::float4x4 placed = transform(view.camera.view_to_world);
         const Ray seen = ray(lens, window_of(lens), pixel - float2(view.jitter));
         return {(placed * float4(seen.origin, 1.0F)).xyz, metal::normalize((placed * float4(seen.direction, 0.0F)).xyz), view_depth(lens, metal::normalize(seen.direction))};
     }
 
-    auto reach(const metal_depth_view view, const metal::texture2d<float, metal::access::read> depth, const uint2 pixel, const float limit) const -> float {
+    [[gnu::always_inline]] auto reach(const metal_depth_view view, const metal::texture2d<float, metal::access::read> depth, const uint2 pixel, const float limit) const -> float {
         const float meters = metal::is_null_texture(depth) ? INFINITY : view.depth(depth.read(pixel).r);
         return projection > 0.0F ? metal::min(meters / projection, limit) : limit;
     }

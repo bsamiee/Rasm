@@ -367,8 +367,13 @@ static inline auto shard_row(const metal::matrix<float, 3, L> offset, const meta
     const float3 mixed = window.rate * rate;
     const auto cross = scaled(offset, mixed) * along;
     const auto curvature = metal::matrix<float, L, L>(metal::dot(window.rate, level)) + scaled(offset, window.bend * level) * radial + scaled(direction, window.level * bend) * along;
-    return {metal::dot(window.level, level), offset * (window.rate * level) + direction * (window.level * rate), curvature + cross + metal::transpose(cross), metal::dot(energy, variance),
-        scaled(offset, window.rate * window.rate * variance) * radial + scaled(direction, energy * steepness) * along};
+    return {
+        metal::dot(window.level, level),
+        offset * (window.rate * level) + direction * (window.level * rate),
+        curvature + cross + metal::transpose(cross),
+        metal::dot(energy, variance),
+        scaled(offset, window.rate * window.rate * variance) * radial + scaled(direction, energy * steepness) * along
+    };
 }
 
 static inline auto shard_noise(const float sharpness, const uint seed, const uint count = 1U) {
@@ -388,9 +393,7 @@ static inline auto shard_noise(const float sharpness, const uint seed, const uin
                 };
                 return metal::any(squared < 1.0F) ? added() : sum;
             };
-            const auto splat = [&](const uint index, const Dual<L> held) {
-                return impulse_rows<decltype(place)::repeats>(lattice, branch(place.stream, index), held, row);
-            };
+            const auto splat = [&](const uint index, const Dual<L> held) { return impulse_rows<decltype(place)::repeats>(lattice, branch(place.stream, index), held, row); };
             return fold(shards, Dual<L>(), splat) * gain;
         };
         return at.resolved({0.0F, noise_deviation * noise_deviation, envelope.width, 1.0F}, [&] { return at.local(summed); });

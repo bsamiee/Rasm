@@ -1,6 +1,6 @@
 #include "graphics/effects/environment/fire.h"
-#include "graphics/effects/simulation/particles.h"
 #include "graphics/effects/simulation/compositing.h"
+#include "graphics/effects/simulation/particles.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 
@@ -130,8 +130,8 @@ struct Grain_light {
     const metal_depth_coding coded = layer.view.depth;
     streak.over(size, work.y, shade, [&](const uint2 at, const float3 light, const float phase, const float covered) {
         const auto visible = [&] {
-            const float meters = layer.view.camera.lens.kind == metal_projection_code_orthographic ? metal::mix(then.depth, now.depth, phase)
-                                                                                                   : 1.0F / metal::mix(1.0F / then.depth, 1.0F / now.depth, phase);
+            const float meters =
+                layer.view.camera.lens.kind == metal_projection_code_orthographic ? metal::mix(then.depth, now.depth, phase) : 1.0F / metal::mix(1.0F / then.depth, 1.0F / now.depth, phase);
             return meters <= coded(depth.read(at).r);
         };
         const bool seen = covered > 0.0F && (metal::is_null_texture(depth) || visible());

@@ -23,12 +23,7 @@
             }
         ]
     },
-    {
-        "name": "red-amber",
-        "title": "Onyx Polished Stone, Red Amber_13160_Poliigon",
-        "width": 2.5,
-        "formed": [{ "stage": "banded_stone", "base": "onyx_amber", "slabs": { "turn": 1.78 } }]
-    },
+    { "name": "red-amber", "title": "Onyx Polished Stone, Red Amber_13160_Poliigon", "width": 2.5, "formed": [{ "stage": "banded_stone", "base": "onyx_amber", "slabs": { "turn": 1.78 } }] },
     {
         "name": "red-swirl",
         "title": "Polished Red Onyx Stone, Amber_13161_Poliigon",

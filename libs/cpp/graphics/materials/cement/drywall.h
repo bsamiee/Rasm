@@ -54,10 +54,9 @@ inline auto material_drywall::operator()(const Surface_state substrate) const ->
     const auto paper_and_compound = phase_mixed(surfaced(face, substrate.surface), surfaced(compound, substrate.surface), filled.value);
     const auto coat = surfaced(paint, substrate.surface);
     const auto absorbent_coat = with<&metal_surface_properties::roughness>(coat, metal::saturate(coat.roughness + flashing * filled.value));
-    const Surface_state finished = hung
-        .with<&Surface_state::surface, &Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::gap_depth, &Surface_state::constituent>(
-            phase_mixed(paper_and_compound, absorbent_coat, hiding), substrate.stock, hung.bed, hung.bed, 0.0F, uint(filled.value > 0.5F))
-        .raised(taped * compound.relief + spotted * dish + rolled);
+    const Surface_state finished = hung.with<&Surface_state::surface, &Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::gap_depth, &Surface_state::constituent>(
+                                           phase_mixed(paper_and_compound, absorbent_coat, hiding), substrate.stock, hung.bed, hung.bed, 0.0F, uint(filled.value > 0.5F))
+                                       .raised(taped * compound.relief + spotted * dish + rolled);
     return board.clipped(finished);
 }
 

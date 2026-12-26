@@ -14,6 +14,8 @@ async def gathered[T](*steps: Coroutine[object, object, T]) -> tuple[T, ...]:
         tasks.extend(group.create_task(step) for step in steps)
     return tuple(task.return_value for task in tasks)
 
+
 # --- [EXPORTS] --------------------------------------------------------------------------
+
 
 __all__ = ()

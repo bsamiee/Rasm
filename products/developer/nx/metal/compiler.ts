@@ -1,4 +1,3 @@
-import { realpathSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import process from 'node:process';
@@ -9,7 +8,7 @@ import { ContentStore } from '@rasm/nx-cpp/content-store';
 import { Includes } from '@rasm/nx-cpp/includes';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Clock, Effect, FileSystem, Option, Predicate } from 'effect';
+import { Array, Clock, Effect, FileSystem, Option, Predicate, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -24,16 +23,8 @@ const MetalCompiler = Object.assign(
     Effect.fnUntraced(function* (root: string, stated?: string) {
         const fs = yield* FileSystem.FileSystem;
         const { seat, remember } = yield* ContentStore(root);
-        const roots = Array.dedupe([root, realpathSync(root)]);
-        const located = (path: string) => {
-            const absolute = resolve(root, path);
-            return roots.map((folder) => NxWorkspace.relativize(folder, absolute)).find(NxWorkspace.isContained) ?? absolute;
-        };
-        const normalize = (word: string) => {
-            const prefix = Includes.prefix(word) ?? '';
-            const path = word.slice(prefix.length);
-            return isAbsolute(path) ? `${prefix}${located(path)}` : word;
-        };
+        const includes = new Includes({ root });
+        const located = (path: string) => includes.located(resolve(root, path));
         const xcrun = (words: Array.NonEmptyReadonlyArray<string>, options?: Parameters<typeof runProcess<never, never>>[1]) => runProcess(['nice', 'xcrun', '--sdk', 'macosx', ...words], { cwd: root, accepts: ({ status }) => status._tag === 'Exited', ...options });
         const queried = Effect.map(
             Effect.forEach([['--show-sdk-build-version'], ['metal', '--version']] as const, (words) => xcrun(words, { accepts: (result) => result.hasExitCode(0) })),
@@ -67,8 +58,15 @@ const MetalCompiler = Object.assign(
         });
         const compiling = (mode: readonly string[], modules: (options: readonly string[]) => Effect.Effect<readonly string[], Effect.Error<ReturnType<typeof textures>>, Effect.Services<ReturnType<typeof textures>>>) =>
             Effect.fnUntraced(function* (unit: string, words: readonly string[]) {
-                const options = words.map(normalize);
-                const moduleOptions = options.filter((word, index) => Includes.prefix(word) === undefined && Includes.prefix(options[index - 1] ?? '') !== (options[index - 1] ?? ''));
+                const [, flags] = Array.mapAccum(words, false, (operand, word) => {
+                    const prefix = operand ? undefined : Includes.prefix(word);
+                    const path = word.slice(prefix?.length ?? 0);
+                    const search = operand || prefix !== undefined;
+                    const value = path !== '' && (search || isAbsolute(path)) ? `${prefix ?? ''}${located(path)}` : word;
+                    return [prefix === word, { value, search }] as const;
+                });
+                const options = flags.map(Struct.get('value'));
+                const moduleOptions = flags.flatMap(({ value, search }) => (search ? [] : [value]));
                 const source = unit.endsWith('.metal') ? [unit] : ['-include', unit, '-x', 'metal', '/dev/null'];
                 return yield* remember(hashObject([identity, headers, mode, options, unit]), (output) =>
                     Effect.flatMap(modules(moduleOptions), (loaded) => invoke([...options, ...loaded, ...mode, ...source], output)).pipe(Effect.map((made) => ({ ...made, files: Option.filter(made.files, (files) => files.includes(located(unit))) }))),

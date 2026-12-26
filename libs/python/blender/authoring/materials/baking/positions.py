@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 from enum import StrEnum
+from itertools import starmap
 from typing import Literal
 
 import bpy
@@ -127,7 +128,7 @@ def surface_domain(
                     bend = stored("convexity", "POINT", values)
                     return msgspec.structs.replace(target, source=ShaderField(value=rgba(field, positive(bend), positive(-bend))))
 
-                return tuple(paired(field, values) for field, values in zip((labels, openness), _convexity(mesh, unit).T, strict=True))
+                return tuple(starmap(paired, zip((labels, openness), _convexity(mesh, unit).T, strict=True)))
 
             def arranged(images: tuple[Plane, ...], /) -> SurfaceDomain:
                 positions, labels, *sky = (image[::-1] for image in images)
@@ -179,7 +180,7 @@ def _charts(mesh: bpy.types.Mesh, uv_map: bpy.types.MeshUVLoopLayer, material_in
 
 
 def _convexity(mesh: bpy.types.Mesh, unit: float, /) -> NDArray[numpy.float32]:
-    """Reads evaluated vertices, normals and edges in the mesh’s physical frame."""
+    """Reads evaluated vertices, normals and edges in the physical frame of the mesh."""
     points, normals = numpy.empty((2, len(mesh.vertices), 3), numpy.float32)
     ends = numpy.empty((len(mesh.edges), 2), numpy.int32)
     for held, member, lanes in ((mesh.vertices, "co", points), (mesh.vertex_normals, "vector", normals), (mesh.edges, "vertices", ends)):

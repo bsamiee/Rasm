@@ -98,7 +98,11 @@ inline auto material_mail::operator()(const Surface_state held) const -> Surface
         const Dual<2> relief = met ? found.height : Dual<2>(-radius * metal::sin(lean) - half_gauge);
         return held.raised(relief * seen + held.stock.hidden(wall, seen))
             .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::stock, &Surface_state::element, &Surface_state::local_visibility>(
-                with<&metal_surface_properties::opacity>(held.surface, opacity), seen > 0.0F ? max(held.edge, found.outside) : held.edge, met ? wire : held.stock, met ? found.key : held.element, visibility);
+                with<&metal_surface_properties::opacity>(held.surface, opacity),
+                seen > 0.0F ? max(held.edge, found.outside) : held.edge,
+                met ? wire : held.stock,
+                met ? found.key : held.element,
+                visibility);
     };
     return metal::min(radius, gauge) > 0.0F ? linked() : held;
 }

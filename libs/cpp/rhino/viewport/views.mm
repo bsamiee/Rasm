@@ -95,13 +95,11 @@ auto viewport_in(const CRhinoDoc& document, const rhino_uuid& id) -> std::expect
         const auto found = std::ranges::find(views, wanted, &CRhinoViewport::ViewportId);
         return found == views.end() ? std::nullopt : std::optional<const CRhinoViewport&>{*found};
     };
-    return values::require(!ON_UuidIsNil(wanted), values::Rhino_error::invalid)
-        .and_then([&] { return values::require(!document.IsClosing(), values::Rhino_error::missing); })
-        .and_then([&] {
-            const auto viewport = values::borrowed(document.ViewportFromId(wanted));
-            const bool matches = viewport && viewport->ViewportId() == wanted && viewport->DocumentRuntimeSerialNumber() == document.RuntimeSerialNumber();
-            return values::present(matches ? viewport : find_detail_viewport(), values::Rhino_error::missing);
-        });
+    return values::require(!ON_UuidIsNil(wanted), values::Rhino_error::invalid).and_then([&] { return values::require(!document.IsClosing(), values::Rhino_error::missing); }).and_then([&] {
+        const auto viewport = values::borrowed(document.ViewportFromId(wanted));
+        const bool matches = viewport && viewport->ViewportId() == wanted && viewport->DocumentRuntimeSerialNumber() == document.RuntimeSerialNumber();
+        return values::present(matches ? viewport : find_detail_viewport(), values::Rhino_error::missing);
+    });
 }
 
 auto viewport_at(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> {
@@ -232,8 +230,9 @@ extern "C" rhino_status rhino_viewport_camera_set(uint32_t document, rhino_uuid 
     return values::boundary(
         [=](const ON_Viewport& camera) {
             return writable_viewport_at(document, viewport).and_then([&](CRhinoViewport& target) {
-                return values::require(camera.IsValid() && camera.TargetPoint().IsValid(), values::Rhino_error::invalid)
-                    .and_then([&] { return set_camera(target, camera, target.ViewportId(), camera.TargetPoint(), record); });
+                return values::require(camera.IsValid() && camera.TargetPoint().IsValid(), values::Rhino_error::invalid).and_then([&] {
+                    return set_camera(target, camera, target.ViewportId(), camera.TargetPoint(), record);
+                });
             });
         },
         values::borrowed(static_cast<const ON_Viewport*>(projection)));

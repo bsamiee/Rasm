@@ -39,7 +39,7 @@ Workspace configuration and operations for Nx plugins.
 - Rows whose effect belongs to the machine that called them state `local`, as `context.install` rows do
 - Sandbox runs read their caller's system from `CALLER_PLATFORM` and hand rows only that system can run back to it as their original call
 - `REMOTE_PLATFORMS` names systems the caller reaches with `run-on`, which takes rows of such a system that a call names by project and target
-- Projects of one configuration with the same targets go as one `run-on <system> nx run-many -t <targets> -p <projects>`, with the arguments the call forwards to its tasks
+- Matching projects with one configuration and targets run as one `run-on <system> nx run-many -t <targets> -p <projects>` with forwarded arguments
 - Each of those calls runs, and the whole one ends with the status of a call that failed
 - Other rows of such a system are listed with the command that runs them, dependencies of a named target included
 - Calls whose own targets ran keep their status where the other machine gave no result, and take the status of a row that failed there
@@ -218,13 +218,11 @@ export default {
 
 `@rasm/nx-workspace` reads the results Nx passes its hook after a run:
 - `nx.tasks` counts tasks by outcome, `local_kept` naming a hit with outputs already in place
-- `nx.run.duration` times runs by outcome
-- `nx.task.duration` times each target a run executed, counting overlapping tasks and batch members once. Restored tasks add no time
-- `compiler.cache.requests` repeats the counters of the sccache server `RUSTC_WRAPPER` names, after a run that executed tasks and exports metrics
-- Outcomes `timeout`, `read_error` and `write_error` of that metric sit beside `miss`, which counts a timeout too
-- `compiler.cache.level.requests` repeats that server's hits, misses and writes at each cache level, hits at Derby's level being restored results
-- `clang-tidy-cache --print-stats` states hits and misses per level, repeated in that metric. `compiler.cache.tool` names the program read
-- Each run records its targets, command, checkout, Linux CPU time and a span per task. Overlapping spans explain waits
+- `compiler.cache.requests` repeats counters of `RUSTC_WRAPPER` sccache after runs executing compiled targets or starting `SCCACHE_SERVER_UDS`
+- Outcomes `timeout`, `read_error` and `write_error` of `compiler.cache.requests` sit beside `miss`, which counts a timeout too
+- `compiler.cache.level.requests` repeats sccache hits, misses and writes at each cache level, hits at Derby's level being restored results
+- `clang-tidy-cache --print-stats` states hits and misses per level after runs touching lint targets or `CTCACHE_DIR`. `compiler.cache.tool` names it
+- Each run records its targets, command, checkout, process CPU time and a span per task. Spans supply run and task durations and explain waits
 - Task spans separate `nx.task.input` digests by project, dependencies, packages, workspace and environment to show why keys changed
 - Failed tasks write one log each inside their span. `nx.task.hash` names their output in `terminalOutputs` of the Nx cache on `host.name`
 - Traces, metrics and logs go to `OTEL_EXPORTER_OTLP_ENDPOINT` within `OTEL_EXPORTER_OTLP_TIMEOUT` of run end, 500 ms when unset

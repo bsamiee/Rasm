@@ -65,7 +65,6 @@ typedef struct Film_burn {
 
 static_assert(sizeof(Film_burn) == 252U && alignof(Film_burn) == 4U);
 
-
 #ifdef __METAL_VERSION__
 
 struct Film_heating {
@@ -79,7 +78,7 @@ struct Film_heating {
         return lost < 0.01F ? time * (1.0F + lost * (0.5F + lost / 3.0F)) : -metal::log(1.0F - lost) / cooling;
     }
 
-    static auto of(const Film_burn burn) -> Film_heating {
+    [[gnu::always_inline]] static auto of(const Film_burn burn) -> Film_heating {
         const float held = burn.seconds * shading::survival_integral(burn.cooling * burn.seconds);
         const float node = 0.5F * metal::rsqrt(3.0F);
         const float2 ages(time_from_exposure(held * (0.5F - node), burn.cooling), time_from_exposure(held * (0.5F + node), burn.cooling));
@@ -91,7 +90,7 @@ struct Film_heating {
         return 0.5F * burn.beam * burn.beam * burn.heating * held * metal::dot(precision, density);
     }
 
-    auto operator()(const float2 at, const float absorptance) const -> float {
+    [[gnu::always_inline]] auto operator()(const float2 at, const float absorptance) const -> float {
         const auto drawn = [&](const float finer, const uint stream) { return gradient_noise(finer * at / burn.tongues, branch(field, stream)); };
         const auto uneven = [&] { return drawn(1.0F, 0U) + 0.5F * drawn(2.3F, 1U) + 0.3F * drawn(6.1F, 2U); };
         const float absorbed = metal::mix(1.0F, absorptance, burn.absorption);
@@ -227,11 +226,12 @@ PRESET Film_burn film_burn_cleared_emulsion = {
 
 // --- [BLISTERING]
 
-static inline auto sample_blisters(const Film_heating heat, const float2 at, const float heat_exposure, const float packed, const float2 pull, const float focus) -> Blister_layer {
+[[gnu::always_inline]] static inline auto sample_blisters(const thread Film_heating& heat, const float2 at, const float heat_exposure, const float packed, const float2 pull, const float focus)
+    -> Blister_layer {
     constexpr uint scales = 3U;
     constexpr uint widest = 32U;
     constexpr float2 limits(-2.0F, 1.5F);
-    const Film_burn burn = heat.burn;
+    const thread Film_burn& burn = heat.burn;
     const float pixel = burn.format.pixel;
     const float elongation = 1.0F / (1.0F - metal::dot(pull, pull));
     const float absorption = safe_div(heat_exposure, heat.radial_exposure(at));
@@ -256,21 +256,21 @@ static inline auto sample_blisters(const Film_heating heat, const float2 at, con
         const float mean_growth = growth_fraction(heat_exposure, onset * (0.5F * (0.84F + 1.35F)));
         const float mean_area = 0.25F * M_PI_F * burn.crowding * burn.crowding * area * mean_growth;
         const float mean_cover = shading::removed_share(mean_area);
-        const Blister found = fold(Steps<widest * widest>(resolved_scale > 0.0F ? span.x * span.y : 0U), Blister{-INFINITY, -INFINITY, 1.0F, float2(0.0F), 0.0F},
-            [&](const uint index, const Blister best) {
-            const int2 near = first + int2(uint2(index % span.x, index / span.x));
-            const float4 draw = unit_draws(int4(near, int(scale), 0), heat.field);
-            const float2 site = (float2(near) + draw.xy) * pitch;
-            const float2 offset = stretched(at + bent * (0.04F * size) - site);
-            const float mature = 0.5F * size * metal::exp(burn.blister_spread * metal::clamp(normal_quantile(draw.z), limits.x, limits.y));
-            const auto blister = [&] {
-                const float growth = growth_fraction(absorption * heat.radial_exposure(site), onset * metal::mix(0.84F, 1.35F, draw.w));
-                const float2 apart = offset + growth * motion;
-                const float radius = mature * metal::sqrt(growth);
-                return growth > 0.0F ? best.retain_nearest({radius - metal::length(apart), -INFINITY, radius, apart, metal::mix(metal::fract(17.0F * draw.w), growth, 0.65F)}) : best;
-            };
-            return metal::length_squared(offset) <= (mature + margin) * (mature + margin) ? blister() : best;
-        });
+        const Blister found =
+            fold(Steps<widest * widest>(resolved_scale > 0.0F ? span.x * span.y : 0U), Blister{-INFINITY, -INFINITY, 1.0F, float2(0.0F), 0.0F}, [&](const uint index, const Blister best) {
+                const int2 near = first + int2(uint2(index % span.x, index / span.x));
+                const float4 draw = unit_draws(int4(near, int(scale), 0), heat.field);
+                const float2 site = (float2(near) + draw.xy) * pitch;
+                const float2 offset = stretched(at + bent * (0.04F * size) - site);
+                const float mature = 0.5F * size * metal::exp(burn.blister_spread * metal::clamp(normal_quantile(draw.z), limits.x, limits.y));
+                const auto blister = [&] {
+                    const float growth = growth_fraction(absorption * heat.radial_exposure(site), onset * metal::mix(0.84F, 1.35F, draw.w));
+                    const float2 apart = offset + growth * motion;
+                    const float radius = mature * metal::sqrt(growth);
+                    return growth > 0.0F ? best.retain_nearest({radius - metal::length(apart), -INFINITY, radius, apart, metal::mix(metal::fract(17.0F * draw.w), growth, 0.65F)}) : best;
+                };
+                return metal::length_squared(offset) <= (mature + margin) * (mature + margin) ? blister() : best;
+            });
         const float projected = M_PI_F * found.radius * found.radius * elongation / (window * window);
         const float share = metal::mix(mean_cover, metal::min(projected, field_coverage(-found.inside, window)), resolved_scale) * (1.0F - held.covered);
         const float unsharp = 0.7F * focus / found.radius;
@@ -290,7 +290,7 @@ static inline auto sample_blisters(const Film_heating heat, const float2 at, con
 // --- [IMAGE_FORMATION]
 
 template <typename Picture>
-static inline auto burned_film(const Picture picture, const uint2 texel, const Film_burn burn) -> float4 {
+[[gnu::always_inline]] static inline auto burned_film(const Picture picture, const uint2 texel, const thread Film_burn& burn) -> float4 {
     constexpr uint taps = 12U;
     const Film_heating heat = Film_heating::of(burn);
     const float pixel = burn.format.pixel;
@@ -308,8 +308,8 @@ static inline auto burned_film(const Picture picture, const uint2 texel, const F
     const float heat_exposure = incident * metal::mix(1.0F, absorptance, burn.absorption);
     const auto melted = [&](const float start, const float finish) { return finish > start ? metal::smoothstep(start, finish, heat_exposure) : float(heat_exposure >= start); };
     const float packed = metal::smoothstep(burn.packing, 1.09F * burn.packing, heat_exposure);
-    const float front =
-        metal::exp(-metal::powr(metal::abs(heat_exposure / burn.packing - 1.0F) / (0.007F + 0.027F * metal::saturate(0.4F + gradient_noise(at / (0.3F * burn.shards), branch(heat.field, 28U)))), 2.0F));
+    const float front = metal::exp(
+        -metal::powr(metal::abs(heat_exposure / burn.packing - 1.0F) / (0.007F + 0.027F * metal::saturate(0.4F + gradient_noise(at / (0.3F * burn.shards), branch(heat.field, 28U)))), 2.0F));
     const float pitch = burn.shards;
     const int2 cell = int2(metal::floor(at / pitch));
     const float even = metal::mix(1.0F, absorptance, 0.1F);
@@ -332,8 +332,8 @@ static inline auto burned_film(const Picture picture, const uint2 texel, const F
     const float reach = metal::max(metal::length(folded), FLT_MIN);
     const float3 around(1.5F * folded / reach, reach / (6.0F * pitch));
     const float across = gradient_noise(around, branch(heat.field, 5U)) * reach / (1.5F * burn.crease_width * (0.7F + 2.5F * metal::max(buckle.y, 0.0F)));
-    const float crease = melted(burn.boiling, metal::mix(burn.boiling, burn.packing, 0.65F))
-                         * metal::smoothstep(0.02F, 0.25F, gradient_noise(1.3F * around, branch(heat.field, 6U))) * (0.55F + 1.5F * across) * metal::exp(-across * across);
+    const float crease = melted(burn.boiling, metal::mix(burn.boiling, burn.packing, 0.65F)) * metal::smoothstep(0.02F, 0.25F, gradient_noise(1.3F * around, branch(heat.field, 6U)))
+                         * (0.55F + 1.5F * across) * metal::exp(-across * across);
     const float2 pulled = at + 1.8F * pitch * buckle;
     const float stretch = burn.stretch * melted(burn.packing, metal::mix(burn.packing, 1.0F, 0.75F)) * metal::saturate(0.75F + 1.4F * buckle.y)
                           * metal::smoothstep(0.1F * burn.beam, 0.6F * burn.beam, metal::length(pulled));
@@ -379,7 +379,7 @@ static inline auto burned_film(const Picture picture, const uint2 texel, const F
 }
 
 template <typename Picture>
-static inline auto burned(const Picture picture, const uint2 texel, const Film_burn burn) -> float4 {
+[[gnu::always_inline]] static inline auto burned(const Picture picture, const uint2 texel, const Film_burn burn) -> float4 {
     return burn.seconds > 0.0F && burn.heating > 0.0F ? burned_film(picture, texel, burn) : picture(shading::sample_position(texel));
 }
 #endif

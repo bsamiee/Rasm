@@ -1,6 +1,6 @@
-#include "graphics/effects/simulation/simulation.hpp"
-
 #include <limits>
+
+#include "graphics/effects/simulation/simulation.hpp"
 
 using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
@@ -81,10 +81,12 @@ auto simulation_ocean_advance(simulation_ocean* ocean, double time, float choppi
             const auto whole = static_cast<float>(time);
             const ocean_motion motion{.sizes = ocean->sea.sizes, .time = {whole, static_cast<float>(time - static_cast<double>(whole))}, .choppiness = choppiness};
             std::vector passes{
-                Pass{.kernel = {.name = "ocean_spectrum"},
+                Pass{
+                    .kernel = {.name = "ocean_spectrum"},
                     .grid = ocean->drawn ? MTLSize{} : array_extent(ocean->spectrum),
                     .textures = {ocean->spectrum},
-                    .arguments = {{.slot = 0U, .value = bytes(ocean->sea)}}},
+                    .arguments = {{.slot = 0U, .value = bytes(ocean->sea)}}
+                },
                 fft_pass("ocean_rows", {ocean->draft, ocean->spectrum}, {{.slot = 0U, .value = bytes(motion)}}),
                 fft_pass("ocean_columns", {ocean->draft})
             };
@@ -100,7 +102,10 @@ auto simulation_ocean_advance(simulation_ocean* ocean, double time, float choppi
                     .retention = kept ? static_cast<float>(std::exp2(-passed / static_cast<double>(whitening.half_life))) : 0.0F
                 };
                 return Pass{
-                    .kernel = {.name = "ocean_foam"}, .grid = array_extent(ocean->foam[1]), .textures = {ocean->foam[1], ocean->draft, kept ? ocean->foam[0] : nil}, .arguments = {{.slot = 0U, .value = bytes(spread)}}
+                    .kernel = {.name = "ocean_foam"},
+                    .grid = array_extent(ocean->foam[1]),
+                    .textures = {ocean->foam[1], ocean->draft, kept ? ocean->foam[0] : nil},
+                    .arguments = {{.slot = 0U, .value = bytes(spread)}}
                 };
             };
             passes.append_range(target_of(foam).transform(foaming));

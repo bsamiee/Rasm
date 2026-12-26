@@ -127,7 +127,8 @@ auto stops_of(const Overlay& overlay, const CRhinoViewport& viewport) -> std::ve
 auto stops_of(const Overlay& overlay, const ON_UUID& id) -> std::vector<Part> {
     return ON_UuidIsNil(id) ? stops_in(overlay, {}, {}, overlay.last_at)
                             : viewport::resolve_viewport(overlay.binding.document, std::bit_cast<rhino_uuid>(id))
-                                  .transform([&](const CRhinoViewport& port) { return stops_of(overlay, port); }).value_or(std::vector<Part>{});
+                                  .transform([&](const CRhinoViewport& port) { return stops_of(overlay, port); })
+                                  .value_or(std::vector<Part>{});
 }
 
 // --- [INPUT]

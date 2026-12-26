@@ -264,7 +264,7 @@ struct Raster {
     }
 
     template <typename Read, typename Older, typename Halo>
-    auto shown(const Display_view view, const Sight sight, const Read beam, const Older older, const Halo halo) const -> float3 {
+    [[gnu::always_inline]] auto shown(const Display_view view, const Sight sight, const Read beam, const Older older, const Halo halo) const -> float3 {
         const auto screen = &tube->screen;
         const float2 size = screen->face.size;
         const Footprint seen = sight.footprint(screen->face, view);

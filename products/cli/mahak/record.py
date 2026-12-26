@@ -103,7 +103,25 @@ class Grade(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         state = "passed" if self.passed else "  ".join(f"{name}: {'; '.join(causes)}" for name, causes in states if causes)
         worst = next((f"{found.value} at {found.place.picture} x {found.place.x} y {found.place.y}: {found.place.ours} -> {found.crop}" for found in self.places), "")
         panel = ", ".join(f"{judge}/{heard.model}" for judge, heard in self.judges.items())
-        return "  ".join(filter(None, ("void" if self.void else "open" if self.overall is None else f"{self.overall:.1f}", self.subject, self.route, grades, blind, recognition, state, worst, panel, self.study, self.evidence)))
+        return "  ".join(
+            filter(
+                None,
+                (
+                    "void" if self.void else "open" if self.overall is None else f"{self.overall:.1f}",
+                    self.subject,
+                    self.route,
+                    grades,
+                    blind,
+                    recognition,
+                    state,
+                    worst,
+                    panel,
+                    self.study,
+                    self.evidence,
+                ),
+            )
+        )
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -116,24 +134,39 @@ def calibration(grades: Iterable[Grade], kit: Kit, judge: Judged, /) -> Calibrat
     samples = {frame.source for frame in kit.frames}
     specimens = {
         key: (grade.samples, grade.anchor, heard)
-        for grade in grades if grade.anchor and grade.anchor.source.strip() and grade.study and grade.study != kit.study and not grade.void and grade.kind is kit.kind
-        and (origin := grade.origins.get(Side.OURS)) is not None and origin.identified and (key := origin.specimen.strip().casefold()) not in current
-        and grade.samples and grade.samples.isdisjoint(samples) and grade.sources.get(Side.OURS) not in kit.sources.values()
-        and (heard := grade.judges.get(judge.judge)) is not None and heard.model == judge.model and not heard.replaced
-        and grade.anchor.values and grade.anchor.values.keys() <= heard.grades.keys()
+        for grade in grades
+        if grade.anchor
+        and grade.anchor.source.strip()
+        and grade.study
+        and grade.study != kit.study
+        and not grade.void
+        and grade.kind is kit.kind
+        and (origin := grade.origins.get(Side.OURS)) is not None
+        and origin.identified
+        and (key := origin.specimen.strip().casefold()) not in current
+        and grade.samples
+        and grade.samples.isdisjoint(samples)
+        and grade.sources.get(Side.OURS) not in kit.sources.values()
+        and (heard := grade.judges.get(judge.judge)) is not None
+        and heard.model == judge.model
+        and not heard.replaced
+        and grade.anchor.values
+        and grade.anchor.values.keys() <= heard.grades.keys()
     }
     owners = {sample: key for key, (images, _, _) in specimens.items() for sample in images}
     examples = {key: (anchor, heard) for key, (images, anchor, heard) in specimens.items() if all(owners[image] == key for image in images)}
-    errors = {
-        key: {value: heard.grades[value] - settled for value, settled in anchor.values.items()}
-        for key, (anchor, heard) in examples.items()
-    }
+    errors = {key: {value: heard.grades[value] - settled for value, settled in anchor.values.items()} for key, (anchor, heard) in examples.items()}
     settled = {value for row in errors.values() for value in row}
-    return Calibration(
-        anchors=tuple(anchor.source for anchor, _ in examples.values()), deviations=errors,
-        bias=statistics.fmean(statistics.fmean(row.values()) for row in errors.values()),
-        error=max(abs(value) for row in errors.values() for value in row.values()),
-    ) if len(errors) >= 3 and judge.grades.keys() <= settled else None
+    return (
+        Calibration(
+            anchors=tuple(anchor.source for anchor, _ in examples.values()),
+            deviations=errors,
+            bias=statistics.fmean(statistics.fmean(row.values()) for row in errors.values()),
+            error=max(abs(value) for row in errors.values() for value in row.values()),
+        )
+        if len(errors) >= 3 and judge.grades.keys() <= settled
+        else None
+    )
 
 
 def grade(
@@ -142,8 +175,7 @@ def grade(
     """Assigns visual grades from blind ratings and reserves a pass for complete calibrated evidence."""
     voices = {judged.model.strip().casefold(): judged.judge for judged in reversed(judges) if judged.ratings and not judged.replaced}
     judges = tuple(
-        judged if judged.replaced or voices.get(judged.model.strip().casefold()) is judged.judge
-        else msgspec.structs.replace(judged, replaced="duplicate model or missing ratings")
+        judged if judged.replaced or voices.get(judged.model.strip().casefold()) is judged.judge else msgspec.structs.replace(judged, replaced="duplicate model or missing ratings")
         for judged in judges
     )
     answered = tuple(judged for judged in judges if not judged.replaced)
@@ -154,10 +186,7 @@ def grade(
     counted = tuple(judged for judged in judges if judged.ratings and not judged.replaced)
     grades = {value: sorted(judged.grades[value] for judged in counted if value in judged.grades) for value in Value}
     values = {value: statistics.median_low(given) for value, given in grades.items() if given}
-    apart = tuple(
-        value for value, given in grades.items() if len(given) == 2
-        and (given[-1] - given[0] > APART if given[-1] < HALVES else given[0] != given[-1])
-    )
+    apart = tuple(value for value, given in grades.items() if len(given) == 2 and (given[-1] - given[0] > APART if given[-1] < HALVES else given[0] != given[-1]))
     seen, wanted, pairs = told(kit, counted)
 
     def family(name: str, /) -> bool:
@@ -165,9 +194,9 @@ def grade(
         return any(set(re.findall(r"\w+", kind.casefold())) <= words for kind in families if kind.strip())
 
     called = tuple(
-        own for judged in counted if families and kit.real_reference
-        and (real := named(kit, judged.recognition, Side.REFERENCE)) is not None and family(real)
-        and (own := named(kit, judged.recognition, Side.OURS)) is not None
+        own
+        for judged in counted
+        if families and kit.real_reference and (real := named(kit, judged.recognition, Side.REFERENCE)) is not None and family(real) and (own := named(kit, judged.recognition, Side.OURS)) is not None
     )
     strange = tuple(name for name in called if not family(name))
     soon, late = seen[Seen.AT_ONCE], seen[Seen.AT_ONCE] + seen[Seen.AFTER_A_LOOK]
@@ -212,48 +241,73 @@ def grade(
         *(f"{judged.judge} {issue}" for judged in judges for issue in judged.open),
         *moving,
     )
-    return completed(places(kit, counted, values)).map(lambda located: Grade(
-        at=at, commit=kit.commit, subject=kit.subject, token=token, kind=kit.kind, digest=kit.digest, route=kit.route,
-        study=kit.study, evidence=str(kit.folder / "kit.json"), sources=kit.sources, origins=kit.origins, anchor=kit.anchor, calibration=known,
-        samples=frozenset(frame.source for frame in kit.frames if kit.anchor and frame.side is Side.OURS),
-        void=kit.faults, held=() if kit.faults else tuple(caps), provisional=provisional,
-        values={} if kit.faults else values, overall=None if kit.faults else score,
-        passed=kit.anchor is None and not (kit.faults or provisional or caps) and score is not None and score >= PASS and min(values.values()) >= FLOOR and wanted >= SHARE * pairs,
-        told=seen, wanted=wanted, pairs=pairs, measures=measures, statistics={**held, **kit.motion},
-        places=located,
-        keep=tuple(dict.fromkeys(thing for judged in counted for thing in judged.diagnosis.keep))[:3],
-        judges={
-            judged.judge: JudgeGrades(
-                model=judged.model, grades=judged.grades,
-                reference=judged.opponent,
-                substance=named(kit, judged.recognition, Side.OURS) or "", replaced=judged.replaced, open=judged.open,
-            )
-            for judged in judges
-        },
-    ))
+    return completed(places(kit, counted, values)).map(
+        lambda located: Grade(
+            at=at,
+            commit=kit.commit,
+            subject=kit.subject,
+            token=token,
+            kind=kit.kind,
+            digest=kit.digest,
+            route=kit.route,
+            study=kit.study,
+            evidence=str(kit.folder / "kit.json"),
+            sources=kit.sources,
+            origins=kit.origins,
+            anchor=kit.anchor,
+            calibration=known,
+            samples=frozenset(frame.source for frame in kit.frames if kit.anchor and frame.side is Side.OURS),
+            void=kit.faults,
+            held=() if kit.faults else tuple(caps),
+            provisional=provisional,
+            values={} if kit.faults else values,
+            overall=None if kit.faults else score,
+            passed=kit.anchor is None and not (kit.faults or provisional or caps) and score is not None and score >= PASS and min(values.values()) >= FLOOR and wanted >= SHARE * pairs,
+            told=seen,
+            wanted=wanted,
+            pairs=pairs,
+            measures=measures,
+            statistics={**held, **kit.motion},
+            places=located,
+            keep=tuple(dict.fromkeys(thing for judged in counted for thing in judged.diagnosis.keep))[:3],
+            judges={
+                judged.judge: JudgeGrades(
+                    model=judged.model, grades=judged.grades, reference=judged.opponent, substance=named(kit, judged.recognition, Side.OURS) or "", replaced=judged.replaced, open=judged.open
+                )
+                for judged in judges
+            },
+        )
+    )
 
 
 def places(kit: Kit, judges: Iterable[Judged], values: Mapping[Value, float], /) -> Iterator[Outcome[Finding]]:
     """Locates the most consequential diagnostic observations in their actual source frame."""
     sizes = tuple(Size)
     found = tuple(
-        (row.value, judged.judge, place, frame) for judged in judges for row in judged.diagnosis.rows for place in row.places
+        (row.value, judged.judge, place, frame)
+        for judged in judges
+        for row in judged.diagnosis.rows
+        for place in row.places
         if (frame := kit.pictures.get(place.picture)) is not None and frame.side is Side.OURS and place.located(frame)
     )
 
     def locate(value: Value, judge: Judge, place: Place, frame: Frame, /) -> Outcome[Finding]:
         target = kit.folder / "places" / f"{value}-{judge}-{digest(msgspec.json.encode(place))}.png"
         pitch = frame.pitch
-        return marked(kit, frame, (place.x, place.y), place.across, target).map(lambda path: Finding(
-            value=value, judge=judge, place=place, millimeters=None if pitch is None else 1000.0 * pitch * place.across,
-            source_pixel=frame.source_pixel(place.x, place.y), position_m=frame.position(place.x + 0.5, place.y + 0.5), crop=str(path),
-        ))
+        return marked(kit, frame, (place.x, place.y), place.across, target).map(
+            lambda path: Finding(
+                value=value,
+                judge=judge,
+                place=place,
+                millimeters=None if pitch is None else 1000.0 * pitch * place.across,
+                source_pixel=frame.source_pixel(place.x, place.y),
+                position_m=frame.position(place.x + 0.5, place.y + 0.5),
+                crop=str(path),
+            )
+        )
 
     order = sorted({value for value, _, _, _ in found}, key=lambda value: (values.get(value, 11.0), value))
-    return (
-        locate(*observation) for value in order
-        for observation in sorted((entry for entry in found if entry[0] is value), key=lambda entry: sizes.index(entry[2].size))[:5]
-    )
+    return (locate(*observation) for value in order for observation in sorted((entry for entry in found if entry[0] is value), key=lambda entry: sizes.index(entry[2].size))[:5])
 
 
 # --- [LEDGER]
@@ -261,6 +315,7 @@ def places(kit: Kit, judges: Iterable[Judged], values: Mapping[Value, float], /)
 
 def appended(record: Path, grade: Grade, /) -> Outcome[Grade]:
     """Appends one complete study to the ledger."""
+
     def written() -> Grade:
         record.parent.mkdir(parents=True, exist_ok=True)
         with record.open("ab") as lines:
@@ -280,6 +335,8 @@ def standing(grades: Iterable[Grade], /) -> tuple[Grade, ...]:
     held = {(grade.subject, grade.kind, grade.route): grade for grade in sorted(grades, key=lambda grade: grade.at)}
     return tuple(sorted(held.values(), key=lambda grade: -1.0 if grade.overall is None else grade.overall))
 
+
 # --- [EXPORTS] --------------------------------------------------------------------------
+
 
 __all__ = ()

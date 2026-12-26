@@ -118,19 +118,7 @@
         "name": "painted-steel-rusted",
         "title": "Rusted Paint 5_Textures",
         "width": 2.7,
-        "formed": [
-            {
-                "stage": "profile",
-                "base": "lapped_plates",
-                "sheet_width": 1.65,
-                "sheet_length": 2.55,
-                "pitch": 1.65,
-                "gauge": 0.0018,
-                "side_lap": 0.03,
-                "end_lap": 0.045,
-                "fasteners": { "base": "pan_screws", "place": 0.01, "radius": 0.011, "spacing": 0.45, "wander": 0.001 }
-            }
-        ],
+        "formed": [{ "stage": "profile", "base": "lapped_plates", "sheet_width": 1.65, "sheet_length": 2.55, "pitch": 1.65, "gauge": 0.0018, "side_lap": 0.03, "end_lap": 0.045, "fasteners": { "base": "pan_screws", "place": 0.01, "radius": 0.011, "spacing": 0.45, "wander": 0.001 } }],
         "weathered": [
             { "stage": "weathering", "base": "wall_rain", "run": 0.0 },
             {

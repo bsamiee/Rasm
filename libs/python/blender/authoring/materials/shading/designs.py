@@ -196,12 +196,12 @@ class FieldChoices(bpy.types.PropertyGroup):
         float, bpy.props.FloatProperty(name="Size", description="Width of the features, the reach of a cavity, or the width an image spans", min=0.0, soft_max=1.0, default=0.05, subtype="DISTANCE")
     ]
     property: Annotated[str, bpy.props.EnumProperty(name="Property", description="Property of the surface below the stage", items=lambda _owner, _context: _properties())]
-    identity_property: Annotated[
-        str, bpy.props.EnumProperty(name="Identity", items=choices((name, label(name), "") for name in ("element", "part", "constituent", "region")), default="element")
-    ]
+    identity_property: Annotated[str, bpy.props.EnumProperty(name="Identity", items=choices((name, label(name), "") for name in ("element", "part", "constituent", "region")), default="element")]
     seed: Annotated[int, bpy.props.IntProperty(name="Seed", description="Signed representation of the 32-bit field seed")]
     octaves: Annotated[int, bpy.props.IntProperty(name="Octaves", default=Noise(1.0).octaves, min=1)]
-    lane: Annotated[int, bpy.props.IntProperty(name="Channel", description="Curvature uses 0 for crests and 1 for hollows. Image channels run from 0 to 3, 4 follows each lane and 5 reads luminance", min=0, max=5)]
+    lane: Annotated[
+        int, bpy.props.IntProperty(name="Channel", description="Curvature uses 0 for crests and 1 for hollows. Image channels run from 0 to 3, 4 follows each lane and 5 reads luminance", min=0, max=5)
+    ]
     offset: Annotated[tuple[float, float, float], bpy.props.FloatVectorProperty(name="Offset", subtype="TRANSLATION", size=3)]
     space: Annotated[str, bpy.props.EnumProperty(name="Coordinates", items=enum_choices(FieldSpace), default=FieldSpace.AUTOMATIC.name)]
     use_range: Annotated[bool, bpy.props.BoolProperty(name="Remap Field Range")]
@@ -352,6 +352,7 @@ def save_material_design(call: Call[Empty]) -> Outcome[Answer]:
     """Writes the design of the active material to a file that states every value."""
     return _required_design(call).bind(lambda found: found.design.written(call.paths[0])).map(lambda path: Done.wrote((path,)))
 
+
 # --- [BAKING]
 
 
@@ -384,6 +385,7 @@ def bake_material_design(call: Call[BakeChoices]) -> Outcome[Answer]:
                 subdivided=form.subdivided,
             ),
         )
+
         def installed(mapped: MappedMaterial, /) -> Outcome[None]:
             settings = msgspec.structs.replace(placed, atlas=msgspec.structs.replace(placed.atlas, uv_map=mapped.atlas.uv_map))
             return mapped.install(call.context, item, name=found.material.name, into=found.material, namespace=call.identity.manifest.id).bind(
@@ -403,9 +405,7 @@ def export_material_textures(call: Call[SetChoices]) -> Outcome[Answer]:
 
     def written(found: _ActiveDesign, /) -> Outcome[tuple[Path, ...]]:
         mapped = found.settings.bake(call.context, found.design, tile=None if form.object_atlas else form.texels, channels=profile.properties)
-        return mapped.bind(
-            lambda baked: profile.written(baked.maps, call.paths[0], bpy.path.clean_name(found.material.name), periodic=baked.periodic, uv_map=baked.atlas.uv_map)
-        )
+        return mapped.bind(lambda baked: profile.written(baked.maps, call.paths[0], bpy.path.clean_name(found.material.name), periodic=baked.periodic, uv_map=baked.atlas.uv_map))
 
     return _required_design(call).bind(written).map(Done.wrote)
 
@@ -420,9 +420,13 @@ def export_material_atlas(call: Call[Empty]) -> Outcome[Answer]:
 def import_material_atlas(call: Call[Chart]) -> Outcome[Answer]:
     """Reopens EXR material planes on their recorded UV layer or the selected replacement."""
     path = call.paths[0]
-    return MappedMaterial.read(path).bind(
-        lambda mapped: mapped.install(call.context, call.context.active_object, name=path.stem, uv_map=call.properties.uv_map, namespace=call.identity.manifest.id)
-    ).map(lambda _: Done())
+    return (
+        MappedMaterial
+        .read(path)
+        .bind(lambda mapped: mapped.install(call.context, call.context.active_object, name=path.stem, uv_map=call.properties.uv_map, namespace=call.identity.manifest.id))
+        .map(lambda _: Done())
+    )
+
 
 # --- [FIELDS]
 
@@ -468,10 +472,7 @@ def _field_dialog(call: Call[FieldChoices], operator: bpy.types.Operator, _event
     def opened(found: _ActiveDesign, /) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
         design = found.design
         step, control, path = next(
-            (step, control, path)
-            for step in design.steps
-            for control in step.stage.controls
-            if (path := f"{step.place}.{control.path}") == form.place or form.place.startswith(f"{path}[")
+            (step, control, path) for step in design.steps for control in step.stage.controls if (path := f"{step.place}.{control.path}") == form.place or form.place.startswith(f"{path}[")
         )
         lane = None if path == form.place else int(form.place.removeprefix(path).strip("[]"))
         whole = design.value(path)
@@ -660,7 +661,8 @@ def _store_design[T: bpy.types.PropertyGroup](call: Call[T], material: bpy.types
     members = {key: (control, value, usual) for key, control, value, usual in _members(design, store.name)}
 
     def controls() -> None:
-        obsolete = tuple(key for key in material.id_properties_ensure().keys() if key.startswith(f"{store.name}.") and key not in members)
+        keys = material.id_properties_ensure().keys()
+        obsolete = tuple(key for key in keys if key.startswith(f"{store.name}.") and key not in members)
         seq.iter(material.pop)(obsolete)
         for key, (control, value, base) in members.items():
             material[key] = _native(value, control, unit)
@@ -676,7 +678,9 @@ def _new_material[T: bpy.types.PropertyGroup](call: Call[T], design: Design, nam
         return Error(Fault.of(Reason.ABSENT, call.context, member="active_object"))
     with ExitStack() as scope:
         return retained(
-            kept_block(attempt(name, bpy.data.materials.new, name), Ok, Some(scope)).bind(lambda made: _store_design(call, made, design, previous=_DesignSettings(text=design.text)).bind(lambda _: assign_material(scope, item, made))),
+            kept_block(attempt(name, bpy.data.materials.new, name), Ok, Some(scope)).bind(
+                lambda made: _store_design(call, made, design, previous=_DesignSettings(text=design.text)).bind(lambda _: assign_material(scope, item, made))
+            ),
             scope,
         )
 
@@ -751,7 +755,7 @@ def _sections(identity: Identity, layout: bpy.types.UILayout, _holder: Struct, c
             row.label(text=title, translate=False)
         if variable:
             press(row, vary_material_control, place=place, lanes=control.lanes)
-        if control.path in changed or key in found.material and not numpy.array_equal(found.material[key], _native(step.values[control.path], control, found.settings.units)):
+        if control.path in changed or (key in found.material and not numpy.array_equal(found.material[key], _native(step.values[control.path], control, found.settings.units))):
             press(row, clear_material_entry, place=place)
         if body is not None:
             for lane, value in enumerate(step.values[control.path]):

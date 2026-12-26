@@ -739,7 +739,7 @@ auto settle(List& list, Clock::time_point now) -> void;
 auto transition_of(const rhino_transition& transition) -> std::expected<rhino_transition, values::Rhino_error>;
 
 auto set_list_values(
-    Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now, std::optional<const rhino_value_samples&> sampled)
+    const Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now, std::optional<const rhino_value_samples&> sampled)
     -> std::expected<void, values::Rhino_error>;
 
 auto ease(List& list, std::uint32_t first, std::span<const double> values, const rhino_transition& transition, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
@@ -769,7 +769,7 @@ auto set_apertures(Scene& state,
     std::span<const rhino_display_aperture_vertex> vertices,
     Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
-auto read_list_bounds(Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;
+auto read_list_bounds(const Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;
 
 auto read_view_bounds(Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid id, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;
 

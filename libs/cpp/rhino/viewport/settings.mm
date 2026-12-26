@@ -182,8 +182,7 @@ auto apply_settings(Displays& displays, const rhino_viewport_settings& settings)
 }
 
 extern "C" rhino_status rhino_viewport_frame_rate_read(uint32_t document, rhino_uuid viewport, uint32_t* frames_per_second) noexcept {
-    return values::boundary(values::borrowed(frames_per_second),
-        [=] { return viewport_at(document, viewport).and_then(pipeline_of).transform(&CRhinoDisplayPipeline::GetFramesPerSecond); });
+    return values::boundary(values::borrowed(frames_per_second), [=] { return viewport_at(document, viewport).and_then(pipeline_of).transform(&CRhinoDisplayPipeline::GetFramesPerSecond); });
 }
 
 }

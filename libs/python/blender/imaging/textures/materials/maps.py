@@ -99,11 +99,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             )
             planes = file.display_planes(tuple((layer.part, layer.qualified(lane)) for lane in _lanes(schema.channels[name])) for name, layer in layers)
             metadata = {name: value for name, value in file.metadata().items() if name.startswith("material:") and name not in {_UNIFORM, _PROPERTIES} and isinstance(value, str)}
-            return combined(
-                lambda whole, read: cls.of(schema, chain(whole.items(), zip((name for name, _ in layers), read, strict=True)), metadata=metadata),
-                uniform,
-                planes,
-            )
+            return combined(lambda whole, read: cls.of(schema, chain(whole.items(), zip((name for name, _ in layers), read, strict=True)), metadata=metadata), uniform, planes)
 
         def schema(file: Multilayer, /) -> Outcome[Listing]:
             if listing is not None:
@@ -126,11 +122,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
 
     def attributes(self, layers: Container[str] = (), /, *, metadata: Mapping[str, str] = MappingProxyType({})) -> dict[str, str]:
         """Physical metadata and the constant stored properties omitted from image layers."""
-        uniform = {
-            name: plane[0, 0].tolist()
-            for name, plane in self._planes.items()
-            if name not in layers and plane.shape[:2] == (1, 1) and not self.listing.channels[name].derived
-        }
+        uniform = {name: plane[0, 0].tolist() for name, plane in self._planes.items() if name not in layers and plane.shape[:2] == (1, 1) and not self.listing.channels[name].derived}
         return {**self.metadata, **metadata, _UNIFORM: msgspec.json.encode(uniform).decode()}
 
     def written(self, path: Path, /, *, metadata: Mapping[str, str] = MappingProxyType({})) -> Outcome[Path]:

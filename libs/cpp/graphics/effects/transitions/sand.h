@@ -22,7 +22,7 @@ struct Sand_emission {
     uint across;
     uint index_bits;
 
-    static auto of(const shader_sand_transition& settings, const float2 extent, const Pictures& pictures) -> Sand_emission {
+    [[gnu::always_inline]] static auto of(const shader_sand_transition& settings, const float2 extent, const Pictures& pictures) -> Sand_emission {
         const auto cells = uint2(metal::ceil(extent / settings.grain));
         return {
             settings,
@@ -68,7 +68,7 @@ struct Sand_transition {
     const uint* grains;
 
     template <typename Pictures>
-    auto operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+    [[gnu::always_inline]] auto operator()(const Transition_location at, const Pictures pictures) const -> float4 {
         constexpr float round_from = 3.0F;
         constexpr float flattest = 0.1F;
         const auto field = Sand_emission<Pictures>::of(settings, at.extent, pictures);
@@ -97,7 +97,7 @@ struct Sand_transition {
     }
 
     template <typename Shots, typename Pictures>
-    auto exposed(const Shots shots, const Pictures pictures) const -> metal::float2x4 {
+    [[gnu::always_inline]] auto exposed(const Shots shots, const Pictures pictures) const -> metal::float2x4 {
         return metal::float2x4((*this)(shots.at, pictures), float4(1.0F));
     }
 };

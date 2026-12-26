@@ -21,6 +21,7 @@ class Inventory extends Schema.Opaque<Inventory>()(
         secretReferences: Schema.Struct(Struct.Record(['NIX_CACHE_R2_ACCESS_KEY', 'CLOUDFLARE_DNS_TOKEN', 'NIKS3_TOKEN', 'PREVIEW_CA'], Schema.Struct({ item: Schema.NonEmptyString }))),
         nixCacheUrl: Schema.URLFromString,
         nxCacheUrl: Schema.NonEmptyString,
+        otlpUrl: Schema.NonEmptyString,
         ciRunners: Schema.Record(Schema.NonEmptyString, Schema.Struct({ runner: Schema.NonEmptyString, timeout: Schema.Int })),
         repositories: Schema.Record(Schema.NonEmptyString, Schema.Struct({ doppler: Schema.NullOr(Schema.Struct(Struct.Record(['project', 'config'], Schema.NonEmptyString))) })),
         docker: Schema.Struct({

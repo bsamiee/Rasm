@@ -33,8 +33,8 @@ struct Drop_hit {
 
 // --- [CONTENT]
 
-static inline auto frosted(const Layer_site at, const float radius) {
-    return [at, radius, tap = at.clamped_linear()](const float2 position) -> float4 {
+[[gnu::always_inline]] static inline auto frosted(const Layer_site at, const float radius) {
+    return [at, radius, tap = at.clamped_linear()](const float2 position) __attribute__((always_inline)) -> float4 {
         const metal::texture2d<half> image = at.site.image;
         const auto pyramid = [&] {
             constexpr metal::sampler trilinear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
@@ -185,13 +185,13 @@ template <typename Record>
 struct Glazed {
     Record record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
         const shader_glass held = record.glass;
         const auto pane = glazing(record, at);
         const float share = pane.form.coverage * held.opacity;
         const float shadow = held.shadow > 0.0F ? held.opacity * sdf_analytic_shadow(pane.form.distance, held.shadow) * (1.0F - pane.form.coverage) : 0.0F;
-        const auto glazed = [&] {
+        const auto glazed = [&]() __attribute__((always_inline)) {
             const Glass glass{
                 held, {held.room, site.items<shader_finish_light>()}, collected([&](const uint name) { return site.linear(site.colors[name]); }, metal::make_integer_sequence<uint, 4U>{})
             };
@@ -199,7 +199,7 @@ struct Glazed {
             const float4 shade = glass.inks[shader_glass_ink_shadow];
             const float3 tint = float3(held.transmittance) / metal::max(metal::max3(held.transmittance.x, held.transmittance.y, held.transmittance.z), FLT_MIN);
             const float4 under(ground.rgb * (1.0F - shadow * (1.0F - (1.0F - shade.a) * tint)) + shadow * shade.rgb, metal::mix(ground.a, 1.0F, shadow * shade.a));
-            const auto seen = [&]() -> Lit_matter {
+            const auto seen = [&]() __attribute__((always_inline)) -> Lit_matter {
                 const Lit_matter through = glass(pane.form, site.position, site.pixel, pane.content);
                 const float3 streak = pane.streak * glass.illumination.mirrored(pane.form.surface.normal.z, held.lens.reference()) * glass.inks[shader_glass_ink_rim].rgb;
                 return {metal::mix(under, through.matter, share), share * (pane.gain * through.light + streak)};
@@ -214,7 +214,7 @@ struct Glazed {
 struct Caustics {
     shader_caustics record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const float2 raw = at.site.centered();
         const float frequency = metal::max(metal::sqrt(metal::length_squared(record.across) + metal::length_squared(record.down)), FLT_MIN);
         const auto warped = [&] {

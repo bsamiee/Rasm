@@ -21,8 +21,8 @@
 #include "graphics/scheduling/transients.hpp"
 
 using graphics::materials::answered;
-using graphics::materials::borrowed;
 using graphics::materials::Baked_maps;
+using graphics::materials::borrowed;
 using graphics::materials::independent;
 using graphics::materials::levels_of;
 using graphics::materials::Library;
@@ -81,9 +81,11 @@ struct material_program {
 
     std::shared_ptr<Library> library;
     graphics::materials::Graph surfaces;
-    std::vector<id<MTLTexture>> images{surfaces.nodes | std::views::transform(&Node::varying) | std::views::join
-        | std::views::transform([](const material_varying& control) static { return borrowed(control.field.image); })
-        | std::views::filter([](id<MTLTexture> _Nullable image) static { return image != nil; }) | std::ranges::to<std::vector>()};
+    std::vector<id<MTLTexture>> images{surfaces.nodes | std::views::transform(&Node::varying) | std::views::join | std::views::transform([](const material_varying& control) static {
+        return borrowed(control.field.image);
+    }) | std::views::filter([](id<MTLTexture> _Nullable image) static {
+        return image != nil;
+    }) | std::ranges::to<std::vector>()};
     std::vector<std::size_t> slots{[this] {
         const auto count = surfaces.nodes.size();
         auto last = std::views::indices(count + 1U) | std::ranges::to<std::vector>();
@@ -262,8 +264,8 @@ struct Bake_encoder {
         };
     }
 
-    static auto pass(
-        Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const Material_region& constants) -> Pass {
+    static auto pass(Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const Material_region& constants)
+        -> Pass {
         std::vector<Argument> arguments{{.slot = 2U, .value = bytes(constants)}};
         std::ranges::for_each(
             buffers, [&](const auto& bound) { arguments.insert(arguments.end(), bound.second != nil ? 1U : 0U, Argument{.slot = bound.first, .value = Range{.buffer = bound.second}}); });
@@ -374,11 +376,10 @@ struct Bake_encoder {
             auto settings = region(tile);
             settings.finest = held.finest;
             settings.lane = held.lane;
-            enqueue(pass({.name = "material_surrounded"}, tile, {held.sky, held.curvature, held.ground, held.runoff, held.regions, held.heights, held.washed, mesh}, {{3U, before}, {4U, after}}, settings));
+            enqueue(pass(
+                {.name = "material_surrounded"}, tile, {held.sky, held.curvature, held.ground, held.runoff, held.regions, held.heights, held.washed, mesh}, {{3U, before}, {4U, after}}, settings));
         };
-        const auto apply = [&](std::size_t surface) {
-            std::ranges::for_each(stage_surveys[surface].output.and_then(around), [&](const Exposure_maps& held) { surround(held, nil, state(surface)); });
-        };
+        const auto apply = [&](std::size_t surface) { std::ranges::for_each(stage_surveys[surface].output.and_then(around), [&](const Exposure_maps& held) { surround(held, nil, state(surface)); }); };
         apply(0U);
         std::ranges::for_each(upstream_stages(count), [&](std::size_t index) {
             const auto& node = program.get().surfaces.nodes[index];
@@ -459,8 +460,8 @@ struct Bake_encoder {
         };
         const auto height = columns(bake.domain.down, bake.domain.height);
         const std::array wanted{metal_grid_origin{.x = columns(bake.domain.across, bake.domain.width), .y = bake.domain.height + height}, metal_grid_origin{.x = height, .y = bake.domain.width}};
-        std::ranges::for_each(
-            std::views::indices(std::uint32_t{wanted.size()}) | std::views::filter([&](std::uint32_t axis) { return wanted[axis].x > 0U; }), [&](std::uint32_t axis) { find_seam(axis, wanted[axis]); });
+        std::ranges::for_each(std::views::indices(std::uint32_t{wanted.size()}) | std::views::filter([&](std::uint32_t axis) { return wanted[axis].x > 0U; }),
+            [&](std::uint32_t axis) { find_seam(axis, wanted[axis]); });
     }
 
     // --- [RELIEF]
@@ -504,7 +505,8 @@ struct Bake_encoder {
 
     auto measure_curvature(id<MTLTexture> relief, float radius) -> id<MTLTexture> {
         const auto mesh = borrowed(given.mesh);
-        return dispatch_relief(mesh != nil ? "material_curvature" : "relief_curvature", {image(MTLPixelFormatRGBA32Float, relief.width, relief.height), relief, mesh}, Relief_curvature{.radius = radius});
+        return dispatch_relief(
+            mesh != nil ? "material_curvature" : "relief_curvature", {image(MTLPixelFormatRGBA32Float, relief.width, relief.height), relief, mesh}, Relief_curvature{.radius = radius});
     }
 
     // --- [REGIONS]
@@ -609,7 +611,8 @@ struct Bake_encoder {
             const std::array grounds{sized(MTLPixelFormatRGBA32Float, level), sized(MTLPixelFormatRGBA32Float, level)};
             const id<MTLTexture> shares = sized(MTLPixelFormatRGBA16Float, level);
             const auto over = spread(level);
-            const id<MTLTexture> winds = windy ? dispatch_relief("weathering_wind", {sized(MTLPixelFormatR16Float, level), levels_of(relief, level, relief.mipmapLevelCount - level)}, stated, over) : nil;
+            const id<MTLTexture> winds =
+                windy ? dispatch_relief("weathering_wind", {sized(MTLPixelFormatR16Float, level), levels_of(relief, level, relief.mipmapLevelCount - level)}, stated, over) : nil;
             const auto stepped = [&](id<MTLTexture> held, std::size_t step) {
                 const id<MTLTexture> taken = dispatch_relief("weathering_shares", {shares, held, winds}, stated, over);
                 return dispatch_relief("weathering_step", {grounds[(step + 1U) % 2U], held, taken, hardness, supply, exposure, level == smoothed ? runoff : nil, winds}, stated, over);
@@ -667,7 +670,8 @@ struct Bake_encoder {
             survey.derived.push_back({.kind = field.kind, .radius = field.radius, .texture = mapped});
         });
         const auto grouping = [&](const material_grouping& rule) {
-            return render_regions(label_regions(divided, {.low = rule.low, .high = rule.high, .step = rule.step, .channel = rule.lane, .diagonal = rule.diagonal, .capacity = rule.capacity}), {}, nil, nil);
+            return render_regions(
+                label_regions(divided, {.low = rule.low, .high = rule.high, .step = rule.step, .channel = rule.lane, .diagonal = rule.diagonal, .capacity = rule.capacity}), {}, nil, nil);
         };
         const auto [ground, runoff] = weathers ? erode(heights, sky, *requested.weathering) : Erosion_maps{.ground = borrowed(supplied.ground), .runoff = borrowed(supplied.runoff)};
         const Exposure_maps found{
@@ -689,7 +693,7 @@ struct Bake_encoder {
         const auto add_survey = [&](Relief_survey survey) -> std::size_t {
             const auto found = std::ranges::find_if(relief_surveys, [&](const Relief_survey& held) {
                 return survey.source == held.source && survey.external == held.external && survey.exposure.has_value() == held.exposure.has_value()
-                    && (!survey.exposure || std::ranges::equal(std::as_bytes(std::span{&*survey.exposure, 1UZ}), std::as_bytes(std::span{&*held.exposure, 1UZ})));
+                       && (!survey.exposure || std::ranges::equal(std::as_bytes(std::span{&*survey.exposure, 1UZ}), std::as_bytes(std::span{&*held.exposure, 1UZ})));
             });
             const auto added = [&] {
                 relief_surveys.push_back(std::move(survey));
@@ -698,12 +702,8 @@ struct Bake_encoder {
             return found == relief_surveys.end() ? added() : static_cast<std::size_t>(found - relief_surveys.begin());
         };
         const auto& surfaces = program.get().surfaces;
-        const auto external = [&](std::size_t at) -> std::optional<std::size_t> {
-            return at == surfaces.formed ? std::optional{add_survey({.source = at, .external = true})} : std::nullopt;
-        };
-        const auto reads_relief = [](const material_varying& control) static {
-            return control.field.kind == material_field_kind_cavity || control.field.kind == material_field_kind_curvature;
-        };
+        const auto external = [&](std::size_t at) -> std::optional<std::size_t> { return at == surfaces.formed ? std::optional{add_survey({.source = at, .external = true})} : std::nullopt; };
+        const auto reads_relief = [](const material_varying& control) static { return control.field.kind == material_field_kind_cavity || control.field.kind == material_field_kind_curvature; };
         stage_surveys[0].output = external(0U);
         std::vector<std::optional<std::size_t>> history(stage_surveys.size());
         history[0] = stage_surveys[0].output;
@@ -726,7 +726,8 @@ struct Bake_encoder {
                 auto& fields = relief_surveys[survey].fields;
                 std::ranges::for_each(varying | std::views::filter([&](const material_field& field) {
                     return std::ranges::none_of(fields, [&](const material_field& known) { return known.kind == field.kind && std::is_eq(known.radius <=> field.radius); });
-                }), [&](const material_field& field) { fields.push_back(field); });
+                }),
+                    [&](const material_field& field) { fields.push_back(field); });
             });
             site.output = external(at);
             history[at] = site.output.or_else([&] { return node.second == 0U || inherited == history[node.second] ? inherited : std::nullopt; });
@@ -734,10 +735,14 @@ struct Bake_encoder {
         std::ranges::for_each(relief_surveys, [&](Relief_survey& survey) {
             const auto process = [&] {
                 const auto& exposure = *survey.exposure;
-                const material_wash wash{.property = material_property_deposit, .slope = {.drift = exposure.weather.drift, .radius = exposure.weather.scale},
-                    .path = {.distance = exposure.run, .decay = exposure.reach > 0.0F ? exposure.reach : exposure.run, .carried = transport_code_highest}};
-                const material_passes settings{.exposure = &exposure.sky, .weathering = exposure.weather.mobility > 0.0F ? &exposure.weather : nullptr,
-                    .wash = exposure.run > 0.0F ? &wash : nullptr, .finest = exposure.finest};
+                const material_wash wash{
+                    .property = material_property_deposit,
+                    .slope = {.drift = exposure.weather.drift, .radius = exposure.weather.scale},
+                    .path = {.distance = exposure.run, .decay = exposure.reach > 0.0F ? exposure.reach : exposure.run, .carried = transport_code_highest}
+                };
+                const material_passes settings{
+                    .exposure = &exposure.sky, .weathering = exposure.weather.mobility > 0.0F ? &exposure.weather : nullptr, .wash = exposure.run > 0.0F ? &wash : nullptr, .finest = exposure.finest
+                };
                 return bake_exposure(survey, settings);
             };
             survey.around = survey.exposure ? process() : bake_exposure(survey, survey.external ? passes : material_passes{});
@@ -815,8 +820,19 @@ auto validate_bake(const material_program& program, const material_bake& bake, f
     const auto& [given, passes] = bake.environment;
     const auto* const outline = passes.outline;
     const auto mesh = borrowed(given.mesh);
-    const std::array samples{borrowed(domain.positions), borrowed(given.relief), borrowed(given.normals), borrowed(given.sky), borrowed(given.curvature), borrowed(given.ground),
-        borrowed(given.runoff), borrowed(given.hardness), borrowed(given.supply), mesh, borrowed(outline != nullptr ? outline->mask : nullptr)};
+    const std::array samples{
+        borrowed(domain.positions),
+        borrowed(given.relief),
+        borrowed(given.normals),
+        borrowed(given.sky),
+        borrowed(given.curvature),
+        borrowed(given.ground),
+        borrowed(given.runoff),
+        borrowed(given.hardness),
+        borrowed(given.supply),
+        mesh,
+        borrowed(outline != nullptr ? outline->mask : nullptr)
+    };
     const std::array labels{borrowed(domain.charts), borrowed(given.regions)};
     const auto rows = borrowed(bake.rows);
     std::vector<id<MTLTexture> _Nullable> outputs{rows};
@@ -835,32 +851,35 @@ auto validate_bake(const material_program& program, const material_bake& bake, f
     const bool sampled = footprint > 0.0F;
     const auto search = passes.exposure != nullptr ? *passes.exposure : Relief_exposure{};
     const bool relief = passes.exposure != nullptr || passes.finest > 0.0F || passes.weathering != nullptr || passes.wash != nullptr || passes.outline != nullptr || passes.grouping != nullptr
-                        || std::ranges::contains(program.surfaces.nodes, weathering_stage, &Node::stage)
-                        || given.normals != nullptr || (!sampled && !program.fields(material_field_kind_cavity, material_field_kind_curvature).empty());
+                        || std::ranges::contains(program.surfaces.nodes, weathering_stage, &Node::stage) || given.normals != nullptr
+                        || (!sampled && !program.fields(material_field_kind_cavity, material_field_kind_curvature).empty());
     const auto most = library.longest_side();
-    return graphics::scheduling::valid({
-        {.holds = library.state_size > 0U && (library.share_size > 0U || std::ranges::all_of(program.surfaces.nodes, [](const Node& node) static { return node.varying.empty(); })),
-            .reason = "the shader libraries lack the buffer layout of a required bake kernel"},
-        {.holds = domain.width > 0U && domain.height > 0U && domain.width <= most && domain.height <= most, .reason = "the domain exceeds this device's texture dimensions or is empty"},
-        {.holds = std::isfinite(domain.placement.texel) && (domain.placement.texel > 0.0F || (domain.positions != nullptr && !relief && domain.placement.texel >= 0.0F)), .reason = "the domain states no finite meters per texel"},
-        {.holds = std::ranges::all_of(coordinates, [](float value) static { return std::isfinite(value); }) && domain.overlap >= 0.0F && domain.feather >= 0.0F && passes.finest >= 0.0F,
-            .reason = "the placement and relief scales must be finite, with nonnegative distances"},
-        {.holds = domain.across <= metal_wrap_mode_code_mirror && domain.down <= metal_wrap_mode_code_mirror, .reason = "the domain uses an unknown wrapping mode"},
-        {.holds = search.slices <= relief_slices && search.steps <= relief_steps && search.steps != 1U, .reason = "sky exposure takes up to 64 slices and 2 to 256 steps, 0 for the usual count"},
-        {.holds = passes.weathering == nullptr || passes.weathering->steps <= std::max(domain.width, domain.height), .reason = "water travels at most the longer side of the domain"},
-        {.holds = domain.padding <= 32767U, .reason = "padding reaches at most 32,767 texels"},
-        {.holds = outline == nullptr || (outline->mask != nullptr && outline->channel < lane_count), .reason = "an outline needs a mask and one of its four channels"},
-        {.holds = outline == nullptr || std::max(domain.width, domain.height) <= (domain.across == metal_wrap_mode_code_periodic || domain.down == metal_wrap_mode_code_periodic ? 16384U : 32767U),
-            .reason = "a drawn outline takes 16,384 texels a side where it repeats and 32,767 elsewhere"},
-        {.holds = (passes.wash == nullptr || library.lanes(passes.wash->property) > passes.wash->lane) && (passes.grouping == nullptr || library.lanes(passes.grouping->property) > passes.grouping->lane),
-            .reason = "wash and grouping read a lane their property does not have"},
-        {.holds = planes.size() == bake.plane_count && std::ranges::all_of(planes, [&](const material_plane& plane) { return library.lanes(plane.property) > 0U; }), .reason = "a plane or its property is missing"},
-        {.holds = readable(samples, MTLDataTypeFloat) && readable(labels, MTLDataTypeUInt) && (mesh == nil || mesh.pixelFormat == MTLPixelFormatRGBA32Float),
-            .reason = "the input maps must be readable on this device at the domain size, with unsigned chart and region labels and RGBA32Float mesh surroundings"},
-        {.holds = std::ranges::all_of(planes, writable), .reason = "a plane needs a writable texture on this device at the domain size and a finite range"},
-        {.holds = library.rows(rows, bake.row_mask, MTLTextureUsageShaderWrite) && (rows == nil || fits(rows)), .reason = "the row mask requires matching writable floating point array slices at the domain size"},
-        {.holds = independent(outputs, samples, labels, program.images), .reason = "the bake destinations overlap one another or a material input"}
-    });
+    return graphics::scheduling::valid(
+        {{.holds = library.state_size > 0U && (library.share_size > 0U || std::ranges::all_of(program.surfaces.nodes, [](const Node& node) static { return node.varying.empty(); })),
+             .reason = "the shader libraries lack the buffer layout of a required bake kernel"},
+            {.holds = domain.width > 0U && domain.height > 0U && domain.width <= most && domain.height <= most, .reason = "the domain exceeds this device's texture dimensions or is empty"},
+            {.holds = std::isfinite(domain.placement.texel) && (domain.placement.texel > 0.0F || (domain.positions != nullptr && !relief && domain.placement.texel >= 0.0F)),
+                .reason = "the domain states no finite meters per texel"},
+            {.holds = std::ranges::all_of(coordinates, [](float value) static { return std::isfinite(value); }) && domain.overlap >= 0.0F && domain.feather >= 0.0F && passes.finest >= 0.0F,
+                .reason = "the placement and relief scales must be finite, with nonnegative distances"},
+            {.holds = domain.across <= metal_wrap_mode_code_mirror && domain.down <= metal_wrap_mode_code_mirror, .reason = "the domain uses an unknown wrapping mode"},
+            {.holds = search.slices <= relief_slices && search.steps <= relief_steps && search.steps != 1U, .reason = "sky exposure takes up to 64 slices and 2 to 256 steps, 0 for the usual count"},
+            {.holds = passes.weathering == nullptr || passes.weathering->steps <= std::max(domain.width, domain.height), .reason = "water travels at most the longer side of the domain"},
+            {.holds = domain.padding <= 32767U, .reason = "padding reaches at most 32,767 texels"},
+            {.holds = outline == nullptr || (outline->mask != nullptr && outline->channel < lane_count), .reason = "an outline needs a mask and one of its four channels"},
+            {.holds = outline == nullptr || std::max(domain.width, domain.height) <= (domain.across == metal_wrap_mode_code_periodic || domain.down == metal_wrap_mode_code_periodic ? 16384U : 32767U),
+                .reason = "a drawn outline takes 16,384 texels a side where it repeats and 32,767 elsewhere"},
+            {.holds = (passes.wash == nullptr || library.lanes(passes.wash->property) > passes.wash->lane)
+                      && (passes.grouping == nullptr || library.lanes(passes.grouping->property) > passes.grouping->lane),
+                .reason = "wash and grouping read a lane their property does not have"},
+            {.holds = planes.size() == bake.plane_count && std::ranges::all_of(planes, [&](const material_plane& plane) { return library.lanes(plane.property) > 0U; }),
+                .reason = "a plane or its property is missing"},
+            {.holds = readable(samples, MTLDataTypeFloat) && readable(labels, MTLDataTypeUInt) && (mesh == nil || mesh.pixelFormat == MTLPixelFormatRGBA32Float),
+                .reason = "the input maps must be readable on this device at the domain size, with unsigned chart and region labels and RGBA32Float mesh surroundings"},
+            {.holds = std::ranges::all_of(planes, writable), .reason = "a plane needs a writable texture on this device at the domain size and a finite range"},
+            {.holds = library.rows(rows, bake.row_mask, MTLTextureUsageShaderWrite) && (rows == nil || fits(rows)),
+                .reason = "the row mask requires matching writable floating point array slices at the domain size"},
+            {.holds = independent(outputs, samples, labels, program.images), .reason = "the bake destinations overlap one another or a material input"}});
 }
 
 auto validate_node(const Library& library, const material_node& node, std::size_t index) -> std::expected<void, Failure> {
@@ -878,7 +897,7 @@ auto validate_node(const Library& library, const material_node& node, std::size_
            : stage->size != record.size()                   ? refused("the record holds " + std::to_string(record.size()) + " bytes and the shader reads " + std::to_string(stage->size))
            : (stage->surfaces == 2U) != (node.second != 0U) ? refused(stage->surfaces == 2U ? "takes a second surface" : "takes one surface")
            : varying.size() != node.varying_count || viewed(node.entries, node.entry_count).size() != node.entry_count ? refused("has no storage for its controls or entries")
-                                                            : library.controls(*stage, varying).and_then(limits);
+                                                                                                                       : library.controls(*stage, varying).and_then(limits);
 }
 
 // --- [SUBMISSION]
@@ -922,16 +941,15 @@ auto graphics::materials::compiled(Library& library, std::vector<Node> nodes, st
             return field.kind == material_field_kind_image ? library.accepts(borrowed(field.image), MTLTextureUsageShaderRead) : field.image == nullptr;
         };
         const auto local = [](const material_varying& control) static { return control.offset == offsetof(material_weathering, burnish) && control.lanes == 1U; };
-        return !std::ranges::all_of(node.varying, bound) ? failure(Cause::invalid, node.stage + " requires a readable 2D texture on the library device for each image field")
-               : node.stage != weathering_stage          ? std::expected<void, Failure>{}
+        return !std::ranges::all_of(node.varying, bound)           ? failure(Cause::invalid, node.stage + " requires a readable 2D texture on the library device for each image field")
+               : node.stage != weathering_stage                    ? std::expected<void, Failure>{}
                : node.record.size() != sizeof(material_weathering) ? failure(Cause::invalid, "incompatible weathering record")
-               : !std::ranges::all_of(node.varying, local) ? failure(Cause::unsupported, "weathering measures the whole surface with one set of process controls. Only burnish may vary")
-                                                            : std::expected<void, Failure>{};
+               : !std::ranges::all_of(node.varying, local)         ? failure(Cause::unsupported, "weathering measures the whole surface with one set of process controls. Only burnish may vary")
+                                                                   : std::expected<void, Failure>{};
     };
     const auto prepare = [&] {
-        return library.machine->pipelines().prepare(nodes | std::views::transform([](const Node& node) static {
-            return stage_kernel(node.stage, !node.varying.empty());
-        }) | std::ranges::to<std::vector>());
+        return library.machine->pipelines().prepare(
+            nodes | std::views::transform([](const Node& node) static { return stage_kernel(node.stage, !node.varying.empty()); }) | std::ranges::to<std::vector>());
     };
     return each(nodes, supported).and_then(prepare).transform([&] { return std::make_unique<material_program>(library, std::move(nodes), formed).release(); });
 }
@@ -967,7 +985,9 @@ auto graphics::materials::rasterized(const material_program& program, const mate
                 return each(tiles, [&](const Tile& tile) {
                     work.write_rows(tile, tiles.size() == 1U ? state : work.bake_tile(tile, count), image, rows, true);
                     return work.storing.outcome;
-                }).and_then([&] { return schedule.finish(); }).transform([&] { return formed(image); });
+                }).and_then([&] {
+                      return schedule.finish();
+                  }).transform([&] { return formed(image); });
             };
             return rows == 0U ? std::expected<Baked_maps, Failure>{formed(nil)}
                               : texture(device, {.format = MTLPixelFormatRGBA32Float, .extent = work.raster, .slices = static_cast<std::size_t>(std::popcount(rows))}).and_then(written);
@@ -1042,9 +1062,7 @@ auto material_library_usage_read(const material_library* library) noexcept -> ma
     return {.longest = longest, .seconds = seconds, .peak = peak};
 }
 
-auto material_library_destroy(material_library* _Nullable library) noexcept -> void {
-    std::default_delete<material_library>{}(library);
-}
+auto material_library_destroy(material_library* _Nullable library) noexcept -> void { std::default_delete<material_library>{}(library); }
 
 // --- [PROGRAM]
 
@@ -1053,12 +1071,14 @@ auto material_program_create(material_library* library, const material_graph* gr
     return answered(target_of(error), contain([&] -> std::expected<void, Failure> {
         const auto nodes = viewed(graph->nodes, graph->count);
         const auto prepare = [&] {
-            return graphics::materials::compiled(*library->state, nodes | std::views::transform(graphics::materials::kept) | std::ranges::to<std::vector>(), graph->formed > 0U ? graph->formed : nodes.size());
+            return graphics::materials::compiled(
+                *library->state, nodes | std::views::transform(graphics::materials::kept) | std::ranges::to<std::vector>(), graph->formed > 0U ? graph->formed : nodes.size());
         };
-        return graph->formed > nodes.size() || !std::in_range<std::uint32_t>(nodes.size()) ? failure(Cause::invalid, "the node count or relief source is outside the graph")
-               : each(std::views::indices(nodes.size()), [&](std::size_t index) { return validate_node(*library->state, nodes[index], index); })
-                     .and_then(prepare)
-                     .transform([&](material_program* made) { *program = made; });
+        return graph->formed > nodes.size() || !std::in_range<std::uint32_t>(nodes.size())
+                   ? failure(Cause::invalid, "the node count or relief source is outside the graph")
+                   : each(std::views::indices(nodes.size()), [&](std::size_t index) { return validate_node(*library->state, nodes[index], index); })
+                         .and_then(prepare)
+                         .transform([&](material_program* made) { *program = made; });
     }));
 }
 
@@ -1111,14 +1131,13 @@ auto material_program_sample(
             });
         };
         const auto raster_field = [](const material_field& field) static {
-            return field.kind == material_field_kind_cavity || field.kind == material_field_kind_curvature
-                   || (field.kind == material_field_kind_identity && field.property == material_property_region)
+            return field.kind == material_field_kind_cavity || field.kind == material_field_kind_curvature || (field.kind == material_field_kind_identity && field.property == material_property_region)
                    || (field.kind == material_field_kind_image && (field.space == material_field_space_raster || field.scale <= 0.0F));
         };
-        return count == 0U ? std::expected<void, Failure>{}
+        return count == 0U                                        ? std::expected<void, Failure>{}
                : !(footprint > 0.0F) || !std::isfinite(footprint) ? failure(Cause::invalid, "a sample states the finite width it covers in meters")
                : std::ranges::contains(program->surfaces.nodes, weathering_stage, &Node::stage)
-                     || std::ranges::any_of(program->fields(material_field_kind_cavity, material_field_kind_curvature, material_field_kind_identity, material_field_kind_image), raster_field)
+                       || std::ranges::any_of(program->fields(material_field_kind_cavity, material_field_kind_curvature, material_field_kind_identity, material_field_kind_image), raster_field)
                    ? failure(Cause::unsupported, "the program needs a prepared raster for its measurements or field coordinates")
                    : image().and_then([&](id<MTLTexture> positions) { return image().and_then([&](id<MTLTexture> output) { return measured(positions, output); }); });
     }));

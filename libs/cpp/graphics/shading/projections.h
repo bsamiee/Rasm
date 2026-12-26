@@ -332,7 +332,7 @@ static inline auto projection_point(const metal_projection_parameters lens, cons
     return traced.origin + traced.direction * (depth / view_depth(lens, traced.direction));
 }
 
-static inline auto reprojected(
+[[gnu::always_inline]] static inline auto reprojected(
     const metal_projection_parameters output, const Window from, const metal_projection_parameters input, const Window into, const metal_packed_quaternion turn, const float2 pixel) -> float2 {
     return located(input, into, rotated(turn, direction(output, from, pixel)));
 }
@@ -346,29 +346,31 @@ static inline auto illumination(const metal_projection_parameters lens, const fl
 
 static inline auto surface_depth(const float distance) -> bool { return distance > 0.0F && distance < depth_background_limit; }
 
-static inline auto world_point(const metal_camera_parameters camera, const float2 pixel, const float depth) -> float3 {
+[[gnu::always_inline]] static inline auto world_point(const metal_camera_parameters camera, const float2 pixel, const float depth) -> float3 {
     return (transform(camera.view_to_world) * float4(projection_point(camera.lens, pixel, depth), 1.0F)).xyz;
 }
 
-static inline auto world_ray(const metal_camera_parameters camera, const float2 pixel) -> Ray {
+[[gnu::always_inline]] static inline auto world_ray(const metal_camera_parameters camera, const float2 pixel) -> Ray {
     const metal::float4x4 placed = transform(camera.view_to_world);
     const Ray view = ray(camera.lens, window_of(camera.lens), pixel);
     return {(placed * float4(view.origin, 1.0F)).xyz, safe_normalize((placed * float4(view.direction, 0.0F)).xyz)};
 }
 
-static inline auto camera_pixel(const metal_camera_parameters camera, const float4 world) -> Projected {
+[[gnu::always_inline]] static inline auto camera_pixel(const metal_camera_parameters camera, const float4 world) -> Projected {
     const metal::float4x4 placed = transform(camera.view_to_world);
     const float3 offset = world.xyz - world.w * placed[3].xyz;
     return projected(camera.lens, window_of(camera.lens), offset * metal::float3x3(placed[0].xyz, placed[1].xyz, placed[2].xyz));
 }
 
-static inline auto distant(const metal_camera_parameters camera, const float3 heading) -> Projected {
+[[gnu::always_inline]] static inline auto distant(const metal_camera_parameters camera, const float3 heading) -> Projected {
     return {present(camera_pixel(camera, float4(heading, 0.0F)).point, camera.lens.kind != metal_projection_code_orthographic), INFINITY};
 }
 
-static inline auto world_point(const metal_depth_view view, const float2 pixel, const float depth) -> float3 { return world_point(view.camera, pixel - float2(view.jitter), depth); }
+[[gnu::always_inline]] static inline auto world_point(const metal_depth_view view, const float2 pixel, const float depth) -> float3 {
+    return world_point(view.camera, pixel - float2(view.jitter), depth);
+}
 
-static inline auto camera_pixel(const metal_depth_view view, const float4 world) -> Projected {
+[[gnu::always_inline]] static inline auto camera_pixel(const metal_depth_view view, const float4 world) -> Projected {
     const Projected steady = camera_pixel(view.camera, world);
     return {steady.point + float2(view.jitter), steady.depth};
 }

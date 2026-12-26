@@ -798,8 +798,11 @@ TEST_CASE("Distance fields ignore outline parts buried in an overlap", "[gpu][ve
         };
         scene.steps.push_back(summed(0U));
         scene.steps.push_back(summed(1U));
-        scene.steps.emplace_back(
-            Dispatch{.entry = "vector_exposures", .grid = MTLSizeMake(scene.segments.length / sizeof(vector_segment), 1, 1), .buffers = with({{.index = 6U, .buffer = exposures}, {.index = 7U, .buffer = occupied}})});
+        scene.steps.emplace_back(Dispatch{
+            .entry = "vector_exposures",
+            .grid = MTLSizeMake(scene.segments.length / sizeof(vector_segment), 1, 1),
+            .buffers = with({{.index = 6U, .buffer = exposures}, {.index = 7U, .buffer = occupied}})
+        });
         const auto field = rgba32f_pass(harness,
             Dispatch{
                 .entry = "vector_distance",

@@ -88,24 +88,24 @@ struct Surface_state {
     uint constituent;
 
     template <auto... Member, typename... Values>
-    auto with(const Values... values) const -> Surface_state {
+    [[gnu::always_inline]] auto with(const Values... values) const -> Surface_state {
         return ::with<Member...>(*this, values...);
     }
 
     auto shape(float reach) const -> Surface_shape;
 
-    auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind) const -> Surface_state {
+    [[gnu::always_inline]] auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind) const -> Surface_state {
         return with<&Surface_state::surface, &Surface_state::constituent>(phase_mixed(surface, other, share.value), share.value > 0.5F ? kind : constituent);
     }
 
-    auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height, &Surface_state::coat>(height + rise, coat + rise); }
+    [[gnu::always_inline]] auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height, &Surface_state::coat>(height + rise, coat + rise); }
 };
 
 template <typename Recipe, auto... Stage>
 struct Formed {
     Recipe recipe;
 
-    auto operator()(const Surface_state held) const -> Surface_state { return (held >> ... >> (recipe.*Stage)); }
+    [[gnu::always_inline]] auto operator()(const Surface_state held) const -> Surface_state { return (held >> ... >> (recipe.*Stage)); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -127,11 +127,11 @@ inline auto Surface_state::shape(const float reach) const -> Surface_shape {
 }
 
 template <typename Stage>
-static inline auto operator>>(const Surface_state held, const Stage stage) -> Surface_state {
+[[gnu::always_inline]] static inline auto operator>>(const Surface_state held, const Stage stage) -> Surface_state {
     return stage(held);
 }
 
-static inline auto unformed(const Surface_location at,
+[[gnu::always_inline]] static inline auto unformed(const Surface_location at,
     const Surface_surroundings surroundings = {.sky = float4(float3(material_texel_unformed().sky), material_texel_unformed().visibility)},
     const float2 period = float2(0.0F)) -> Surface_state {
     return {.surface = dielectric_surface(), .surroundings = surroundings, .site = at, .stock = at, .period = period, .edge = material_texel_unformed().edge_distance, .bed = -INFINITY};

@@ -551,13 +551,15 @@ static inline auto sample_fiber_bundles(const material_fiber fiber, const Yarn_s
             const float dye = metal::dot(cohesion, float2(normal_quantile(unit_draws(pcg(key)).x), curl.value.w));
             const float2 slope = height * profile.rate * rate;
             const float3 power = height * height * profile.slope_variance * float3(gradient * gradient, gradient.x * gradient.y);
-            return {held.rise + height * profile.level,
+            return {
+                held.rise + height * profile.level,
                 held.slope + slope,
                 held.tone + profile.level * shade,
                 held.dye + profile.level * dye,
                 held.power + power,
                 held.drift + profile.level * drift,
-                held.variance + profile.level * profile.level};
+                held.variance + profile.level * profile.level
+            };
         };
         return metal::abs(offset) < 1.0F + 1.5F * metal::length(across) ? traced() : held;
     });
@@ -600,15 +602,16 @@ static inline auto shade_yarn_section(const material_yarn yarn, const Yarn_secti
     });
     const float diffuse = 1.0F - distinct;
     const float dye = metal::mix(broad.tone, courses.dye, distinct);
-    const Fiber_bundle bundles{metal::mix(broad.rise, courses.rise, distinct),
+    const Fiber_bundle bundles{
+        metal::mix(broad.rise, courses.rise, distinct),
         metal::mix(broad.slope, courses.slope, distinct),
         metal::mix(broad.tone, courses.tone, distinct),
-        diffuse * diffuse * broad.rank + distinct * distinct * courses.variance};
+        diffuse * diffuse * broad.rank + distinct * distinct * courses.variance
+    };
 
     const auto gathered = [&](const float amount) {
         const auto among = [&] {
-            return normal_survival(
-                (normal_quantile(1.0F - metal::min(amount, 1.0F)) - fiber.clumping * dye) * metal::rsqrt(1.0F - fiber.clumping * fiber.clumping * metal::saturate(bundles.rank)));
+            return normal_survival((normal_quantile(1.0F - metal::min(amount, 1.0F)) - fiber.clumping * dye) * metal::rsqrt(1.0F - fiber.clumping * fiber.clumping * metal::saturate(bundles.rank)));
         };
         const float parts = amount > 0.0F ? among() : 0.0F;
         return metal::mix(parts, float(fine.rank < parts), finest);
@@ -662,6 +665,7 @@ static inline auto composite_yarn_sections(const metal::array<Yarn_section, Coun
         float weight;
         float cover;
     };
+
     const Stack visible = fold(Steps<uint(Count)>(), Stack{}, [&](const uint index, const Stack sum) {
         const float light = fold(Steps<uint(Count)>(), sections[index].cover, [&](const uint other, const float held) {
             return other != index && sections[other].cover * held > 0.0F ? held * (1.0F - sections[other].cover * sections[other].above(sections[index])) : held;
@@ -674,7 +678,8 @@ static inline auto composite_yarn_sections(const metal::array<Yarn_section, Coun
 // --- [FILTERING]
 
 template <uint Finest, typename Near, typename Far>
-static inline auto sample_filtered_cloth(const Surface_location at, const float feature, const Near near, const Far far, const float unresolved = 0.0F, const float aperture = 0.0F) -> decltype(far(0.0F)) {
+static inline auto sample_filtered_cloth(const Surface_location at, const float feature, const Near near, const Far far, const float unresolved = 0.0F, const float aperture = 0.0F)
+    -> decltype(far(0.0F)) {
     constexpr float resolved = 0.4F;
     const float width = at.footprint();
     const float2 lengths(metal::length(at.dx), metal::length(at.dy));

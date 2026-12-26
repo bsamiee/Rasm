@@ -1,4 +1,4 @@
-import { availableParallelism, homedir } from 'node:os';
+import { homedir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { FileLock, hashFile, hashObject } from '@nx/devkit/internal';
@@ -8,7 +8,7 @@ import { Array, Clock, Effect, FileSystem, Number, Option, Order, Predicate, Rec
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const PLACES = Number.max(1, Math.floor(availableParallelism() / 2));
+const PLACES = Number.max(1, Math.floor(NxWorkspace.availableCpus() / 2));
 const VERSIONS = 6;
 
 // --- [TYPES] ---------------------------------------------------------------------------

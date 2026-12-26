@@ -77,7 +77,9 @@ auto pack(std::span<Heap_block> blocks) -> void {
         const auto overlapping_lifetimes = largest | std::views::take(rank) | std::views::filter([&](const Heap_block& other) {
             return other.alive.first <= block.alive.last && block.alive.first <= other.alive.last;
         }) | std::ranges::to<std::vector>();
-        const auto open = [&](std::size_t start) { return std::ranges::none_of(overlapping_lifetimes, [&](const Heap_block& other) { return other.offset < std::saturating_add(start, block.length) && start < other.end(); }); };
+        const auto open = [&](std::size_t start) {
+            return std::ranges::none_of(overlapping_lifetimes, [&](const Heap_block& other) { return other.offset < std::saturating_add(start, block.length) && start < other.end(); });
+        };
         const auto after = overlapping_lifetimes | std::views::transform([&](const Heap_block& other) { return aligned(other.end(), block.alignment); });
         block.offset = open(0U) ? 0U : std::ranges::min(after | std::views::filter(open));
     });

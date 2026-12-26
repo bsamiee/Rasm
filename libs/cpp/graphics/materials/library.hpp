@@ -177,14 +177,11 @@ constexpr auto with_scalar(material_scalar scalar, Visit visit) -> std::invoke_r
     __builtin_verbose_trap("material_scalar", "the scalar is no enumerator");
 }
 
-inline auto end_of(const auto& control) -> std::size_t {
-    return control.offset + std::size_t{control.lanes} * material_scalar_size(control.scalar);
-}
+inline auto end_of(const auto& control) -> std::size_t { return control.offset + std::size_t{control.lanes} * material_scalar_size(control.scalar); }
 
 constexpr auto limits_of(material_scalar scalar) -> std::pair<double, double> {
-    return with_scalar(scalar, [](auto number) static {
-        return std::pair{static_cast<double>(std::numeric_limits<decltype(number)>::lowest()), static_cast<double>(std::numeric_limits<decltype(number)>::max())};
-    });
+    return with_scalar(
+        scalar, [](auto number) static { return std::pair{static_cast<double>(std::numeric_limits<decltype(number)>::lowest()), static_cast<double>(std::numeric_limits<decltype(number)>::max())}; });
 }
 
 auto named(std::span<const material_entry> entries) -> std::map<std::string, std::string>;

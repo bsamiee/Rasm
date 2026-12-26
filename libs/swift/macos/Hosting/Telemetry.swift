@@ -25,6 +25,11 @@ private let unsupported: [String: Set<Substring>] = [
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public enum ProcessMetricsDetail: Equatable, Sendable {
+    case basic
+    case detailed
+}
+
 private enum LogTarget: String, CaseIterable {
     case file
     case stderr
@@ -91,7 +96,7 @@ enum Telemetry {
             })
         return makeServiceGroup(
             held: [backends.logs?.service, backends.metrics?.service, backends.traces?.service, reloader].compactMap(\.self),
-            independent: backends.metrics.map { _ in [processUsage(every: otelConfiguration.metrics.exportInterval, reporting: logger)] } ?? [])
+            independent: backends.metrics.map { _ in [processUsage(every: otelConfiguration.metrics.exportInterval, detail: logging.processMetrics, reporting: logger)] } ?? [])
     }
 
     private static func makeLogFile(identity: AppIdentity, processName: String, policy: RotatingFile.Policy) -> RotatingFile? {
@@ -245,32 +250,52 @@ enum Telemetry {
         }
     }
 
-    private static func processUsage(every interval: Duration, reporting logger: Logging.Logger) -> ClosureService {
+    static func processUsage(every interval: Duration, detail: ProcessMetricsDetail = .basic, reporting logger: Logging.Logger) -> ClosureService {
         ClosureService {
             let processors = Double(ProcessInfo.processInfo.activeProcessorCount)
             let modes = [("user", \ResourceUsage.usage.ri_user_time), ("system", \ResourceUsage.usage.ri_system_time)].map { mode, ticks in
                 (
                     time: FloatingPointCounter(label: "process.cpu.time", dimensions: [(OTelAttribute.cpu.mode, mode), ("unit", "s")]),
-                    utilization: Gauge(label: "process.cpu.utilization", dimensions: [(OTelAttribute.cpu.mode, mode), ("unit", "1")]), ticks: ticks
+                    utilization: detail == .detailed ? Gauge(label: "process.cpu.utilization", dimensions: [(OTelAttribute.cpu.mode, mode), ("unit", "1")]) : nil, ticks: ticks
                 )
             }
-            let counts: [(counter: Counter, total: (ResourceUsage.Interval) -> Int64)] = [
-                (Counter(label: "process.disk.io", dimensions: [(OTelAttribute.disk.io.direction, "read"), ("unit", "By")]), { spent in spent.count(\.usage.ri_diskio_bytesread) }),
-                (Counter(label: "process.disk.io", dimensions: [(OTelAttribute.disk.io.direction, "write"), ("unit", "By")]), { spent in spent.count(\.usage.ri_diskio_byteswritten) }),
-                (Counter(label: "process.paging.faults", dimensions: [("unit", "{fault}")]), { spent in spent.count(\.task.pti_faults) }),
-                (Counter(label: "process.context_switches", dimensions: [("unit", "{context_switch}")]), { spent in spent.count(\.task.pti_csw) })
-            ]
-            let sizes = [("process.memory.usage", \ResourceUsage.usage.ri_resident_size), ("process.memory.virtual", \ResourceUsage.task.pti_virtual_size)].map { label, bytes in
-                (gauge: Gauge(label: label, dimensions: [("unit", "By")]), bytes: bytes)
-            }
-            let threads = Gauge(label: "process.thread.count", dimensions: [("unit", "{thread}")])
-            let descriptors = Gauge(label: "process.unix.file_descriptor.count", dimensions: [("unit", "{file_descriptor}")])
-            let uptime = Gauge(label: "process.uptime", dimensions: [("unit", "s")])
+            let counts: [(counter: Counter, total: (ResourceUsage.Interval) -> Int64)] =
+                switch detail {
+                case .basic: []
+                case .detailed:
+                    [
+                        (Counter(label: "process.disk.io", dimensions: [(OTelAttribute.disk.io.direction, "read"), ("unit", "By")]), { spent in spent.count(\.usage.ri_diskio_bytesread) }),
+                        (Counter(label: "process.disk.io", dimensions: [(OTelAttribute.disk.io.direction, "write"), ("unit", "By")]), { spent in spent.count(\.usage.ri_diskio_byteswritten) }),
+                        (Counter(label: "process.paging.faults", dimensions: [("unit", "{fault}")]), { spent in spent.count(\.task.pti_faults) }),
+                        (Counter(label: "process.context_switches", dimensions: [("unit", "{context_switch}")]), { spent in spent.count(\.task.pti_csw) })
+                    ]
+                }
+            let sizeSpecs =
+                switch detail {
+                case .basic: [("process.memory.usage", \ResourceUsage.usage.ri_resident_size)]
+                case .detailed: [("process.memory.usage", \ResourceUsage.usage.ri_resident_size), ("process.memory.virtual", \ResourceUsage.task.pti_virtual_size)]
+                }
+            let sizes = sizeSpecs.map { label, bytes in (gauge: Gauge(label: label, dimensions: [("unit", "By")]), bytes: bytes) }
+            let recordExtras: (ResourceUsage) -> Void =
+                switch detail {
+                case .basic: { _ in }
+                case .detailed:
+                    {
+                        let threads = Gauge(label: "process.thread.count", dimensions: [("unit", "{thread}")])
+                        let descriptors = Gauge(label: "process.unix.file_descriptor.count", dimensions: [("unit", "{file_descriptor}")])
+                        let uptime = Gauge(label: "process.uptime", dimensions: [("unit", "s")])
+                        return { usage in
+                            threads.record(usage.task.pti_threadnum)
+                            descriptors.record(usage.descriptors)
+                            uptime.record(usage.lifetime.duration / .seconds(1))
+                        }
+                    }()
+                }
             func record(_ spent: ResourceUsage.Interval, from previous: (times: [Duration], counts: [Int64])) -> (times: [Duration], counts: [Int64]) {
                 let nextTimes = zip(modes, previous.times).map { mode, prior in
                     let added = max(spent.end.lifetime.measure(mode.ticks) - prior, .zero)
                     mode.time.increment(by: added / .seconds(1))
-                    let recordUtilization: (() -> Void)? = spent.duration > .zero ? { mode.utilization.record(added / spent.duration / processors) } : nil
+                    let recordUtilization: (() -> Void)? = spent.duration > .zero ? mode.utilization.map { gauge in { gauge.record(added / spent.duration / processors) } } : nil
                     recordUtilization?()
                     return prior + added
                 }
@@ -280,9 +305,7 @@ enum Telemetry {
                     return prior + added
                 }
                 sizes.forEach { gauge, bytes in gauge.record(spent.end[keyPath: bytes]) }
-                threads.record(spent.end.task.pti_threadnum)
-                descriptors.record(spent.end.descriptors)
-                uptime.record(spent.end.lifetime.duration / .seconds(1))
+                recordExtras(spent.end)
                 return (nextTimes, nextCounts)
             }
             do {

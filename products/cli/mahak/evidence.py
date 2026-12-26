@@ -92,11 +92,13 @@ class Pictures(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=
     families: frozenset[str] = frozenset()
     anchor: Anchor | None = None
 
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def digest(*parts: bytes | str | Path) -> str:
     """Identifies an ordered collection by the bytes of each part."""
+
     def fingerprint(part: bytes | str | Path, /) -> bytes:
         match part:
             case Path():
@@ -107,6 +109,8 @@ def digest(*parts: bytes | str | Path) -> str:
 
     return hashlib.sha256(b"".join(map(fingerprint, parts))).hexdigest()[:24]
 
+
 # --- [EXPORTS] --------------------------------------------------------------------------
+
 
 __all__ = ()

@@ -34,15 +34,15 @@
 #include <unordered_map>
 #include <utility>
 
-#include "graphics/denoising/status.hpp"
 #include "graphics/denoising/interface_digest.h"
+#include "graphics/denoising/status.hpp"
 #include "graphics/scheduling/transients.hpp"
 
 namespace {
 
-using graphics::denoising::report_status;
 using graphics::denoising::Cause;
 using graphics::denoising::Failure;
+using graphics::denoising::report_status;
 using graphics::scheduling::aligned;
 using graphics::scheduling::contain;
 using graphics::scheduling::each;
@@ -114,7 +114,9 @@ struct Boolean_option {
 };
 
 constexpr std::array beauty_options{
-    Boolean_option{.name = "hdr", .flags = ldr_flags, .inverted = true}, Boolean_option{.name = "srgb", .flags = metal_denoise_flags_ldr_srgb}, Boolean_option{.name = "cleanAux", .flags = metal_denoise_flags_clean_aux}
+    Boolean_option{.name = "hdr", .flags = ldr_flags, .inverted = true},
+    Boolean_option{.name = "srgb", .flags = metal_denoise_flags_ldr_srgb},
+    Boolean_option{.name = "cleanAux", .flags = metal_denoise_flags_clean_aux}
 };
 constexpr std::array lightmap_options{Boolean_option{.name = "directional", .flags = metal_denoise_flags_directional}};
 
@@ -298,7 +300,8 @@ struct Oidn_context {
         [pending.snapshot_commands waitUntilCompleted];
         device.sync();
         const auto filtered = read_oidn_error(device);
-        const auto copied = pending.snapshot_commands.status == MTLCommandBufferStatusError ? failure(pending.snapshot_commands.error, "Metal could not snapshot a denoiser input") : std::expected<void, Failure>{};
+        const auto copied =
+            pending.snapshot_commands.status == MTLCommandBufferStatusError ? failure(pending.snapshot_commands.error, "Metal could not snapshot a denoiser input") : std::expected<void, Failure>{};
         auto result = graphics::scheduling::drained(pending.submission_result, graphics::scheduling::drained(copied, filtered));
         const auto& committed_request = filter.committed;
         std::erase_if(imports, [&](const auto& entry) {
@@ -351,7 +354,10 @@ struct metal_denoiser {
     std::unique_ptr<Pending_request> active{};
     std::timed_mutex lock{};
 
-    explicit metal_denoiser(Oidn_context owner) : context{std::move(owner)} { dispatch_queue_set_specific(completion, this, this, nullptr); }
+    explicit metal_denoiser(Oidn_context owner)
+        : context{std::move(owner)} {
+        dispatch_queue_set_specific(completion, this, this, nullptr);
+    }
 
     template <auto Operation, typename... Args>
     auto with_exclusive_access(Args&&... arguments) -> std::expected<void, Failure> {
@@ -384,7 +390,8 @@ struct metal_denoiser {
 
     auto sync() -> std::expected<void, Failure> {
         const auto settle = [&] -> std::expected<void, Failure> {
-            return dispatch_group_wait(active->completion_group, active->deadline) == 0 ? std::move(std::exchange(active, {})->completion_result) : failure(Cause::endless, "the GPU is still denoising");
+            return dispatch_group_wait(active->completion_group, active->deadline) == 0 ? std::move(std::exchange(active, {})->completion_result)
+                                                                                        : failure(Cause::endless, "the GPU is still denoising");
         };
         return active ? settle() : std::expected<void, Failure>{};
     }
@@ -418,18 +425,16 @@ auto decode_plane(const metal_denoise_plane& plane, Extent extent, id<MTLDevice>
         const auto stride = plane.row_bytes == 0U ? row : plane.row_bytes;
         const auto length = buffer.length;
         const bool fits = plane.byte_offset <= length && row <= length - plane.byte_offset && extent.height - 1U <= (length - plane.byte_offset - row) / stride;
-        return valid({
-            {.holds = buffer.device == device, .reason = "the denoiser and image buffer belong to different Metal devices"},
-            {.holds = plane.byte_offset % pixel.scalar_bytes == 0U && stride % pixel.scalar_bytes == 0U, .reason = "image offset and row stride must align to the scalar component"},
-            {.holds = stride >= row, .reason = "image row stride is smaller than its four-channel width"},
-            {.holds = fits, .reason = "Metal buffer is smaller than the requested four-channel image"}
-        }).transform([&] { return std::optional<Plane>{std::in_place, buffer, plane.byte_offset, extent.height == 1U ? row : stride, pixel}; });
+        return valid({{.holds = buffer.device == device, .reason = "the denoiser and image buffer belong to different Metal devices"},
+                         {.holds = plane.byte_offset % pixel.scalar_bytes == 0U && stride % pixel.scalar_bytes == 0U, .reason = "image offset and row stride must align to the scalar component"},
+                         {.holds = stride >= row, .reason = "image row stride is smaller than its four-channel width"},
+                         {.holds = fits, .reason = "Metal buffer is smaller than the requested four-channel image"}})
+            .transform([&] { return std::optional<Plane>{std::in_place, buffer, plane.byte_offset, extent.height == 1U ? row : stride, pixel}; });
     };
-    return valid({
-        {.holds = plane.reserved == 0U, .reason = "reserved bits must be zero"},
-        {.holds = !present || format.has_value(), .reason = "unknown image format"},
-        {.holds = present || (plane.byte_offset == 0U && plane.row_bytes == 0U), .reason = "image layout supplied without a Metal buffer"}
-    }).and_then([&] { return present ? read() : std::expected<std::optional<Plane>, Failure>{}; });
+    return valid({{.holds = plane.reserved == 0U, .reason = "reserved bits must be zero"},
+                     {.holds = !present || format.has_value(), .reason = "unknown image format"},
+                     {.holds = present || (plane.byte_offset == 0U && plane.row_bytes == 0U), .reason = "image layout supplied without a Metal buffer"}})
+        .and_then([&] { return present ? read() : std::expected<std::optional<Plane>, Failure>{}; });
 }
 
 auto decode_request(const metal_denoise_request& raw, id<MTLDevice> device) -> std::expected<Request, Failure> {
@@ -445,35 +450,32 @@ auto decode_request(const metal_denoise_request& raw, id<MTLDevice> device) -> s
         Request request{
             .layout = std::to_address(layout),
             .extent = {.width = raw.width, .height = raw.height},
-            .settings =
-                {.memory_budget_mib = default_budget ? std::nullopt : std::optional{static_cast<int>(raw.memory_budget_mib)},
-                    .quality = *quality,
-                    .flags = flags},
+            .settings = {.memory_budget_mib = default_budget ? std::nullopt : std::optional{static_cast<int>(raw.memory_budget_mib)}, .quality = *quality, .flags = flags},
             .scale = scale
         };
-        return each(std::views::indices(planes.size()), [&](std::size_t slot) {
-            return decode_plane(raw.*planes[slot], request.extent, device).transform([&](std::optional<Plane> image) { request.images[slot] = std::move(image); });
-        }).and_then([&] {
-            request.images[output_slot] = request.images[output_slot].or_else([&] { return request.images.front(); });
-            return request.plan_input_snapshots();
-        }).transform([&] { return std::move(request); });
+        return each(std::views::indices(planes.size()),
+            [&](std::size_t slot) { return decode_plane(raw.*planes[slot], request.extent, device).transform([&](std::optional<Plane> image) { request.images[slot] = std::move(image); }); })
+            .and_then([&] {
+                request.images[output_slot] = request.images[output_slot].or_else([&] { return request.images.front(); });
+                return request.plan_input_snapshots();
+            })
+            .transform([&] { return std::move(request); });
     };
-    return valid({
-        {.holds = raw.reserved == 0U, .reason = "reserved bits must be zero"},
-        {.holds = raw.image.buffer != nullptr, .reason = "missing input image"},
-        {.holds = raw.width > 0U && raw.height > 0U, .reason = "empty image"},
-        {.holds = std::in_range<int>(raw.width) && std::in_range<int>(raw.height), .reason = "image dimensions exceed filter coordinates"},
-        {.holds = quality.has_value(), .reason = "unknown filter quality"},
-        {.holds = layout != filter_variants.end(), .reason = "unknown filter kind"},
-        {.holds = std::isfinite(raw.input_scale) && raw.input_scale >= 0.0F, .reason = "input scale must be finite and nonnegative"},
-        {.holds = default_budget || std::in_range<int>(raw.memory_budget_mib), .reason = "scratch memory budget is out of range"},
-        {.holds = layout != filter_variants.end() && (flags & ~layout->flags()) == 0U, .reason = "unsupported flags for filter"},
-        {.holds = (flags & ldr_flags) != ldr_flags, .reason = "conflicting LDR encoding flags"},
-        {.holds = beauty || (!albedo && !normal), .reason = "only beauty accepts guides"},
-        {.holds = !normal || albedo, .reason = "normal guide requires albedo"},
-        {.holds = albedo || (flags & metal_denoise_flags_clean_aux) == 0U, .reason = "clean guides require albedo"},
-        {.holds = beauty || raw.kind == metal_denoise_kind_lightmap || raw.input_scale == 0.0F, .reason = "auxiliary filters do not take an input scale"}
-    }).and_then(read);
+    return valid({{.holds = raw.reserved == 0U, .reason = "reserved bits must be zero"},
+                     {.holds = raw.image.buffer != nullptr, .reason = "missing input image"},
+                     {.holds = raw.width > 0U && raw.height > 0U, .reason = "empty image"},
+                     {.holds = std::in_range<int>(raw.width) && std::in_range<int>(raw.height), .reason = "image dimensions exceed filter coordinates"},
+                     {.holds = quality.has_value(), .reason = "unknown filter quality"},
+                     {.holds = layout != filter_variants.end(), .reason = "unknown filter kind"},
+                     {.holds = std::isfinite(raw.input_scale) && raw.input_scale >= 0.0F, .reason = "input scale must be finite and nonnegative"},
+                     {.holds = default_budget || std::in_range<int>(raw.memory_budget_mib), .reason = "scratch memory budget is out of range"},
+                     {.holds = layout != filter_variants.end() && (flags & ~layout->flags()) == 0U, .reason = "unsupported flags for filter"},
+                     {.holds = (flags & ldr_flags) != ldr_flags, .reason = "conflicting LDR encoding flags"},
+                     {.holds = beauty || (!albedo && !normal), .reason = "only beauty accepts guides"},
+                     {.holds = !normal || albedo, .reason = "normal guide requires albedo"},
+                     {.holds = albedo || (flags & metal_denoise_flags_clean_aux) == 0U, .reason = "clean guides require albedo"},
+                     {.holds = beauty || raw.kind == metal_denoise_kind_lightmap || raw.input_scale == 0.0F, .reason = "auxiliary filters do not take an input scale"}})
+        .and_then(read);
 }
 
 // --- [DEVICE_LIFETIME]
@@ -513,11 +515,10 @@ extern "C" metal_status metal_denoiser_create(
     return report_status(target_of(error), [&] -> std::expected<void, Failure> {
         std::ranges::for_each(target_of(denoiser), [](metal_denoiser* _Nullable& into) static { into = nullptr; });
         const auto create = [&] {
-            return interface_digest == denoising_interface_digest
-                       ? open_device((__bridge id<MTLCommandQueue>)command_queue).transform([&](auto owner) { *denoiser = owner.release(); })
-                       : invalid("denoiser interface mismatch");
+            return interface_digest == denoising_interface_digest ? open_device((__bridge id<MTLCommandQueue>)command_queue).transform([&](auto owner) { *denoiser = owner.release(); })
+                                                                  : invalid("denoiser interface mismatch");
         };
-        const auto missing = denoiser == nullptr ? "missing denoiser output" : "missing Metal command queue";
+        const auto* const missing = denoiser == nullptr ? "missing denoiser output" : "missing Metal command queue";
         return denoiser != nullptr && command_queue != nullptr ? create() : invalid(missing);
     });
 }
@@ -542,11 +543,9 @@ extern "C" void metal_denoiser_retire(metal_denoiser* _Nullable denoiser, void* 
 extern "C" metal_status metal_denoiser_execute(metal_denoiser* _Nullable denoiser, const metal_denoise_request* _Nullable request, const metal_error* _Nullable* _Nullable error) noexcept {
     return report_status(target_of(error), [&] -> std::expected<void, Failure> {
         const auto submit = [&] {
-            return decode_request(*request, denoiser->context.queue.device).and_then([denoiser](Request&& job) {
-                return denoiser->with_exclusive_access<&metal_denoiser::execute>(std::move(job));
-            });
+            return decode_request(*request, denoiser->context.queue.device).and_then([denoiser](Request&& job) { return denoiser->with_exclusive_access<&metal_denoiser::execute>(std::move(job)); });
         };
-        const auto missing = denoiser == nullptr ? "missing denoiser" : "missing denoise request";
+        const auto* const missing = denoiser == nullptr ? "missing denoiser" : "missing denoise request";
         return denoiser != nullptr && request != nullptr ? submit() : invalid(missing);
     });
 }

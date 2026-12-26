@@ -1024,8 +1024,7 @@ typedef struct rhino_display_aperture {
 
 [[gnu::nothrow]] rhino_status rhino_display_list_view_bounds_read(rhino_session* session, rhino_handle handle, uint32_t document, rhino_uuid viewport, rhino_bounding_box* bounds);
 
-[[gnu::nothrow]] rhino_status rhino_display_list_view_presentation_read(
-    rhino_session* session, rhino_handle handle, uint32_t document, rhino_uuid viewport, rhino_display_presentation* presentation);
+[[gnu::nothrow]] rhino_status rhino_display_list_view_presentation_read(rhino_session* session, rhino_handle handle, uint32_t document, rhino_uuid viewport, rhino_display_presentation* presentation);
 
 [[gnu::nothrow]] rhino_status rhino_display_list_interrupt(rhino_session* session, rhino_handle handle, uint64_t hold);
 

@@ -66,7 +66,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
         new(TextureType.PBR_OpacityIor, material_property.ior, "ior", "opacityior", "refractionior") { Floating = true },
         new(TextureType.PBR_OpacityRoughness, material_property.resolved_roughness, "opacityroughness", "transmissionroughness"),
         Normal(TextureType.Bump, material_property.normal, "bump", "normal", "normalgl", "nor", "norgl", "norm", "nrm", "nrmgl", "normalopengl"),
-        new(TextureType.PBR_Displacement, material_property.height, "displacement", "disp", "height", "heightmap"),
+        new(TextureType.PBR_Displacement, material_property.coat_height, "displacement", "disp", "height", "heightmap"),
     ];
 
     private static readonly FrozenDictionary<TextureType, Channel> s_byRole = s_channels.ToFrozenDictionary(static slot => slot.Role);
@@ -116,9 +116,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
         _ when File == Some(file) => this,
         ContentSource.Xml when File.IsSome => this with { File = Some(file), IsNormalMap = false },
         ContentSource.Image => this with { Source = new ContentSource.Image(file), IsNormalMap = false },
-        _ => Image(Role, file) with {
-            Projection = Projection, Amount = Amount, Enabled = Enabled, UseAlpha = UseAlpha, Edits = Edits,
-        },
+        _ => Image(Role, file) with { Projection = Projection, Amount = Amount, Enabled = Enabled, Edits = Edits },
     };
 
     internal static MaterialTexture Sampled(TextureType role, FilePath file, TextureProjection projection, UnitsNet.Length heightSpan, UnitsNet.Length scatteringRadius)
@@ -171,27 +169,34 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
                 _ => material.TextureChildSlotName(RenderMaterial.SlotFromTextureType(Role)),
             }).ToFin(Fault.Of(RhinoReason.Unsupported, (material.TypeId, Role))))
             let context = Contents.Context(material)
-            let held = previous.Filter(texture => texture.Source == Source || Source is ContentSource.Image && texture.File.IsSome)
+            let current = Optional(material.FindChild(slot) as RenderTexture).Filter(texture => Source switch {
+                ContentSource.Image => texture.TypeId == ContentUuids.BitmapTextureType || texture.TypeId == ContentUuids.SimpleBitmapTextureType,
+                ContentSource.Xml xml => previous.Exists(held => held.Source == Source) || texture.Xml == xml.Text,
+                _ => false,
+            })
+            let held = previous.Filter(_ => current.IsSome)
             let edits = Settings(held)
-            from applied in (held.IsSome, edits.IsEmpty) switch {
-                (false, _) => Contents.Child(Source, slot, edits).Run(target),
-                (true, true) => IO.pure(target),
-                (true, false) => Calls.Of(() => target.FindChild(slot)).Bind(child => Contents.Changed(child, context, edits)),
-            }
+            from applied in current.Match(
+                Some: child => edits.IsEmpty ? IO.pure(target) : Contents.Changed(child, context, edits),
+                None: () => Contents.Child(Source, slot, edits).Run(target))
             from amount in Amount.Filter(value => !held.Exists(texture => texture.Amount == Some(value))).Traverse(value => IO.lift(() =>
                 material.SetChildSlotAmount(slot, 100d * value.IfRight(length => Quantities.As(length, material.ModelUnits)), context))).As()
             from enabled in unless(held.Exists(texture => texture.Enabled == Enabled), IO.lift(() =>
                 material.SetChildSlotOn(slot, Enabled, context))).As()
             select target);
 
-    internal Seq<Step<RenderContent>> Settings(Option<MaterialTexture> previous = default) => [
-        .. File.Filter(file => (previous.IsSome || Source is ContentSource.Xml) && !previous.Exists(held => held.File == Some(file)))
-            .Map(static file => Step.Set<RenderContent, string>(static image => image.Filename, static (image, path) => image.Filename = path, file.To())).ToSeq(),
-        .. Linear.Filter(value => !previous.Exists(held => held.Linear == Some(value))).Map(value => Step.Of<RenderContent>(image => image.SetParameter(LinearField, value))).ToSeq(),
-        .. UseAlpha.Filter(value => !previous.Exists(held => held.UseAlpha == Some(value))).Map(value => Step.Of<RenderContent>(image => image.SetParameter(AlphaField, value))).ToSeq(),
-        .. Projection.Filter(value => !previous.Exists(held => held.Projection == Some(value))).Map(static projection => projection.Applied).ToSeq(),
-        .. Edits,
-    ];
+    internal Seq<Step<RenderContent>> Settings(Option<MaterialTexture> previous = default) {
+        return [
+            .. Changed(static map => map.File).Map(static file =>
+                Step.Set<RenderContent, string>(static image => image.Filename, static (image, path) => image.Filename = path, file.To())),
+            .. Changed(static map => map.Linear).Map(static value => Step.Of<RenderContent>(image => image.SetParameter(LinearField, value))),
+            .. Changed(static map => map.UseAlpha).Map(static value => Step.Of<RenderContent>(image => image.SetParameter(AlphaField, value))),
+            .. Changed(static map => map.Projection).Map(static projection => projection.Applied),
+            .. Edits,
+        ];
+
+        Seq<T> Changed<T>(Func<MaterialTexture, Option<T>> read) => read(this).Filter(value => previous.Bind(read) != Some(value)).ToSeq();
+    }
 
     // --- [PROJECTION]
 

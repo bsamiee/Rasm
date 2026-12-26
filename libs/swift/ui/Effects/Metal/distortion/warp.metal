@@ -29,7 +29,9 @@ struct Layer_sampler {
 
 // --- [SAMPLING]
 
-[[gnu::always_inline]] static inline auto layer_sample_site(const Layer_site at, const float2 point) -> Site { return {at.site.bounds, at.site.bounds.xy + point, at.site.pixel, at.site.encoding, at.site.image}; }
+[[gnu::always_inline]] static inline auto layer_sample_site(const Layer_site at, const float2 point) -> Site {
+    return {at.site.bounds, at.site.bounds.xy + point, at.site.pixel, at.site.encoding, at.site.image};
+}
 
 [[gnu::always_inline]] static inline auto layer_frame(const Layer_site at) -> Warp_domain { return {at.site.extent(), at.site.extent(), at.site.pixel, nullptr}; }
 
@@ -42,7 +44,9 @@ struct Layer_sampler {
 struct Warp {
     shader_varying share;
 
-    template <typename Maps = Coordinate_map_visitor<uint(warp_map_limit), Map_parameters, Planar_map_parameters, Reprojection_map_parameters, Displacement_map_parameters, Polar_map_parameters, Shaken_map_parameters>>
+    template <
+        typename Maps =
+            Coordinate_map_visitor<uint(warp_map_limit), Map_parameters, Planar_map_parameters, Reprojection_map_parameters, Displacement_map_parameters, Polar_map_parameters, Shaken_map_parameters>>
     [[gnu::always_inline]] auto sample_displaced(const Layer_site at, const Applied_coverage limit) const -> half4 {
         const float2 middle = at.site.position - at.site.bounds.xy;
         const auto measured = [&](const float2 point) {
@@ -56,10 +60,11 @@ struct Warp {
         const device uchar* const end = next_record(maps);
         float4 poses[warp_map_limit];
         const auto posed = [&](const uint index, const device uchar* record) {
-            if (parameters_of<Map_parameters>(record).kind == coordinate_map_code_shaken) {
+            const auto shaken = [&] {
                 const auto motion = parameters_of<Shaken_map_parameters>(record);
-                poses[index] = metal::simd_broadcast_first(metal::simd_is_first() ? shake_pose(motion.shake, motion.time) : float4(0.0F));
-            }
+                return metal::simd_broadcast_first(metal::simd_is_first() ? shake_pose(motion.shake, motion.time) : float4(0.0F));
+            };
+            poses[index] = parameters_of<Map_parameters>(record).kind == coordinate_map_code_shaken ? shaken() : float4(0.0F);
             return next_record(record);
         };
         fold(Steps<Maps::most>(), first, posed, [&](const device uchar* record) { return record < end; });

@@ -55,11 +55,7 @@
         },
         "flowstone": {
             "base": "agate",
-            "folds": {
-                "major": { "amplitude": 0.005, "wavelength": 0.055, "persistence": 0.045, "calm": 0.5 },
-                "minor": { "amplitude": 0.085, "wavelength": 0.37, "persistence": 0.32, "vergence": 0.35 },
-                "crenulation": { "amplitude": 0.32, "wavelength": 1.5, "persistence": 1.1, "bearing": 0.32 }
-            },
+            "folds": { "major": { "amplitude": 0.005, "wavelength": 0.055, "persistence": 0.045, "calm": 0.5 }, "minor": { "amplitude": 0.085, "wavelength": 0.37, "persistence": 0.32, "vergence": 0.35 }, "crenulation": { "amplitude": 0.32, "wavelength": 1.5, "persistence": 1.1, "bearing": 0.32 } },
             "beds": { "thickness": 0.058, "variation": 0.73, "correlation": 0.23, "extent": 9.0, "pinching": 0.85, "gradation": 0.55, "fading": 0.5, "doublings": 4, "seed": 19 },
             "laminae": { "thickness": 0.004, "variation": 0.85, "extent": 32.0, "pinching": 1.25, "gradation": 0.65, "doublings": 5 },
             "inclination": 1.05

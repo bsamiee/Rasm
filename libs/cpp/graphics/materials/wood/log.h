@@ -277,9 +277,7 @@ struct Latewood_profile {
 
     auto at(const float place) const -> float { return shape.integral(metal::fract(place)).z; }
 
-    auto averaged(const Dual<2> place) const -> Dual<2> {
-        return share > 0.0F && share < 1.0F ? Repeated_section<Step_shape>{shape, 0.0F, 1.0F}(place) : Dual<2>(share);
-    }
+    auto averaged(const Dual<2> place) const -> Dual<2> { return share > 0.0F && share < 1.0F ? Repeated_section<Step_shape>{shape, 0.0F, 1.0F}(place) : Dual<2>(share); }
 
     auto unresolved(const Dual<2> place) const -> Dual<2> {
         const float energy = metal::max(shape.integral(1.0F).y - share * share, 0.0F);
@@ -539,7 +537,8 @@ static inline auto sample_vessel_relief(const material_log_anatomy wood, const G
         return seen * share > 0.0F || (seen > 0.0F && year.resolved > 0.0F) ? vessels_cut(set, at, facing, run, branch(field, stream), present) * seen + mean * (1.0F - seen) : mean;
     };
     const auto after = [&](const float beyond) { return closed.at(year.place.value + beyond / year.width); };
-    const Lumen_sample wide = wood.earlywood_crowding * wood.earlywood_vessel > 0.0F ? population(wood.earlywood_vessels(), 1.0F - late, 0U, [&](const float beyond) { return 1.0F - after(beyond); }) : Lumen_sample{};
+    const Lumen_sample wide =
+        wood.earlywood_crowding * wood.earlywood_vessel > 0.0F ? population(wood.earlywood_vessels(), 1.0F - late, 0U, [&](const float beyond) { return 1.0F - after(beyond); }) : Lumen_sample{};
     return wood.latewood_crowding * wood.latewood_vessel * wood.rows > 0.0F ? wide + population(wood.latewood_vessels(), late, 1U, after) : wide;
 }
 
@@ -629,7 +628,8 @@ inline auto material_log_anatomy::earlywood_vessels() const -> Vessel_population
 
 inline auto material_log_anatomy::latewood_vessels() const -> Vessel_population { return {latewood_vessel, latewood_crowding, vessel_spread, vessel_disorder, vessel_weave}; }
 
-static inline auto sample_growth_ring(const material_log_anatomy wood, const material_years years, const Stem_point point, const Dual<2> stray, const Surface_location at, const uint field) -> Growth_ring_sample {
+static inline auto sample_growth_ring(const material_log_anatomy wood, const material_years years, const Stem_point point, const Dual<2> stray, const Surface_location at, const uint field)
+    -> Growth_ring_sample {
     const float rate = 1.0F / wood.ring;
     const Layer year = layer(years.rhythm,
         Layer_grading::of(years.latewood, years.extractives, years.density),

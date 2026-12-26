@@ -83,7 +83,8 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
         if expr.kind is bpy.types.ShaderNodeOutputMaterial:
             thickness = (
                 (address, Expr(kind=bpy.types.ShaderNodeValue, members={("outputs", 0, "default_value"): float(value)}))
-                for address, value in values if address in {"Thickness", 3} and isinstance(value, int | float)
+                for address, value in values
+                if address in {"Thickness", 3} and isinstance(value, int | float)
             )
             return (*values, *thickness)
         return values

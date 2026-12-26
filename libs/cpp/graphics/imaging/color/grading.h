@@ -358,13 +358,13 @@ inline auto window_weight(const T offset, const T width, const T softness) -> T 
     return metal::select(T(outside <= 0.0F), 1.0F - smootherstep(metal::saturate(safe_div(outside, softness))), softness > 0.0F);
 }
 
-inline auto hue_weight(const float3 hsy, const Hue_weight_parameters parameters) -> float {
+[[gnu::always_inline]] inline auto hue_weight(const float3 hsy, const Hue_weight_parameters parameters) -> float {
     const float3 offset = float3(hsy.x, hsy.y, styled<false>(parameters.style, float3(hsy.z)).x) - float3(parameters.center);
     const float3 inside = window_weight(offset - float3(metal::rint(offset.x), 0.0F, 0.0F), float3(parameters.width), float3(parameters.softness));
     return inside.x * inside.y * inside.z;
 }
 
-inline auto hue_weight_applied(const float3 color, const Hue_weight_parameters parameters) -> float3 {
+[[gnu::always_inline]] inline auto hue_weight_applied(const float3 color, const Hue_weight_parameters parameters) -> float3 {
     return float3(hue_weight(to_hsy(color, float3(parameters.luminance), parameters.style), parameters));
 }
 

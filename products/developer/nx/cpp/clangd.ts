@@ -8,7 +8,7 @@ import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { ProcessInheritance } from '@rasm/process/inheritance';
 import { runProcess } from '@rasm/process/run';
-import { Array, Clock, Effect, FileSystem, Match, Option, Predicate, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, type Cause, Clock, Duration, Effect, FileSystem, Match, MutableRef, Option, Pool, Predicate, Pull, Queue, Schema, ScopedCache, Stream, String, Struct, UndefinedOr } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { ContentStore } from '#/content-store';
 import { Includes } from '#/includes';
@@ -16,7 +16,8 @@ import { Includes } from '#/includes';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const LEVELS = ['error', 'warning', 'notice', 'hint'] as const;
-const FRAME = /Content-Length: \d+\r\n\r\n/v;
+const HEADER_END = Buffer.from('\r\n\r\n');
+const CONTENT_LENGTH = /^content-length:\s*(?<length>\d+)/imv;
 const DRIVER = [import.meta.url, import.meta.resolve('#/includes')].map((url) => hashFile(fileURLToPath(url)));
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -31,7 +32,7 @@ const Published = Schema.fromJsonString(
         method: Schema.Literal('textDocument/publishDiagnostics'),
         params: Schema.Struct({
             uri: Schema.String,
-            version: Schema.optionalKey(Schema.Int),
+            version: Schema.Int,
             diagnostics: Schema.Array(
                 Schema.Struct({
                     range: Position,
@@ -53,6 +54,17 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const framed = (method: string, params: object, id?: number) => {
     const body = encodeJson({ jsonrpc: '2.0', method, params, ...(id !== undefined && { id }) });
     return `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`;
+};
+const frames = (held: Buffer, piece: Uint8Array) => {
+    const chunk = Buffer.concat([held, piece]);
+    const messages = Array.unfold(0, (offset) => {
+        const end = chunk.indexOf(HEADER_END, offset);
+        const start = end + HEADER_END.length;
+        const length = CONTENT_LENGTH.exec(chunk.toString('ascii', offset, end))?.groups?.['length'];
+        const next = start + Number(length ?? 0);
+        return end === -1 || next > chunk.length ? Option.none() : Option.some([{ next, message: decodePublished(chunk.toString('utf8', start, next)) }, next] as const);
+    });
+    return [chunk.subarray(messages.at(-1)?.next ?? 0), Array.getSomes(messages.map(Struct.get('message')))] as const;
 };
 
 const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
@@ -80,32 +92,41 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
         return Array.dedupe(inputs.flatMap(Struct.get('file-deps')).filter((path) => !NxWorkspace.isStorePath(path)).map((path) => located(resolve(directory, path))));
     }, Effect.option);
 
-    const diagnosed = Effect.fnUntraced(function* (file: string, config?: string) {
-        const uri = pathToFileURL(join(root, file)).href;
-        const source = yield* fs.readFileString(join(root, file));
+    const openWorker = Effect.fnUntraced(function* (directory: string | undefined) {
+        const inbox = yield* Queue.unbounded<string, Cause.Done>();
+        const versions = MutableRef.make(0);
         const opening = [
-            framed('initialize', { processId: null, rootUri: pathToFileURL(root).href, capabilities: { textDocument: { publishDiagnostics: { relatedInformation: true } } } }, 1),
+            framed('initialize', { processId: null, rootUri: pathToFileURL(root).href, capabilities: { textDocument: { publishDiagnostics: { relatedInformation: true, versionSupport: true } } } }, 1),
             framed('initialized', {}),
-            framed('textDocument/didOpen', { textDocument: { uri, languageId: Includes.language(file), version: 1, text: source } }),
         ].join('');
-        const databases = Array.fromNullishOr(config).map((path) => `--compile-commands-dir=${dirname(resolve(root, path))}`);
+        yield* Queue.offer(inbox, opening);
+        const databases = Array.fromNullishOr(directory).map((path) => `--compile-commands-dir=${path}`);
         const handle = yield* ChildProcess.make('nice', ['clangd', ...databases, '--query-driver=/usr/bin/clang', '-j=1', '--background-index=false', '--pch-storage=memory', '--log=error'], {
             cwd: root,
-            stdin: Stream.concat(Stream.encodeText(Stream.make(opening)), Stream.never),
+            stdin: Stream.encodeText(Stream.fromQueue(inbox)),
             stderr: 'ignore',
             extendEnv: true,
             forceKillAfter: '100 millis',
         }).pipe(Effect.provide(ProcessInheritance.layer()));
-        const { params } = yield* handle.stdout.pipe(
-            Stream.decodeText,
-            Stream.scan(
-                () => '',
-                (told, piece) => told + piece,
-            ),
-            Stream.flatMap((told) => Stream.fromIterable(Array.getSomes(told.split(FRAME).map((body) => decodePublished(body))))),
-            Stream.filter(({ params: { uri: at, version } }) => located(fileURLToPath(at)) === file && (version === undefined || version === 1)),
-            Stream.runHead,
-            Effect.flatMap((published) => Effect.fromOption(published, () => NxError.of({ _tag: 'Missing', expected: 'diagnostics from clangd' }, file))),
+        yield* Effect.addFinalizer(() => Queue.end(inbox));
+        const published = yield* handle.stdout.pipe(Stream.mapAccum(() => Buffer.alloc(0), frames), Stream.toQueue({ capacity: 'unbounded' }));
+        return Effect.fnUntraced(function* (file: string) {
+            const target = join(root, file);
+            const uri = pathToFileURL(target).href;
+            const text = yield* fs.readFileString(target);
+            const version = MutableRef.incrementAndGet(versions);
+            yield* Queue.offer(inbox, framed('textDocument/didOpen', { textDocument: { uri, languageId: Includes.language(file), version, text } }));
+            return yield* Effect.repeat(Queue.take(published), { until: ({ params }) => params.version === version && located(fileURLToPath(params.uri)) === file }).pipe(
+                Effect.ensuring(Queue.offer(inbox, framed('textDocument/didClose', { textDocument: { uri } }))),
+                Pull.catchDone(() => NxError.of({ _tag: 'Missing', expected: 'diagnostics from clangd' }, file)),
+            );
+        });
+    });
+    const workers = yield* Pool.makeWithTTL({ acquire: ScopedCache.make({ capacity: 1, lookup: openWorker }), min: 0, max: ContentStore.places, timeToLive: Duration.infinity });
+    const diagnosed = Effect.fnUntraced(function* (file: string, config?: string) {
+        const directory = UndefinedOr.map(config, (path) => dirname(resolve(root, path)));
+        const { params } = yield* Pool.use(workers, (worker) =>
+            ScopedCache.get(worker, directory).pipe(Effect.flatMap((read) => read(file)), Effect.onError(() => Pool.invalidate(workers, worker))),
         );
         return params.diagnostics
             .flatMap(({ range: { start }, severity = 1, code, message, relatedInformation = [] }) => [
@@ -121,7 +142,7 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
                 ),
             ])
             .join('');
-    }, Effect.scoped);
+    });
 
     return {
         files: Array.dedupe([...listed.split('\0'), ...shaders]).filter((file) => file !== '' && NxWorkspace.isContained(file) && existsSync(join(root, file))),

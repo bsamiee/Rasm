@@ -96,7 +96,7 @@ struct Foam {
     float share;
     float2 slope;
 
-    static auto of(const shader_ocean_surface sea, const float fresh, const float2 place, const float footprint) -> Foam {
+    [[gnu::always_inline]] static auto of(const shader_ocean_surface sea, const float fresh, const float2 place, const float footprint) -> Foam {
         constexpr float widest_wall = 0.75F;
         constexpr float softness = 0.2F;
         const auto bubbled = [&] {

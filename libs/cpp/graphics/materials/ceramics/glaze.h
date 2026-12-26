@@ -21,11 +21,7 @@ enum { material_glazed_tile_clay = 0U, material_glazed_tile_glaze = 1U, material
 
 typedef enum material_decoration_layer : uint32_t { material_decoration_layer_overglaze, material_decoration_layer_underglaze } material_decoration_layer;
 
-typedef enum material_decoration_symmetry : uint32_t {
-    material_decoration_symmetry_octants,
-    material_decoration_symmetry_quadrants,
-    material_decoration_symmetry_single
-} material_decoration_symmetry;
+typedef enum material_decoration_symmetry : uint32_t { material_decoration_symmetry_octants, material_decoration_symmetry_quadrants, material_decoration_symmetry_single } material_decoration_symmetry;
 
 typedef struct ROLE(finish, 0.15F) material_glaze {
     material_coating melt;

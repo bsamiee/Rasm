@@ -37,9 +37,9 @@ using graphics::simulation::dimensions;
 using graphics::simulation::Drive;
 using graphics::simulation::each_axis;
 using graphics::simulation::extent;
+using graphics::simulation::flatten_passes;
 using graphics::simulation::furnished;
 using graphics::simulation::hierarchy;
-using graphics::simulation::flatten_passes;
 using graphics::simulation::Level;
 using graphics::simulation::Line;
 using graphics::simulation::Multigrid;
@@ -214,9 +214,9 @@ auto simulation_fluid::stepped(Schedule& schedule, double time, float interval) 
     };
     const auto curl = fluid.confinement > 0.0F ? vorticity : nil;
     auto solved = resolution.solver != simulation_solver_multigrid && direct(obstacles)
-                            ? transformed()
-                            : flatten_passes(std::views::indices(resolution.cycles)
-                                     | std::views::transform([&](std::uint32_t) { return Multigrid{.domain = domain, .fenced = obstacles.count > 0U, .levels = levels}.cycled(0U, true); }));
+                      ? transformed()
+                      : flatten_passes(std::views::indices(resolution.cycles)
+                                       | std::views::transform([&](std::uint32_t) { return Multigrid{.domain = domain, .fenced = obstacles.count > 0U, .levels = levels}.cycled(0U, true); }));
     std::vector<Pass> passes{};
     passes.reserve(solved.size() + 7U + static_cast<std::size_t>(curl != nil) + static_cast<std::size_t>(fuel.has_value()));
     passes.append_range(filled(curl).transform([&](id<MTLTexture> target) { return pass("fluid_vorticity", coarse, {target, velocity}); }));
@@ -229,9 +229,7 @@ auto simulation_fluid::stepped(Schedule& schedule, double time, float interval) 
     passes.push_back(pass("fluid_quantity_rates", fine, {rates, velocity, fence, projected, pressure}, 6.0));
     passes.push_back(fed(pass("fluid_quantity", fine, {quantity_next, quantity, velocity, fence, rates, projected, pressure}), 6U));
     passes.append_range(fuel.transform(burned));
-    return schedule.run(passes).transform([&] {
-        std::tie(quantity, quantity_next) = fuel ? std::pair{quantity, quantity_next} : std::pair{quantity_next, quantity};
-    });
+    return schedule.run(passes).transform([&] { std::tie(quantity, quantity_next) = fuel ? std::pair{quantity, quantity_next} : std::pair{quantity_next, quantity}; });
 }
 
 auto simulation_fluid::driven(double start) const -> float {

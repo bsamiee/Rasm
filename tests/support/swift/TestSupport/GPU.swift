@@ -29,6 +29,7 @@ public struct GPU: CaseResource {
 
     private static let shared = Result {
         let device = try #require(MTLCreateSystemDefaultDevice(), "This host has no Metal device")
+        device.shouldMaximizeConcurrentCompilation = true
         return Self(device: device, queue: try #require(device.makeMTL4CommandQueue(), "\(device.name) has no Metal 4 queue"))
     }
 

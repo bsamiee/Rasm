@@ -147,7 +147,9 @@ struct Outline_distance {
         };
         const Search cursor{{float2(start.offset), start.distance}, {uint2(start.column, start.row), start.path, start.level}, start.visited, start.winding};
         const bool drawn = metal::all(placement.outline.extent > 0U);
-        const Search found = fold(Steps<vector_distance_window>(), cursor,
+        const Search found = fold(
+            Steps<vector_distance_window>(),
+            cursor,
             [&](const uint, const Search held) { return held.visited > 0U ? measured(held) : moved(held); },
             [&](const Search held) { return drawn && held.node.pending(); });
         return {packed_float2(found.edge.offset), found.edge.distance, found.visited, ushort(found.node.at.x), ushort(found.node.at.y), found.node.path, found.node.level, found.winding};
@@ -215,8 +217,8 @@ struct Outline_distance {
             const auto winding = [&](const float2 at, const int prior) {
                 const float2 pixel = metal::floor(metal::clamp(at, 0.0F, float2(view.width, view.height) - 1.0F));
                 const vector_tile entered = tiles[outlines.reference(request.shape, uint2(pixel)).tile];
-                const int value = outlines.over_segments<vector_dense_window>(entered, held.first == 0U ? entered.backdrop : prior,
-                    [&](const vector_segment piece, const int sum) { return sum + Pixel_segment(piece, pixel).winding(at - pixel); }, held.first);
+                const int value = outlines.over_segments<vector_dense_window>(
+                    entered, held.first == 0U ? entered.backdrop : prior, [&](const vector_segment piece, const int sum) { return sum + Pixel_segment(piece, pixel).winding(at - pixel); }, held.first);
                 return Winding{value, metal::subsat(entered.count, held.first) > vector_dense_window};
             };
             const Winding positive = part.held() ? winding(point + normal, held.positive) : Winding{};
@@ -232,15 +234,15 @@ struct Outline_distance {
                 exposures[index].last[held.part] = uchar(metal::floor(kept.y * float(scale - 1U)));
                 return vector_exposure_cursor{0U, 0, 0, uchar(held.part + 1U), 1U, uchar(after), 0U};
             };
-            return positive.more || negative.more ? vector_exposure_cursor{held.first + vector_dense_window, positive.value, negative.value, held.part, held.stage, held.before, held.lower}
-                   : held.stage == 0U ? vector_exposure_cursor{0U, 0, 0, 0U, 1U, uchar(edge), 0U}
+            return positive.more || negative.more           ? vector_exposure_cursor{held.first + vector_dense_window, positive.value, negative.value, held.part, held.stage, held.before, held.lower}
+                   : held.stage == 0U                       ? vector_exposure_cursor{0U, 0, 0, 0U, 1U, uchar(edge), 0U}
                    : (turning ? step > 1U : edge != before) ? vector_exposure_cursor{0U, 0, 0, held.part, uchar(held.stage + 1U), held.before, uchar(lower)}
-                   : finished();
+                                                            : finished();
         };
         const vector_exposure_cursor found = fold(Steps<probes>(), start, measured, [](const vector_exposure_cursor held) { return held.part < exposure_parts; });
         work.y > 0U ? void(cursors[index] = found) : void();
     };
-    belongs && start.part < exposure_parts ? probe() : void();
+    belongs&& start.part < exposure_parts ? probe() : void();
 }
 
 [[kernel]] void vector_distance(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

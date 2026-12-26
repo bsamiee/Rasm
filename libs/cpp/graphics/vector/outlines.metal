@@ -88,7 +88,7 @@ struct Tile_segment_writer {
                 const int most = metal::min(metal::max(at.entry, at.exit), high.x - 1);
                 const int inner = metal::max(at.entry + 1, low.x);
                 const auto turned = [&] { metal::atomic_fetch_add_explicit(&reinterpret_cast<device metal::atomic_int&>(tile(inner, at.row).backdrop), int(heading), metal::memory_order_relaxed); };
-                at.column == metal::max(least, low.x) && at.row > first.y && counting() && inner < high.x ? turned() : void();
+                at.column == metal::max(least, low.x) && at.row > first.y&& counting() && inner < high.x ? turned() : void();
                 at.column <= most ? record(at.column, at.row, arc, at.column > least ? crossing_at(at.column, at.row) : NAN) : void();
                 return at.column < most ? Walk{at.row, at.column + 1, at.entry, at.exit} : walked(at.row + 1, at.exit);
             },

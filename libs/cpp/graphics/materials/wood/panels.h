@@ -95,8 +95,9 @@ inline auto material_plywood::operator()(const Surface_state held) const -> Surf
         const bool gapped = voids > 0.0F && separation > 0.0F;
         const Dual<2> empty = gapped ? coverage(undulation(at, float3(separation), branch(seed, glue_line)) - normal_quantile(voids)) : Dual<2>();
         const float hidden = empty.value * safe_div(gap * gap, gap * gap + adhesive * adhesive);
-        return held.raised(-empty * gap).with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::local_visibility, &Surface_state::element>(
-            dielectric_surface(float3(glue), 0.8F), uint(material_wood_joint), empty.value, held.local_visibility * (1.0F - hidden), branch(held.element ^ seed, glue_line));
+        return held.raised(-empty * gap)
+            .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::local_visibility, &Surface_state::element>(
+                dielectric_surface(float3(glue), 0.8F), uint(material_wood_joint), empty.value, held.local_visibility * (1.0F - hidden), branch(held.element ^ seed, glue_line));
     };
     return section.joined(adhesive, laid, binder);
 }

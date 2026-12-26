@@ -107,6 +107,7 @@ class Row(msgspec.Struct, frozen=True, kw_only=True):
     weathered: tuple[Mapping[str, object], ...] = ()
     missing: str = ""
 
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -148,9 +149,7 @@ def subjects(token: str, library: Path, /, *, rate: float | None = None) -> Outc
         name = str(first.parent if sequence else first)
         kind = Kind.FILM if sequence or first.suffix.lower() in FILMS else Kind.SCENE
         indices = tuple(int(re.findall(r"\d+", file.stem)[-1]) for file in files if sequence)
-        captures = tuple(
-            Capture(file=str(file.resolve()), index=number - indices[0], rate=rate) for file, number in zip(files, indices, strict=False)
-        ) or (Capture(file=str(first)),)
+        captures = tuple(Capture(file=str(file.resolve()), index=number - indices[0], rate=rate) for file, number in zip(files, indices, strict=False)) or (Capture(file=str(first)),)
         source = Pictures(name=name, kind=kind, captures=captures, provenance=Provenance(route=Route.PICTURE))
         return Subject(name=name, token=name, kind=kind, source=source, families=frozenset(families().keys() & {first.parent.name}))
 
@@ -206,7 +205,7 @@ def subjects(token: str, library: Path, /, *, rate: float | None = None) -> Outc
             def held(maps: Maps, /) -> tuple[Subject, ...]:
                 whole = (Subject(name=f"{path.parent.name}/{path.name}", token=token, source=maps),)
                 roles = maps.channels.keys()
-                surface = roles & {MapKind.DISPLACEMENT, MapKind.NORMAL, MapKind.NORMAL_DX, MapKind.BUMP} or MapKind.BASE_COLOR in roles and len(roles) > 1
+                surface = roles & {MapKind.DISPLACEMENT, MapKind.NORMAL, MapKind.NORMAL_DX, MapKind.BUMP} or (MapKind.BASE_COLOR in roles and len(roles) > 1)
                 return whole if surface else (pictured(files),) if sequence else tuple(pictured((file,)) for file in files)
 
             return Maps.of(path).map(held) if files else Error(Fault.of(Reason.ABSENT, path, member="picture, clip or material maps"))
@@ -247,6 +246,8 @@ def mapped(library: Path, title: str, width: float | None, /) -> Outcome[Maps]:
         case competing:
             return Error(Fault.of(Reason.INVALID, title, competing))
 
+
 # --- [EXPORTS] --------------------------------------------------------------------------
+
 
 __all__ = ()

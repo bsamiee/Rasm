@@ -11,7 +11,7 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Pictures>
-static inline auto dissolved(const Pictures pictures, const float2 first, const float2 second, const float share) -> float4 {
+[[gnu::always_inline]] static inline auto dissolved(const Pictures pictures, const float2 first, const float2 second, const float share) -> float4 {
     return shading::mixed(share, [&] { return pictures.first(first); }, [&] { return pictures.second(second); });
 }
 
@@ -23,7 +23,7 @@ static inline auto framed(const float2 uv, const float2 extent) -> float {
 // --- [CAMERA]
 
 template <typename Pictures>
-inline auto shader_camera_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+[[gnu::always_inline]] inline auto shader_camera_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     const float middle = at.excursion();
     const float side = at.side();
     const float blur = defocus * middle;
@@ -56,7 +56,7 @@ inline auto shader_camera_transition::operator()(const Transition_location at, c
 // --- [CONTAINER]
 
 template <typename Pictures>
-inline auto shader_container_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+[[gnu::always_inline]] inline auto shader_container_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     const float4 rectangle = metal::mix(from_rect, to_rect, at.progress);
     const float2 extent = metal::max(rectangle.zw * at.extent, at.pixel);
     const float2 local = (at.uv - rectangle.xy) * at.extent;
@@ -76,7 +76,7 @@ inline auto shader_container_transition::operator()(const Transition_location at
 // --- [GENIE]
 
 template <typename Pictures>
-inline auto shader_genie_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+[[gnu::always_inline]] inline auto shader_genie_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     const metal::float2x2 turned = rotation(metal::rint(float2(metal::cospi(0.5F * float(edge)), metal::sinpi(0.5F * float(edge)))));
     const auto profile = [&](const float along) -> Funnel_section {
         const float share = at.progress * metal::smoothstep(0.0F, 1.0F, along);
@@ -91,7 +91,7 @@ inline auto shader_genie_transition::operator()(const Transition_location at, co
 // --- [MORPH]
 
 template <typename Pictures>
-inline auto shader_morph_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+[[gnu::always_inline]] inline auto shader_morph_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     const auto plain = [&] { return dissolved(pictures, at.uv, at.uv, at.progress); };
     const auto guided = [&] {
         const auto follows = [&](const float phase, const auto velocity, const auto reverse) {
@@ -134,7 +134,7 @@ inline auto shader_morph_transition::operator()(const Transition_location at, co
 // --- [PARALLAX]
 
 template <typename Pictures>
-inline auto shader_parallax_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+[[gnu::always_inline]] inline auto shader_parallax_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     const float2 shift = bearing(angle) * distance / at.extent;
     constexpr uint most = shader_transition_limit_steps;
     const uint depths = metal::clamp(steps, 1U, most);

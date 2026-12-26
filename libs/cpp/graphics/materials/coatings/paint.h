@@ -69,8 +69,7 @@ inline auto material_flakes::over(const Surface_state held, const float carrier)
         const float added = (1.0F - seen) * cover * opacity * carrier / (size * size);
         const float density = inherited + added;
         const float width = metal::sqrt(safe_div(inherited * held.glint_roughness * held.glint_roughness + added * roughness * roughness, density));
-        return held.replaced(flake, shown, held.constituent + 1U)
-            .with<&Surface_state::height, &Surface_state::glint_density, &Surface_state::glint_roughness>(held.height + facing, density, width);
+        return held.replaced(flake, shown, held.constituent + 1U).with<&Surface_state::height, &Surface_state::glint_density, &Surface_state::glint_roughness>(held.height + facing, density, width);
     };
     return cover * size * carrier > 0.0F ? apply_flakes() : held;
 }

@@ -345,7 +345,9 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
 
     const Surface_location at = held.site;
     const float pixel = at.footprint();
-    const auto spreads_from = [&](const float2 inlet, const float rate, const float delay) { return Arrival{round_guide(at, inlet).across / rate + delay, safe_normalize(at.point.xy - inlet) / rate}; };
+    const auto spreads_from = [&](const float2 inlet, const float rate, const float delay) {
+        return Arrival{round_guide(at, inlet).across / rate + delay, safe_normalize(at.point.xy - inlet) / rate};
+    };
     const Fronts fronts = fold(Steps<material_secondary_gates>(), Fronts{spreads_from(float2(gate), 1.0F, 0.0F), {INFINITY, 0.0F}}, [&](const uint index, const Fronts ahead) {
         const material_mold_gate inlet = gates[index];
         const auto reached = [&] {

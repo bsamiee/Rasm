@@ -83,9 +83,14 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True):
         left, top, width, height = self.bounds or (0, 0, self.columns, self.rows)
         dx, dy = width / self.columns, height / self.rows
         return msgspec.structs.replace(
-            self, crop=number, columns=size, rows=size, bounds=(left + dx * x, top + dy * y, size * dx, size * dy),
+            self,
+            crop=number,
+            columns=size,
+            rows=size,
+            bounds=(left + dx * x, top + dy * y, size * dx, size * dy),
             resolution=round(size * self.resolution / min(self.columns, self.rows)) if self.resolution is not None else None,
-            origin=self.position(x, y), width=self.width * size / self.columns if self.width is not None else None,
+            origin=self.position(x, y),
+            width=self.width * size / self.columns if self.width is not None else None,
         )
 
     @property
@@ -161,6 +166,7 @@ class Facts(msgspec.Struct, frozen=True, kw_only=True):
     output_transform: str = ""
     settings: Mapping[str, str] = {}
 
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -213,6 +219,7 @@ def viewed(side: Side, view: View, seed: int, /, *, lights: frozenset[Light], pi
         case None:
             yield patch(places[0], shot.across, 0, tuple(index / shot.rate for index in range(count)))
         case end:
+
             def closing(index: int, /) -> Patch:
                 span = shot.across * (end / shot.across) ** (index / (count - 1))
                 shift = 0.5 * (extent - span)
@@ -230,10 +237,7 @@ def windows(width: int, height: int, count: int, seed: int, /) -> Iterator[tuple
     draw = numpy.random.default_rng(seed)
     cells = draw.permutation(columns * rows)[:count]
     offsets = draw.integers((wide - size + 1, high - size + 1), size=(count, 2))
-    return (
-        (int(index % columns * wide + x), int(index // columns * high + y), size)
-        for index, (x, y) in zip(cells, offsets, strict=True) if size > 0
-    )
+    return ((int(index % columns * wide + x), int(index // columns * high + y), size) for index, (x, y) in zip(cells, offsets, strict=True) if size > 0)
 
 
 def beside(side: Side, span: float, texel: float, seed: int, /, *, lights: tuple[Light, ...], bounds: tuple[float, float] | None = None) -> Iterator[Patch]:
@@ -253,6 +257,8 @@ def beside(side: Side, span: float, texel: float, seed: int, /, *, lights: tuple
         for nth, (light, (x, y, size)) in enumerate(zip(lights, windows(wide, wide, len(lights), seed), strict=False), 1)
     )
 
+
 # --- [EXPORTS] --------------------------------------------------------------------------
+
 
 __all__ = ()

@@ -3,7 +3,12 @@ import { Array, Graph, Number, Option, Order, pipe, Struct } from 'effect';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const NAME = String.raw`"[^"]+"|[\w$\-.]+`;
-const DEFINITION = new RegExp(String.raw`^define (?<internal>(?:internal|private) )?[^\n@]*@(?<name>${NAME})\([^\n]*?(?: !dbg (?<scope>!\d+))? \{\n`, 'gmv');
+const DEFINITION = new RegExp(String.raw`^define (?<internal>(?:internal|private) )?(?<result>[^\n@]*)@(?<name>${NAME})\((?<parameters>[^\n]*?)(?: !dbg (?<scope>!\d+))? \{\n`, 'gmv');
+const DELIMITER = /"[^"]*"|(?<open>[\[\{\(<])|(?<close>[\]\}\)>])|(?<gap>, | (?!addrspace\())/gv;
+const BY_VALUE = /^byval\((?<type>.+)\)$/v;
+const LAYOUT = '"call layout"';
+const ALLOCATION = /^ +value\.(?<callee>\d+)\.(?<slot>\d+)\[(?<bytes>\d+)\]:/gmv;
+const VALUE_LIMIT = 128;
 const CALL = new RegExp(String.raw`\bcall\b[^\n@]*@(?<callee>${NAME})\(`, 'gv');
 const BLOCK = new RegExp(String.raw`^(?=(?:${NAME}):)`, 'mv');
 const HEADER = new RegExp(String.raw`^(?<block>${NAME}):`, 'gmv');
@@ -32,7 +37,26 @@ const TEXTURE_EXTENT = 32_768;
 
 const groups = (text: string, pattern: RegExp) => Array.fromIterable(text.matchAll(pattern)).map((match) => match.groups ?? {});
 
+const allocations = ({ result = '', parameters = '' }: Readonly<Record<string, string>>, callee: number) => {
+    const signature = `${result.trim()}, ${parameters}`;
+    const [, words] = Array.mapAccum(signature.matchAll(DELIMITER), { depth: 0, start: 0, slot: 0 }, ({ depth, start, slot }, { index, groups: { open, close, gap } = {} }) => {
+        const level = depth + globalThis.Number(open !== undefined) - globalThis.Number(close !== undefined);
+        const cut = depth === 0 && (gap !== undefined || level < 0);
+        return [{ depth: level, start: cut ? index + (gap?.length ?? 1) : start, slot: slot + globalThis.Number(cut && gap === ', ') }, cut && index > start ? [{ slot, word: signature.slice(start, index) }] : []] as const;
+    });
+    return Map.groupBy(words.flat(), Struct.get('slot'))
+        .values()
+        .filter(Array.isArrayNonEmpty)
+        .flatMap((tokens) => {
+            const [{ slot, word }] = tokens;
+            const type = slot === 0 ? Array.lastNonEmpty(tokens).word : (tokens.find(({ word: token }) => BY_VALUE.test(token))?.word.replace(BY_VALUE, '$<type>') ?? word);
+            return type === 'void' || type === '...' ? [] : [`  %value.${callee}.${slot} = alloca ${type}`];
+        })
+        .toArray();
+};
+
 const Air = {
+    valueLimit: VALUE_LIMIT,
     native: (air: string): string => {
         const text = air
             .replaceAll(EXTREMUM_DECLARATION, '')
@@ -50,7 +74,8 @@ const Air = {
             .replaceAll(EXTREMUM, '@llvm.$<sign>$<side>.')
             .replaceAll(EXTENT, `$&, !range !{i32 0, i32 ${TEXTURE_EXTENT + 1}}`);
         const declarations = Array.fromIterable(text.matchAll(NATIVE)).map(([name, lanes, element]) => pipe(lanes === undefined ? element : `<${lanes} x ${element}>`, (type) => `declare ${type} ${name}(${type}, ${type})\n`));
-        return [text, ...Array.dedupe(declarations)].join('\n');
+        const slots = groups(air, DEFINITION).flatMap(allocations);
+        return [text, ...Array.dedupe(declarations), ...(slots.length > 0 ? [`define private void @${LAYOUT}() {`, ...slots, '  ret void', '}'] : [])].join('\n');
     },
     inspect: (air: string, counts: string, ceiling: number) => {
         const files = new Map(groups(air, SOURCE).map(({ file, path }) => [file, path]));
@@ -58,8 +83,10 @@ const Air = {
         const locations = new Map(groups(air, LOCATION).map(({ at, line, scope, caller }) => [at, { path: scopes.get(scope)?.path, line, caller }]));
         const origins = new Map(groups(air, LOOP).map(({ loop, parts = '' }) => [loop, parts.split(', ').find((part) => locations.has(part))]));
         const counted = counts.split(COUNTED);
+        const reports = Array.chunksOf(counted.slice(1), 2);
+        const sizes = Map.groupBy(groups(reports.find(([name]) => name === LAYOUT)?.[1] ?? '', ALLOCATION), ({ callee }) => globalThis.Number(callee));
         const loops = new Map(
-            Array.chunksOf(counted.slice(1), 2).map(([name, limits = ''], index) => {
+            reports.map(([name, limits = ''], index) => {
                 const repeats = new Map(groups(limits, LIMIT).map(({ header, repeats: most }) => [header, globalThis.Number(most) + 1]));
                 const nested = groups(counted[2 * index] ?? '', NEST).map(({ depth, members = '' }) => {
                     const held = groups(members, MEMBER);
@@ -69,7 +96,7 @@ const Air = {
                 return [name, nested] as const;
             }),
         );
-        const functions = Array.fromIterable(air.matchAll(DEFINITION)).map((match) => {
+        const functions = Array.fromIterable(air.matchAll(DEFINITION)).filter((match) => match.groups?.['name'] !== LAYOUT).map((match) => {
             const { name = '', internal, scope } = match.groups ?? {};
             const start = match.index + match[0].length;
             const end = air.indexOf('\n}', start - 1);
@@ -94,6 +121,12 @@ const Air = {
         const indices = new Map(functions.map(({ name }, index) => [name, index]));
         const edges = functions.flatMap(({ blocks }, source) => Array.dedupe(blocks.flatMap(Struct.get('calls'))).flatMap((callee) => Array.fromNullishOr(indices.get(callee)).map((target) => ({ source, target }))));
         const graph = Graph.fromSnapshot({ type: 'directed', nodes: functions.map((data, index) => ({ index, data })), edges: edges.map((edge, index) => ({ ...edge, data: undefined, index })) });
+        const oversized = functions.flatMap(({ exported, place }, index) => {
+            const values = sizes.get(index) ?? [];
+            const returned = globalThis.Number(values.find(({ slot }) => slot === '0')?.['bytes'] ?? 0);
+            const parameters = Number.sumAll(values.map(({ bytes }) => globalThis.Number(bytes))) - returned;
+            return (!exported || Graph.inDegree(graph, index) > 0) && Math.max(parameters, returned) > VALUE_LIMIT ? [{ ...place, parameters, returned }] : [];
+        });
         const components = Graph.stronglyConnectedComponents(graph);
         const component = new Map(components.flatMap((members, index) => members.map((member) => [member, index] as const)));
         const totals = new Map<number, number>();
@@ -142,9 +175,9 @@ const Air = {
             const rows = heavy.length > 0 || inherited(blocks) || whole <= ceiling ? causes : [{ ...place, instructions: whole, rounds: 1 }];
             return rows.map((row) => ({ ...row, entry: { name: stopped.name, instructions: stopped.instructions } }));
         });
-        return { recursive: components.filter(([first, ...rest]) => first !== undefined && (rest.length > 0 || Graph.hasEdge(graph, first, first))).flatMap(([first = 0]) => Array.fromNullishOr(functions[first]?.place)), excess };
+        return { recursive: components.filter(([first, ...rest]) => first !== undefined && (rest.length > 0 || Graph.hasEdge(graph, first, first))).flatMap(([first = 0]) => Array.fromNullishOr(functions[first]?.place)), excess, oversized };
     },
-    counting: ['-S', '-passes=function(lowerswitch,fix-irreducible,instnamer,print<loops>,print<scalar-evolution>)', '-scalar-evolution-classify-expressions=0', '-o', '-', '-'],
+    counting: ['-S', '-passes=function(lowerswitch,fix-irreducible,instnamer,print<loops>,print<scalar-evolution>,print<stack-safety-local>)', '-scalar-evolution-classify-expressions=0', '-o', '-', '-'],
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

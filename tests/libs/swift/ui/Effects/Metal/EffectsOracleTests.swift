@@ -28,7 +28,7 @@ struct EffectsOracleTests {
                 let kernels = available.intersection(names.map { name in "image_\(name)" }).map { kernel in EffectLibrary.Pipeline.compute(kernel, constants: [:]) }
                 async let compiled = EffectLibrary.prepare(Set(kernels), device: device, format: .rgba8Unorm)
                 await EffectLibrary.prewarm(maxConcurrent: device.maximumConcurrentCompilationTaskCount).forEach { failure in Issue.record(failure) }
-                _ = try await compiled
+                try await compiled.flushPipelineArchive()
             }
         }
     }

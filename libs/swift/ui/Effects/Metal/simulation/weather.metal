@@ -129,7 +129,8 @@
         };
         const auto visited = [&](const Sheet sheet, const uint index, const Transmission held) __attribute__((always_inline)) {
             const bool same = held.sheet == sheet.index;
-            const auto read = scatter_reader(fields, {float4(0.0F, 0.0F, extent), float2(at) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}}, color, 0.5F * extent, float2(1.0F / sheet.footprint));
+            const auto read =
+                scatter_reader(fields, {float4(0.0F, 0.0F, extent), float2(at) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}}, color, 0.5F * extent, float2(1.0F / sheet.footprint));
             const auto opacity = [&](const float covered, const Scattered drop, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
                 const float streak_len = trail(sheet.length, lattice);
                 const float width = metal::max(sheet.pixel(), drop.size);

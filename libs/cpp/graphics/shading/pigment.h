@@ -154,7 +154,7 @@ static inline auto scattering_ratio(const float grain, const float before, const
     return safe_div(contrast.y * contrast.y, contrast.x * contrast.x, 1.0F);
 }
 
-static inline auto wetted(const metal_surface_properties surface, const float open, const float moisture, const float liquid) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto wetted(const thread metal_surface_properties& surface, const float open, const float moisture, const float liquid) -> metal_surface_properties {
     constexpr float clearest = 1.0F / 256.0F;
     const float filled = open * metal::saturate(moisture);
     const float bridged = metal::smoothstep(1.0F - open, 1.0F, moisture);

@@ -140,7 +140,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
     // --- [MEASURES]
 
     private static MaterialBake Measured(MaterialMaps maps) {
-        double relief = 2d * Peak(material_property.height).X;
+        double relief = 2d * Peak(material_property.coat_height).X;
         Vector4 radius = Peak(material_property.subsurface_radius);
         return new MaterialBake([], relief) {
             Emission = double.Max(Peak(material_property.emission).W, 1d),

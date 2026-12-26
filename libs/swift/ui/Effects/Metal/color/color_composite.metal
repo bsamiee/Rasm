@@ -24,7 +24,7 @@ inline auto film_from(const float3 color, const Film_parameters, const Table_tex
 struct Edge_view {
     shader_color_view view;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         return layer_worked(at, view, at.center(), [&](const float4, const float2 point, const metal_display_encoding encoding) {
             const auto read = [&](const float2 place) { return display_decoded_premultiplied(float4(at.clamped(metal::fma(place, float2(at.site.pixel), at.site.bounds.xy))), encoding); };
             return edge_matted(read, point, parameters_of<Edge_matte>(at.site.payload));

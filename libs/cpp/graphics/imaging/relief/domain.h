@@ -74,7 +74,7 @@ static inline auto spline_basis(const float share) -> metal::float3x4 {
 }
 
 template <typename Texture>
-static inline auto image_duals(const Texture image, const Relief_domain domain, const float2 at, const uint level = 0U) -> metal::array<Dual<2>, 4> {
+[[gnu::always_inline]] static inline auto image_duals(const Texture image, const Relief_domain domain, const float2 at, const uint level = 0U) -> metal::array<Dual<2>, 4> {
     const uint2 extent = texture_extent(image, level);
     const float2 scale = float2(extent) / float2(texture_extent(image));
     const float2 grid = at * scale - 0.5F;

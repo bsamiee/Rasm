@@ -35,7 +35,7 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialFinis
 
     private sealed class Request(MaterialDesign design, MetalMaterial content, bool preview) {
         public MaterialDesign Design { get; } = design;
-        public Option<RhinoDoc> Document { get; } = Optional(content.DocumentAssoc);
+        public Option<uint> Document { get; } = Conversions.Serial(content.DocumentAssoc);
         public Option<Guid> Owner { get; } = Optional(content.DocumentOwner).Map(_ => content.Id);
         public bool Preview { get; } = preview;
     }
@@ -210,7 +210,7 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialFinis
         }).OnMainThread;
 
     private IO<MaterialDesign> Resolved(Request request)
-        => Live(request).Bind(_ => request.Document.Match(
+        => Live(request).Bind(document => document.Match(
             Some: doc => Resolve(request.Design, doc),
             None: () => IO.pure(request.Design))).OnMainThread;
 
@@ -223,22 +223,23 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialFinis
 
     private bool Current(Request request) => !_disposed && (!request.Preview || _requested.Value.Exists(held => ReferenceEquals(held, request)));
 
-    private IO<Unit> Live(Request request)
-        => (from live in IO.lift(() => Current(request) && request.Document.ForAll(doc => !doc.IsClosing
-                && request.Owner.ForAll(id => ReferenceEquals(FromId(doc, id), this))))
+    private IO<Option<RhinoDoc>> Live(Request request)
+        => (from document in IO.lift(() => request.Document.Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).Filter(static doc => !doc.IsClosing))
+            let live = Current(request) && document.IsSome == request.Document.IsSome
+                && request.Owner.ForAll(id => document.Exists(doc => ReferenceEquals(FromId(doc, id), this)))
             from finish in live switch {
                 true => IO.lift(Binding.Read),
                 false => IO.fail<MaterialFinish>(Errors.Cancelled),
             }
             from current in unless(finish.Design == request.Design, IO.fail<Unit>(Errors.Cancelled)).As()
-            select unit).OnMainThread;
+            select document).OnMainThread;
 
     private IO<Unit> Shown(Request request, MaterialBake bake, MaterialDetail detail)
-        => Live(request).Bind(_ => unless(_shown.Value.Exists(frame => frame.Design == request.Design
+        => Live(request).Bind(document => unless(_shown.Value.Exists(frame => frame.Design == request.Design
                 && (frame.Bake.Revision == bake.Revision || (frame.Detail == MaterialDetail.Resting && detail == MaterialDetail.Moving))),
             _shown.SwapIO(_ => Some(new Frame(request.Design, detail, bake))).Map(unit)
             >> Contents.Refresh(this)
-            >> IO.lift(() => DocumentAssoc?.Views.Redraw(deferred: true))).As()).OnMainThread;
+            >> IO.lift(() => document.Iter(static doc => doc.Views.Redraw(deferred: true)))).As()).OnMainThread;
 
     protected override void Dispose(bool disposing) {
         _disposed = true;

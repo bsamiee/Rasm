@@ -581,8 +581,7 @@ auto Canvas::AcceptsKeyboardFocus() const -> bool {
         const values::Protected_region region;
         const std::shared_ptr<Overlay> overlay = overlay_.lock();
         const auto ready = [&] {
-            return overlay
-                   && viewport_for(*overlay, overlay->focus_document).transform([&](const CRhinoViewport& viewport) { return !stops_of(*overlay, viewport).empty(); }).value_or(false);
+            return overlay && viewport_for(*overlay, overlay->focus_document).transform([&](const CRhinoViewport& viewport) { return !stops_of(*overlay, viewport).empty(); }).value_or(false);
         };
         return CRhinoUserInterfaceObject::AcceptsKeyboardFocus() || ready();
     });

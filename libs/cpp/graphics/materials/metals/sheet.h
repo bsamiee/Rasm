@@ -441,7 +441,8 @@ inline auto material_mesh::operator()(const Surface_state held) const -> Surface
         const uint system = index / neighbors;
         const material_mesh_direction way = directions[system];
         const auto laid = [&]() -> Woven {
-            const Periodic_sheet_coordinates run = sheet_coordinates(held.stock, way.angle, float2(way.wavelength, way.pitch), held.period, float2(1.0F, metal::max(metal::rint(safe_div(1.0F, way.advance)), 1.0F)));
+            const Periodic_sheet_coordinates run =
+                sheet_coordinates(held.stock, way.angle, float2(way.wavelength, way.pitch), held.period, float2(1.0F, metal::max(metal::rint(safe_div(1.0F, way.advance)), 1.0F)));
             const float line = metal::floor(run.guide.across.value / way.pitch) + float(index % neighbors);
             const uint4 words = run.key(float2(0.0F, line), int(system), seed);
             const float4 draws = unit_draws(words);

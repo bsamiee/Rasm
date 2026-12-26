@@ -156,10 +156,10 @@
                 threadgroup metal::packed_float3& target = carry[slot(local + step - uint2(before, 0U))];
                 target = metal::packed_float3(float3(target) + error * weight(tap).x);
             };
-            step.x >= first && step.x < size.x + before - local.x ? spread() : void();
+            step.x >= first&& step.x < size.x + before - local.x ? spread() : void();
         });
     };
-    each(Steps<dither_tile_span + dither_tile_reach * (dither_tile_rows - 1U)>(size.x + lag * (size.y - 1U)), [&](const uint step) {
+    each(Steps<dither_tile_span + dither_tile_reach*(dither_tile_rows - 1U)>(size.x + lag * (size.y - 1U)), [&](const uint step) {
         const uint first = metal::subsat(step + lag, size.x) / lag;
         each_share<1U>(metal::subsat(metal::min(size.y, step / lag + 1U), first), worker, [&](const uint row) { placed(uint2(step - lag * (first + row), first + row)); });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);

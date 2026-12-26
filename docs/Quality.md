@@ -191,7 +191,7 @@ Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review:
 Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy check, `CustomChecks` matcher, `ast-grep`, review:
 - `CustomChecks` matchers run as `custom-*` checks, naming included, and hold each shape whose test reads a type
 - `ast-grep` keeps what a matcher cannot see (macros, Metal) and shapes one syntax tree shows (alias, loop, generic arm beside named ones)
-- After each successful shader compile, `nx check` runs both static analysis and AIR inspection. AIR reports recursion and work beyond an estimated instruction budget. Device timing comes from running the pipeline
+- After each successful shader compile, `nx check` runs both static analysis and AIR inspection. AIR reports recursion, estimated instruction counts over budget and out-of-line calls carrying more than 128 bytes by value. The byte threshold is a project convention. Measure execution time on the device
 - `nx run-many -t check--metal -- <path>` selects both shaders below the path and selected projects' shaders that include a file there. A named header also runs in each distinct reader context
 - Ninja's compilation database supplies each CMake shader's expanded compiler arguments, including distinct builds of the same source. Swift shader groups use their package contexts
 - The [C++ tooling guide](Cpp.md#04-settings) covers member checks and the workspace clangd task

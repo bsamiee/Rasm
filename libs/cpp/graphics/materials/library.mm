@@ -139,10 +139,12 @@ auto decode_definition(NSDictionary<NSString*, id>* stage, material_role role) -
                 [names enumerateKeysAndObjectsUsingBlock:[&](NSString* place, NSString* name, BOOL*) {
                     entries.push_back({.place = made->text.emplace_back(scheduling::text(place)).c_str(), .name = made->text.emplace_back(scheduling::text(name)).c_str()});
                 }];
-                made->presets.push_back({
-                    .name = kept(preset, @"name").c_str(), .record = record.data(), .entries = entries.data(), .entry_count = entries.size(),
-                    .source = preset[@"source"] != nil ? kept(preset, @"source").c_str() : nullptr
-                });
+                made->presets.push_back(
+                    {.name = kept(preset, @"name").c_str(),
+                        .record = record.data(),
+                        .entries = entries.data(),
+                        .entry_count = entries.size(),
+                        .source = preset[@"source"] != nil ? kept(preset, @"source").c_str() : nullptr});
             });
         });
     };
@@ -230,12 +232,34 @@ auto broken(const Record_definition& stage, std::span<const std::byte> record, s
 // --- [TEXTURES]
 
 auto pixel_type(MTLPixelFormat format) -> MTLDataType {
-    constexpr std::array counts{MTLPixelFormatR8Uint, MTLPixelFormatRG8Uint, MTLPixelFormatRGBA8Uint, MTLPixelFormatR16Uint, MTLPixelFormatRG16Uint, MTLPixelFormatRGBA16Uint,
-        MTLPixelFormatR32Uint, MTLPixelFormatRG32Uint, MTLPixelFormatRGBA32Uint, MTLPixelFormatRGB10A2Uint};
-    constexpr std::array integers{MTLPixelFormatR8Sint, MTLPixelFormatRG8Sint, MTLPixelFormatRGBA8Sint, MTLPixelFormatR16Sint, MTLPixelFormatRG16Sint, MTLPixelFormatRGBA16Sint,
-        MTLPixelFormatR32Sint, MTLPixelFormatRG32Sint, MTLPixelFormatRGBA32Sint};
+    constexpr std::array counts{
+        MTLPixelFormatR8Uint,
+        MTLPixelFormatRG8Uint,
+        MTLPixelFormatRGBA8Uint,
+        MTLPixelFormatR16Uint,
+        MTLPixelFormatRG16Uint,
+        MTLPixelFormatRGBA16Uint,
+        MTLPixelFormatR32Uint,
+        MTLPixelFormatRG32Uint,
+        MTLPixelFormatRGBA32Uint,
+        MTLPixelFormatRGB10A2Uint
+    };
+    constexpr std::array integers{
+        MTLPixelFormatR8Sint,
+        MTLPixelFormatRG8Sint,
+        MTLPixelFormatRGBA8Sint,
+        MTLPixelFormatR16Sint,
+        MTLPixelFormatRG16Sint,
+        MTLPixelFormatRGBA16Sint,
+        MTLPixelFormatR32Sint,
+        MTLPixelFormatRG32Sint,
+        MTLPixelFormatRGBA32Sint
+    };
     constexpr std::array other{MTLPixelFormatInvalid, MTLPixelFormatDepth16Unorm, MTLPixelFormatDepth32Float, MTLPixelFormatStencil8, MTLPixelFormatDepth32Float_Stencil8, MTLPixelFormatX32_Stencil8};
-    return std::ranges::contains(counts, format) ? MTLDataTypeUInt : std::ranges::contains(integers, format) ? MTLDataTypeInt : std::ranges::contains(other, format) ? MTLDataTypeNone : MTLDataTypeFloat;
+    return std::ranges::contains(counts, format)     ? MTLDataTypeUInt
+           : std::ranges::contains(integers, format) ? MTLDataTypeInt
+           : std::ranges::contains(other, format)    ? MTLDataTypeNone
+                                                     : MTLDataTypeFloat;
 }
 
 auto Library::accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value, MTLTextureType type) const -> bool {
@@ -244,10 +268,10 @@ auto Library::accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, M
 }
 
 auto Library::rows(id<MTLTexture> _Nullable texture, std::uint32_t mask, MTLTextureUsage usage) const -> bool {
-    return texture == nil ? mask == 0U
-                          : mask != 0U && std::bit_width(mask) <= material_texel_rows && accepts(texture, usage, MTLDataTypeFloat, MTLTextureType2DArray)
-                                && (texture.pixelFormat == MTLPixelFormatRGBA32Float || texture.pixelFormat == MTLPixelFormatRGBA16Float)
-                                && texture.arrayLength >= static_cast<std::size_t>(std::popcount(mask));
+    return texture == nil
+               ? mask == 0U
+               : mask != 0U && std::bit_width(mask) <= material_texel_rows && accepts(texture, usage, MTLDataTypeFloat, MTLTextureType2DArray)
+                     && (texture.pixelFormat == MTLPixelFormatRGBA32Float || texture.pixelFormat == MTLPixelFormatRGBA16Float) && texture.arrayLength >= static_cast<std::size_t>(std::popcount(mask));
 }
 
 // --- [LIBRARY]
@@ -298,10 +322,10 @@ auto Library::open(const material_shaders& source) -> std::expected<void, Failur
                 each_item(document, @"channels", channelled);
                 return {};
             };
-            return stated_channels.count == 0U                                  ? std::expected<void, Failure>{}
-                   : channel_definition == nil                                   ? keep()
-                   : [channel_definition isEqualToArray:stated_channels]           ? std::expected<void, Failure>{}
-                                                                                  : failure(Cause::unsupported, "shader libraries describe different material channels");
+            return stated_channels.count == 0U                           ? std::expected<void, Failure>{}
+                   : channel_definition == nil                           ? keep()
+                   : [channel_definition isEqualToArray:stated_channels] ? std::expected<void, Failure>{}
+                                                                         : failure(Cause::unsupported, "shader libraries describe different material channels");
         };
         const auto remember = [&](NSDictionary<NSString*, id>* definition, auto& catalog, bool stage) -> std::expected<void, Failure> {
             NSString* const symbol = definition[@"name"];
@@ -317,15 +341,15 @@ auto Library::open(const material_shaders& source) -> std::expected<void, Failur
             };
             const auto surfaces = static_cast<NSNumber*>(definition[@"surfaces"]).unsignedIntValue;
             const bool arity = stage ? surfaces == 1U || surfaces == 2U : surfaces == 0U;
-            return name.empty() ? failure(Cause::invalid, "a material definition needs a name")
-                   : !role ? failure(Cause::unsupported, name + ": the listing uses an unknown material role")
-                   : !arity ? failure(Cause::invalid, name + " declares the wrong number of input surfaces")
+            return name.empty()                                             ? failure(Cause::invalid, "a material definition needs a name")
+                   : !role                                                  ? failure(Cause::unsupported, name + ": the listing uses an unknown material role")
+                   : !arity                                                 ? failure(Cause::invalid, name + " declares the wrong number of input surfaces")
                    : stage && ![holder.functionNames containsObject:symbol] ? failure(Cause::missing, name + " is absent from its shader library")
-                   : held ? [held->definition isEqualToDictionary:definition] && (!stage || [first.functionNames containsObject:layout])
-                                ? std::expected<void, Failure>{}
-                                : failure(Cause::invalid, name + " has conflicting material definitions")
-                   : first != nil ? failure(Cause::invalid, name + " already denotes a function in another shader library")
-                                  : keep();
+                   : held                                                   ? [held->definition isEqualToDictionary:definition] && (!stage || [first.functionNames containsObject:layout])
+                                                                                  ? std::expected<void, Failure>{}
+                                                                                  : failure(Cause::invalid, name + " has conflicting material definitions")
+                   : first != nil                                           ? failure(Cause::invalid, name + " already denotes a function in another shader library")
+                                                                            : keep();
         };
         const auto named_fields = [&] {
             NSArray<NSString*>* const keys = named.allKeys;
@@ -336,16 +360,18 @@ auto Library::open(const material_shaders& source) -> std::expected<void, Failur
                 return inserted || known->second == value ? std::expected<void, Failure>{} : failure(Cause::invalid, known->first + " denotes conflicting field kinds");
             });
         };
-        return rows.count > 0U && ![holder.functionNames containsObject:layout] ? failure(Cause::unsupported, text(rows.firstObject, @"name") + ": the listing and shader library use different layouts")
-               : register_channels().and_then(named_fields)
-                     .and_then([&] { return each(std::views::indices(members.count), [&](std::size_t part) { return remember(members[part], components, false); }); })
-                     .and_then([&] { return each(std::views::indices(rows.count), [&](std::size_t row) { return remember(rows[row], listings, true); }); });
+        return rows.count > 0U && ![holder.functionNames containsObject:layout]
+                   ? failure(Cause::unsupported, text(rows.firstObject, @"name") + ": the listing and shader library use different layouts")
+                   : register_channels()
+                         .and_then(named_fields)
+                         .and_then([&] { return each(std::views::indices(members.count), [&](std::size_t part) { return remember(members[part], components, false); }); })
+                         .and_then([&] { return each(std::views::indices(rows.count), [&](std::size_t row) { return remember(rows[row], listings, true); }); });
     };
     NSError* shader_error = nil;
     const auto data = viewed(static_cast<const std::byte*>(source.bytes), source.size);
-    const auto shaders = !path.empty() ? [device() newLibraryWithURL:graphics::materials::file_at(path.string()) error:&shader_error]
+    const auto shaders = !path.empty()   ? [device() newLibraryWithURL:graphics::materials::file_at(path.string()) error:&shader_error]
                          : !data.empty() ? [device() newLibraryWithData:dispatch_data_create(data.data(), data.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT) error:&shader_error]
-                                                             : nil;
+                                         : nil;
     return required<id<MTLLibrary>>(shaders, shader_error, path.empty() ? "a shader library held in memory" : path.string(), Cause::missing).and_then([&](id<MTLLibrary> holder) {
         NSError* listing_error = nil;
         NSObject* const object = listing.length > 0U ? [NSJSONSerialization JSONObjectWithData:listing options:0 error:&listing_error] : @{};
@@ -366,7 +392,7 @@ auto Library::describe() -> std::expected<void, Failure> {
                        ? failure(Cause::invalid, std::format("{}.{} has no matching {} record", stage.name, held.path, held.part))
                        : self(*part);
         };
-        return inserted ? each(stage.members, member).transform([&] { found->second = true; })
+        return inserted        ? each(stage.members, member).transform([&] { found->second = true; })
                : found->second ? std::expected<void, Failure>{}
                                : failure(Cause::invalid, stage.name + " contains itself");
     };
@@ -420,7 +446,8 @@ auto Library::controls(const Record_definition& stage, std::span<const material_
         case material_field_kind_property:
             return field.lane < lanes(field.property);
         case material_field_kind_identity:
-            return field.property == material_property_element || field.property == material_property_constituent || field.property == material_property_part || field.property == material_property_region;
+            return field.property == material_property_element || field.property == material_property_constituent || field.property == material_property_part
+                   || field.property == material_property_region;
         case material_field_kind_cavity:
         case material_field_kind_curvature:
             return field.radius > 0.0F && field.lane < sizeof(packed_float4) / sizeof(float);
@@ -437,9 +464,8 @@ auto Library::controls(const Record_definition& stage, std::span<const material_
         const auto knots = std::span{field.curve.knots};
         const auto curve = [&] {
             const auto points = knots.first(field.curve.count);
-            return std::ranges::is_sorted(points, {}, &material_knot::share) && std::ranges::all_of(points, [](const material_knot& knot) static {
-                return knot.share >= 0.0F && knot.share <= 1.0F && knot.taken >= 0.0F && knot.taken <= 1.0F;
-            });
+            return std::ranges::is_sorted(points, {}, &material_knot::share)
+                   && std::ranges::all_of(points, [](const material_knot& knot) static { return knot.share >= 0.0F && knot.share <= 1.0F && knot.taken >= 0.0F && knot.taken <= 1.0F; });
         };
         const std::array values{field.scale, field.radius, field.least, field.most, field.offset.x, field.offset.y, field.offset.z};
         const auto invalid = [&](std::string_view reason) { return failure(Cause::invalid, std::format("{}.varying[{}] {}", stage.name, index, reason)); };

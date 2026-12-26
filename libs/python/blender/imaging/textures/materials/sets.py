@@ -79,15 +79,15 @@ class PackedFile(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_field
         lane = self.lanes[position]
         channel = maps.listing.channels[lane.name]
         match channel.name, lane.index:
-            case ("normal" | "coat_normal"), _:
+            case (("normal" | "coat_normal"), _):
                 return -1.0, 1.0
-            case ("scattering" | "subsurface_radius"), 3:
+            case (("scattering" | "subsurface_radius"), 3):
                 return -1.0, 1.0
             case "scattering", _:
                 return 0.0, 1.0
             case "direction", 0:
                 return 0.0, 1.0
-            case ("color" | "conductor"), 3:
+            case (("color" | "conductor"), 3):
                 return 0.0, 1.0
             case _ if self.color and position < 3:
                 return 0.0, 1.0
@@ -98,17 +98,12 @@ class PackedFile(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_field
                 values = maps[lane.name][..., lane.index]
                 return float(values.min()), float(values.max())
 
-
     def packed(self, maps: MaterialMaps, /, *, luminance: float | None = None) -> tuple[Plane, dict[str, str]]:
         """Linear pixels and decoding ranges before the file's color transform and quantization."""
         ranges = tuple(self.limits(maps, position) for position in range(len(self.lanes)))
-        shared = {
-            name for name in {lane.name for lane in self.lanes}
-            if len({bounds for lane, bounds in zip(self.lanes, ranges, strict=True) if lane.name == name}) == 1
-        }
+        shared = {name for name in {lane.name for lane in self.lanes} if len({bounds for lane, bounds in zip(self.lanes, ranges, strict=True) if lane.name == name}) == 1}
         spans = {
-            f"material:{lane.name}" if lane.name in shared else f"material:{lane.name}.{lane.index}": msgspec.json.encode(bounds).decode()
-            for lane, bounds in zip(self.lanes, ranges, strict=True)
+            f"material:{lane.name}" if lane.name in shared else f"material:{lane.name}.{lane.index}": msgspec.json.encode(bounds).decode() for lane, bounds in zip(self.lanes, ranges, strict=True)
         }
 
         def encoded(lane: Lane, bounds: tuple[float, float], /) -> Plane:
@@ -264,7 +259,7 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
                     thin = scalar(name, offset)
                 elif term == "emission_luminance" and luminance is not None:
                     literal(surface, term, TypedValue_float.createValue(luminance))
-                elif channel.name in {"normal", "coat_normal"} and (connected or plane is not None and plane.shape[:2] == (1, 1)):
+                elif channel.name in {"normal", "coat_normal"} and (connected or (plane is not None and plane.shape[:2] == (1, 1))):
                     normal = graph.addNode("normalmap", graph.createValidChildName(f"{name}_frame"), kind)
                     if connected:
                         normal.setConnectedNode("in", supplied(name, offset, kind))
@@ -296,8 +291,8 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         if thin is not None:
             sheet = graph.addNodeInstance(definition, graph.createValidChildName("sheet"))
             sheet.copyContentFrom(surface)
-            literal(surface, "geometry_thin_walled", TypedValue_boolean.createValue(False))
-            literal(sheet, "geometry_thin_walled", TypedValue_boolean.createValue(True))
+            for wall in (surface, sheet):
+                literal(wall, "geometry_thin_walled", TypedValue_boolean.createValue(wall is sheet))
             mixed = graph.addNode("mix", graph.createValidChildName("wall"), SURFACE_SHADER_TYPE_STRING)
             mixed.setConnectedNode("fg", sheet)
             mixed.setConnectedNode("bg", surface)

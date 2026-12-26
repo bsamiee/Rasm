@@ -351,7 +351,11 @@
                 "spread": 0.235,
                 "drift": 0.065,
                 "population": { "reach": 0.64, "coherence": 0.46 },
-                "lots": [{ "name": "middle", "weight": 0.65 }, { "name": "hot", "weight": 0.15, "heat": 0.22, "reduction": 0.08 }, { "name": "cool", "weight": 0.2, "heat": -0.18 }],
+                "lots": [
+                    { "name": "middle", "weight": 0.65 },
+                    { "name": "hot", "weight": 0.15, "heat": 0.22, "reduction": 0.08 },
+                    { "name": "cool", "weight": 0.2, "heat": -0.18 }
+                ],
                 "shrinkage": [0.00075, 0.0004],
                 "bow": [0.00042, 0.00021]
             },
@@ -367,17 +371,7 @@
                 "seed": 5,
                 "stagger": 0.016
             },
-            "pointing": {
-                "base": "cement",
-                "mortar": {
-                    "color": [0.302, 0.28, 0.248],
-                    "sand": { "size": 0.0016, "relief": 0.18 },
-                    "roughness": 0.8,
-                    "persistence": 0.52
-                },
-                "joint": { "recess": 0.00245, "hollow": 0.0009, "splay": 0.0016, "feather": 1.8 },
-                "tooling": 0.52
-            }
+            "pointing": { "base": "cement", "mortar": { "color": [0.302, 0.28, 0.248], "sand": { "size": 0.0016, "relief": 0.18 }, "roughness": 0.8, "persistence": 0.52 }, "joint": { "recess": 0.00245, "hollow": 0.0009, "splay": 0.0016, "feather": 1.8 }, "tooling": 0.52 }
         },
         "waterstruck": {
             "clay": "clay_terracotta",
@@ -489,14 +483,7 @@
         "handmade": { "clay": "clay_red", "forming": "handmade", "firing": "clamp", "units": { "cell": "flemish", "tolerance": "molded", "edge": "handled", "size": [0.225, 0.0703], "joint": [0.013, 0.013], "depth": 0.02, "cut": [1.0, 1.0, 1.0], "turns": 2, "seed": 5, "stagger": 0.1 }, "pointing": "lime" },
         "flush_pointed": {
             "base": "handmade",
-            "clay": {
-                "color": [0.3, 0.095, 0.047],
-                "sand": { "color": [0.47, 0.22, 0.13], "dark": [0.14, 0.045, 0.022], "relief": 0.12 },
-                "mottle": 0.115,
-                "pitch": 0.011,
-                "persistence": 0.47,
-                "roughness": 0.83
-            },
+            "clay": { "color": [0.3, 0.095, 0.047], "sand": { "color": [0.47, 0.22, 0.13], "dark": [0.14, 0.045, 0.022], "relief": 0.12 }, "mottle": 0.115, "pitch": 0.011, "persistence": 0.47, "roughness": 0.83 },
             "forming": {
                 "marks": { "width": 0.0011, "depth": -0.000085 },
                 "creases": { "width": 0.0042, "depth": -0.00065, "density": 0.065 },

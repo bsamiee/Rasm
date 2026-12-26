@@ -568,9 +568,7 @@ actor VectorPreparation {
                         ], grid: .threads(MTLSize(width: Int(work.x), height: Int(work.y), depth: Int(work.z))))
                 }
             } ?? []
-        func layers(shading: Bool) async throws(RenderingError) -> [Pass] {
-            guard placements.contains(where: { (shading ? $0.mesh : $0.masks).rounds > 0 }) else { return [] }
-            let stage = try await library.pipeline(for: ComputeRequest(shading ? "vector_mesh_colors" : "vector_layer_masks"))
+        func layers(_ stage: any MTLComputePipelineState, shading: Bool) -> [Pass] {
             let common: [Pass.Binding: Pass.Argument] = [
                 .buffer(0): .buffer(buffers.view), .buffer(1): .buffer(buffers.shapes), .buffer(2): .buffer(buffers.placements), .buffer(3): .buffer(outlines.tiles), .buffer(7): shading ? .buffer(buffers.paints) : painted,
                 .buffer(9): .buffer(buffers.meshPoints), .buffer(10): .buffer(buffers.meshHulls), .buffer(11): .buffer(buffers.areas)
@@ -589,8 +587,8 @@ actor VectorPreparation {
                 }
             }
         }
-        let shaded = try await layers(shading: true)
-        let clipped = try await layers(shading: false)
+        let shaded = placements.contains { $0.mesh.rounds > 0 } ? layers(try await library.pipeline(for: ComputeRequest("vector_mesh_colors")), shading: true) : []
+        let clipped = placements.contains { $0.masks.rounds > 0 } ? layers(try await library.pipeline(for: ComputeRequest("vector_layer_masks")), shading: false) : []
         let prepared = mixed + covered + shaded + clipped
         let passes: [Pass] =
             prepared + [

@@ -144,9 +144,7 @@ struct Microfacets {
         return Microfacets{alpha * alpha * float3(1.0F + moment.x, 1.0F - moment.x, moment.y)}.widened(added);
     }
 
-    static auto rough(const float roughness, const float2 moment = float2(0.0F), const float added = 0.0F) -> Microfacets {
-        return rough(roughness, moment, float3(added, added, 0.0F));
-    }
+    static auto rough(const float roughness, const float2 moment = float2(0.0F), const float added = 0.0F) -> Microfacets { return rough(roughness, moment, float3(added, added, 0.0F)); }
 
     auto alpha(const float3 direction) const -> float {
         const float2 squared = direction.xy * direction.xy;

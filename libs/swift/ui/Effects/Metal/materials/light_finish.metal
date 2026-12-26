@@ -69,7 +69,7 @@ struct Foil {
         return metal::max(spectrum, 0.0F) * (share / observed(visible_light, illuminant_d65).received.y);
     }
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const half4 original = at.center();
         const auto coated = [&] {
             const float2 extent = at.site.extent();
@@ -88,7 +88,7 @@ struct Foil {
 struct Glitter {
     shader_glitter record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const half4 original = at.center();
         const auto glinted = [&] {
             const auto facets = shading::Microfacets::rough(record.roughness).widened(0.25F * record.light.w * record.light.w);
@@ -113,7 +113,7 @@ struct Coat {
     shader_coat record;
 
     template <typename Layers>
-    static auto lit(const Illumination illumination, const Layers layers) -> float3 {
+    [[gnu::always_inline]] static auto lit(const Illumination illumination, const Layers layers) -> float3 {
         const auto response = shading::viewed(layers, {float3(0.0F, 0.0F, 1.0F)});
         const auto room = [&](const float3 toward, const float solid_angle) { return illumination.room(toward, metal::sqrt(M_1_PI_F * solid_angle)); };
         const float3 surrounded = response.template gathered<shader_coat_directions>(room, sample_sequence(uint2(0U), 0U, 0U, shader_coat_directions));

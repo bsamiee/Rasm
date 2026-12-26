@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from datetime import datetime, UTC
 from functools import partial
+from itertools import starmap
 from pathlib import Path
 
 import anyio
@@ -19,7 +20,7 @@ from rasm.mahak.judges import consulted, Judge, Judged
 from rasm.mahak.kits import BLIND, Kit, publish, read
 from rasm.mahak.media import capture_views, neighborhoods, Views
 from rasm.mahak.patches import beside, Facts, Frame, Patch, Side, viewed
-from rasm.mahak.record import grade, Grade
+from rasm.mahak.record import Grade, grade
 from rasm.mahak.subjects import Design, Maps, Subject
 from rasm.mahak.tasks import gathered
 from rasm.rasters.analysis.texture import multiples, Texture
@@ -56,6 +57,7 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
     facts: tuple[Facts, ...] = ()
     omitted: tuple[str, ...] = ()
 
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [ACQUISITION]
@@ -89,18 +91,19 @@ async def compare(plan: Study, subject: Subject, reference: Subject | None, /) -
         async def exposed(side: Side, source: Pictures | Drawing, /) -> Outcome[Evidence]:
             match source:
                 case Pictures():
-                    return (await to_thread.run_sync(capture_views, side, source)).map(
-                        lambda held: Evidence(frames=held[1], identity=held[0], provenance=source.provenance, captures=source.captures)
-                    )
+                    return (await to_thread.run_sync(capture_views, side, source)).map(lambda held: Evidence(frames=held[1], identity=held[0], provenance=source.provenance, captures=source.captures))
                 case Drawing():
-                    spots = (
-                        beside(side, min(bounds), max(surface.texel for surface in drawings), plan.seed, lights=(lights * BLIND)[:BLIND], bounds=bounds)
-                        if paired and bounds else ()
-                    )
+                    spots = beside(side, min(bounds), max(surface.texel for surface in drawings), plan.seed, lights=(lights * BLIND)[:BLIND], bounds=bounds) if paired and bounds else ()
                     views = (
-                        patch for view in plan.views if not captures or any(capture.view is view for capture in captures)
+                        patch
+                        for view in plan.views
+                        if not captures or any(capture.view is view for capture in captures)
                         for patch in viewed(
-                            side, view, plan.seed, pixels=plan.pixels, bounds=bounds,
+                            side,
+                            view,
+                            plan.seed,
+                            pixels=plan.pixels,
+                            bounds=bounds,
                             lights=plan.lights.intersection(capture.light for capture in captures if capture.view is view and capture.light is not None) if captures else plan.lights,
                         )
                     )
@@ -108,7 +111,7 @@ async def compare(plan: Study, subject: Subject, reference: Subject | None, /) -
                     folders = await drawn(plan.root, source, patches, plan.drawing)
                     return folders.bind(partial(rendered, source, patches))
 
-        evidence = completed(await gathered(*(exposed(side, source) for side, source in zip(sources, group, strict=True))))
+        evidence = completed(await gathered(*starmap(exposed, zip(sources, group, strict=True))))
         return await to_thread.run_sync(lambda: evidence.bind(lambda sides: assemble(plan, subject, kind, dict(zip(sources, sides, strict=True)))))
 
     ready = completed(await gathered(*(to_thread.run_sync(prepared, source) for source in sources.values())))
@@ -130,16 +133,18 @@ def rendered(source: Drawing, patches: tuple[Patch, ...], folders: tuple[Path, .
         origin = source.provenance
         metadata = {key: ", ".join(sorted({fact.settings[key] for fact in facts if key in fact.settings})) for key in dict.fromkeys(key for fact in facts for key in fact.settings)}
         settings = {
-            **origin.settings, **metadata,
+            **origin.settings,
+            **metadata,
             **({"source renderer": origin.renderer, "source transform": origin.output_transform} if origin.renderer or origin.output_transform else {}),
             **({"physical scale": "assumed"} if source.maps is not None and source.maps.width is None else {}),
         }
         return Evidence(
             frames=tuple((measured(patch, frame, file), file) for patch, frame, file in requested if file in present),
             omitted=(*(f"missing render {frame.file}" for _, frame, file in requested if file not in present), *dict.fromkeys(item for fact in facts for item in fact.omitted)),
-            identity=source.name, facts=facts, provenance=msgspec.structs.replace(
-                origin, renderer=", ".join(dict.fromkeys(fact.renderer for fact in facts)),
-                output_transform=", ".join(dict.fromkeys(fact.output_transform for fact in facts)), settings=settings,
+            identity=source.name,
+            facts=facts,
+            provenance=msgspec.structs.replace(
+                origin, renderer=", ".join(dict.fromkeys(fact.renderer for fact in facts)), output_transform=", ".join(dict.fromkeys(fact.output_transform for fact in facts)), settings=settings
             ),
         )
 
@@ -153,20 +158,27 @@ def assemble(plan: Study, subject: Subject, kind: Kind, sources: Mapping[Side, E
     commit = plan.shaders.commit if plan.shaders and isinstance(subject.source, Design) else origins[Side.OURS].revision
 
     def assembled(groups: tuple[Views, ...], /) -> Outcome[Kit]:
-        frames = tuple(
-            msgspec.structs.replace(frame, source=frame.source or sources[frame.side].identity, folder=path.parent.name, content=digest(path))
-            for group in groups for frame, path in group
-        )
+        frames = tuple(msgspec.structs.replace(frame, source=frame.source or sources[frame.side].identity, folder=path.parent.name, content=digest(path)) for group in groups for frame, path in group)
         match len(frames) - len({frame.file for frame in frames}):
             case 0:
-                return publish(Kit(
-                    subject=subject.name, kind=kind, commit=commit, study=plan.identifier, seed=plan.seed, anchor=subject.anchor, missing=subject.missing,
-                    frames=frames, origins=origins, sources={side: source.identity for side, source in sources.items()},
-                    captures={side: source.captures for side, source in sources.items() if source.captures},
-                    omitted=tuple(item for source in sources.values() for item in source.omitted),
-                    faults=tuple(dict.fromkeys(fault for fact in facts for fault in fact.faults)),
-                    motion={name: max(fact.motion.get(name, 0.0) for fact in facts) for name in dict.fromkeys(name for fact in facts for name in fact.motion)},
-                ))
+                return publish(
+                    Kit(
+                        subject=subject.name,
+                        kind=kind,
+                        commit=commit,
+                        study=plan.identifier,
+                        seed=plan.seed,
+                        anchor=subject.anchor,
+                        missing=subject.missing,
+                        frames=frames,
+                        origins=origins,
+                        sources={side: source.identity for side, source in sources.items()},
+                        captures={side: source.captures for side, source in sources.items() if source.captures},
+                        omitted=tuple(item for source in sources.values() for item in source.omitted),
+                        faults=tuple(dict.fromkeys(fault for fact in facts for fault in fact.faults)),
+                        motion={name: max(fact.motion.get(name, 0.0) for fact in facts) for name in dict.fromkeys(name for fact in facts for name in fact.motion)},
+                    )
+                )
             case _:
                 return Error(Fault.of(Reason.INVALID, subject.name, "multiple captures use the same view, light, place, setting and time"))
 
@@ -181,6 +193,7 @@ def assemble(plan: Study, subject: Subject, kind: Kind, sources: Mapping[Side, E
 
 async def judged(plan: Study, subject: Subject, kit: Kit, /) -> Outcome[Grade]:
     """Releases numerical measurements only after the anonymous judgments are complete."""
+
     def scored(judges: tuple[Judged, ...], /) -> Outcome[Grade]:
         match statistics(kit):
             case Ok(numbers):
@@ -195,10 +208,7 @@ async def judged(plan: Study, subject: Subject, kit: Kit, /) -> Outcome[Grade]:
 
 def statistics(kit: Kit, /) -> Outcome[tuple[Mapping[str, float], Mapping[str, float]]]:
     """Measures comparable native material crops across all represented positions."""
-    pairs = tuple(
-        (own, real) for own, real in kit.matched if kit.kind is Kind.MATERIAL and not kit.faults
-        and own.crop and own.view is None and min(own.resolution or 0, real.resolution or 0) >= 64
-    )
+    pairs = tuple((own, real) for own, real in kit.matched if kit.kind is Kind.MATERIAL and not kit.faults and own.crop and own.view is None and min(own.resolution or 0, real.resolution or 0) >= 64)
 
     def texture(frame: Frame, /) -> Outcome[Texture]:
         path = kit.path(frame.file)
@@ -224,6 +234,8 @@ def statistics(kit: Kit, /) -> Outcome[tuple[Mapping[str, float], Mapping[str, f
     except (OSError, ValueError) as error:
         return Error(Fault.of(Reason.UNREADABLE, kit.subject, error))
 
+
 # --- [EXPORTS] --------------------------------------------------------------------------
+
 
 __all__ = ()

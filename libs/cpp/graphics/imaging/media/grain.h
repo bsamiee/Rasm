@@ -96,7 +96,7 @@ struct Crystal_lattice {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto sample_grain_density(const Film_crystals film, const float3 dye, const uint2 position, const Film_grain grain) -> metal::float3x3 {
+[[gnu::always_inline]] static inline auto sample_grain_density(const Film_crystals film, const float3 dye, const uint2 position, const Film_grain grain) -> metal::float3x3 {
     constexpr float lattice_population_limit = 4.0F;
     const uint2 at = position + uint2(grain.origin.x, grain.origin.y);
     const uint field = seeded(grain.seed);

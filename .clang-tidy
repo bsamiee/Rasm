@@ -204,7 +204,7 @@ CustomChecks:
 
     - Name: comma-statement
       Query: |-
-          match binaryOperator(hasOperatorName(","), unless(isExpansionInSystemHeader()), unless(isInTemplateInstantiation()), unless(hasAncestor(forStmt())), hasLHS(callExpr(hasType(voidType()), unless(callee(functionDecl(isNoReturn())))))).bind("call")
+          match binaryOperator(unless(isExpansionInSystemHeader()), hasOperatorName(","), unless(isInTemplateInstantiation()), unless(hasAncestor(forStmt())), hasLHS(callExpr(hasType(voidType()), unless(callee(functionDecl(isNoReturn())))))).bind("call")
       Diagnostic: [{ BindName: call, Message: 'Comma operator hides a statement inside an expression, write the statement before it' }]
     - Name: hidden-condition
       Query: |-
@@ -255,7 +255,7 @@ CustomChecks:
           let same expr(anyOf(declRefExpr(to(varDecl(equalsBoundNode("variable")))), memberExpr(member(fieldDecl(equalsBoundNode("field"))), hasObjectExpression(ignoringParenImpCasts(anyOf(cxxThisExpr(), declRefExpr(to(varDecl(equalsBoundNode("owner"))))))))))
           let moved expr(anyOf(same, callExpr(callee(functionDecl(hasName("::std::move"))), hasArgument(0, ignoringParenImpCasts(same)))))
           let kept expr(ignoringImplicit(ignoringParens(expr(anyOf(moved, cxxConstructExpr(hasArgument(0, ignoringImplicit(moved))))))))
-          match cxxOperatorCallExpr(hasOverloadedOperatorName("="), unless(isExpansionInSystemHeader()), hasArgument(0, ignoringParenImpCasts(target)), hasArgument(1, ignoringImplicit(conditionalOperator(anyOf(hasTrueExpression(kept), hasFalseExpression(kept)))))).bind("site")
+          match cxxOperatorCallExpr(unless(isExpansionInSystemHeader()), hasOverloadedOperatorName("="), hasArgument(0, ignoringParenImpCasts(target)), hasArgument(1, ignoringImplicit(conditionalOperator(anyOf(hasTrueExpression(kept), hasFalseExpression(kept)))))).bind("site")
       Diagnostic: [{ BindName: site, Message: 'Object assigned to itself on one arm of a conditional, assign in the other arm alone' }]
     - Name: try-boundary
       Query: |-
@@ -268,7 +268,7 @@ CustomChecks:
           let invoked callExpr(callee(expr(ignoringParenImpCasts(expr(anyOf(declRefExpr(to(invoke)), unresolvedLookupExpr(hasAnyDeclaration(invoke))))))), hasArgument(0, operation))
           let work anyOf(callExpr(callee(operation)), cxxOperatorCallExpr(hasOverloadedOperatorName("()"), hasArgument(0, operation)), invoked)
           let boundary allOf(forCallable(generic), has(compoundStmt(hasDescendant(work))))
-          match stmt(anyOf(cxxTryStmt(), objcTryStmt()), unless(boundary), unless(isExpansionInSystemHeader())).bind("try")
+          match stmt(unless(isExpansionInSystemHeader()), anyOf(cxxTryStmt(), objcTryStmt()), unless(boundary)).bind("try")
       Diagnostic: [{ BindName: try, Message: 'Raw `try` outside a generic callable boundary combinator, wrap the throwing work through `boundary` or `contain`' }]
 
     # --- [DECLARATIONS]
@@ -276,23 +276,24 @@ CustomChecks:
     # Clang attaches a loop pragma to its loop as a statement attribute, `musttail` marks a `return` of a call, Swift imports a block parameter under `noescape` as a non-escaping closure, and an Objective-C method names every parameter
     - Name: attribute-ban
       Query: |-
+          let user unless(isExpansionInSystemHeader())
           let known stmt(anyOf(expr(), compoundStmt(), declStmt(), nullStmt(), returnStmt(), ifStmt(), forStmt(), cxxForRangeStmt(), whileStmt(), doStmt(), switchStmt(), switchCase(), breakStmt(), continueStmt(), gotoStmt(), labelStmt(), cxxTryStmt(), cxxCatchStmt(), asmStmt(), coroutineBodyStmt(), coreturnStmt(), objcTryStmt(), objcCatchStmt(), objcFinallyStmt(), objcThrowStmt(), autoreleasePoolStmt(), ompExecutableDirective()))
-          let attributed stmt(unless(known), unless(has(declStmt())), unless(allOf(has(expr()), has(stmt(unless(expr()))))))
+          let attributed stmt(user, unless(known), unless(has(declStmt())), unless(allOf(has(expr()), has(stmt(unless(expr()))))))
           match stmt(attributed, unless(has(returnStmt(hasReturnValue(ignoringImplicit(callExpr())))))).bind("statement")
-          match callExpr(callee(functionDecl(hasAnyName("__builtin_expect", "__builtin_expect_with_probability")))).bind("expectation")
-          match callExpr(callee(functionDecl(hasName("__builtin_assume")))).bind("assumption")
-          match decl(unless(isImplicit()), hasAttr("attr::WarnUnusedResult")).bind("result")
-          match decl(unless(isImplicit()), hasAttr("attr::Unused"), unless(parmVarDecl(hasDeclContext(objcMethodDecl())))).bind("unused")
-          match decl(unless(isImplicit()), hasAttr("attr::Deprecated")).bind("deprecated")
-          match decl(unless(isImplicit()), anyOf(hasAttr("attr::Hot"), hasAttr("attr::NoInline"), hasAttr("attr::AlwaysInline"), hasAttr("attr::Flatten"), hasAttr("attr::OptimizeNone"))).bind("optimizer")
-          match decl(unless(isImplicit()), anyOf(hasAttr("attr::Pure"), hasAttr("attr::Const"))).bind("pure")
-          match decl(unless(isImplicit()), anyOf(hasAttr("attr::NonNull"), hasAttr("attr::ReturnsNonNull"))).bind("nonnull")
-          match decl(unless(isImplicit()), anyOf(hasAttr("attr::NoThreadSafetyAnalysis"), hasAttr("attr::NoSanitize"), hasAttr("attr::DisableSanitizerInstrumentation"), hasAttr("attr::Suppress"), hasAttr("attr::UnsafeBufferUsage"))).bind("suppression")
-          match decl(unless(isImplicit()), hasAttr("attr::Uninitialized")).bind("uninitialized")
-          match decl(unless(isImplicit()), anyOf(hasAttr("attr::AcquiredBefore"), hasAttr("attr::AcquiredAfter"))).bind("order")
-          match decl(unless(isImplicit()), hasAttr("attr::CarriesDependency")).bind("dependency")
-          match decl(unless(isImplicit()), hasAttr("attr::Packed")).bind("packed")
-          match decl(unless(isImplicit()), anyOf(hasAttr("attr::Constructor"), hasAttr("attr::Destructor"))).bind("load")
+          match callExpr(user, callee(functionDecl(hasAnyName("__builtin_expect", "__builtin_expect_with_probability")))).bind("expectation")
+          match callExpr(user, callee(functionDecl(hasName("__builtin_assume")))).bind("assumption")
+          match decl(user, unless(isImplicit()), hasAttr("attr::WarnUnusedResult")).bind("result")
+          match decl(user, unless(isImplicit()), hasAttr("attr::Unused"), unless(parmVarDecl(hasDeclContext(objcMethodDecl())))).bind("unused")
+          match decl(user, unless(isImplicit()), hasAttr("attr::Deprecated")).bind("deprecated")
+          match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::Hot"), hasAttr("attr::NoInline"), hasAttr("attr::AlwaysInline"), hasAttr("attr::Flatten"), hasAttr("attr::OptimizeNone"))).bind("optimizer")
+          match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::Pure"), hasAttr("attr::Const"))).bind("pure")
+          match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::NonNull"), hasAttr("attr::ReturnsNonNull"))).bind("nonnull")
+          match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::NoThreadSafetyAnalysis"), hasAttr("attr::NoSanitize"), hasAttr("attr::DisableSanitizerInstrumentation"), hasAttr("attr::Suppress"), hasAttr("attr::UnsafeBufferUsage"))).bind("suppression")
+          match decl(user, unless(isImplicit()), hasAttr("attr::Uninitialized")).bind("uninitialized")
+          match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::AcquiredBefore"), hasAttr("attr::AcquiredAfter"))).bind("order")
+          match decl(user, unless(isImplicit()), hasAttr("attr::CarriesDependency")).bind("dependency")
+          match decl(user, unless(isImplicit()), hasAttr("attr::Packed")).bind("packed")
+          match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::Constructor"), hasAttr("attr::Destructor"))).bind("load")
       Diagnostic:
           - BindName: statement
             Message: 'Statement attribute (`likely`, `unlikely`, `fallthrough`, `assume`, `suppress`, `code_align`, an inlining directive, a loop pragma), delete it'
@@ -332,7 +333,7 @@ CustomChecks:
     - Name: leading-return
       Query: |-
           let c anyOf(allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl()))), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
-          match functionDecl(unless(isExternC()), unless(hasTrailingReturn()), unless(cxxConstructorDecl()), unless(cxxDestructorDecl()), unless(returns(autoType())), unless(cxxConversionDecl()), unless(cxxMethodDecl(ofClass(isLambda()))), unless(isImplicit()), unless(isTemplateInstantiation()), unless(isExpansionInSystemHeader()), unless(c)).bind("function")
+          match functionDecl(unless(isExpansionInSystemHeader()), unless(isImplicit()), unless(isExternC()), unless(hasTrailingReturn()), unless(cxxConstructorDecl()), unless(cxxDestructorDecl()), unless(returns(autoType())), unless(cxxConversionDecl()), unless(cxxMethodDecl(ofClass(isLambda()))), unless(isTemplateInstantiation()), unless(c)).bind("function")
       Diagnostic: [{ BindName: function, Message: 'Leading return type on a C++ function, declare `auto <name>(<parameters>) -> <type>`' }]
     # Pointer parameters express C spans, nullable borrows, deleters, callback signatures and bridged references. Host interfaces also prescribe pointer results for address returns, released owners and callbacks
     - Name: nullable-pointer
@@ -363,14 +364,15 @@ CustomChecks:
     # Lexicographic projections, heterogeneous packs and type lists use tuples. Inspect template arguments to one level so a container's allocator keeps its own pair type
     - Name: pair-signature
       Query: |-
+          let user unless(isExpansionInSystemHeader())
           let pair qualType(hasCanonicalType(recordType(hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::pair", "::std::tuple"))))))
           let holder qualType(hasCanonicalType(recordType(hasDeclaration(classTemplateSpecializationDecl(unless(hasName("::std::type_identity")), hasAnyTemplateArgument(refersToType(pair)))))))
           let held qualType(anyOf(pair, holder))
           let field qualType(anyOf(held, references(held)))
-          let signature functionDecl(unless(isImplicit()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(ofClass(isLambda()))), unless(cxxMethodDecl(isOverride())))
+          let signature functionDecl(user, unless(isImplicit()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(ofClass(isLambda()))), unless(cxxMethodDecl(isOverride())))
           match functionDecl(signature, returns(field)).bind("return")
-          match parmVarDecl(hasType(field), hasDeclContext(signature)).bind("parameter")
-          match fieldDecl(hasType(field), unless(isImplicit()), unless(isInstantiated())).bind("field")
+          match parmVarDecl(user, hasType(field), hasDeclContext(signature)).bind("parameter")
+          match fieldDecl(user, hasType(field), unless(isImplicit()), unless(isInstantiated())).bind("field")
       Diagnostic:
           - BindName: return
             Message: '`std::pair` or `std::tuple` in a return, return an aggregate naming each field'
@@ -444,9 +446,10 @@ CustomChecks:
     # Programs declare `main` or the libFuzzer entry point
     - Name: library-output
       Query: |-
+          let user unless(isExpansionInSystemHeader())
           let program hasAncestor(translationUnitDecl(anyOf(has(functionDecl(isMain())), has(linkageSpecDecl(has(functionDecl(hasName("LLVMFuzzerTestOneInput"))))))))
-          match callExpr(callee(functionDecl(hasAnyName("::std::print", "::std::println", "::puts", "::fputs", "::putchar", "::fputc", "::perror"))), unless(program)).bind("output")
-          match declRefExpr(to(varDecl(hasAnyName("::std::cout", "::std::cerr", "::std::clog", "::std::wcout", "::std::wcerr", "::std::wclog"))), unless(program)).bind("output")
+          match callExpr(user, callee(functionDecl(hasAnyName("::std::print", "::std::println", "::puts", "::fputs", "::putchar", "::fputc", "::perror"))), unless(program)).bind("output")
+          match declRefExpr(user, to(varDecl(hasAnyName("::std::cout", "::std::cerr", "::std::clog", "::std::wcout", "::std::wcerr", "::std::wclog"))), unless(program)).bind("output")
       Diagnostic: [{ BindName: output, Message: 'Output written in library code, return the value or the failure for its caller to report' }]
 
     # --- [ENUMERATIONS]
@@ -459,12 +462,12 @@ CustomChecks:
           let case ignoringParenImpCasts(declRefExpr(to(enumConstantDecl(hasDeclContext(kind)))))
           let first ignoringParenImpCasts(binaryOperator(hasOperatorName("=="), hasLHS(held), hasRHS(case)))
           let second ignoringParenImpCasts(binaryOperator(hasOperatorName("=="), hasLHS(again), hasRHS(case)))
-          match conditionalOperator(hasCondition(first), hasFalseExpression(ignoringParenImpCasts(conditionalOperator(hasCondition(second)))), unless(hasParent(conditionalOperator(hasCondition(ignoringParenImpCasts(binaryOperator(hasOperatorName("=="), hasRHS(case))))))), unless(isExpansionInSystemHeader())).bind("chain")
+          match conditionalOperator(unless(isExpansionInSystemHeader()), hasCondition(first), hasFalseExpression(ignoringParenImpCasts(conditionalOperator(hasCondition(second)))), unless(hasParent(conditionalOperator(hasCondition(ignoringParenImpCasts(binaryOperator(hasOperatorName("=="), hasRHS(case)))))))).bind("chain")
       Diagnostic: [{ BindName: chain, Message: 'Enumerators compared in a chain hide one added later, return from each case of a `switch` without `default`' }]
     - Name: enumerator-fallback
       Query: |-
           let arms hasArgument(0, ignoringImplicit(expr(hasType(cxxRecordDecl(hasAnyBase(hasType(cxxRecordDecl(isLambda()))))))))
-          match callExpr(callee(functionDecl(hasName("::magic_enum::enum_switch"))), unless(isExpansionInSystemHeader()), arms, unless(isInTemplateInstantiation())).bind("site")
+          match callExpr(unless(isExpansionInSystemHeader()), callee(functionDecl(hasName("::magic_enum::enum_switch"))), arms, unless(isInTemplateInstantiation())).bind("site")
       Diagnostic: [{ BindName: site, Message: '`enum_switch` answers in silence for an enumerator no arm takes, return from each case of a `switch` without `default`' }]
     - Name: positional-table
       Query: |-
@@ -472,14 +475,14 @@ CustomChecks:
           let index ignoringParenImpCasts(expr(anyOf(kinded, callExpr(callee(functionDecl(hasName("::std::to_underlying"))), hasArgument(0, kinded)), explicitCastExpr(hasSourceExpression(ignoringParenImpCasts(expr(anyOf(kinded, callExpr(callee(functionDecl(hasName("::std::to_underlying"))), hasArgument(0, kinded))))))))))
           let naming cxxRecordDecl(has(fieldDecl(hasType(qualType(hasCanonicalType(enumType(hasDeclaration(enumDecl(equalsBoundNode("kind"))))))))))
           let named classTemplateSpecializationDecl(hasTemplateArgument(0, refersToType(hasCanonicalType(hasDeclaration(naming)))))
-          match cxxOperatorCallExpr(hasOverloadedOperatorName("[]"), unless(isExpansionInSystemHeader()), hasArgument(1, index), hasArgument(0, ignoringParenImpCasts(declRefExpr(to(varDecl(isConstexpr(), hasType(qualType(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(hasName("::std::array"), unless(named))))))).bind("table"))))), unless(isInTemplateInstantiation())).bind("site")
+          match cxxOperatorCallExpr(unless(isExpansionInSystemHeader()), hasOverloadedOperatorName("[]"), hasArgument(1, index), hasArgument(0, ignoringParenImpCasts(declRefExpr(to(varDecl(isConstexpr(), hasType(qualType(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(hasName("::std::array"), unless(named))))))).bind("table"))))), unless(isInTemplateInstantiation())).bind("site")
       Diagnostic:
           - BindName: site
             Message: 'Table indexed by an enumerator its rows do not name, return from each case of a `switch` without `default` or name the enumerator in each row'
     - Name: unscoped-enum
       Query: |-
           let c anyOf(allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl()))), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
-          match enumDecl(unless(isScoped()), unless(isExpansionInSystemHeader()), unless(c)).bind("enum")
+          match enumDecl(unless(isExpansionInSystemHeader()), unless(isScoped()), unless(c)).bind("enum")
       Diagnostic: [{ BindName: enum, Message: 'Unscoped enumeration outside a C declaration, declare an `enum class` over a stated underlying type' }]
 
     # --- [INTEROPERABILITY]
@@ -504,15 +507,16 @@ CustomChecks:
             Message: 'Pointer without nullability in a C declaration, declare it in a `clang assume_nonnull` region and qualify each level of a multi-level pointer'
     - Name: class-name-test
       Query: |-
+          let user unless(isExpansionInSystemHeader())
           let spelled callExpr(callee(functionDecl(hasAnyName("::class_getName", "::object_getClassName", "::NSStringFromClass"))))
           let name expr(ignoringParenImpCasts(expr(anyOf(spelled, declRefExpr(to(varDecl(hasInitializer(ignoringParenImpCasts(spelled)))))))))
-          match callExpr(callee(functionDecl(hasAnyName("::strcmp", "::strncmp", "::strcasecmp", "::strstr"))), hasAnyArgument(name)).bind("test")
-          match objcMessageExpr(hasAnySelector("isEqualToString:", "isEqual:", "hasPrefix:", "hasSuffix:", "containsString:"), anyOf(hasReceiver(name), hasArgument(0, name))).bind("test")
+          match callExpr(user, callee(functionDecl(hasAnyName("::strcmp", "::strncmp", "::strcasecmp", "::strstr"))), hasAnyArgument(name)).bind("test")
+          match objcMessageExpr(user, hasAnySelector("isEqualToString:", "isEqual:", "hasPrefix:", "hasSuffix:", "containsString:"), anyOf(hasReceiver(name), hasArgument(0, name))).bind("test")
       Diagnostic: [{ BindName: test, Message: 'Class told apart by its name, test it through `isKindOfClass:` on a class an `objc_runtime_visible` interface declares' }]
     - Name: objc-error-order
       Query: |-
           let errorPointer qualType(pointsTo(objcInterfaceDecl(hasName("::NSError"), isExpansionInSystemHeader())))
-          let read declRefExpr(to(varDecl(hasType(errorPointer)).bind("error"))).bind("read")
+          let read declRefExpr(unless(isExpansionInSystemHeader()), to(varDecl(hasType(errorPointer)).bind("error"))).bind("read")
           let input ignoringParenImpCasts(expr(equalsBoundNode("read")))
           let address unaryOperator(hasOperatorName("&"), hasUnaryOperand(ignoringParenImpCasts(declRefExpr(to(varDecl(equalsBoundNode("error")))))))
           let argument expr(hasType(qualType(pointsTo(qualType(errorPointer, unless(isConstQualified()))))), ignoringParenImpCasts(expr(anyOf(address, allOf(unless(callExpr()), has(expr(ignoringParenImpCasts(address))))))))
@@ -524,48 +528,50 @@ CustomChecks:
     # Source references bind to declarations. Host metadata can name a class directly
     - Name: runtime-binding
       Query: |-
+          let user unless(isExpansionInSystemHeader())
           let literal ignoringParenImpCasts(anyOf(stringLiteral(), objcStringLiteral(), declRefExpr(to(varDecl(hasInitializer(ignoringParenImpCasts(anyOf(stringLiteral(), objcStringLiteral()))))))))
-          match callExpr(callee(functionDecl(hasAnyName("::dlopen", "::dlmopen", "::dlsym", "::dlvsym", "::LoadLibraryA", "::LoadLibraryW", "::LoadLibraryExA", "::LoadLibraryExW", "::GetProcAddress", "::NSClassFromString", "::NSSelectorFromString", "::NSProtocolFromString", "::objc_getClass", "::objc_getMetaClass", "::objc_getProtocol", "::objc_getRequiredClass", "::objc_lookUpClass", "::sel_getUid", "::sel_registerName", "::CFBundleGetDataPointerForName", "::CFBundleGetDataPointersForNames", "::CFBundleGetFunctionPointerForName", "::CFBundleGetFunctionPointersForNames"))), hasAnyArgument(literal)).bind("binding")
-          match objcMessageExpr(hasAnySelector("valueForKey:", "valueForKeyPath:"), hasArgument(0, literal)).bind("binding")
-          match objcMessageExpr(hasAnySelector("setValue:forKey:", "setValue:forKeyPath:"), hasArgument(1, literal)).bind("binding")
+          match callExpr(user, callee(functionDecl(hasAnyName("::dlopen", "::dlmopen", "::dlsym", "::dlvsym", "::LoadLibraryA", "::LoadLibraryW", "::LoadLibraryExA", "::LoadLibraryExW", "::GetProcAddress", "::NSClassFromString", "::NSSelectorFromString", "::NSProtocolFromString", "::objc_getClass", "::objc_getMetaClass", "::objc_getProtocol", "::objc_getRequiredClass", "::objc_lookUpClass", "::sel_getUid", "::sel_registerName", "::CFBundleGetDataPointerForName", "::CFBundleGetDataPointersForNames", "::CFBundleGetFunctionPointerForName", "::CFBundleGetFunctionPointersForNames"))), hasAnyArgument(literal)).bind("binding")
+          match objcMessageExpr(user, hasAnySelector("valueForKey:", "valueForKeyPath:"), hasArgument(0, literal)).bind("binding")
+          match objcMessageExpr(user, hasAnySelector("setValue:forKey:", "setValue:forKeyPath:"), hasArgument(1, literal)).bind("binding")
       Diagnostic: [{ BindName: binding, Message: 'Symbol bound by name at run time, name it in code' }]
     - Name: variadic-implementation
       Query: |-
           let variadic ignoringParenCasts(declRefExpr(to(functionDecl(isVariadic()))))
-          match callExpr(callee(functionDecl(hasAnyName("::class_addMethod", "::class_replaceMethod", "::method_setImplementation"))), hasAnyArgument(variadic)).bind("install")
+          match callExpr(unless(isExpansionInSystemHeader()), callee(functionDecl(hasAnyName("::class_addMethod", "::class_replaceMethod", "::method_setImplementation"))), hasAnyArgument(variadic)).bind("install")
       Diagnostic: [{ BindName: install, Message: 'Variadic function installed as a method, declare it with the signature of the method it replaces' }]
 
     # --- [LIFETIMES]
 
     - Name: atomic-order
       Query: |-
+          let user unless(isExpansionInSystemHeader())
           let atomic qualType(hasCanonicalType(hasDeclaration(namedDecl(hasAnyName("::std::atomic", "::std::atomic_ref", "::std::atomic_flag")))))
-          match callExpr(hasAnyArgument(cxxDefaultArgExpr(hasType(qualType(hasDeclaration(enumDecl(hasName("::std::memory_order"))))))), unless(isExpansionInSystemHeader())).bind("operation")
-          match cxxOperatorCallExpr(hasArgument(0, ignoringParenImpCasts(expr(hasType(atomic))))).bind("operation")
-          match cxxMemberCallExpr(callee(cxxConversionDecl()), on(ignoringParenImpCasts(expr(hasType(atomic))))).bind("operation")
+          match callExpr(user, hasAnyArgument(cxxDefaultArgExpr(hasType(qualType(hasDeclaration(enumDecl(hasName("::std::memory_order")))))))).bind("operation")
+          match cxxOperatorCallExpr(user, hasArgument(0, ignoringParenImpCasts(expr(hasType(atomic))))).bind("operation")
+          match cxxMemberCallExpr(user, callee(cxxConversionDecl()), on(ignoringParenImpCasts(expr(hasType(atomic))))).bind("operation")
       Diagnostic: [{ BindName: operation, Message: 'Atomic operation stating no order, name its `std::memory_order`' }]
     - Name: copying-move
       Query: |-
           let copies cxxRecordDecl(hasMethod(cxxConstructorDecl(isCopyConstructor(), isUserProvided())), unless(hasMethod(cxxConstructorDecl(isMoveConstructor()))))
-          match callExpr(argumentCountIs(1), callee(functionDecl(hasName("::std::move"))), hasArgument(0, expr(hasType(copies))), unless(isExpansionInSystemHeader()), unless(isInTemplateInstantiation())).bind("call")
+          match callExpr(unless(isExpansionInSystemHeader()), argumentCountIs(1), callee(functionDecl(hasName("::std::move"))), hasArgument(0, expr(hasType(copies))), unless(isInTemplateInstantiation())).bind("call")
       Diagnostic: [{ BindName: call, Message: 'Type has no move constructor, so `std::move` copies it, remove the call or build the object in place' }]
     # Types that delete both their copy and their move keep one identity, so a fixed member costs them nothing
     - Name: fixed-member
       Query: |-
           let pinned cxxRecordDecl(has(cxxConstructorDecl(isCopyConstructor(), isDeleted())), unless(has(cxxConstructorDecl(isMoveConstructor(), unless(isDeleted())))))
-          match fieldDecl(hasType(qualType(anyOf(hasCanonicalType(referenceType()), isConstQualified()))), hasParent(cxxRecordDecl(unless(isLambda()), unless(isExpansionInSystemHeader()), unless(pinned)))).bind("member")
+          match fieldDecl(unless(isExpansionInSystemHeader()), hasType(qualType(anyOf(hasCanonicalType(referenceType()), isConstQualified()))), hasParent(cxxRecordDecl(unless(isLambda()), unless(isExpansionInSystemHeader()), unless(pinned)))).bind("member")
       Diagnostic: [{ BindName: member, Message: 'Reference or `const` member of a copyable or movable type, hold a value, a `std::reference_wrapper` or a view' }]
     # Explicit object parameters carry the closure's value category into capture access
     - Name: lambda-state
       Query: |-
-          match cxxMethodDecl(ofClass(isLambda()), hasOverloadedOperatorName("()"), unless(isConst()), unless(isExplicitObjectMemberFunction()), unless(isStaticStorageClass()), unless(isTemplateInstantiation())).bind("call")
+          match cxxMethodDecl(unless(isExpansionInSystemHeader()), ofClass(isLambda()), hasOverloadedOperatorName("()"), unless(isConst()), unless(isExplicitObjectMemberFunction()), unless(isStaticStorageClass()), unless(isTemplateInstantiation())).bind("call")
       Diagnostic: [{ BindName: call, Message: '`mutable` lambda keeping state between calls, pass the state in and return its successor, or consume captures through `this auto&& self`' }]
     # Declared moves delete implicit copies. Implicit copy definitions can appear only on first use
     - Name: special-members
       Query: |-
           let custom cxxMethodDecl(isUserProvided(), anyOf(cxxDestructorDecl(), cxxConstructorDecl(isCopyConstructor()), isCopyAssignmentOperator()))
           let memberwise cxxMethodDecl(isImplicit(), unless(isDeleted()), anyOf(cxxConstructorDecl(isCopyConstructor()), isCopyAssignmentOperator()))
-          match cxxRecordDecl(isDefinition(), unless(isExpansionInSystemHeader()), unless(isLambda()), hasMethod(custom), hasMethod(memberwise)).bind("class")
+          match cxxRecordDecl(unless(isExpansionInSystemHeader()), isDefinition(), unless(isLambda()), hasMethod(custom), hasMethod(memberwise)).bind("class")
       Diagnostic: [{ BindName: class, Message: 'Memberwise copy beside a custom destructor or copy, delete the copy operations or define each one beside the release it pairs with' }]
     - Name: static-local-state
       Query: |-
@@ -573,15 +579,16 @@ CustomChecks:
           let published qualType(hasCanonicalType(atomicType(hasValueType(qualType(hasCanonicalType(pointerType(pointee(isConstQualified()))))))))
           let publication hasType(qualType(hasCanonicalType(recordType(hasDeclaration(recordDecl(has(fieldDecl(hasType(published)))))))))
           let stable allOf(c, anyOf(hasType(isConstQualified()), hasThreadStorageDuration(), publication))
-          match varDecl(isStaticLocal(), unless(isConstexpr()), unless(hasAttr("attr::NoDestroy")), unless(stable), unless(isInstantiated())).bind("variable")
+          match varDecl(unless(isExpansionInSystemHeader()), isStaticLocal(), unless(isConstexpr()), unless(hasAttr("attr::NoDestroy")), unless(stable), unless(isInstantiated())).bind("variable")
       Diagnostic: [{ BindName: variable, Message: 'Static local variable, declare it `constexpr` or pass its state as an argument' }]
     - Name: stop-aware-thread
       Query: |-
+          let user unless(isExpansionInSystemHeader())
           let c hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl())))))))
-          match typeLoc(loc(qualType(hasDeclaration(cxxRecordDecl(hasName("::std::thread"))))), unless(hasParent(nestedNameSpecifierLoc()))).bind("thread")
-          match cxxMemberCallExpr(callee(cxxMethodDecl(hasName("detach"), ofClass(hasAnyName("::std::thread", "::std::jthread"))))).bind("detach")
-          match callExpr(callee(functionDecl(hasAnyName("::std::async", "::pthread_create", "::pthread_detach"))), unless(c)).bind("launch")
-          match callExpr(callee(functionDecl(hasAnyName("::std::this_thread::sleep_for", "::std::this_thread::sleep_until", "::sleep", "::usleep", "::nanosleep"))), unless(c)).bind("sleep")
+          match typeLoc(user, loc(qualType(hasDeclaration(cxxRecordDecl(hasName("::std::thread"))))), unless(hasParent(nestedNameSpecifierLoc()))).bind("thread")
+          match cxxMemberCallExpr(user, callee(cxxMethodDecl(hasName("detach"), ofClass(hasAnyName("::std::thread", "::std::jthread"))))).bind("detach")
+          match callExpr(user, callee(functionDecl(hasAnyName("::std::async", "::pthread_create", "::pthread_detach"))), unless(c)).bind("launch")
+          match callExpr(user, callee(functionDecl(hasAnyName("::std::this_thread::sleep_for", "::std::this_thread::sleep_until", "::sleep", "::usleep", "::nanosleep"))), unless(c)).bind("sleep")
       Diagnostic:
           - BindName: thread
             Message: '`std::thread`, start a `std::jthread` whose work reads its `std::stop_token`'
@@ -597,42 +604,44 @@ CustomChecks:
     # Assignments return the operand they change, an increment the value it replaces, `bugprone-unused-return-value` reports a discarded outcome type, and an assertion expecting a throw casts the expression it runs to `void`
     - Name: discarded-result
       Query: |-
+          let user unless(isExpansionInSystemHeader())
           let called callExpr(callee(functionDecl(unless(isImplicit()), unless(returns(hasCanonicalType(anyOf(qualType(voidType()), qualType(referenceType()))))), unless(hasAnyOverloadedOperatorName("=", "++", "--")), unless(isExpansionInSystemHeader())))).bind("call")
           let outcome functionDecl(returns(hasCanonicalType(hasDeclaration(namedDecl(hasAnyName("::std::error_code", "::std::error_condition", "::std::errc", "::std::expected", "::boost::system::error_code", "::std::optional", "::std::unique_ptr"))))))
           let result callExpr(called, unless(callee(outcome)))
           let thrower anyOf(isExpandedFromMacro("INTERNAL_CATCH_THROWS"), isExpandedFromMacro("INTERNAL_CATCH_THROWS_AS"), isExpandedFromMacro("INTERNAL_CATCH_THROWS_STR_MATCHES"), isExpandedFromMacro("INTERNAL_CATCH_THROWS_MATCHES"))
           let voided explicitCastExpr(hasCastKind("CK_ToVoid"), hasSourceExpression(ignoringImplicit(callExpr(callee(outcome)).bind("call"))), unless(thrower))
           let discarded expr(ignoringImplicit(anyOf(result, explicitCastExpr(hasCastKind("CK_ToVoid"), hasSourceExpression(ignoringImplicit(result))), voided)))
-          match compoundStmt(unless(hasParent(stmtExpr())), forEach(discarded))
-          match caseStmt(forEach(expr(discarded.bind("site"), unless(hasParent(caseStmt(hasCaseConstant(equalsBoundNode("site"))))))))
-          match stmt(anyOf(defaultStmt(), labelStmt()), has(discarded))
-          match ifStmt(eachOf(hasThen(discarded), hasElse(discarded)))
-          match forStmt(eachOf(hasLoopInit(discarded), hasIncrement(discarded), hasBody(discarded)))
-          match whileStmt(hasBody(discarded))
-          match doStmt(hasBody(discarded))
-          match cxxForRangeStmt(hasBody(discarded))
-          match cxxOperatorCallExpr(hasOverloadedOperatorName("="), hasArgument(0, ignoringParenImpCasts(declRefExpr(to(varDecl(hasName("::std::ignore")))))), hasArgument(1, ignoringImplicit(called)))
+          match compoundStmt(user, unless(hasParent(stmtExpr())), forEach(discarded))
+          match caseStmt(user, forEach(expr(discarded.bind("site"), unless(hasParent(caseStmt(hasCaseConstant(equalsBoundNode("site"))))))))
+          match stmt(user, anyOf(defaultStmt(), labelStmt()), has(discarded))
+          match ifStmt(user, eachOf(hasThen(discarded), hasElse(discarded)))
+          match forStmt(user, eachOf(hasLoopInit(discarded), hasIncrement(discarded), hasBody(discarded)))
+          match whileStmt(user, hasBody(discarded))
+          match doStmt(user, hasBody(discarded))
+          match cxxForRangeStmt(user, hasBody(discarded))
+          match cxxOperatorCallExpr(user, hasOverloadedOperatorName("="), hasArgument(0, ignoringParenImpCasts(declRefExpr(to(varDecl(hasName("::std::ignore")))))), hasArgument(1, ignoringImplicit(called)))
       Diagnostic: [{ BindName: call, Message: 'Discarded result, read it or return `void`' }]
     - Name: eager-fallback
       Query: |-
           let owning cxxRecordDecl(hasAnyName("::std::basic_string", "::std::vector", "::std::map", "::std::shared_ptr", "::std::unique_ptr", "::std::function"))
           let built qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(owning))))
           let makes expr(anyOf(callExpr(hasType(built), unless(callee(functionDecl(hasAnyName("::std::move", "::std::forward")))), unless(cxxOperatorCallExpr(hasAnyOverloadedOperatorName("*", "->", "[]")))), cxxConstructExpr(hasType(built), hasAnyArgument(ignoringImplicit(anyOf(declRefExpr(), callExpr(unless(callee(functionDecl(hasAnyName("::std::move", "::std::forward")))))))))))
-          match cxxMemberCallExpr(callee(cxxMethodDecl(hasAnyName("value_or", "error_or"))), has(materializeTemporaryExpr(hasDescendant(makes))), unless(isExpansionInSystemHeader())).bind("call")
+          match cxxMemberCallExpr(unless(isExpansionInSystemHeader()), callee(cxxMethodDecl(hasAnyName("value_or", "error_or"))), has(materializeTemporaryExpr(hasDescendant(makes)))).bind("call")
       Diagnostic: [{ BindName: call, Message: 'Fallback is built while the value is present, build it in the arm of a conditional that reads it' }]
     - Name: member-visit
       Query: |-
-          match callExpr(callee(functionDecl(hasName("::std::visit"))), argumentCountIs(2)).bind("call")
+          match callExpr(unless(isExpansionInSystemHeader()), callee(functionDecl(hasName("::std::visit"))), argumentCountIs(2)).bind("call")
       Diagnostic: [{ BindName: call, Message: "Call to `std::visit` over one variant, call the variant's `visit` member" }]
     - Name: named-discard
       Query: |-
+          let user unless(isExpansionInSystemHeader())
           let outcome qualType(hasCanonicalType(hasDeclaration(namedDecl(hasAnyName("::std::expected", "::std::error_code")))))
           let dropped explicitCastExpr(hasCastKind("CK_ToVoid"), hasSourceExpression(expr(hasType(outcome)))).bind("site")
-          match varDecl(hasName("_"), hasType(outcome), unless(isExpansionInSystemHeader()), hasInitializer(ignoringImplicit(callExpr()))).bind("site")
-          match conditionalOperator(unless(isExpansionInSystemHeader()), eachOf(hasTrueExpression(ignoringParens(dropped)), hasFalseExpression(ignoringParens(dropped))))
+          match varDecl(user, hasName("_"), hasType(outcome), hasInitializer(ignoringImplicit(callExpr()))).bind("site")
+          match conditionalOperator(user, eachOf(hasTrueExpression(ignoringParens(dropped)), hasFalseExpression(ignoringParens(dropped))))
           let computed ignoringParenImpCasts(expr(anyOf(callExpr(callee(functionDecl(hasAnyName("::std::accumulate", "::std::reduce")))), cxxOperatorCallExpr(hasOverloadedOperatorName("()"), hasArgument(0, ignoringImplicit(declRefExpr(to(varDecl(hasAnyName("::std::ranges::fold_left", "::std::ranges::fold_left_first", "::std::ranges::fold_left_with_iter", "::std::ranges::fold_right", "::std::ranges::any_of", "::std::ranges::all_of", "::std::ranges::none_of", "::std::ranges::find_if", "::std::ranges::find_if_not", "::std::ranges::count_if"))))))))))
-          match varDecl(hasName("_"), unless(isExpansionInSystemHeader()), hasInitializer(computed)).bind("pass")
-          match explicitCastExpr(unless(isExpansionInSystemHeader()), hasCastKind("CK_ToVoid"), hasSourceExpression(computed)).bind("pass")
+          match varDecl(user, hasName("_"), hasInitializer(computed)).bind("pass")
+          match explicitCastExpr(user, hasCastKind("CK_ToVoid"), hasSourceExpression(computed)).bind("pass")
       Diagnostic:
           - BindName: site
             Message: 'Outcome discarded under a name or a cast, return it or handle both of its arms'
@@ -641,7 +650,7 @@ CustomChecks:
     - Name: sentinel-return
       Query: |-
           let c anyOf(forCallable(functionDecl(isExternC())), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
-          match returnStmt(hasReturnValue(ignoringParenImpCasts(anyOf(unaryOperator(hasOperatorName("-"), hasUnaryOperand(ignoringParenImpCasts(integerLiteral(equals(1))))), declRefExpr(to(varDecl(hasAnyName("npos", "NSNotFound"))))))), unless(c)).bind("return")
+          match returnStmt(unless(isExpansionInSystemHeader()), hasReturnValue(ignoringParenImpCasts(anyOf(unaryOperator(hasOperatorName("-"), hasUnaryOperand(ignoringParenImpCasts(integerLiteral(equals(1))))), declRefExpr(to(varDecl(hasAnyName("npos", "NSNotFound"))))))), unless(c)).bind("return")
       Diagnostic: [{ BindName: return, Message: 'Sentinel return standing for absence or failure, return `std::optional` or `std::expected`' }]
     # Keep address extraction as `held ? &*held : nullptr`. Chaining `or_else` after a transformation would also run the fallback when the selected arm returns no value
     - Name: tested-optional
@@ -690,14 +699,15 @@ CustomChecks:
       Query: |-
           let program hasAncestor(translationUnitDecl(anyOf(has(functionDecl(isMain())), has(linkageSpecDecl(has(functionDecl(hasName("LLVMFuzzerTestOneInput"))))), hasDescendant(cxxConstructExpr(hasDeclaration(cxxConstructorDecl(ofClass(hasName("::Catch::AssertionHandler")))))))))
           let raised callExpr(callee(functionDecl(hasName("::std::rethrow_exception"))), hasArgument(0, ignoringImplicit(callExpr(callee(functionDecl(hasName("::std::make_exception_ptr")))))))
-          match expr(anyOf(cxxThrowExpr(), raised), unless(isExpansionInSystemHeader()), unless(program)).bind("throw")
+          match expr(unless(isExpansionInSystemHeader()), anyOf(cxxThrowExpr(), raised), unless(program)).bind("throw")
       Diagnostic: [{ BindName: throw, Message: '`throw` expression or rethrow of a fresh exception, return the failure through `std::expected`' }]
     - Name: throwing-member
       Query: |-
-          match callExpr(callee(cxxMethodDecl(hasName("at"), ofClass(anyOf(isInStdNamespace(), matchesName("^::immer::")))))).bind("element")
+          let user unless(isExpansionInSystemHeader())
+          match callExpr(user, callee(cxxMethodDecl(hasName("at"), ofClass(anyOf(isInStdNamespace(), matchesName("^::immer::")))))).bind("element")
           let outcomes cxxRecordDecl(hasAnyName("::std::optional", "::std::expected"))
-          match cxxMemberCallExpr(callee(cxxMethodDecl(hasName("value"))), on(hasType(hasCanonicalType(qualType(anyOf(hasDeclaration(outcomes), pointsTo(outcomes))))))).bind("outcome")
-          match callExpr(callee(functionDecl(hasAnyName("::std::stoi", "::std::stol", "::std::stoll", "::std::stoul", "::std::stoull", "::std::stof", "::std::stod", "::std::stold")))).bind("conversion")
+          match cxxMemberCallExpr(user, callee(cxxMethodDecl(hasName("value"))), on(hasType(hasCanonicalType(qualType(anyOf(hasDeclaration(outcomes), pointsTo(outcomes))))))).bind("outcome")
+          match callExpr(user, callee(functionDecl(hasAnyName("::std::stoi", "::std::stol", "::std::stoll", "::std::stoul", "::std::stoull", "::std::stof", "::std::stod", "::std::stold")))).bind("conversion")
       Diagnostic:
           - BindName: element
             Message: '`at` throwing on a missing element, test the bound and read through `operator[]`, or look up through `find`'
@@ -708,28 +718,30 @@ CustomChecks:
     # Variant indices can supply data, digests and keys. Comparisons, branches, subscripts and returned discriminants select alternatives
     - Name: type-test
       Query: |-
+          let user unless(isExpansionInSystemHeader())
           let indexed ignoringParenImpCasts(cxxMemberCallExpr(callee(cxxMethodDecl(hasName("index"), ofClass(hasName("::std::variant"))))).bind("test"))
-          match callExpr(callee(functionDecl(hasName("::std::holds_alternative")))).bind("test")
-          match binaryOperator(anyOf(isComparisonOperator(), hasAnyOperatorName("&&", "||")), hasEitherOperand(indexed))
-          match unaryOperator(hasOperatorName("!"), hasUnaryOperand(indexed))
-          match callExpr(callee(functionDecl(hasAnyName("::std::cmp_equal", "::std::cmp_not_equal", "::std::cmp_less", "::std::cmp_greater", "::std::cmp_less_equal", "::std::cmp_greater_equal"))), hasAnyArgument(indexed))
-          match switchStmt(hasCondition(indexed))
-          match ifStmt(hasCondition(indexed))
-          match conditionalOperator(hasCondition(indexed))
-          match arraySubscriptExpr(hasIndex(indexed))
-          match cxxOperatorCallExpr(hasOverloadedOperatorName("[]"), hasArgument(1, indexed))
-          match returnStmt(hasReturnValue(indexed))
+          match callExpr(user, callee(functionDecl(hasName("::std::holds_alternative")))).bind("test")
+          match binaryOperator(user, anyOf(isComparisonOperator(), hasAnyOperatorName("&&", "||")), hasEitherOperand(indexed))
+          match unaryOperator(user, hasOperatorName("!"), hasUnaryOperand(indexed))
+          match callExpr(user, callee(functionDecl(hasAnyName("::std::cmp_equal", "::std::cmp_not_equal", "::std::cmp_less", "::std::cmp_greater", "::std::cmp_less_equal", "::std::cmp_greater_equal"))), hasAnyArgument(indexed))
+          match switchStmt(user, hasCondition(indexed))
+          match ifStmt(user, hasCondition(indexed))
+          match conditionalOperator(user, hasCondition(indexed))
+          match arraySubscriptExpr(user, hasIndex(indexed))
+          match cxxOperatorCallExpr(user, hasOverloadedOperatorName("[]"), hasArgument(1, indexed))
+          match returnStmt(user, hasReturnValue(indexed))
       Diagnostic: [{ BindName: test, Message: 'Type test on a variant, fold the variant through its `visit` member' }]
     - Name: variant-access
       Query: |-
           let variant qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(classTemplateSpecializationDecl(hasName("::std::variant"))))))
-          match callExpr(callee(functionDecl(hasAnyName("::std::get", "::std::get_if"), hasParameter(0, hasType(qualType(anyOf(references(variant), pointsTo(variant)))))))).bind("access")
+          match callExpr(unless(isExpansionInSystemHeader()), callee(functionDecl(hasAnyName("::std::get", "::std::get_if"), hasParameter(0, hasType(qualType(anyOf(references(variant), pointsTo(variant)))))))).bind("access")
       Diagnostic: [{ BindName: access, Message: 'Alternative read through `std::get` or `std::get_if`, fold the variant through its `visit` member' }]
 
     # --- [RANGES]
 
     - Name: dangling-member-projection
       Query: |-
+          let user unless(isExpansionInSystemHeader())
           let transform cxxOperatorCallExpr(hasOverloadedOperatorName("()"), hasArgument(0, ignoringImplicit(declRefExpr(to(varDecl(hasName("::std::ranges::views::transform")))))))
           let row cxxRecordDecl(declaresSameEntityAsBoundNode("owner"))
           let prvalue qualType(hasCanonicalType(recordType(hasDeclaration(row))))
@@ -737,11 +749,12 @@ CustomChecks:
           let producer expr(anyOf(declRefExpr(to(functionDecl(returns(prvalue)))), lambdaExpr(hasType(qualType(hasDeclaration(cxxRecordDecl(hasMethod(cxxMethodDecl(hasOverloadedOperatorName("()"), returns(prvalue))))))))))
           let pipe cxxOperatorCallExpr(hasOverloadedOperatorName("|"))
           let produced expr(anyOf(cxxOperatorCallExpr(transform, hasArgument(2, ignoringImplicit(producer))), cxxOperatorCallExpr(pipe, hasArgument(1, ignoringImplicit(cxxOperatorCallExpr(transform, hasArgument(1, ignoringImplicit(producer))))))))
-          match cxxOperatorCallExpr(pipe, hasArgument(1, ignoringImplicit(cxxOperatorCallExpr(transform, hasArgument(1, ignoringImplicit(field))))), hasArgument(0, ignoringImplicit(produced)))
-          match cxxOperatorCallExpr(transform, hasArgument(2, ignoringImplicit(field)), hasArgument(1, ignoringImplicit(produced)))
+          match cxxOperatorCallExpr(user, pipe, hasArgument(1, ignoringImplicit(cxxOperatorCallExpr(transform, hasArgument(1, ignoringImplicit(field))))), hasArgument(0, ignoringImplicit(produced)))
+          match cxxOperatorCallExpr(user, transform, hasArgument(2, ignoringImplicit(field)), hasArgument(1, ignoringImplicit(produced)))
       Diagnostic: [{ BindName: projection, Message: 'Member projection leaves a dangling reference to a temporary range element, return the member by value' }]
     - Name: impure-step
       Query: |-
+          let user unless(isExpansionInSystemHeader())
           let pure declRefExpr(to(varDecl(hasAnyName("::std::ranges::views::transform", "::std::ranges::views::filter", "::std::ranges::views::take_while", "::std::ranges::views::drop_while", "::std::ranges::views::chunk_by", "::std::ranges::views::zip_transform", "::std::ranges::views::adjacent_transform", "::std::ranges::any_of", "::std::ranges::all_of", "::std::ranges::none_of", "::std::ranges::find_if", "::std::ranges::find_if_not", "::std::ranges::count_if", "::std::ranges::copy_if", "::std::ranges::remove_if", "::std::ranges::partition", "::std::ranges::stable_partition"))))
           let folds declRefExpr(to(varDecl(hasAnyName("::std::ranges::fold_left", "::std::ranges::fold_left_first", "::std::ranges::fold_left_with_iter", "::std::ranges::fold_right"))))
           let lazy expr(anyOf(callExpr(callee(functionDecl(hasName("::std::erase_if")))), cxxOperatorCallExpr(hasOverloadedOperatorName("()"), hasArgument(0, ignoringImplicit(pure)))))
@@ -752,8 +765,8 @@ CustomChecks:
           let growth cxxMethodDecl(hasAnyName("push_back", "emplace_back", "push_front", "emplace_front", "insert", "emplace", "try_emplace", "insert_or_assign", "append", "append_range", "insert_range", "erase", "clear", "pop_back", "pop_front", "resize"), unless(isConst()))
           let write expr(anyOf(binaryOperator(isAssignmentOperator(), hasLHS(state)), unaryOperator(hasAnyOperatorName("++", "--"), hasUnaryOperand(state)), cxxOperatorCallExpr(isAssignmentOperator(), hasArgument(0, state)), cxxOperatorCallExpr(hasAnyOverloadedOperatorName("++", "--"), hasArgument(0, state)), cxxMemberCallExpr(callee(growth), on(state))))
           let step ignoringImplicit(lambdaExpr(lambdaExpr().bind("step"), hasDescendant(expr(write).bind("write"))))
-          match callExpr(lazy, unless(isExpansionInSystemHeader()), hasAnyArgument(step)).bind("lazy")
-          match callExpr(fold, unless(isExpansionInSystemHeader()), hasAnyArgument(step)).bind("fold")
+          match callExpr(user, lazy, hasAnyArgument(step)).bind("lazy")
+          match callExpr(user, fold, hasAnyArgument(step)).bind("fold")
       Diagnostic:
           - BindName: lazy
             Message: 'Step of a view or predicate writes state outside itself, return what it computes and write in `std::ranges::for_each`'
@@ -772,7 +785,7 @@ CustomChecks:
           let access stmt(anyOf(arraySubscriptExpr(hasBase(ignoringParenImpCasts(bindable))), cxxOperatorCallExpr(hasOverloadedOperatorName("[]"), hasArgument(0, ignoringParenImpCasts(bindable))), callExpr(callee(functionDecl(hasAnyName("::std::get", "::std::get_if")))), unresolvedLookupExpr(hasAnyDeclaration(namedDecl(hasAnyName("::std::get", "::std::get_if"))))))
           let element typeLoc(loc(qualType(hasDeclaration(namedDecl(hasAnyName("::std::tuple_element", "::std::tuple_element_t", "::std::variant_alternative", "::std::variant_alternative_t"))))))
           let generated typeLoc(hasAncestor(parmVarDecl(hasDeclContext(functionDecl(hasBody(stmt(unless(hasDescendant(access)), unless(hasDescendant(element)))))))))
-          match typeLoc(loc(qualType(hasDeclaration(sequence))), unless(counted), unless(generated)).bind("sequence")
+          match typeLoc(unless(isExpansionInSystemHeader()), loc(qualType(hasDeclaration(sequence))), unless(counted), unless(generated)).bind("sequence")
       Diagnostic: [{ BindName: sequence, Message: 'Pack expanded through an index sequence, index the pack or bind a structured binding pack' }]
     # Loop conditions read control variables. Preserve per-element effects, writes through references and nonstandard containers without `std::ranges::to`
     - Name: loop-accumulator
@@ -783,10 +796,11 @@ CustomChecks:
           let reread hasDescendant(accumulated)
           let control anyOf(forStmt(equalsBoundNode("loop"), hasCondition(reread)), whileStmt(equalsBoundNode("loop"), hasCondition(reread)), doStmt(equalsBoundNode("loop"), hasCondition(reread)))
           let growth cxxMethodDecl(hasAnyName("push_back", "emplace_back", "push_front", "emplace_front", "insert", "emplace", "append", "append_range", "insert_range", "prepend_range"))
+          let mutating expr(unless(isExpansionInSystemHeader()), anyOf(binaryOperator(hasAnyOperatorName("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "=")), unaryOperator(hasAnyOperatorName("++", "--")), cxxOperatorCallExpr(hasAnyOverloadedOperatorName("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "=", "++", "--")), cxxMemberCallExpr(callee(growth))))
           let fold expr(anyOf(binaryOperator(hasAnyOperatorName("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="), hasLHS(ignoringParenImpCasts(accumulated))), unaryOperator(hasAnyOperatorName("++", "--"), hasUnaryOperand(ignoringParenImpCasts(accumulated))), cxxOperatorCallExpr(hasAnyOverloadedOperatorName("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "++", "--"), hasArgument(0, ignoringParenImpCasts(accumulated))), binaryOperator(hasOperatorName("="), hasLHS(ignoringParenImpCasts(accumulated)), hasRHS(reread)), cxxOperatorCallExpr(hasOverloadedOperatorName("="), hasArgument(0, ignoringParenImpCasts(accumulated)), hasArgument(1, reread)), cxxMemberCallExpr(callee(growth), on(ignoringParenImpCasts(accumulated)))))
           let read stmt(equalsBoundNode("loop"), hasDescendant(expr(accumulated, unless(hasAncestor(fold)))))
           let exits stmt(equalsBoundNode("loop"), hasDescendant(returnStmt(unless(hasAncestor(lambdaExpr(hasAncestor(stmt(equalsBoundNode("loop")))))))))
-          match expr(hasAncestor(stmt(anyOf(forStmt(), cxxForRangeStmt(), whileStmt(), doStmt())).bind("loop")), forEachDescendant(accumulator), fold, unless(hasAncestor(stmt(control))), unless(hasAncestor(read)), unless(hasAncestor(exits)), unless(c)).bind("step")
+          match expr(mutating, hasAncestor(stmt(anyOf(forStmt(), cxxForRangeStmt(), whileStmt(), doStmt())).bind("loop")), forEachDescendant(accumulator), fold, unless(hasAncestor(stmt(control))), unless(hasAncestor(read)), unless(hasAncestor(exits)), unless(c)).bind("step")
       Diagnostic: [{ BindName: step, Message: 'Loop accumulating into an outer variable, fold through a named reduction or collect with `std::ranges::to`' }]
     - Name: presence-filter
       Query: |-
@@ -795,7 +809,7 @@ CustomChecks:
           let tests lambdaExpr(hasDescendant(compoundStmt(statementCountIs(1), has(returnStmt(hasReturnValue(ignoringImplicit(expr(null))))))))
           let filter cxxOperatorCallExpr(hasOverloadedOperatorName("()"), hasArgument(0, ignoringImplicit(declRefExpr(to(varDecl(hasName("::std::ranges::views::filter")))))), hasArgument(1, ignoringImplicit(expr(tests))))
           let pipe cxxOperatorCallExpr(hasOverloadedOperatorName("|"))
-          match cxxOperatorCallExpr(pipe, hasArgument(1, ignoringImplicit(filter)), hasArgument(0, ignoringImplicit(anyOf(transform, cxxOperatorCallExpr(pipe, hasArgument(1, ignoringImplicit(transform))))))).bind("pipe")
+          match cxxOperatorCallExpr(unless(isExpansionInSystemHeader()), pipe, hasArgument(1, ignoringImplicit(filter)), hasArgument(0, ignoringImplicit(anyOf(transform, cxxOperatorCallExpr(pipe, hasArgument(1, ignoringImplicit(transform))))))).bind("pipe")
       Diagnostic: [{ BindName: pipe, Message: 'Filter tests presence after a projection and runs the projection again, return `std::optional` from it and pipe `std::views::join`' }]
 
     # --- [TYPE_ACCESS]
@@ -805,28 +819,30 @@ CustomChecks:
       Query: |-
           let foreign callExpr(callee(functionDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))))
           let receiver memberExpr(hasParent(cxxMemberCallExpr(callee(cxxMethodDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))))))
-          match cxxConstCastExpr(unless(hasParent(foreign)), unless(hasParent(implicitCastExpr(hasParent(foreign)))), unless(hasParent(receiver)), unless(hasParent(parenExpr(hasParent(receiver))))).bind("cast")
+          match cxxConstCastExpr(unless(isExpansionInSystemHeader()), unless(hasParent(foreign)), unless(hasParent(implicitCastExpr(hasParent(foreign)))), unless(hasParent(receiver)), unless(hasParent(parenExpr(hasParent(receiver))))).bind("cast")
       Diagnostic: [{ BindName: cast, Message: '`const_cast` outside an argument or receiver of a system header function, take the object through a mutable reference from its owner' }]
     - Name: object-pointer-bit-cast
       Query: |-
           let pointer qualType(anyOf(hasCanonicalType(pointerType()), hasCanonicalType(objcObjectPointerType())))
           let functionPointer qualType(hasCanonicalType(pointerType(pointee(functionType()))))
           let sdkAddress allOf(hasType(qualType(hasCanonicalType(pointerType(pointee(voidType()))))), hasParent(callExpr(callee(functionDecl(isExpansionInSystemHeader())))))
-          match callExpr(callee(functionDecl(hasName("::std::bit_cast"))), hasType(pointer), hasArgument(0, expr(hasType(pointer))), unless(allOf(hasArgument(0, expr(hasType(functionPointer))), anyOf(hasType(functionPointer), sdkAddress)))).bind("cast")
+          match callExpr(unless(isExpansionInSystemHeader()), callee(functionDecl(hasName("::std::bit_cast"))), hasType(pointer), hasArgument(0, expr(hasType(pointer))), unless(allOf(hasArgument(0, expr(hasType(functionPointer))), anyOf(hasType(functionPointer), sdkAddress)))).bind("cast")
       Diagnostic: [{ BindName: cast, Message: 'Object pointer read through `std::bit_cast`, model the pointed-to value and its lifetime' }]
     # SDK objects can implement additional interfaces. Template instantiations resolve dependent cast destinations to their canonical types
     - Name: rtti
       Query: |-
+          let user unless(isExpansionInSystemHeader())
           let typeInfo qualType(hasDeclaration(cxxRecordDecl(hasName("::std::type_info"))))
           let foreign cxxRecordDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))
           let extension cxxRecordDecl(hasAnyBase(hasType(foreign)), hasMethod(isPure()))
           let capability cxxRecordDecl(anyOf(foreign, extension))
-          match cxxDynamicCastExpr(unless(isTypeDependent()), unless(hasDestinationType(qualType(hasCanonicalType(anyOf(pointsTo(capability), references(capability))))))).bind("query")
-          match expr(hasType(typeInfo), unless(anyOf(declRefExpr(), memberExpr(), callExpr(), castExpr(), parenExpr(), unaryOperator(), binaryOperator(), conditionalOperator(), binaryConditionalOperator(), opaqueValueExpr(), cxxDefaultArgExpr(), materializeTemporaryExpr(), exprWithCleanups(), constantExpr(), substNonTypeTemplateParmExpr()))).bind("query")
+          match cxxDynamicCastExpr(user, unless(isTypeDependent()), unless(hasDestinationType(qualType(hasCanonicalType(anyOf(pointsTo(capability), references(capability))))))).bind("query")
+          match expr(user, hasType(typeInfo), unless(anyOf(declRefExpr(), memberExpr(), callExpr(), castExpr(), parenExpr(), unaryOperator(), binaryOperator(), conditionalOperator(), binaryConditionalOperator(), opaqueValueExpr(), cxxDefaultArgExpr(), materializeTemporaryExpr(), exprWithCleanups(), constantExpr(), substNonTypeTemplateParmExpr()))).bind("query")
       Diagnostic: [{ BindName: query, Message: 'Run-time type query, fold a variant through its `visit` member or dispatch through a virtual member' }]
     - Name: sdk-enum-cast
       Query: |-
-          let target enumDecl(unless(isExpansionInSystemHeader()))
+          let user unless(isExpansionInSystemHeader())
+          let target enumDecl(user)
           let sdk enumDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))
           let native ignoringParenImpCasts(expr(hasType(qualType(hasCanonicalType(enumType(hasDeclaration(sdk)))))))
           let limited callExpr(callee(functionDecl(hasName("::std::clamp"))), hasArgument(0, native))
@@ -835,13 +851,13 @@ CustomChecks:
           let numeric explicitCastExpr(hasDestinationType(qualType(isInteger())), anyOf(allOf(hasCastKind("CK_IntegralCast"), hasSourceExpression(native)), allOf(hasCastKind("CK_NoOp"), hasSourceExpression(ignoringParens(converted)))))
           let mapped qualType(hasCanonicalType(enumType(hasDeclaration(target))))
           let source ignoringParenImpCasts(expr(anyOf(native, limited, ordinal, numeric)))
-          match explicitCastExpr(anyOf(cxxStaticCastExpr(), cxxFunctionalCastExpr(), cStyleCastExpr()), hasDestinationType(mapped), hasSourceExpression(source)).bind("cast")
-          match callExpr(callee(functionDecl(hasName("::std::bit_cast"))), hasType(mapped), hasArgument(0, source)).bind("cast")
+          match explicitCastExpr(user, anyOf(cxxStaticCastExpr(), cxxFunctionalCastExpr(), cStyleCastExpr()), hasDestinationType(mapped), hasSourceExpression(source)).bind("cast")
+          match callExpr(user, callee(functionDecl(hasName("::std::bit_cast"))), hasType(mapped), hasArgument(0, source)).bind("cast")
       Diagnostic: [{ BindName: cast, Message: 'SDK enumeration cast to a separate set of cases, map the named SDK values and handle new SDK cases' }]
     - Name: union-access
       Query: |-
           let union qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(cxxRecordDecl(isUnion(), unless(allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl())))), unless(isExpansionInSystemHeader()))))))
-          match memberExpr(hasObjectExpression(hasType(qualType(anyOf(union, pointsTo(union)))))).bind("access")
+          match memberExpr(unless(isExpansionInSystemHeader()), hasObjectExpression(hasType(qualType(anyOf(union, pointsTo(union)))))).bind("access")
       Diagnostic: [{ BindName: access, Message: 'Union member access outside a C declaration, hold the cases in a `std::variant` and fold it through its `visit` member' }]
     # System type queries guard downcasts into their class hierarchy
     - Name: untested-downcast
@@ -852,7 +868,7 @@ CustomChecks:
           let tested expr(anyOf(query, hasDescendant(query)))
           let cast stmt(anyOf(equalsBoundNode("downcast"), hasDescendant(stmt(equalsBoundNode("downcast")))))
           let guarded anyOf(hasAncestor(conditionalOperator(hasCondition(tested), hasTrueExpression(cast))), hasAncestor(ifStmt(hasCondition(tested), hasThen(cast))), hasAncestor(binaryOperator(hasOperatorName("&&"), hasLHS(tested), hasRHS(cast))))
-          match cxxStaticCastExpr(hasCastKind("CK_BaseToDerived"), unless(isInTemplateInstantiation()), expr().bind("downcast"), unless(allOf(hasSourceExpression(object), guarded))).bind("cast")
+          match cxxStaticCastExpr(unless(isExpansionInSystemHeader()), hasCastKind("CK_BaseToDerived"), unless(isInTemplateInstantiation()), expr().bind("downcast"), unless(allOf(hasSourceExpression(object), guarded))).bind("cast")
       Diagnostic:
           - BindName: cast
             Message: 'Downcast through `static_cast` with no type test of the same object guarding it, test it through the type query its system header declares or fold a variant through its `visit` member'

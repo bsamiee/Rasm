@@ -55,8 +55,13 @@ inline auto material_chips::operator()(const Surface_state held) const -> Surfac
     const float3 draw = normal_quantile(unit_draws(pcg(uint3(sample.element, 1U, 0U))));
     const float2 way = sample.direction(held.stock);
     const float3 normal = metal::normalize(float3(tilt * resolved * draw.xy, 1.0F));
-    const Cloth_sample laid = Cloth_sample::lying(
-        fiber, float3(color) * lognormal(shade * resolved, draw.z), safe_normalize(float3(way, -metal::dot(way, normal.xy) / normal.z)), normal, 0.0F, 0.5F * fiber.roundness * fiber.roundness, sample.element);
+    const Cloth_sample laid = Cloth_sample::lying(fiber,
+        float3(color) * lognormal(shade * resolved, draw.z),
+        safe_normalize(float3(way, -metal::dot(way, normal.xy) / normal.z)),
+        normal,
+        0.0F,
+        0.5F * fiber.roundness * fiber.roundness,
+        sample.element);
     const Surface_state plate = (laid * cover).bedded(held);
     const auto towed = [&] {
         const Dual<2> phase = sample.offset() / tow_pitch;

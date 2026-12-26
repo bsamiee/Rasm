@@ -409,6 +409,7 @@ inline auto material_banded::operator()(const Surface_state held) const -> Surfa
     const Layer_grading laminated = Layer_grading::of(minerals[1].laminae, minerals[2].laminae, minerals[3].laminae, porosity.laminae);
     const float4 shares(0.0F, minerals[1].share, minerals[2].share, minerals[3].share);
     const float4 stops = M_LN2_F * float4(minerals[1].swing, minerals[2].swing, minerals[3].swing, porosity.swing);
+
     struct Rock_section {
         Stratigraphy_sample layers;
         Rock_texture texture;
@@ -416,6 +417,7 @@ inline auto material_banded::operator()(const Surface_state held) const -> Surfa
         float porous;
         float coarse;
     };
+
     const auto body_of = [&](const Rock_section section, const Rock_texture rock) {
         const float unmixed = 1.0F - (1.0F - rock.segregation) * (1.0F - section.coarse * (1.0F - section.lump.deviation * section.lump.deviation));
         return grained(grain, section.lump, mix_minerals(minerals, rock.parts, unmixed));
@@ -447,9 +449,10 @@ inline auto material_banded::operator()(const Surface_state held) const -> Surfa
             .kind = kind, .porosity = available, .share = filled_share(kind, available), .field = kind_stream(index), .count = present ? Steps<material_inclusion_scales>(kind.scales).count : 0U
         };
     };
-    const Rock_texture texture = fold_groups(Steps<material_banded_bodies>(), material_banded_inclusions, stained, sown, [&](const Inclusion_population population, const uint scale, const Rock_texture rock) {
-        return included(rock, population, scale, point, face);
-    });
+    const Rock_texture texture =
+        fold_groups(Steps<material_banded_bodies>(), material_banded_inclusions, stained, sown, [&](const Inclusion_population population, const uint scale, const Rock_texture rock) {
+            return included(rock, population, scale, point, face);
+        });
 
     const material_constituent mean = body_of(cut, texture);
     const auto seen_through = [&] {
@@ -460,8 +463,7 @@ inline auto material_banded::operator()(const Surface_state held) const -> Surfa
         const float3 scattering = extinction / (1.0F + absorption_ratio(float3(mean.color)));
         return layer_reflectance(extinction - scattering, scattering, float3(ground.color));
     };
-    const auto made = with<&material_constituent::color, &material_constituent::roughness>(
-        mean, clarity > 0.0F ? seen_through() : float3(mean.color), metal::max(mean.roughness, texture.roughness));
+    const auto made = with<&material_constituent::color, &material_constituent::roughness>(mean, clarity > 0.0F ? seen_through() : float3(mean.color), metal::max(mean.roughness, texture.roughness));
     const Layer lamina = cut.layers.lamina;
     const auto tread = [&] { return rise + along((saturate((lamina.place - 1.0F) / metal::max(riser, FLT_EPSILON) + 1.0F) - lamina.place) * lamina.thickness, face); };
     const auto weathered = [&] {

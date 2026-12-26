@@ -127,6 +127,7 @@ inline auto material_quilting::over(const Surface_state held, const Finish finis
         Dual<2> gathers;
         Dual<2> holes;
     };
+
     const metal::array<Strand_guide, 2> seams{{straight_guide(held.site, heading.x), straight_guide(held.site, heading.y)}};
     const float radius = 0.5F * yarn.diameter;
     const Seam sewn_in = fold(Steps<2U>(), Seam{Dual<2>(metal::any(pitch > 0.0F) ? loft : 0.0F), {}, {}}, [&](const uint index, const Seam below) {
@@ -146,9 +147,11 @@ inline auto material_quilting::over(const Surface_state held, const Finish finis
                 const Crease_profile hole{radius, stitch};
                 return Crease_profile{radius, pitch[index]}(seam.across) * max(hole(seam.along - end), hole(seam.along + end));
             };
-            return Seam{below.cushion * (1.0F - powr(max(middle, 0.0F), fullness)),
+            return Seam{
+                below.cushion * (1.0F - powr(max(middle, 0.0F), fullness)),
                 below.gathers + (pucker * gather * stitch > 0.0F ? gathered() : Dual<2>()),
-                radius * stitch * covering > 0.0F ? max(below.holes, pierced()) : below.holes};
+                radius * stitch * covering > 0.0F ? max(below.holes, pierced()) : below.holes
+            };
         };
         return pitch[index] > 0.0F ? pressed() : below;
     });
@@ -192,7 +195,8 @@ inline auto material_quilting::over(const Surface_state held, const Finish finis
             return pitch[index] > 0.0F ? crossed() : below;
         });
     };
-    return yarn.diameter > 0.0F ? sample_filtered_cloth<3U>(held.site, yarn.diameter, near, far).bedded(padded.with<&Surface_state::stock>(held.site)).template with<&Surface_state::stock>(held.stock) : padded;
+    return yarn.diameter > 0.0F ? sample_filtered_cloth<3U>(held.site, yarn.diameter, near, far).bedded(padded.with<&Surface_state::stock>(held.site)).template with<&Surface_state::stock>(held.stock)
+                                : padded;
 }
 
 inline auto material_quilting::operator()(const Surface_state held) const -> Surface_state {

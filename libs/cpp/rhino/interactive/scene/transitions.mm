@@ -271,7 +271,7 @@ auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
 auto restore(List& list) noexcept -> void { rest(list, &Value::initial); }
 
 auto set_list_values(
-    Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now, std::optional<const rhino_value_samples&> sampled)
+    const Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now, std::optional<const rhino_value_samples&> sampled)
     -> std::expected<void, values::Rhino_error> {
     return state.lists.copy(handle).and_then([&](const std::shared_ptr<List>& held_list) {
         return sampled ? values::require(first == 0U && given.empty(), values::Rhino_error::invalid).and_then([&] { return sample(*held_list, *sampled, now); })

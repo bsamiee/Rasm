@@ -59,10 +59,10 @@ devSandbox = {
 
 [LINKED_NAMES]:
 - `programs` names programs of `node_modules/.bin` and `.venv/bin` (`nx`, `tsc`, `vitest`), as their names stand in no file before an install
-- `drivers` links each toolchain's build programs (`cargo`, `dotnet`, `cmake`, `pnpm`, `uv`, and on Linux `swift` and `swiftc`) and `dev-setup`
-- `drivers` is on for Linux alone unless stated, as a Mac keeps dependency folders and real drivers for targets it alone runs
-- Forge links `npx`, `ty` and `docker` where a shell or the definition holds what they read
-- Checkers of named files (`ty`, `oxlint`) link on Linux alone, as a Mac's own dependency folders serve them in less time than a sync takes
+- `drivers` links build drivers (`cargo`, `dotnet`, `cmake`, `ninja`, `pnpm`, `uv`, `clang-tidy`/`clangd` with `llvm-sysroot`, Linux `swift`/`swiftc`)
+- `drivers` also links `dev-setup` and runs on Linux alone unless stated, as a Mac keeps dependency folders and real drivers for its own targets
+- Forge links `npx`, `ty`, `clang-tidy-cache` and `docker` where a shell or the definition holds what they read
+- Checkers of named files (`ty`, `oxlint`, `clang-tidy-cache`) link on Linux alone, as a Mac's dependency folders serve them faster than a sync
 - `hk` never links, and `BOATPARTY` in its configuration keeps each tool a step starts on the same machine
 - Files of its Node and Python steps go to a sandbox as one run where a checkout holds no `node_modules` or no generated `infra/sdks`
 - Programs a Nix shell supplies whole (`ruff`, `rustfmt`, `clang-format`) stay unlinked, and `bash`, `git`, `nix`, `sh` and `ssh` never link
@@ -94,8 +94,8 @@ Callers count as an agent or a terminal by a terminal on a standard stream or by
 [HOST]:
 - Commands run in a workspace on their calling machine only where a row of their definition names the host, on Linux alone
 - Workspaces take the sync as a sandbox does and run the rows naming the host, and a row that states nothing never runs on a machine
-- Commands take a workspace ahead of a sandbox where their past runs ended no later there, and at once where no sandbox is ready
-- Workspace commands run under a thread grant their kernel enforces, which starts at their past peak and grows to free threads while held back
+- Commands take a workspace when no sandbox is ready, their memory peak fits and no task waits for a CPU
+- Workspace commands run under a kernel thread grant starting at their past peak and growing to free threads across projects while held back
 - Workspace commands see their workspace at their caller's checkout root, in a user namespace where another owner's files read as nobody's
 - Workspaces are deleted with their folder by the rule that deletes a sandbox
 - Commands wait for a sandbox while a task of their machine waits for a CPU, or where under one thread is free
@@ -256,7 +256,7 @@ Files cross by Git's rules:
 - Settings changing a verdict, a cache key or a test result sit in the repository, as a sandbox reads no home folder's configuration
 
 [BASE]:
-- That helper builds a base Boat lacks, an aged one or one of another definition, in a checkout at a commit of its default remote branch
+- That helper builds a base Boat lacks, an aged one or one of another definition, from a clean checkout at the tip of its default remote branch
 - Each base builds on a new blank builder, saved while it runs and deleted after, so a base holds what its steps wrote alone
 - Builders attach no environment, so a base holds no credential
 - Failed builds keep the base before them, and refreshed bases reach sandboxes created after them alone
@@ -386,36 +386,32 @@ Forge panels read each measure for every machine from one source:
 |  [02]   | Busy CPU time, and its share in agent and tool processes        | Machine collector, by control group |
 |  [03]   | Nx run wall time, lookups that had to run                       | Nx run records                      |
 |  [04]   | Compiler store misses, errors and results another machine wrote | Nx run records, by sccache counters |
-|  [05]   | Sandbox preparation by phase, kind of start, spare use, repeats | `runs.jsonl` of `boatparty`         |
-|  [06]   | CPU steal of a run, machine speed, a split against its parts    | `runs.jsonl` of `boatparty`         |
-|  [07]   | Boat's starts of a day, starts by project, removals by reason   | `runs.jsonl` of `boatparty`         |
+|  [05]   | Sandbox preparation by phase, kind of start, spare use, repeats | `boatparty` OpenTelemetry export    |
+|  [06]   | CPU steal of a run, machine speed, a split against its parts    | `boatparty` OpenTelemetry export    |
+|  [07]   | Boat's starts of a day, starts by project, removals by reason   | `boatparty` OpenTelemetry export    |
 |  [08]   | Running sandboxes, their memory and disk, running time, events  | Boat's OpenTelemetry export         |
 |  [09]   | Duration and exit status of each agent command                  | Atuin, by each harness's hook       |
 |  [10]   | Units in their failed state                                     | Machine collector, from systemd     |
-|  [11]   | 1Password's requests against each limit                         | 1Password's own count, by Derby     |
 
 - Nx run records state where each run executed, so work that left a machine stays in its measure
 - Boat pushes account and sandbox metrics every 60 seconds, and lifecycle events as log records, to the public route of Forge's collector
 - Nx in a sandbox sends its run records to that route itself, as `[run.env]` names the route, a 2 s export timeout and the sandbox
-- Collectors count each line of `runs.jsonl` into metrics
+- `boatparty` exports spans and metrics directly to `OTEL_EXPORTER_OTLP_ENDPOINT`
 - Split calls count apart from sandbox runs, and a split's wall time over its parts' run time states what it saves
-- Derby reads 1Password's count with a call that uses no request
 - Dashboards hold their panels in sections by subject
-- Figures Boat's export states are read there, and `runs.jsonl` supplies what `boatparty` alone knows
+- Boat's export states sandbox and account figures, and `boatparty` exports what it alone knows
 - Figures are stored as metrics, and a log record holds one only where no metric states it
 - Measures show on panels alone: no alert rule exists, and nothing notifies a person or starts an agent
 - Use `docs/Infrastructure.md` for collectors and panels, and `docs/Nx.md` for run records
 
 [RECORDS]:
-- `runs.jsonl` in `~/.local/state/boatparty` holds one line per finished call of its machine, and `runs.jsonl.1` its lines before a rotation
+- `runs.jsonl` in `~/.local/state/boatparty` holds local run history for shard sizing, and `runs.jsonl.1` its lines before rotation
 - `at` is a call's start, and its command ran from `at` with `prep_seconds` to `at` with `seconds`, so overlaps count from command starts
-- `kind` tells a sandbox or workspace run (`run`), a program kept on its caller (`local`), a helper's start (`supply`), a `removal` and a split
-- `acquired` states where a run got its member: `own`, `spare`, `taken` from another checkout, `created`, or a `host` workspace
+- `kind` tells a sandbox run (`run`), served session (`serve`), local call (`local`), helper start (`supply`), `removal`, and split (`shards`)
+- `acquired` states where a run got its member: `own`, `spare`, `taken` from another checkout, or `created`
 - `error` is a failure of `boatparty` and `exit_code` its command's own, so a failed command with no `error` failed by its own code
 - `waited_seconds` is a wait for a member, with waits on a lock left out
 - `steps` names each step that ran and why, so a step that runs at every command shows there
-- `supply` lines hold Boat's day counts of starts, and `removal` lines a reason
-- Workspace runs state their thread grant's use: peak threads and periods their grant held them back
 - `boatparty status` lists what a project holds on its machine, and `boat list --json` what Boat holds for every machine
 
 [SYMPTOMS]:
@@ -430,9 +426,8 @@ Forge panels read each measure for every machine from one source:
 |  [06]   | Sandbox compiles what another built | Compiler store misses, Nx lookups that ran | Key input that differs, or no write credential  |
 |  [07]   | Starts used and no command served   | `supply` lines against `run` lines         | Helper starting what no command takes           |
 |  [08]   | Mac target fails through `run-on`   | Status 125 against its target's own status | Mac gave no result, or its session refused it   |
-|  [09]   | Switch fails at its secrets         | 1Password's requests against each limit    | Requests of its day used up by switches         |
-|  [10]   | Split call no faster than its whole | Split's wall time against its parts' time  | Uneven parts, or one part on a slow machine     |
-|  [11]   | Workspace program refuses a file    | Owner of that file                         | User namespace that maps its own user alone     |
+|  [09]   | Split call no faster than its whole | Split's wall time against its parts' time  | Uneven parts, or one part on a slow machine     |
+|  [10]   | Workspace program refuses a file    | Owner of that file                         | User namespace that maps its own user alone     |
 
 - Causes in a step or variable are fixed in its row's owner: a toolchain's shell part, Forge's builder or `devSandbox.definition`
 - Causes in placement, sandbox supply or records are fixed in the engine, then reach machines through its Forge pin and each switch

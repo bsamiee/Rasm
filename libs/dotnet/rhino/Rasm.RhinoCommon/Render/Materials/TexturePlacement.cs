@@ -41,10 +41,9 @@ public sealed record TextureDisplacement(int Channel, UnitsNet.Length Black, Uni
             File3dmDisplacement modifier = modifiers.Displacement ?? modifiers.CreateDisplacement();
             double black = Quantities.As(Black, units);
             double white = Quantities.As(White, units);
-            Seq<int> assigned = toSeq(modifier.GetSubItemFaceIndexes());
             return faces switch {
                 [] => Whole(),
-                _ => faces.Distinct().Traverse(Face).As().Map(static _ => unit),
+                _ => Faces(toHashSet(modifier.GetSubItemFaceIndexes())),
             };
 
             Fin<Unit> Whole() {
@@ -56,20 +55,17 @@ public sealed record TextureDisplacement(int Channel, UnitsNet.Length Black, Uni
                 return unit;
             }
 
-            Fin<Unit> Face(int face) {
-                return assigned.Contains(face) switch {
-                    true => Updated(),
-                    false => Fault.Unless(modifier.AddSubItem(face, Enabled, texture, Channel, black, white), RhinoReason.Declined, face),
-                };
+            Fin<Unit> Faces(HashSet<int> assigned) => faces.Distinct().Traverse(Fin<Unit> (int face) => assigned.Contains(face)
+                ? Updated(face)
+                : Fault.Unless(modifier.AddSubItem(face, Enabled, texture, Channel, black, white), RhinoReason.Declined, face)).As().Map(static _ => unit);
 
-                Unit Updated() {
-                    modifier.SetSubItemTexture(face, texture);
-                    modifier.SetSubItemMappingChannel(face, Channel);
-                    modifier.SetSubItemBlackPoint(face, black);
-                    modifier.SetSubItemWhitePoint(face, white);
-                    modifier.SetSubItemOn(face, Enabled);
-                    return unit;
-                }
+            Unit Updated(int face) {
+                modifier.SetSubItemTexture(face, texture);
+                modifier.SetSubItemMappingChannel(face, Channel);
+                modifier.SetSubItemBlackPoint(face, black);
+                modifier.SetSubItemWhitePoint(face, white);
+                modifier.SetSubItemOn(face, Enabled);
+                return unit;
             }
         });
 }
@@ -113,7 +109,7 @@ public closed record TextureProjection(TextureWrapType Wrap) {
 
     private (Vector3d Repeat, Vector3d Offset) Normalized => Placement switch {
         (TextureProjectionMode.Wcs or TextureProjectionMode.WcsBox, var repeat, var offset) =>
-            (repeat.X switch { 0d => new Vector3d(1d, 1d, 1d), _ => repeat / repeat.X },
+            (repeat.X switch { 0d => repeat, _ => repeat / double.Abs(repeat.X) },
                 new Vector3d(offset.X * repeat.X, offset.Y * repeat.Y, offset.Z * repeat.Z)),
         (_, var repeat, var offset) => (repeat, offset),
     };
@@ -144,7 +140,7 @@ public closed record TextureProjection(TextureWrapType Wrap) {
                     Depth = Meters(1d / repeat.Z), OffsetMeters = offset, Wrap = wrap,
                 },
             var mode => new Projected(mode, wrap, repeat, offset) {
-                Environment = mode switch { TextureProjectionMode.EnvironmentMap => Some(texture.GetEnvironmentMappingMode()), _ => None },
+                Environment = mode switch { TextureProjectionMode.EnvironmentMap => Some(texture.GetInternalEnvironmentMappingMode()), _ => None },
             },
         };
         return projection with { Rotation = texture.GetRotation() };
@@ -160,7 +156,7 @@ public closed record TextureProjection(TextureWrapType Wrap) {
             Set(texture.GetWrapType(), Wrap, texture.SetWrapType);
             _ = Optional(this as Mapped).Iter(map => Set(texture.GetMappingChannel(), map.Channel, texture.SetMappingChannel));
             _ = Optional(this as Projected).Bind(static view => view.Environment)
-                .Iter(value => Set(texture.GetEnvironmentMappingMode(), value, texture.SetEnvironmentMappingMode));
+                .Iter(value => Set(texture.GetInternalEnvironmentMappingMode(), value, texture.SetEnvironmentMappingMode));
             Set(texture.GetRepeat(), repeat, texture.SetRepeat);
             Set(texture.GetOffset(), offset, texture.SetOffset);
             Set(texture.GetRotation(), Rotation, texture.SetRotation);

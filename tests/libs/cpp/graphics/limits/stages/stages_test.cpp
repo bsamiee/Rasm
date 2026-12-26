@@ -53,6 +53,7 @@ auto subject_named(const std::string_view name) -> const limits::Subject& { retu
 
 auto limits::expect_bounded_at_limits(const std::string_view name) -> void {
     const auto& subject = subject_named(name);
+
     struct Fault {
         limits::Outlier worst;
         std::set<std::string> presets;

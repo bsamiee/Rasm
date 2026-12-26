@@ -374,7 +374,7 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             properties = next((listing.properties for listing in listings if listing.properties), ())
             interface = next((listing.interface for listing in listings if listing.interface.records), listings[0].interface)
             conflicts = tuple(part.name for part in parts if part is not (held := records[part.key]) and msgspec.structs.astuple(part) != msgspec.structs.astuple(held))
-            if conflicts or any(listing.properties and listing.properties != properties or listing.interface.records and listing.interface != interface for listing in listings):
+            if conflicts or any((listing.properties and listing.properties != properties) or (listing.interface.records and listing.interface != interface) for listing in listings):
                 return Error(Fault.of(Reason.INVALID, "shader library", conflicts or "conflicting channel or interface definitions"))
             stages = tuple(part for part in records.values() if isinstance(part, Stage))
             components = tuple(part for part in records.values() if not isinstance(part, Stage))
@@ -405,8 +405,10 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Properties stored as lanes of a wider property, by the offsets declared in the texel."""
         return {
             inner.exchange: (outer.exchange, slice(start, start + inner.lanes))
-            for outer in self.properties if not outer.derived
-            for inner in self.properties if not inner.derived and inner.lanes < outer.lanes
+            for outer in self.properties
+            if not outer.derived
+            for inner in self.properties
+            if not inner.derived and inner.lanes < outer.lanes
             if 0 <= (start := inner.property - outer.property) <= outer.lanes - inner.lanes
         }
 

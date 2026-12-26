@@ -149,7 +149,7 @@ internal static class Placement {
                 ignoreSelectionState: true, ignoreGripsState: false, ignoreLayerLocking: false, ignoreLayerVisibility: false))
             let uses = available.Partition(owner => owner.GetRenderMaterial(ComponentIndex.Unset)?.Id == entry.Id)
             let whole = uses.Item1.Map(static owner => (owner.Id, ObjectSelection.Persistent)).Strict()
-            let faces = uses.Item2.Bind(owner => MaterialLink.Subobjects(owner)
+            let faces = uses.Item2.Bind(owner => Conversions.Rows(owner.SubobjectMaterialComponents)
                 .Filter(part => Face(part) && owner.GetRenderMaterial(part)?.Id == entry.Id && owner.IsSubObjectSelectable(part, ignoreSelectionState: true))
                 .Map(part => (owner.Id, part, ObjectSelection.Selected))).Strict()
             from selected in whole.IsEmpty && faces.IsEmpty
@@ -250,8 +250,7 @@ internal static class Placement {
                     let placement = oriented with {
                         Channel = mode switch {
                             Projection.Existing or Projection.ObjectFrame => 0,
-                            _ when face => TexturePlacement.AvailableChannel(hit.Object),
-                            _ => int.Max(1, catalog.Finish.Map(static finish => finish.MappingChannel).IfNone(oriented.Channel)),
+                            _ => TexturePlacement.AvailableChannel(hit.Object),
                         },
                     }
                     from placed in catalog.With([placement.Target], target => placement.Applied(target)

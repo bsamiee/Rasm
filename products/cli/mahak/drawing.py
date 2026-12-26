@@ -1,11 +1,10 @@
 """Drawing: each patch a kit lacks is one job for a Linux sandbox, sent and fetched through `boatparty` and kept by the content that forms it."""
 
 from collections.abc import Generator, Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from functools import cache, cached_property, partial
 import io
 from itertools import batched, chain, groupby, starmap
-from operator import itemgetter
 import os
 from pathlib import Path
 import re
@@ -18,7 +17,6 @@ import anyio
 from anyio import to_thread
 from expression import Error, Ok
 from expression.collections import seq
-from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -98,11 +96,11 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True):
                         return msgspec.structs.replace(frame, resolution=resolution)
                     case _:
                         return msgspec.structs.replace(
-                            frame, resolution=resolution, source_size=self.native, bounds=(left, top, wide, high),
-                            origin=(left * dx / columns, top * dy / rows), width=wide * dx / columns,
+                            frame, resolution=resolution, source_size=self.native, bounds=(left, top, wide, high), origin=(left * dx / columns, top * dy / rows), width=wide * dx / columns
                         )
             case _:
                 return frame
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -162,8 +160,9 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
             lowering = f"{SNAPSHOT[1]}/lower.sed"
             name = digest(whole, channels, source.folder / lowering)
             return Drawing(
-                name=name, provenance=Provenance(route=Route.CPU, producer="plate.cpp", revision=name, specimen=subject, input=msgspec.json.encode(design).decode()),
-                shared={**headers, **files, "channels.json": channels, "plate.cpp": (HERE / "plate.cpp").read_bytes(), lowering: (source.folder / lowering).read_bytes()}
+                name=name,
+                provenance=Provenance(route=Route.CPU, producer="plate.cpp", revision=name, specimen=subject, input=msgspec.json.encode(design).decode()),
+                shared={**headers, **files, "channels.json": channels, "plate.cpp": (HERE / "plate.cpp").read_bytes(), lowering: (source.folder / lowering).read_bytes()},
             )
 
         return source.run("bash", listing, own / "presets.h", SHADERS, *units, own / "design.h").bind(kept).bind(lambda whole: source.channels.map(partial(packed, whole)))
@@ -182,10 +181,7 @@ def chained(stages: Sequence[Mapping[str, object]], /) -> tuple[Mapping[str, Map
     def placed(steps: Sequence[Mapping[str, object]], prefix: str, /) -> Iterator[tuple[str, str, Mapping[str, object]]]:
         def branch(nth: int, step: Mapping[str, object], /) -> Iterator[tuple[str, str, Mapping[str, object]]]:
             own = f"{prefix}{nth}"
-            yield from (
-                row for key in ("on", "with") if isinstance(nested := step.get(key), list | tuple)
-                for row in placed(msgspec.convert(nested, tuple[dict[str, object], ...]), f"{own}_{key}_")
-            )
+            yield from (row for key in ("on", "with") if isinstance(nested := step.get(key), list | tuple) for row in placed(msgspec.convert(nested, tuple[dict[str, object], ...]), f"{own}_{key}_"))
             yield own, f"at{prefix}{nth - 1}" if nth else "held", step
 
         return chain.from_iterable(starmap(branch, enumerate(steps)))
@@ -216,7 +212,7 @@ def chained(stages: Sequence[Mapping[str, object]], /) -> tuple[Mapping[str, Map
         return f"material_{str(step['stage']).removeprefix('material_')}"
 
     values = ((prefixed(step), f"drawn{own}", {key: value for key, value in step.items() if key not in {"stage", "name", "on", "with"}}) for own, _, step in steps)
-    records = {record: {name: node for _, name, node in group} for record, group in groupby(sorted(values, key=itemgetter(0)), key=itemgetter(0))}
+    records = {record: {name: node for _, name, node in group} for record, group in groupby(sorted(values, key=lambda row: row[0]), key=lambda row: row[0])}
     result = f"at{len(stages) - 1}" if stages else "held"
     return records, f"static auto formed(const Surface_state held) -> Surface_state {{\n{''.join(starmap(line, steps))}    return {result};\n}}\n"
 
@@ -283,6 +279,7 @@ def mapped(maps: Maps, /) -> Outcome[Drawing]:
 
 def cut(maps: Maps, bounds: tuple[float, float], patches: Sequence[Patch], scratch: Path, /) -> Outcome[tuple[Mapping[str, Path], ...]]:
     """Cuts the square each patch covers out of every map of a set, each map read once and no square enlarged."""
+
     def squares(file: Path, /) -> Iterator[Outcome[Path]]:
         image = OpenImageIO.ImageBuf(str(file))
 
@@ -295,17 +292,16 @@ def cut(maps: Maps, bounds: tuple[float, float], patches: Sequence[Patch], scrat
         return starmap(cutout, enumerate(patches))
 
     return completed(outcome for file in maps.files for outcome in squares(file)).map(
-        lambda files: tuple({f"maps/{held.name}": held for held in files[at::len(patches)]} for at in range(len(patches)))
+        lambda files: tuple({f"maps/{held.name}": held for held in files[at :: len(patches)]} for at in range(len(patches)))
     )
 
 
 # --- [SANDBOXES]
 
 
-async def sent(
-    root: Path, jobs: tuple[tuple[Job, Mapping[str, Path], Path], ...], shared: Mapping[str, bytes], limiter: anyio.CapacityLimiter, /
-) -> Outcome[None]:
+async def sent(root: Path, jobs: tuple[tuple[Job, Mapping[str, Path], Path], ...], shared: Mapping[str, bytes], limiter: anyio.CapacityLimiter, /) -> Outcome[None]:
     """Draws a group sharing one compiler output, and publishes every completed patch."""
+
     def packed() -> bytes:
         held = io.BytesIO()
         with tarfile.open(fileobj=held, mode="w:gz", compresslevel=1) as archive:
@@ -334,12 +330,14 @@ async def sent(
             def publish(item: tuple[Path, Path], /) -> None:
                 source, target = item
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with suppress(FileExistsError):
+                try:
                     no_clobber_move(source, target)
+                except FileExistsError:
+                    return
 
             return completed(read(file).bind(partial(written, file)) for source, _ in folders for file in source.glob("*.png")).map(lambda _: seq.iter(publish)(folders))
 
-    line = '''set -e; job=$(mktemp -d); trap 'rm -rf "$job"' EXIT; tar -xz -C "$job"; flakenv exec -- bash "$job/draw.sh" "$job" 1>&2; tar -c -C "$job/out" .'''
+    line = """set -e; job=$(mktemp -d); trap 'rm -rf "$job"' EXIT; tar -xz -C "$job"; flakenv exec -- bash "$job/draw.sh" "$job" 1>&2; tar -c -C "$job/out" ."""
     try:
         async with limiter:
             with tempfile.TemporaryFile(dir=CACHE) as pictures:
@@ -356,10 +354,7 @@ async def sent(
 def renderer(root: Path, /) -> tuple[str, Mapping[str, bytes]]:
     """Ships and identifies the scene and its local library sources together."""
     namespace, package, _ = __name__.split(".")
-    sources = (
-        path for path in sorted((root / ".config/python").glob(f"*/{namespace}/*"))
-        if path.resolve().is_relative_to(root / "libs/python/blender") or path.name == "records"
-    )
+    sources = (path for path in sorted((root / ".config/python").glob(f"*/{namespace}/*")) if path.resolve().is_relative_to(root / "libs/python/blender") or path.name == "records")
     files = {
         "draw.sh": (HERE / "draw.sh").read_bytes(),
         **{f"python/{namespace}/{package}/{name}": (HERE / name).read_bytes() for name in ("__init__.py", "scene.py", "patches.py", "grading.py", "evidence.py")},
@@ -382,7 +377,8 @@ async def drawn(root: Path, drawing: Drawing, patches: Sequence[Patch], limiter:
     with tempfile.TemporaryDirectory(dir=CACHE) as scratch:
         files: Outcome[tuple[Mapping[str, Path], ...]] = (
             await to_thread.run_sync(cut, drawing.maps, drawing.bounds, tuple(job.patch for _, job in lacking), Path(scratch))
-            if drawing.maps is not None and drawing.bounds is not None else Ok(({},) * len(lacking))
+            if drawing.maps is not None and drawing.bounds is not None
+            else Ok(({},) * len(lacking))
         )
         match files:
             case Ok(held):
@@ -392,6 +388,8 @@ async def drawn(root: Path, drawing: Drawing, patches: Sequence[Patch], limiter:
             case Error() as refused:
                 return refused
 
+
 # --- [EXPORTS] --------------------------------------------------------------------------
+
 
 __all__ = ()

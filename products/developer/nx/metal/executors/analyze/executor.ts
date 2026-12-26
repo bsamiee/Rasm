@@ -66,7 +66,7 @@ const analysis = Effect.fnUntraced(function* (root: string) {
         const air = yield* xcrun(['metal-opt', '-S', at, '-o', '-']);
         const counted = air.hasExitCode(0) ? yield* xcrun(['metal-opt', ...Air.counting], { stdin: Stream.encodeText(Stream.make(Air.native(air.stdout))) }) : air;
         const failed = !counted.hasExitCode(0);
-        const { recursive, excess } = failed ? { recursive: [], excess: [] } : Air.inspect(counted.stdout, counted.stderr, instructions);
+        const { recursive, excess, oversized } = failed ? { recursive: [], excess: [], oversized: [] } : Air.inspect(counted.stdout, counted.stderr, instructions);
         const place = ({ path = unit, line = '1' }: { readonly path?: string | undefined; readonly line?: string | undefined }) => `${relative(root, resolve(root, path))}:${line}:1: error:`;
         const refused = [
             ...recursive.map((held) => ({ key: `${place(held)} recursion`, text: `${place(held)} recursion survives compilation and can exceed maxCallStackDepth. Return a scalar or vector from the fold or move the final transformation into its terminal branch.\n`, headroom: 0 })),
@@ -75,6 +75,19 @@ const analysis = Effect.fnUntraced(function* (root: string) {
                 text: `${place(held)} one thread can run ${held.instructions.toLocaleString('en-US')} instructions in ${held.rounds.toLocaleString('en-US')} rounds here and ${held.entry.instructions.toLocaleString('en-US')} in all of ${held.entry.name}, above the estimated budget of ${instructions.toLocaleString('en-US')}. Bound the work per thread or split it across dispatches.\n`,
                 headroom: instructions / held.entry.instructions,
             })),
+            ...oversized.map((held) => {
+                const heading = place(held);
+                const directions = [
+                    { bytes: held.parameters, verb: 'passes', remedy: 'pass large inputs by `const thread T&` or `thread T&`' },
+                    { bytes: held.returned, verb: 'returns', remedy: 'write large results through `thread T&`' },
+                ].filter(({ bytes }) => bytes > Air.valueLimit);
+                const values = directions.map(({ bytes, verb }) => `${verb} ${bytes} bytes`).join(' and ');
+                return {
+                    key: `${heading} by-value`,
+                    text: `${heading} out-of-line call ${values} by value, above the ${Air.valueLimit}-byte project limit based on AIR layout estimates. To reduce the payload, ${directions.map(Struct.get('remedy')).join(' and ')}, or inline the helper.\n`,
+                    headroom: Air.valueLimit / Math.max(held.parameters, held.returned),
+                };
+            }),
         ];
         return { started: 0, text: yield* encodeFindings(failed ? diagnosed(root, unit, { text: counted.stderr, failed }) : refused), failed, files: failed ? Option.none() : Option.some([]) };
     });

@@ -181,9 +181,8 @@ inline auto material_firing::fired(const Surface_state held, const Kiln_exposure
         const Blur blur = Blur::of(along.slope, along.variance + transition * transition / 12.0F);
         return shelter * wave_form(0.0F, 0.5F, 0.0F).averaged(along.value - metal::rint(along.value) + 0.25F, blur).level;
     };
-    const float skinned = (kiln.face.w < flashed && flash != 0.0F ? licked() : 0.0F)
-                          + (rim != 0.0F && margin > 0.0F ? scorched() : 0.0F)
-                          - (band > 0.0F && kiln.setting.x < stacked ? covered() : 0.0F);
+    const float skinned =
+        (kiln.face.w < flashed && flash != 0.0F ? licked() : 0.0F) + (rim != 0.0F && margin > 0.0F ? scorched() : 0.0F) - (band > 0.0F && kiln.setting.x < stacked ? covered() : 0.0F);
     const float hotter = metal::clamp(kiln.heat + across + skinned * (1.0F - held.wear), -1.0F, 1.0F);
     const auto tint_or_neutral = [](const float3 tint) { return metal::any(tint > 0.0F) ? metal::max(tint, FLT_MIN) : float3(1.0F); };
     const float3 cool = metal::log(tint_or_neutral(float3(soft)));
@@ -191,8 +190,8 @@ inline auto material_firing::fired(const Surface_state held, const Kiln_exposure
     const float3 tint = metal::exp(0.5F * hotter * (hot - cool + hotter * (hot + cool)));
     const float closed = metal::max(hotter, 0.0F) * (1.0F - held.wear);
     const float3 body = tinted(held.surface.base.rgb, tint * metal::mix(float3(1.0F), tint_or_neutral(float3(heart)), metal::mix(kiln.reduction, 1.0F, held.wear)));
-    const auto surface = with<&metal_surface_properties::base, &metal_surface_properties::roughness>(
-        held.surface, float4(body, held.surface.base.a), metal::mix(held.surface.roughness, sintered, closed));
+    const auto surface =
+        with<&metal_surface_properties::base, &metal_surface_properties::roughness>(held.surface, float4(body, held.surface.base.a), metal::mix(held.surface.roughness, sintered, closed));
     return held.with<&Surface_state::surface, &Surface_state::pores>(surface, held.pores * (1.0F - closed));
 }
 

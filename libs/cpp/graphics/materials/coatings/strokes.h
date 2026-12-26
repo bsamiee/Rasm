@@ -134,17 +134,21 @@ inline auto material_strokes::laid(const Surface_location at, const float leveli
             const float power = amount.value * pressed.value;
             const bool foremost = amount.value > below.imprint.value;
             const Strand_guide crossed = foremost ? below.dominant.path : patch.path;
-            return {foremost ? patch : below.dominant,
+            return {
+                foremost ? patch : below.dominant,
                 max(below.imprint, amount),
                 below.ridge + ridge * amount,
                 below.load + amount,
                 below.cover + visible,
                 foremost ? power : below.power,
-                below.crossing + projection(crossed.metric()) * (foremost ? below.power : power)};
+                below.crossing + projection(crossed.metric()) * (foremost ? below.power : power)
+            };
         };
-        const Pass_coverage passes = fold(Steps<candidates>(), Pass_coverage{}, [&](const uint rank, const Pass_coverage held) {
-            return seen.order(rank) < INFINITY ? painted(held, patch_at(seen.visit(rank))) : held;
-        }, [](const Pass_coverage held) { return held.cover.value < 1.0F; });
+        const Pass_coverage passes = fold(
+            Steps<candidates>(),
+            Pass_coverage{},
+            [&](const uint rank, const Pass_coverage held) { return seen.order(rank) < INFINITY ? painted(held, patch_at(seen.visit(rank))) : held; },
+            [](const Pass_coverage held) { return held.cover.value < 1.0F; });
         const Dual<2> filled = missed == 0.0F ? 1.0F - passes.cover : Dual<2>();
         const Dual<2> covered = passes.cover + filled;
         const Dual<2> area = covered.value > 0.0F ? covered : Dual<2>(1.0F);

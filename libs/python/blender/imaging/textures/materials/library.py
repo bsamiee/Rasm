@@ -134,12 +134,7 @@ class Material(Surface, frozen=True, kw_only=True, eq=False):
     @cached_property
     def images(self) -> Mapping[tuple[int, int], tuple[Plane | str, bool]]:
         """Image sources and their color interpretation by node and varying control, in graph order."""
-        return {
-            (node, varying): (value.field.image, control.color)
-            for node, held in enumerate(self.order)
-            for varying, (control, value) in enumerate(held.varying)
-            if isinstance(value.field, Image)
-        }
+        return {(node, varying): (value.field.image, control.color) for node, held in enumerate(self.order) for varying, (control, value) in enumerate(held.varying) if isinstance(value.field, Image)}
 
     @property
     @override
@@ -228,6 +223,7 @@ class Design(Surface, frozen=True, kw_only=True, eq=False):
 
     def value(self, place: str, /) -> object:
         """Reads a document value by its edit path, including named and indexed members."""
+
         def descend(parent: object, key: str, /) -> object:
             match parent:
                 case dict():
@@ -254,14 +250,11 @@ class Design(Surface, frozen=True, kw_only=True, eq=False):
 
         For example, `{"formed[0].pointing.joint.depth": 0.002}` sets a depth in meters.
         A value of `None` removes the entry or restores its preset value.
+
+        Returns:
+            The edited design or a fault at the first refused change.
         """
-
-        def edit(design: Design, place: str, /) -> Outcome[Design]:
-            value = changes[place]
-            stated = None if value is None else msgspec.json.encode(value)
-            return self.library._designed(self.folder, self.library._native.material_design_edit, design.handle, place.encode(), stated, embedded=self.embedded)
-
-        return reduce(lambda current, place: current.bind(lambda design: edit(design, place)), changes, Ok(self))
+        return self.library.revised(self, changes)
 
     def moved(self, place: str, offset: int, /) -> Outcome["Design"]:
         """Moves a stage within its chain, preserving the relative order of its siblings."""
@@ -272,7 +265,7 @@ class Design(Surface, frozen=True, kw_only=True, eq=False):
         siblings = self.value(chain)
         if not isinstance(siblings, list):
             return Error(Fault.of(Reason.ABSENT, place, member="stage chain"))
-        others = siblings[:index] + siblings[index + 1:]
+        others = siblings[:index] + siblings[index + 1 :]
         target = min(max(index + offset, 0), len(others))
         return self.edited({chain: (*others[:target], siblings[index], *others[target:])})
 
@@ -284,11 +277,11 @@ class Design(Surface, frozen=True, kw_only=True, eq=False):
         boundary = order.index(place) + 1
         stages = self._document["formed"] + self._document.get("weathered", [])
         text = msgspec.json.encode({**self._document, "formed": stages[:boundary], "weathered": stages[boundary:]})
-        return self.library._read(text, self.folder, self.embedded)
+        return self.library.revised(self, text)
 
     def written(self, path: Path, /) -> Outcome[Path]:
         """Writes the design, rebasing file references and saving supplied image planes beside it."""
-        if not self.embedded and (self.folder.resolve() == path.parent.resolve() or not self.images and not self.fields):
+        if not self.embedded and (self.folder.resolve() == path.parent.resolve() or (not self.images and not self.fields)):
             return committed(path, self.text.encode())
         colors = frozenset(image for image, color in self.images if color)
 
@@ -499,6 +492,18 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
                 images = (image * len(paths))(*(image(path=path.encode(), node=node, varying=varying) for (node, varying), path in paths.items()))
                 graph = self._graph(source, source.formed)
                 return self._designed(folder, self._native.material_design_create, self._handle, ctypes.byref(graph), images, ctypes.c_size_t(len(images)), embedded=embedded)
+
+    def revised(self, source: Design, changes: Mapping[str, object] | bytes, /) -> Outcome[Design]:
+        """Applies ordered path edits or a complete JSON document, retaining the source folder and embedded images."""
+        if isinstance(changes, bytes):
+            return self._read(changes, source.folder, source.embedded)
+
+        def edit(design: Design, place: str, /) -> Outcome[Design]:
+            value = changes[place]
+            stated = None if value is None else msgspec.json.encode(value)
+            return self._designed(source.folder, self._native.material_design_edit, design.handle, place.encode(), stated, embedded=source.embedded)
+
+        return reduce(lambda current, place: current.bind(lambda design: edit(design, place)), changes, Ok(source))
 
     def part(self, name: str, preset: str | None = None, /, **changes: object) -> msgspec.Struct:
         """Returns a record to put in a control of a stage, `changes` those of `Part.preset`."""

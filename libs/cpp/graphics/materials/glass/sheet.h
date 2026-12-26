@@ -137,16 +137,14 @@ inline auto material_spin::operator()(const Surface_location at) const -> Dual<2
         return coverage(rim, 0.08F * punty_radius) * (0.7F + torn * 0.3F) * punty;
     };
     return waved(ring_pitch, ring, 2U) + waved(striation_pitch, striation, 3U) + (bullion_radius > 0.0F ? exp(-squared(fall)) * bullion : Dual<2>())
-        + (punty * punty_radius > 0.0F ? scarred() : Dual<2>());
+           + (punty * punty_radius > 0.0F ? scarred() : Dual<2>());
 }
 
 inline auto material_glass_roller::operator()(const Surface_location at) const -> Dual<2> {
     const auto pressed = [&] {
         const Strand_guide axes = straight_guide(at, turn);
         const Dual<2> across = axes.along / pitch.x;
-        const auto joined = [&](const Dual<2> inset, const float rounding) {
-            return rounding > 0.0F ? squared(inset) / (length(inset, Dual<2>(rounding)) + rounding) : inset;
-        };
+        const auto joined = [&](const Dual<2> inset, const float rounding) { return rounding > 0.0F ? squared(inset) / (length(inset, Dual<2>(rounding)) + rounding) : inset; };
         const auto reeded = [&] {
             const float radius = fillet / pitch.x;
             const Dual<2> inset = 0.5F - abs(across - metal::rint(across.value));

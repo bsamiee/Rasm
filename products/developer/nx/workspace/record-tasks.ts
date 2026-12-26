@@ -1,30 +1,30 @@
 import { basename } from 'node:path';
+import { cpuUsage } from 'node:process';
 import { parseArgs } from 'node:util';
-import { detectPackageManager, getPackageManagerCommand, hashArray, type PostTasksExecution, readCachedProjectGraph, type TaskResult } from '@nx/devkit';
+import { detectPackageManager, getPackageManagerCommand, hashArray, type PostTasksExecution, type ProjectGraphProjectNode, readCachedProjectGraph, type TaskResult } from '@nx/devkit';
 import { isCacheableTask, nxVersion } from '@nx/devkit/internal';
 import { ATTR_PROCESS_COMMAND_ARGS, ATTR_PROCESS_CREATION_TIME, ATTR_PROCESS_WORKING_DIRECTORY } from '@opentelemetry/semantic-conventions/incubating';
 import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Telemetry } from '@rasm/telemetry/telemetry';
-import { Array, Config, ConfigProvider, Console, Context, Duration, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Result, Schema, Struct, type Tracer, flow } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Console, Context, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Result, Schema, Struct, type Tracer, flow } from 'effect';
 import { CommandLine } from 'effect/process';
 import { findMatchingProjects } from 'nx/src/utils/find-matching-projects';
-import { computeWallClockMs } from 'nx/src/utils/perf-report';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const EXECUTED_OUTCOMES = ['failure', 'stopped', 'miss', 'uncacheable'] as const;
 const caches = { compiler: 'sccache', lint: 'clang-tidy-cache' } as const;
-const CLOCK_TICKS = 100;
+const COMPILER_TECHNOLOGIES: ReadonlySet<string> = new Set(['cpp', 'rust', 'clippy', 'dylint', 'rustdoc', 'nextest', 'libtest']);
+const LINT_TECHNOLOGIES: ReadonlySet<string> = new Set(['cpp', 'swift']);
+const COMPILER_TARGET = /^(?:bench|build|check--(?:clippy|cpp|dylint|rustdoc)|test)$/v;
+const LINT_TARGET = /^(?:check|fix)(?:--(?:clang-tidy|cpp|swift)|:(?:xcode-)?lint)$/v;
 const SELECTING: ReadonlySet<string> = new Set(['affected', 'run-many']);
 const inputKinds = { packages: /^(?:npm|nuget):/v, environment: /^(?:env|runtime):/v, workspace: /^(?:file|json|workspace):/v };
 
 const tasks = Metric.counter('nx.tasks', { incremental: true, attributes: { unit: '{task}' } });
 const compilations = Metric.gauge('compiler.cache.requests', { attributes: { unit: '{request}' } });
 const levelRequests = Metric.gauge('compiler.cache.level.requests', { attributes: { unit: '{request}' } });
-const taskMetrics = new OperationMetrics({ name: 'nx.task.duration', boundaries: [] });
-const runMetrics = new OperationMetrics({ name: 'nx.run.duration', boundaries: [] });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -59,10 +59,17 @@ const classify = ({ status, task }: TaskResult) => ({
     interval: task.continuous === true || task.startTime === undefined || task.endTime === undefined ? undefined : ([task.startTime, Math.max(task.startTime, task.endTime)] as const),
 });
 
-const cpuTime = FileSystem.FileSystem.use((files) => files.readFileString('/proc/self/stat')).pipe(
-    Effect.map((stat) => ({ 'process.cpu.time': Number.sumAll(stat.slice(stat.lastIndexOf(')')).split(' ').slice(12, 16).map(globalThis.Number)) / CLOCK_TICKS })),
-    Effect.orElseSucceed(Record.empty<string, number>),
-);
+const cpuTime = Effect.sync(() => {
+    const { user, system } = cpuUsage();
+    return { 'process.cpu.time': (user + system) / 1e6 };
+});
+
+const modifiedDuring = (variable: string, startTime: number, endTime: number) =>
+    Config.String(variable).pipe(
+        Effect.flatMap((path) => FileSystem.FileSystem.use((files) => files.stat(path))),
+        Effect.map(({ mtime }) => Option.exists(mtime, (at) => Number.between(at.getTime(), { minimum: startTime, maximum: endTime }))),
+        Effect.orElseSucceed(() => false),
+    );
 
 const processModule = Effect.promise(() => import('@rasm/process/run'));
 
@@ -99,22 +106,36 @@ const lintRows = Effect.flatMap(processModule, ({ runProcess }) => runProcess([c
     Effect.orElseSucceed(() => []),
 );
 
-const recordCacheRequests = Config.URL('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT').pipe(
-    Config.orElse(() => Config.URL('OTEL_EXPORTER_OTLP_ENDPOINT')),
-    Effect.andThen(Effect.all([compilerRows, lintRows])),
-    Effect.flatMap((tools) => Effect.forEach(tools.flat(), ([requests, attributes, count]) => requests.pipe(Metric.withAttributes(attributes), Metric.update(count)), { discard: true })),
-    Effect.withTracerEnabled(false),
-    Effect.ignore,
-);
+const recordCacheRequests = (executed: readonly Pick<ReturnType<typeof classify>, 'project' | 'target'>[], startTime: number, endTime: number) =>
+    Config.URL('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT').pipe(
+        Config.orElse(() => Config.URL('OTEL_EXPORTER_OTLP_ENDPOINT')),
+        Effect.andThen(
+            Effect.gen(function* () {
+                const nodes = yield* Effect.try({ try: () => readCachedProjectGraph().nodes, catch: () => new Cause.NoSuchElementError() }).pipe(Effect.orElseSucceed(Record.empty<string, ProjectGraphProjectNode>));
+                const technologiesOf = ({ project, target }: Pick<ReturnType<typeof classify>, 'project' | 'target'>) => nodes[project]?.data.targets?.[target]?.metadata?.technologies ?? [];
+                const touchedCompiler = executed.some((task) => {
+                    const technologies = technologiesOf(task);
+                    return technologies.length > 0 ? technologies.some((technology) => COMPILER_TECHNOLOGIES.has(technology)) : COMPILER_TARGET.test(task.target);
+                });
+                const touchedLint = executed.some((task) => {
+                    const technologies = technologiesOf(task);
+                    return /^(?:check|fix)/v.test(task.target) && (technologies.length > 0 ? technologies.some((technology) => LINT_TECHNOLOGIES.has(technology)) : LINT_TARGET.test(task.target));
+                });
+                const [readCompiler, readLint] = yield* Effect.all([touchedCompiler ? Effect.succeed(true) : modifiedDuring('SCCACHE_SERVER_UDS', startTime, endTime), touchedLint ? Effect.succeed(true) : modifiedDuring('CTCACHE_DIR', startTime, endTime)]);
+                const tools = yield* Effect.all([...(readCompiler ? [compilerRows] : []), ...(readLint ? [lintRows] : [])]);
+                yield* Effect.forEach(tools.flat(), ([requests, attributes, count]) => requests.pipe(Metric.withAttributes(attributes), Metric.update(count)), { discard: true });
+            }),
+        ),
+        Effect.withTracerEnabled(false),
+        Effect.ignore,
+    );
 
 const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<ReturnType<typeof classify>>, { argv, workspaceRoot, startTime, endTime }: Parameters<PostTasksExecution>[1]) {
     const groups = Array.groupBy(rows, Struct.get('outcome'));
     const runOutcome = (['failure', 'stopped'] as const).find((outcome) => groups[outcome] !== undefined) ?? 'success';
-    const executedTasks = EXECUTED_OUTCOMES.flatMap((outcome) => (groups[outcome] ?? []).flatMap(({ target, interval }) => (interval === undefined ? [] : [{ target, interval }])));
+    const executedTasks = EXECUTED_OUTCOMES.flatMap((outcome) => (groups[outcome] ?? []).filter(({ interval }) => interval !== undefined));
     yield* Effect.forEach(rows, ({ outcome }) => tasks.pipe(Metric.withAttributes({ 'nx.task.outcome': outcome }), Metric.update(1)), { discard: true });
-    yield* executedTasks.length === 0 ? Effect.void : recordCacheRequests;
-    yield* Effect.forEach(Record.toEntries(Array.groupBy(executedTasks, Struct.get('target'))), ([target, members]) => taskMetrics.record(Duration.millis(computeWallClockMs(members.map(({ interval: [from, until] }) => ({ startTime: from, duration: until - from })))), { 'nx.task.target': target }), { discard: true });
-    yield* runMetrics.record(Duration.millis(endTime - startTime), { 'nx.run.outcome': runOutcome });
+    yield* executedTasks.length === 0 ? Effect.void : recordCacheRequests(executedTasks, startTime, endTime);
     const tracer = yield* Effect.tracer;
     const record = (name: string, [start, end]: readonly [number, number], failure: string | undefined, attributes: Record.ReadonlyRecord<string, unknown>, parent?: Tracer.Span) => {
         const span = tracer.span({ name, parent: Option.fromUndefinedOr(parent), annotations: Context.empty(), links: [], startTime: nanos(start), kind: 'internal', root: parent === undefined, sampled: true });

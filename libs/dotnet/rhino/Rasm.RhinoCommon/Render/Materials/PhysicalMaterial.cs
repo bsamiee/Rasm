@@ -82,6 +82,8 @@ public sealed record PhysicalMaterial {
         return this with {
             Textures = Textures + textures.Map(next => existing.Find(next.Role).Map(held => next with {
                 Projection = held.Projection || next.Projection, Amount = held.Amount || next.Amount, Enabled = held.Enabled,
+                Linear = next.Source is ContentSource.Image ? held.Linear || next.Linear : next.Linear,
+                UseAlpha = next.Source is ContentSource.Image ? held.UseAlpha || next.UseAlpha : next.UseAlpha,
             }).IfNone(next)),
         };
     }

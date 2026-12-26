@@ -98,7 +98,8 @@ auto sample_property_field(const device material_field& field, const device Surf
     return measured();
 }
 
-auto evaluate_field(const device material_field& field, const device Surface_state& state, const Surface_state held, const constant Material_region& region, const uint2 pixel) -> Material_field_sample {
+auto evaluate_field(const device material_field& field, const device Surface_state& state, const Surface_state held, const constant Material_region& region, const uint2 pixel)
+    -> Material_field_sample {
     const auto read = [&]() -> Material_field_sample {
         switch (field.kind) {
         case material_field_kind_noise:
@@ -142,12 +143,12 @@ auto encode_channels(const float4 value, const constant Material_region& region,
 }
 
 auto encode_channels(const float4 value, const constant Material_region& region, const uint4) -> uint4 {
-    const uint4 counts = uint4(metal::clamp(encode_channels(value, region, float4(0.0F)), 0.0F, 0x1.fffffep+31F));
+    const uint4 counts = uint4(metal::clamp(encode_channels(value, region, float4(0.0F)), 0.0F, 0x1.FFFFFEp+31F));
     return region.property == material_property_element ? uint4(counts.x | (counts.y << 16U), 0U, 0U, 1U) : counts;
 }
 
 auto encode_channels(const float4 value, const constant Material_region& region, const int4) -> int4 {
-    const int4 counts = int4(metal::clamp(encode_channels(value, region, float4(0.0F)), -0x1p+31F, 0x1.fffffep+30F));
+    const int4 counts = int4(metal::clamp(encode_channels(value, region, float4(0.0F)), -0x1p+31F, 0x1.FFFFFEp+30F));
     return region.property == material_property_element ? as_type<int4>(encode_channels(value, region, uint4(0U))) : counts;
 }
 
@@ -269,8 +270,12 @@ auto encode_channels(const float4 value, const constant Material_region& region,
     const auto surrounded = [&](const Dual<2> loose, const Dual<2> water, const Dual<2> worn) -> Surface_surroundings {
         return {
             .sky = read_or(sky, texel.pixel, held.surroundings.sky),
-            .shapes = has_curvature ? stated : measure_curvature ? measured() : held.surroundings.shapes,
-            .finest = has_curvature ? 0.0F : measure_curvature ? region.finest : held.surroundings.finest,
+            .shapes = has_curvature       ? stated
+                      : measure_curvature ? measured()
+                                          : held.surroundings.shapes,
+            .finest = has_curvature       ? 0.0F
+                      : measure_curvature ? region.finest
+                                          : held.surroundings.finest,
             .runoff = metal::is_null_texture(runoff) ? held.surroundings.runoff : flowing(),
             .loose = loose,
             .water = water,
@@ -348,9 +353,7 @@ auto encode_channels(const float4 value, const constant Material_region& region,
     const Bake_pixel texel{region};
     const material_texel held = texel_of(state[texel.index], 1.0F);
     const material_texel reference = region.first.x == 0U && region.first.y == 0U ? texel_of(state[0], 1.0F) : survey.texel;
-    const uint differs = each_row(held, [&](const uint row, const float4 value) {
-        return uint(metal::any(value != reinterpret_cast<const thread float4*>(&reference)[row])) << row;
-    });
+    const uint differs = each_row(held, [&](const uint row, const float4 value) { return uint(metal::any(value != reinterpret_cast<const thread float4*>(&reference)[row])) << row; });
     const uint varying = metal::simd_or(differs & region.rows);
     metal::all(texel.pixel == 0U) ? void(survey.texel = held) : void();
     varying != 0U && metal::simd_is_first() ? void(metal::atomic_fetch_or_explicit(reinterpret_cast<device metal::atomic_uint*>(&survey.varying), varying, metal::memory_order_relaxed)) : void();

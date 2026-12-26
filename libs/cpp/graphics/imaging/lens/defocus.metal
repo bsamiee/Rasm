@@ -56,11 +56,9 @@ inline auto tilted_circle_of_confusion(const Defocus_radius record, const float 
 }
 
 template <typename Guide>
-inline auto downsample_defocus(const uint2 position,
-    const uint2 extent,
-    const metal::texture2d<float, metal::access::read> source,
-    const metal::texture2d<float, metal::access::read> radius,
-    const Guide guide) -> Defocus_reduction {
+inline auto downsample_defocus(
+    const uint2 position, const uint2 extent, const metal::texture2d<float, metal::access::read> source, const metal::texture2d<float, metal::access::read> radius, const Guide guide)
+    -> Defocus_reduction {
     const uint2 size = texture_extent(source);
     const float2 scale = float2(size) / float2(extent);
     const Footprint covered((float2(position) + 0.5F) * scale, scale);

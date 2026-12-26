@@ -204,7 +204,8 @@ inline auto material_lifts::operator()(const Surface_state held) const -> Surfac
         const Lift lift = laid(held.site);
         const Dual<2> gap = min(lift.below, lift.above);
         const float seen = lift.visibility(held.site);
-        const float fines = bleed * metal::mix(safe_div(depth, height) * (1.0F - metal::exp(-safe_div(height, depth, INFINITY))), metal::exp(-safe_div(metal::max(lift.below.value, 0.0F), depth, INFINITY)), seen);
+        const float fines =
+            bleed * metal::mix(safe_div(depth, height) * (1.0F - metal::exp(-safe_div(height, depth, INFINITY))), metal::exp(-safe_div(metal::max(lift.below.value, 0.0F), depth, INFINITY)), seen);
         const Dual<2> groove = seam > 0.0F ? exp(max(gap, 0.0F) * (-1.0F / metal::max(2.0F * seam, metal::length(gap.slope)))) * -seam : Dual<2>();
         return held.with<&Surface_state::surface>(retoned(held.surface, lognormal(tone * seen, lift.standard) * (1.0F + fines))).raised(groove * seen);
     };
@@ -219,9 +220,8 @@ inline auto material_concrete_form::operator()(const Surface_state held) const -
         const Surface_state blank = held.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), Dual<2>());
         const Laid_unit panel = divided ? panels.laid(blank) : Laid_unit{.state = blank, .within = held.stock};
         const Surface_state mold = divided ? rimmed(panel.state) : blank;
-        const Surface_state cast = divided ? mold.with<&Surface_state::height, &Surface_state::coat, &Surface_state::bed>(
-                                               held.height - mold.height, held.coat - mold.coat, held.height - mold.bed)
-                                           : held;
+        const Surface_state cast =
+            divided ? mold.with<&Surface_state::height, &Surface_state::coat, &Surface_state::bed>(held.height - mold.height, held.coat - mold.coat, held.height - mold.bed) : held;
         const Surface_location stock = panel.state.stock;
         const Surface_location face{float3(panel.within.point.xy, stock.point.z), panel.within.dx, panel.within.dy};
         const uint key = panel.state.element;
@@ -272,12 +272,15 @@ inline auto material_ties::placed(const Surface_location at) const -> Tie_site {
         return Tie_site{plane_axis(at, float2(1.0F, 0.0F)) - center.x, plane_axis(at, float2(0.0F, 1.0F)) - center.y, set.z, hashed(int4(int2(cell), 1, 0), seed).x};
     };
     const Tie_site near = tied(field);
-    return tolerance > 0.0F ? fold(Steps<9U>(), near, [&](const uint index, const Tie_site held) {
-        const Tie_site next = tied(field + float2(index % 3U, index / 3U) - 1.0F);
-        const float2 a(held.across.value, held.above.value);
-        const float2 b(next.across.value, next.above.value);
-        return metal::length_squared(b) < metal::length_squared(a) ? next : held;
-    }) : near;
+    return tolerance > 0.0F ? fold(Steps<9U>(),
+                                  near,
+                                  [&](const uint index, const Tie_site held) {
+                                      const Tie_site next = tied(field + float2(index % 3U, index / 3U) - 1.0F);
+                                      const float2 a(held.across.value, held.above.value);
+                                      const float2 b(next.across.value, next.above.value);
+                                      return metal::length_squared(b) < metal::length_squared(a) ? next : held;
+                                  })
+                            : near;
 }
 
 inline auto material_ties::operator()(const Surface_state held) const -> Surface_state {

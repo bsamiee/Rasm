@@ -58,8 +58,10 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
                 select Fold(Descriptors.SingleReader, member, read, static _ => false, end.CancellationToken, member.Name, ReaderName(read.Reader))).OfType<Diagnostic>());
         }
 
-        internal bool IsCandidate(ISymbol member) => member is IFieldSymbol { DeclaredAccessibility: not Accessibility.Private } or IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary }
-            && IsSame(member.ContainingAssembly, host.Compilation.Assembly) && IsInSource(member) && IsAssemblyLocal(member);
+        internal bool IsCandidate(ISymbol member)
+            => IsSame(member.ContainingAssembly, host.Compilation.Assembly)
+            && member is IFieldSymbol { DeclaredAccessibility: not Accessibility.Private } or IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary }
+            && IsInSource(member) && IsAssemblyLocal(member);
 
         internal IEnumerable<Diagnostic> Find(MemberUses uses, CompilationAnalysisContext end) {
             CancellationToken token = end.CancellationToken;
@@ -382,17 +384,17 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
         protected override IEnumerable<(ISymbol Member, MemberRead? Read)> Facts(ISymbol symbol, SymbolAnalysisContext analysis)
             => !analysis.IsGeneratedCode && symbol is IPropertySymbol { DeclaredAccessibility: not Accessibility.Private, SetMethod: null } && isCandidate(symbol) ? [(symbol, null)] : [];
 
-        protected override IEnumerable<(ISymbol Member, MemberRead? Read)> Facts(IOperation operation, OperationAnalysisContext analysis) {
-            ImmutableArray<ISymbol> symbols = operation is INameOfOperation { SemanticModel: { } model, Argument.Syntax: var name }
-                ? model.GetSymbolInfo(name, analysis.CancellationToken) switch {
+        protected override IEnumerable<(ISymbol Member, MemberRead? Read)> Facts(IOperation operation, OperationAnalysisContext analysis)
+            => operation is INameOfOperation { SemanticModel: { } model, Argument.Syntax: var name }
+                ? (model.GetSymbolInfo(name, analysis.CancellationToken) switch {
                     { Symbol: { } symbol } => [symbol],
                     { CandidateSymbols: var candidates } => candidates,
-                }
-                : TargetSymbol(operation) is { } target ? [target] : [];
-            return symbols.Select(static symbol => AssociatedMember(OriginalDeclaration(symbol))).Where(isCandidate)
-                .Select((ISymbol, MemberRead?) (member) => (member, new(operation.Syntax.GetReference(), operation.Kind, AssociatedMember(EnclosingMember(analysis.ContainingSymbol)),
-                    operation is INameOfOperation || analysis.IsGeneratedCode)));
-        }
+                }).Select(static symbol => AssociatedMember(OriginalDeclaration(symbol))).Where(isCandidate)
+                    .Select((ISymbol, MemberRead?) (member) => (member, new(operation.Syntax.GetReference(), operation.Kind, AssociatedMember(EnclosingMember(analysis.ContainingSymbol)),
+                        IsPinned: true)))
+                : TargetSymbol(operation) is { } target && AssociatedMember(OriginalDeclaration(target)) is var member && isCandidate(member)
+                    ? [(member, new(operation.Syntax.GetReference(), operation.Kind, AssociatedMember(EnclosingMember(analysis.ContainingSymbol)), analysis.IsGeneratedCode))]
+                    : [];
 
         protected override IEnumerable<Diagnostic> Find(ImmutableArray<(ISymbol Member, MemberRead? Read)> facts, TEnd end) => find(new(facts), end);
     }

@@ -127,7 +127,7 @@ struct Lattice_tile {
     float3 spans;
     float walled;
 
-    auto lined(const float width) const -> float {
+    [[gnu::always_inline]] auto lined(const float width) const -> float {
         const float3 present_share = metal::mix(float3(1.0F), float3(walled), metal::saturate(spans));
         const auto open = [&](const int side) { return 1.0F - present_share[side] * shading::strip_coverage(phases[side], spans[side], width / pitches[side]); };
         return 1.0F - open(0) * open(1) * open(2);
@@ -136,7 +136,7 @@ struct Lattice_tile {
     auto visibility() const -> float { return 1.0F - metal::smoothstep(0.5F, 1.0F, metal::max3(spans.x, spans.y, spans.z)); }
 
     template <typename Draw>
-    auto leveled(const Draw draw) const -> float {
+    [[gnu::always_inline]] auto leveled(const Draw draw) const -> float {
         const float level = fold(Steps<4U>(), 0.0F, [&](const uint index, const float held) { return shares[index] > 0.0F ? held + shares[index] * draw(cells[index]) : held; });
         return metal::mix(0.5F, level, visibility());
     }
@@ -148,7 +148,7 @@ struct Course_lattice {
     float squash;
     int2 every;
 
-    auto operator()(const float2 point, const float band) const -> Lattice_tile {
+    [[gnu::always_inline]] auto operator()(const float2 point, const float band) const -> Lattice_tile {
         struct Course {
             int cell;
             int beside;
@@ -186,14 +186,14 @@ struct Polygon_lattice {
     float size;
     bool triangular;
 
-    auto tile(const metal::array<int3, 4> cells, const float3 phases, const float span, const float walled) const -> Lattice_tile {
+    [[gnu::always_inline]] auto tile(const metal::array<int3, 4> cells, const float3 phases, const float span, const float walled) const -> Lattice_tile {
         const float3 out = metal::saturate(0.5F - phases / span);
         const float3 kept = 1.0F - out;
         const float pitch = root_three * size * (triangular ? 0.5F : 1.0F);
         return {cells, float4(kept.x * kept.y * kept.z, out.x * kept.y * kept.z, out.y * kept.z, out.z), phases, float3(pitch), float3(span), walled};
     }
 
-    auto hexagons(const float2 point, const float band) const -> Lattice_tile {
+    [[gnu::always_inline]] auto hexagons(const float2 point, const float band) const -> Lattice_tile {
         const float2 site = point / size;
         const float2 cell = hexagon_rounded(float2(2.0F * site.x, root_three * site.y - site.x) / 3.0F);
         const float2 local(0.5F * root_three * (site.x - 1.5F * cell.x), site.y - root_three * (cell.y + 0.5F * cell.x));
@@ -206,7 +206,7 @@ struct Polygon_lattice {
             2.0F / 3.0F);
     }
 
-    auto triangles(const float2 point, const float band) const -> Lattice_tile {
+    [[gnu::always_inline]] auto triangles(const float2 point, const float band) const -> Lattice_tile {
         const float height = 0.5F * root_three * size;
         const float2 skewed(point.x / size - 0.5F * point.y / height, point.y / height);
         const float2 cell = metal::floor(skewed);
@@ -221,10 +221,10 @@ struct Polygon_lattice {
             1.0F);
     }
 
-    auto operator()(const float2 point, const float band) const -> Lattice_tile { return triangular ? triangles(point, band) : hexagons(point, band); }
+    [[gnu::always_inline]] auto operator()(const float2 point, const float band) const -> Lattice_tile { return triangular ? triangles(point, band) : hexagons(point, band); }
 };
 
-static inline auto grid_shade(const Grid_layer layer, const float4 line, const float4 primary, const float4 alternate, const float2 point) -> float4 {
+[[gnu::always_inline]] static inline auto grid_shade(const Grid_layer layer, const float4 line, const float4 primary, const float4 alternate, const float2 point) -> float4 {
     const Course_lattice courses{float2(layer.brick_width, layer.row_height), layer.offset, layer.squash, int2(layer.offset_frequency, layer.squash_frequency)};
     const bool triangular = layer.pattern == grid_pattern_code_triangle;
     const Lattice_tile tile = triangular || layer.pattern == grid_pattern_code_hexagon ? Polygon_lattice{layer.row_height, triangular}(point, layer.band) : courses(point, layer.band);

@@ -230,8 +230,7 @@ auto painted(vector_picture& picture, const vector_palette& palette) -> std::exp
         case vector_paint_kind_linear:
         case vector_paint_kind_radial:
         case vector_paint_kind_conic:
-            return spans(paint.first, paint.count, stops.size())
-                   && std::ranges::is_sorted(stops.subspan(paint.first, paint.count), std::ranges::less{}, &vector_stop::position);
+            return spans(paint.first, paint.count, stops.size()) && std::ranges::is_sorted(stops.subspan(paint.first, paint.count), std::ranges::less{}, &vector_stop::position);
         }
         return false;
     };
@@ -292,16 +291,15 @@ auto assembled(const std::shared_ptr<Picture_library>& library, const vector_dra
         return spans(layer.first_subpath, layer.subpath_count, subpaths.size()) && earlier(layer.stroke, strokes.size()) && earlier(layer.mask, index) && earlier(layer.over, layers.size())
                && layer.over != index;
     });
-    const bool held = curves.size() <= vector_curve_limit && layers.size() <= vector_shape_limit
-                      && std::max({subpaths.size(), strokes.size(), drawing.dash_count, drawing.width_count}) <= vector_none
+    const bool held = curves.size() <= vector_curve_limit && layers.size() <= vector_shape_limit && std::max({subpaths.size(), strokes.size(), drawing.dash_count, drawing.width_count}) <= vector_none
                       && std::ranges::all_of(subpaths, [](const vector_subpath& subpath) { return subpath.curve_count <= vector_contour_limit; });
     const auto build = [&] -> std::expected<std::unique_ptr<vector_picture>, Failure> {
         const auto hulls =
             contours | std::views::transform([&](const vector_contour& contour) { return hull(curves.subspan(contour.first_curve, contour.curve_count)); }) | std::ranges::to<std::vector>();
         std::vector<bool> referenced_layers(layers.size());
         std::ranges::for_each(layers, [&](const vector_layer& layer) {
-            std::ranges::for_each(
-                std::array{layer.mask, layer.over} | std::views::filter([](std::uint32_t named) static { return named != vector_none; }), [&](std::uint32_t named) { referenced_layers[named] = true; });
+            std::ranges::for_each(std::array{layer.mask, layer.over} | std::views::filter([](std::uint32_t named) static { return named != vector_none; }),
+                [&](std::uint32_t named) { referenced_layers[named] = true; });
         });
         auto picture = std::make_unique<vector_picture>(library);
         picture->shapes = std::views::zip(layers, referenced_layers) | std::views::transform([&](const auto& pair) {
@@ -420,26 +418,22 @@ auto prepare_outlines(vector_picture& picture, const vector_viewport& viewport) 
                     };
                 });
             };
-            return found.most == vector_none ? failure(Cause::unsupported, "outline arcs or tile segments exceed the addressable range")
-                 : found.arcs > capacity ? self(found.arcs) : store();
+            return found.most == vector_none ? failure(Cause::unsupported, "outline arcs or tile segments exceed the addressable range") : found.arcs > capacity ? self(found.arcs) : store();
         });
     };
     constexpr auto arcs_a_curve = 4U;
-    return vector_drawable(view, storage) ? count(std::max({picture.arcs, arcs_a_curve * storage.curves, 1U}))
-                                          : failure(Cause::invalid,
-                                                std::format("a view holds {} pixels a side, {} curves in its layers and {} dashes in a pattern",
-                                                    vector_grid_limit * tile_side,
-                                                    +vector_curve_limit,
-                                                    +vector_dash_limit));
+    return vector_drawable(view, storage)
+               ? count(std::max({picture.arcs, arcs_a_curve * storage.curves, 1U}))
+               : failure(Cause::invalid,
+                     std::format("a view holds {} pixels a side, {} curves in its layers and {} dashes in a pattern", vector_grid_limit * tile_side, +vector_curve_limit, +vector_dash_limit));
 }
 
 auto plan_resolve(Storing& storing, const vector_picture& picture, const Outline_buffers& outlines) -> Resolve_plan {
     constexpr std::array kernels{
         std::pair{vector_resolve_kind_plain, "vector_resolve_plain"}, std::pair{vector_resolve_kind_masked, "vector_resolve_masked"}, std::pair{vector_resolve_kind_nested, "vector_resolve_nested"}
     };
-    const bool meshed = std::ranges::any_of(picture.paints, [](const vector_paint& paint) static {
-        return paint.kind == vector_paint_kind_mesh && paint.count > 0U && vector_mesh_rounds(paint.count, paint.columns) == 0U;
-    });
+    const bool meshed = std::ranges::any_of(
+        picture.paints, [](const vector_paint& paint) static { return paint.kind == vector_paint_kind_mesh && paint.count > 0U && vector_mesh_rounds(paint.count, paint.columns) == 0U; });
     const auto kind = vector_resolve_kind_of(outlines.storage, meshed);
     const auto passes = vector_resolve_passes(kind, outlines.deepest);
     return {
@@ -487,9 +481,7 @@ auto prepare_rasterization(vector_picture& picture, const vector_viewport& viewp
     const auto planes = layered ? vector_layer_planes(view, picture.shapes.data(), picture.paints.data(), placements.data(), outlines.totals.coverage) : outlines.totals.coverage;
     const auto placed = planes == outlines.totals.coverage ? outlines.placements : storing.copy(placements);
     const auto areas = storing.room<std::uint32_t>(tile_pixels * planes);
-    const auto cursors = std::ranges::fold_left(placements, 0UZ, [&](std::size_t most, const vector_placement& placement) {
-        return std::max(most, vector_mask_scratch(view, placement));
-    });
+    const auto cursors = std::ranges::fold_left(placements, 0UZ, [&](std::size_t most, const vector_placement& placement) { return std::max(most, vector_mask_scratch(view, placement)); });
     const auto checkpoints = storing.room<std::byte>(std::max(cursors, tile_pixels * vector_sample_rows * vector_sample_columns * outlines.totals.checkpoints * sizeof(std::int32_t)));
     const auto resolve = plan_resolve(storing, picture, outlines);
     const auto traced_totals = storing.copy(std::span{&outlines.totals, 1UZ});
@@ -515,18 +507,14 @@ auto prepare_rasterization(vector_picture& picture, const vector_viewport& viewp
         passes.append_range(std::views::indices(rounds) | std::views::transform([&](std::uint32_t round) {
             const auto request = vector_dense_at(outlines.totals, outlines.storage.tiles + 1U, round);
             const auto work = vector_dense_grid(view, outlines.totals, request);
-            return Pass{
-                .kernel = {.name = "vector_dense_areas"},
-                .grid = MTLSizeMake(work.x, work.y, work.z),
-                .arguments = bindings(covering, {{.slot = covering.size(), .value = bytes(request)}})
-            };
+            return Pass{.kernel = {.name = "vector_dense_areas"}, .grid = MTLSizeMake(work.x, work.y, work.z), .arguments = bindings(covering, {{.slot = covering.size(), .value = bytes(request)}})};
         }));
         const auto layers = [&](bool shading) {
             const std::array inputs{views, shapes, placed, outlines.tiles, shading ? none : outlines.segments, shading ? none : checkpoints, none, paints, shading ? none : stops, mesh, hulls, areas};
             const auto images = std::span{picture.images}.first(shading ? 0UZ : picture.images.size());
-            passes.append_range(std::views::indices(layered ? view.shape_count : 0U) | std::views::transform([&](std::uint32_t index) {
-                return std::views::indices(vector_layer_passes(view, placements[index], shading)) | std::views::transform([&, index](std::uint32_t pass) {
-                    const auto request = vector_layer_at(view, placements[index], shading, index, pass);
+            passes.append_range(std::views::indices(layered ? view.shape_count : 0U) | std::views::transform([&](std::uint32_t shape) {
+                return std::views::indices(vector_layer_passes(view, placements[shape], shading)) | std::views::transform([&, shape](std::uint32_t pass) {
+                    const auto request = vector_layer_at(view, placements[shape], shading, shape, pass);
                     return Pass{
                         .kernel = {.name = shading ? "vector_mesh_colors" : "vector_layer_masks"},
                         .grid = MTLSizeMake(request.extent.x, request.extent.y, 1U),
@@ -563,8 +551,14 @@ auto prepare_rasterization(vector_picture& picture, const vector_viewport& viewp
             return (lent ? there(set) : here()).transform([&] {
                 outlines.segments_written = true;
                 picture.prepared.emplace(Prepared_picture{
-                    .viewport = viewport, .outlines = outlines, .bound = bound, .resolve = resolve, .images = picture.images, .resident = set,
-                    .producer = lent ? commands : nil, .status = status,
+                    .viewport = viewport,
+                    .outlines = outlines,
+                    .bound = bound,
+                    .resolve = resolve,
+                    .images = picture.images,
+                    .resident = set,
+                    .producer = lent ? commands : nil,
+                    .status = status,
                 });
             });
         });
@@ -588,10 +582,10 @@ auto prepare_picture(vector_picture& picture, const vector_viewport& viewport, i
 }
 
 auto prepared_picture(vector_picture& picture, id<MTLCommandBuffer> _Nullable consumer = nil) -> std::expected<const Prepared_picture*, Failure> {
-    return !picture.prepared || !picture.prepared->palette_current ? failure(Cause::invalid, "the picture was not prepared since it was made or painted")
+    return !picture.prepared || !picture.prepared->palette_current    ? failure(Cause::invalid, "the picture was not prepared since it was made or painted")
            : picture.prepared->phase() == MTLCommandBufferStatusError ? failure(Cause::failed, "the GPU could not prepare the view")
-           : !picture.prepared->available(consumer)       ? failure(Cause::invalid, "the view preparation has not completed on this command path")
-                                                         : std::expected<const Prepared_picture*, Failure>{&*picture.prepared};
+           : !picture.prepared->available(consumer)                   ? failure(Cause::invalid, "the view preparation has not completed on this command path")
+                                                                      : std::expected<const Prepared_picture*, Failure>{&*picture.prepared};
 }
 
 // --- [RESOLUTION]
@@ -808,9 +802,7 @@ auto encode_external(vector_picture& picture, const vector_encoder& encoder, id<
             return encode().transform([&] { *encoder.resources = use.release(); });
         });
     };
-    return !fourth                       ? third()
-           : encoder.resources != nullptr ? retained()
-                                          : failure(Cause::invalid, "a Metal 4 encoding returns a resource owner for the frame");
+    return !fourth ? third() : encoder.resources != nullptr ? retained() : failure(Cause::invalid, "a Metal 4 encoding returns a resource owner for the frame");
 }
 
 // --- [CONTOURS]
@@ -956,9 +948,8 @@ auto vector_picture_write(vector_picture* picture, void* target, const vector_en
         const auto command = (__bridge id<MTLCommandBuffer>)encoder->command_buffer;
         const auto pass = (__bridge id<NSObject>)encoder->encoder;
         return writable(texture).and_then([&] { return prepared_picture(*picture, command); }).and_then([&](const Prepared_picture* held) {
-            return allocate_intermediate_colors(*held).and_then([&](id<MTLBuffer> scratch) {
-                return encode_external(*picture, *encoder, scratch, *held, [&] { return encode_compute_resolve(*picture, *held, texture, pass, scratch); });
-            });
+            return allocate_intermediate_colors(*held).and_then(
+                [&](id<MTLBuffer> scratch) { return encode_external(*picture, *encoder, scratch, *held, [&] { return encode_compute_resolve(*picture, *held, texture, pass, scratch); }); });
         });
     }));
 }
@@ -1025,13 +1016,14 @@ auto vector_distance_draw(vector_picture* picture, const vector_viewport* viewpo
                 const auto submit = [&](const Pass& pass) { return schedule.run(pass); };
                 return each(edges, submit)
                     .and_then([&] { return each(sums | std::views::filter([](const Pass& pass) static { return pass.grid.width > 0U; }), submit); })
-                    .and_then([&] { return each(drawing, submit); }).and_then([&] { return schedule.finish(); });
+                    .and_then([&] { return each(drawing, submit); })
+                    .and_then([&] { return schedule.finish(); });
             };
             return storing.outcome.and_then(run);
         };
-        return (layer >= picture->shapes.size() ? failure(Cause::invalid, std::format("the picture has {} layers", picture->shapes.size()))
+        return (layer >= picture->shapes.size()         ? failure(Cause::invalid, std::format("the picture has {} layers", picture->shapes.size()))
                 : !std::isfinite(reach) || reach < 0.0F ? failure(Cause::invalid, "distance reach is a finite nonnegative pixel length")
-                                                : writable(texture))
+                                                        : writable(texture))
             .and_then([&] { return prepare_picture(*picture, *viewport, nil); })
             .and_then([&] { return prepared_picture(*picture); })
             .and_then(measured);

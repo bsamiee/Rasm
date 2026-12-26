@@ -26,8 +26,9 @@ constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::address::clamp
         const float4 color = input.sample(linear_clamp, uv * source);
         return guided::moments(color, guided::level_of(external ? guide.sample(linear_clamp, uv * guidance) : color, parameters.luminance));
     };
-    const metal::float3x4 mean =
-        area_sum(shading::sample_position(position) * cell, cell, metal::float3x4(0.0F), [&](const int2 at, const float2 shares) { return shares.x * sample_moments(at) + shares.y * sample_moments(at + int2(1, 0)); });
+    const metal::float3x4 mean = area_sum(shading::sample_position(position) * cell, cell, metal::float3x4(0.0F), [&](const int2 at, const float2 shares) {
+        return shares.x * sample_moments(at) + shares.y * sample_moments(at + int2(1, 0));
+    });
     const uint slices = output.get_array_size();
     const auto pack_moments = [&](const uint slice) { return slices == 1U ? float4(mean[2].x, mean[0].x, mean[1].x, mean[2].y) : mean[int(slice)]; };
     each(Steps<3U>(slices), [&](const uint slice) { output.write(pack_moments(slice), position, slice); });
@@ -74,9 +75,7 @@ constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::address::clamp
             const float repeats = float(overhang.y) + float(count % 2U);
             return before + (repeats > 0.0F ? repeats * tap(float(last - inset.y)) : float4(0.0F));
         };
-        const float4 pairs = fold_share<grid_longest_side / 2U>(count / 2U, taps, float4(0.0F), [&](const uint pair, const float4 sum) {
-            return sum + 2.0F * tap(float(inset.x + 2U * pair) + 0.5F);
-        });
+        const float4 pairs = fold_share<grid_longest_side / 2U>(count / 2U, taps, float4(0.0F), [&](const uint pair, const float4 sum) { return sum + 2.0F * tap(float(inset.x + 2U * pair) + 0.5F); });
         const float4 common = earlier == 0U ? pairs + edge_sum() : pairs;
         const auto window_sum = [&] {
             const float4 before = later > 0U ? tap(float(metal::subsat(center.x, radius))) : float4(0.0F);

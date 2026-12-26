@@ -264,9 +264,7 @@ struct Shape_outlines {
 
     template <uint Most>
     auto winding(const vector_tile tile, const float2 pixel, const Pixel_winding before, const uint first = 0U) const -> Pixel_winding {
-        return over_segments<Most>(tile, before, [&](const vector_segment segment, const Pixel_winding held) {
-            return held.with(Pixel_segment(segment, pixel));
-        }, first);
+        return over_segments<Most>(tile, before, [&](const vector_segment segment, const Pixel_winding held) { return held.with(Pixel_segment(segment, pixel)); }, first);
     }
 
     template <uint Most>
@@ -289,7 +287,7 @@ struct Shape_outlines {
         const vector_tile tile = tiles[at.tile];
         const vector_fill_rule rule = shapes[at.shape].fill_rule;
         const auto dense = [&] {
-            return tile.count > vector_dense_window ? Pixel_samples::read(areas + stored(tile, pixel) + 1U)
+            return tile.count > vector_dense_window    ? Pixel_samples::read(areas + stored(tile, pixel) + 1U)
                    : rule == vector_fill_rule_even_odd ? counted<vector_dense_window, 1U>(tile, float2(pixel)).filled(rule)
                                                        : counted<vector_dense_window, dense_depth>(tile, float2(pixel)).filled(rule);
         };
@@ -305,7 +303,7 @@ struct Shape_outlines {
     auto area(const vector_tile_reference at, const uint2 pixel) const -> float {
         const vector_tile tile = tiles[at.tile];
         const vector_fill_rule rule = shapes[at.shape].fill_rule;
-        return tile.count == 0U ? float(winding_filled(tile.backdrop, rule))
+        return tile.count == 0U            ? float(winding_filled(tile.backdrop, rule))
                : tile.dense != vector_none ? as_type<float>(areas[stored(tile, pixel)])
                                            : exact_area<vector_tile_segments>(tile, rule, pixel);
     }

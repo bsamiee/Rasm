@@ -133,9 +133,7 @@ struct Impression_relief {
     Dual<2> rise;
     Dual<2> compaction;
 
-    auto apply(const Surface_state ground) const -> Surface_state {
-        return ground.with<&Surface_state::wear>(metal::max(ground.wear, compaction.value)).raised(rise);
-    }
+    auto apply(const Surface_state ground) const -> Surface_state { return ground.with<&Surface_state::wear>(metal::max(ground.wear, compaction.value)).raised(rise); }
 
     static auto reach(const float steepness, const float rim) -> float { return safe_div(-metal::log(unseen_energy) * rim, steepness); }
 
@@ -295,10 +293,12 @@ inline auto material_bed::formed(const Surface_state held, const Dual<2> opennes
     const auto damp = wet_substrate(dry, porosity, moisture);
     const Dual<2> grains = rough * untouched * (relief * (1.0F - moisture));
     const Dual<2> formed = swells + traffic.rise + blown * safe_div(ripples.wavelength, ripples.index) + held.surroundings.loose;
-    return {held
-        .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::moisture, &Surface_state::wear>(
-            damp, 0U, porosity, metal::max(held.moisture, moisture), metal::max(held.wear, traffic.compaction.value))
-        .raised(formed), grains};
+    return {
+        held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::moisture, &Surface_state::wear>(
+                damp, 0U, porosity, metal::max(held.moisture, moisture), metal::max(held.wear, traffic.compaction.value))
+            .raised(formed),
+        grains
+    };
 }
 
 // --- [AGGREGATE]
@@ -324,9 +324,7 @@ inline auto material_stones::settled(const Particle_bed bed, const Recess recess
     return settled(bed, recess, [](const metal_surface_properties& surface, const material_particle_kind&, const Aggregate_sample&, const Dual<2>&) { return Particle_finish{.surface = surface}; });
 }
 
-inline auto material_stones::over(const Surface_state held, const material_bed bed) const -> Surface_state {
-    return settled(bed.formed(held), level_recess(exposure.recess));
-}
+inline auto material_stones::over(const Surface_state held, const material_bed bed) const -> Surface_state { return settled(bed.formed(held), level_recess(exposure.recess)); }
 
 inline auto material_stones::operator()(const Surface_state held) const -> Surface_state { return settled(Particle_bed{held, {}}, level_recess(exposure.recess)); }
 

@@ -23,8 +23,10 @@ constexpr auto step = 4UZ;
 constexpr auto most_lanes = sizeof(packed_float4) / sizeof(float);
 constexpr std::array shared_lanes{std::pair{"each", std::uint32_t{material_field_lane_each}}, std::pair{"luminance", std::uint32_t{material_field_lane_luminance}}};
 constexpr std::array field_spaces{
-    std::pair{"automatic", material_field_space_automatic}, std::pair{"site", material_field_space_site},
-    std::pair{"stock", material_field_space_stock}, std::pair{"raster", material_field_space_raster}
+    std::pair{"automatic", material_field_space_automatic},
+    std::pair{"site", material_field_space_site},
+    std::pair{"stock", material_field_space_stock},
+    std::pair{"raster", material_field_space_raster}
 };
 constexpr std::array<std::string_view, 4U> stage_keys{"stage", "name", "on", "with"};
 constexpr std::array<std::string_view, 4U> design_keys{"formed", "weathered", "fields", "source"};
@@ -161,7 +163,9 @@ auto without(NSDictionary<NSString*, id>* held, std::span<const std::string_view
 
 auto pairs(NSDictionary<NSString*, id>* held) -> std::vector<Json_member> {
     NSArray<NSString*>* const keys = [held.allKeys sortedArrayUsingSelector:@selector(compare:)];
-    return std::views::indices(keys.count) | std::views::transform([=](NSUInteger index) { return Json_member{.key = text_of(keys[index]), .value = held[keys[index]]}; }) | std::ranges::to<std::vector>();
+    return std::views::indices(keys.count)
+           | std::views::transform([=](NSUInteger index) { return Json_member{.key = text_of(keys[index]), .value = held[keys[index]]}; })
+           | std::ranges::to<std::vector>();
 }
 
 auto written(float value) -> std::string { return std::format("{}", value + 0.0F); }
@@ -412,28 +416,28 @@ struct Record_decoder {
                 });
             };
             return law != nil && stated[@"lane"] != nil ? refused(place, "states a lane beside an unnamed field")
-                   : law != nil ? field(library, law, at, made)
-                   : found != fields.end() ? used()
-                   : name != nil ? refused(at, std::format("has no field named {}", json_string(text_of(name))), Cause::missing)
-                                 : refused(at, "takes a field object or its name");
+                   : law != nil                         ? field(library, law, at, made)
+                   : found != fields.end()              ? used()
+                   : name != nil                        ? refused(at, std::format("has no field named {}", json_string(text_of(name))), Cause::missing)
+                                                        : refused(at, "takes a field object or its name");
         };
         const auto keep = [&] {
             std::ranges::for_each(std::views::indices(lanes),
                 [&](std::size_t lane) { graphics::materials::store(std::span{stage.record}.subspan(spot.offset + lane * size), control.scalar, double{made.control.least[lane]}); });
             stage.varied.push_back(std::move(made));
         };
-        return control.case_count > 0U   ? refused(place, "is a choice, which no field can vary")
-               : without(stated, varied_keys).count > 0U                           ? refused(place, "takes least, most, field and an optional lane")
-                                                                                   : lanes_of(stated[@"least"], joined(place, "least"), lanes, control.scalar)
-                                                                                         .and_then([&](packed_float4 least) {
+        return control.case_count > 0U                   ? refused(place, "is a choice, which no field can vary")
+               : without(stated, varied_keys).count > 0U ? refused(place, "takes least, most, field and an optional lane")
+                                                         : lanes_of(stated[@"least"], joined(place, "least"), lanes, control.scalar)
+                                                               .and_then([&](packed_float4 least) {
                                                                    made.control.least = least;
                                                                    return lanes_of(stated[@"most"], joined(place, "most"), lanes, control.scalar);
-                                                                                         })
-                                                                                         .and_then([&](packed_float4 most) {
+                                                               })
+                                                               .and_then([&](packed_float4 most) {
                                                                    made.control.most = most;
                                                                    return read();
-                                                                                         })
-                                                                                         .transform(keep);
+                                                               })
+                                                               .transform(keep);
     }
 
     auto choose(const Record_definition& part, const material_parameter& control, const Record_slice& spot, const std::string& place, NSString* name) -> std::expected<void, Refusal> {
@@ -472,17 +476,18 @@ struct Record_decoder {
         };
         const auto replace = [&] {
             release(spot);
-            return law != nil ? vary(law, control, spot, place)
-                   : lanes > 1U ? refused(place, std::format("needs {} numbers, not {}", lanes, shown(value)))
+            return law != nil                    ? vary(law, control, spot, place)
+                   : lanes > 1U                  ? refused(place, std::format("needs {} numbers, not {}", lanes, shown(value)))
                    : as<NSString*>(value) != nil ? choose(part, control, spot, place, value)
                                                  : fixed();
         };
         const auto changes = pairs(law);
-        return value == NSNull.null ? restore(spot, place)
+        return value == NSNull.null                                                     ? restore(spot, place)
                : lanes > 1U && !changes.empty() && changes.front().key.starts_with('[') ? each(changes, [&](const Json_member& item) { return lane(index_of(item.key), item.value); })
-               : row == nil ? replace()
-               : row.count != lanes && !(control.color != 0U && row.count + 1U == lanes) ? refused(place, std::format("needs {} numbers, not {}", lanes, shown(value)))
-                                                                                          : each(std::views::indices(std::size_t{row.count}), [&](std::size_t index) { return lane(index, row[index]); });
+               : row == nil                                                             ? replace()
+               : row.count != lanes && !(control.color != 0U && row.count + 1U == lanes)
+                   ? refused(place, std::format("needs {} numbers, not {}", lanes, shown(value)))
+                   : each(std::views::indices(std::size_t{row.count}), [&](std::size_t index) { return lane(index, row[index]); });
     }
 
     // --- [RECORDS]
@@ -500,9 +505,9 @@ struct Record_decoder {
     }
 
     auto entries(const Record_field& field, const std::string& path, std::size_t offset, const std::string& place, id value) -> std::expected<void, Refusal> {
-        const auto spots = field.members
-                           | std::views::transform([&](const material_member* member) { return Record_slice{.path = joined(path, member->path), .offset = offset + member->offset, .size = size_of(*member)}; })
-                           | std::ranges::to<std::vector>();
+        const auto spots = field.members | std::views::transform([&](const material_member* member) {
+            return Record_slice{.path = joined(path, member->path), .offset = offset + member->offset, .size = size_of(*member)};
+        }) | std::ranges::to<std::vector>();
         const auto& part = *library.get().record(field.members.front()->part);
         const Record_slice all{.path = joined(path, field.key), .offset = spots.front().offset, .size = spots.back().offset + spots.back().size - spots.front().offset};
         auto* const list = as<NSArray*>(value);
@@ -531,11 +536,11 @@ struct Record_decoder {
                     stage.names.merge(name.empty() ? std::map<std::string, std::string>{} : std::map<std::string, std::string>{{spots[index].path, name}});
                     return state(part, spots[index], at, without(entry, entry_keys));
                 };
-                return as<NSString*>(list[index]) != nil ? state(part, spots[index], at, list[index])
-                       : entry == nil                    ? refused(at, std::format("is {}, no entry", shown(list[index])))
+                return as<NSString*>(list[index]) != nil       ? state(part, spots[index], at, list[index])
+                       : entry == nil                          ? refused(at, std::format("is {}, no entry", shown(list[index])))
                        : entry[@"name"] != nil && name.empty() ? refused(std::format("{}[{}].name", place, index), "needs a nonempty entry name")
-                       : twice                           ? refused(at, "stands there twice")
-                                                         : build();
+                       : twice                                 ? refused(at, "stands there twice")
+                                                               : build();
             });
         };
         return value == NSNull.null        ? restore(all, place)
@@ -566,10 +571,10 @@ struct Record_decoder {
                 return each(std::views::indices(std::size_t{list.count}), [&](std::size_t index) { return element(index, list[index]); });
             };
             NSDictionary<NSString*, id>* const changes = as<NSDictionary*>(value);
-            return value == NSNull.null ? restore(all, place)
-                   : changes != nil ? each(pairs(changes), [&](const Json_member& item) { return element(index_of(item.key), item.value); })
+            return value == NSNull.null                                ? restore(all, place)
+                   : changes != nil                                    ? each(pairs(changes), [&](const Json_member& item) { return element(index_of(item.key), item.value); })
                    : list == nil || list.count > field.controls.size() ? refused(place, std::format("needs a list of at most {}, not {}", field.controls.size(), shown(value)))
-                   : replaced();
+                                                                       : replaced();
         };
         return !field.members.empty() ? field.many ? entries(field, path, offset, place, value) : single()
                : field.many           ? row()
@@ -589,11 +594,11 @@ struct Record_decoder {
             std::ranges::for_each(graphics::scheduling::filled(source), [&](NSString* text) { stage.sources.insert_or_assign(spot.path, text_of(text)); });
             return each(pairs(without(stated, base_keys)), change);
         };
-        return value == NSNull.null     ? restore(spot, place)
-               : stated == nil          ? refused(place, std::format("is {}, neither a preset nor an object", shown(value)))
+        return value == NSNull.null                        ? restore(spot, place)
+               : stated == nil                             ? refused(place, std::format("is {}, neither a preset nor an object", shown(value)))
                : stated[@"source"] != nil && source == nil ? refused(joined(place, "source"), "is no text")
-               : stated[@"base"] != nil ? stand(part, spot, place, stated[@"base"]).and_then(changes)
-                                        : changes();
+               : stated[@"base"] != nil                    ? stand(part, spot, place, stated[@"base"]).and_then(changes)
+                                                           : changes();
     }
 
     auto settle() -> std::expected<void, Refusal> {
@@ -628,8 +633,8 @@ auto checked(const Library& library, const Design_stage& stage, const std::strin
     return library.controls(listed, varying).transform_error([&](Failure held) { return Refusal{std::move(held), place}; }).and_then([&] {
         const auto broken = graphics::materials::broken(listed, stage.record, varying);
         const auto outside = [&] {
-            const auto driver = std::ranges::find_if(varying,
-                [&](const material_varying& control) { return control.offset >= broken->offset && control.offset < graphics::materials::end_of(*broken); });
+            const auto driver =
+                std::ranges::find_if(varying, [&](const material_varying& control) { return control.offset >= broken->offset && control.offset < graphics::materials::end_of(*broken); });
             const bool held = driver != varying.end();
             const auto fixed = std::views::indices(std::size_t{broken->lanes})
                                | std::views::transform([&](std::size_t lane) { return written(static_cast<float>(graphics::materials::loaded(stage.record, *broken, lane))); });
@@ -670,12 +675,12 @@ struct Stage_decoder {
         const auto made = [&](std::uint32_t start, std::uint32_t second) {
             Design_stage held{.stage = known->name, .record = std::vector<std::byte>(known->size), .name = name, .before = start, .second = second, .place = place, .on = node[@"on"] != nil};
             Record_decoder reader{.library = library, .stage = std::move(held), .whole = *known, .fields = fields};
-            return named(name) != 0U ? refused(joined(place, "name"), std::format("is {}, which an earlier stage has", json_string(name)))
+            return named(name) != 0U                           ? refused(joined(place, "name"), std::format("is {}, which an earlier stage has", json_string(name)))
                    : (known->surfaces == 2U) != (second != 0U) ? refused(place, known->surfaces == 2U ? "joins two surfaces and states no with" : "takes one surface and states a with")
-                                                             : reader.read(place, without(node, stage_keys)).and_then([&] { return checked(library, reader.stage, place); }).transform([&] {
-                                                                   stages.push_back(std::move(reader.stage));
-                                                                   return static_cast<std::uint32_t>(stages.size());
-                                                               });
+                                                               : reader.read(place, without(node, stage_keys)).and_then([&] { return checked(library, reader.stage, place); }).transform([&] {
+                                                                     stages.push_back(std::move(reader.stage));
+                                                                     return static_cast<std::uint32_t>(stages.size());
+                                                                 });
         };
         return node == nil ? refused(place, "is no stage")
                : !known    ? refused(joined(place, "stage"), std::format("is {}, in no opened listing", node[@"stage"] != nil ? shown(node[@"stage"]) : "missing"), Cause::missing)
@@ -802,8 +807,8 @@ struct Record_encoder {
             const auto bytes = std::span{stage.get().record}.subspan(offset + member->offset, library.get().record(member->part)->size);
             const auto within = [&](const auto& entry) { return entry.first == at || inside(entry.first, at); };
             const auto driven = [&](const Field_binding& held) { return held.control.offset >= offset + member->offset && held.control.offset < offset + member->offset + bytes.size(); };
-            return std::ranges::any_of(stage.get().names, within) || std::ranges::any_of(stage.get().bases, within) || std::ranges::any_of(stage.get().sources, within) || std::ranges::any_of(stage.get().varied, driven)
-                   || std::ranges::any_of(bytes, [](std::byte held) static { return held != std::byte{}; });
+            return std::ranges::any_of(stage.get().names, within) || std::ranges::any_of(stage.get().bases, within) || std::ranges::any_of(stage.get().sources, within)
+                   || std::ranges::any_of(stage.get().varied, driven) || std::ranges::any_of(bytes, [](std::byte held) static { return held != std::byte{}; });
         };
         const auto list = [&](const Record_field& field) {
             const auto last = std::ranges::find_last_if(field.members, used);
@@ -883,19 +888,19 @@ auto decode_design(const Library& library, id value) -> std::expected<std::uniqu
             const auto place = joined("fields", row.key);
             Field_binding made{};
             return law == nil || row.key.empty() ? refused(place, "takes a named field object")
-                   : Record_decoder::field(library, law, place, made).transform([&] { fields.emplace(row.key, std::move(made)); });
+                                                 : Record_decoder::field(library, law, place, made).transform([&] { fields.emplace(row.key, std::move(made)); });
         });
     };
     return document == nil                                     ? refused({}, "is no object")
            : !strays.empty()                                   ? refused(strays.front().key, "is no part of a design")
            : formed.count == 0U                                ? refused("formed", "is no list of stages")
            : document[@"weathered"] != nil && weathered == nil ? refused("weathered", "is no list of stages")
-           : document[@"fields"] != nil && laws == nil          ? refused("fields", "is no object")
-           : document[@"source"] != nil && source == nil        ? refused("source", "is no text")
+           : document[@"fields"] != nil && laws == nil         ? refused("fields", "is no object")
+           : document[@"source"] != nil && source == nil       ? refused("source", "is no text")
                                                                : named().and_then([&] { return chain.decode_chain(formed, 0U, "formed"); }).and_then([&](std::uint32_t last) {
-                                                                     return chain.decode_chain(weathered, last, "weathered").transform([&](std::uint32_t) {
-                                                                         return assemble_design(library, std::move(chain.stages), last, std::move(fields), text_of(source));
-                                                                     });
+                                                               return chain.decode_chain(weathered, last, "weathered").transform([&](std::uint32_t) {
+                                                                   return assemble_design(library, std::move(chain.stages), last, std::move(fields), text_of(source));
+                                                               });
                                                                  });
 }
 
@@ -942,18 +947,17 @@ auto edit_document(const material_design& design, const std::string& place, id v
                     const id record = std::ranges::fold_left(prefix.first(prefix.size() - 1U), root, down);
                     auto* const object = as<NSMutableDictionary<NSString*, id>*>(record);
                     const auto key = key_of(prefix.back());
-                    const auto write = [&] { [object setObject:@[value] forKey:key]; return apply(); };
+                    const auto write = [&] {
+                        [object setObject:@[ value ] forKey:key];
+                        return apply();
+                    };
                     return object != nil && object[key] == nil ? write() : absent();
                 };
                 const auto write = [&] {
-                    removed ? [list removeObjectAtIndex:index]
-                    : index == list.count ? [list addObject:value]
-                                          : [list replaceObjectAtIndex:index withObject:value];
+                    removed ? [list removeObjectAtIndex:index] : index == list.count ? [list addObject:value] : [list replaceObjectAtIndex:index withObject:value];
                     return apply();
                 };
-                return list != nil && index <= list.count && (!removed || index < list.count) ? write()
-                       : parent == nil && index == 0U && !removed && !prefix.empty()            ? create()
-                                                                                                : absent();
+                return list != nil && index <= list.count && (!removed || index < list.count) ? write() : parent == nil && index == 0U && !removed && !prefix.empty() ? create() : absent();
             };
             return indexed ? listed() : keyed();
         };
@@ -974,17 +978,19 @@ auto edit_design(const material_design& design, const std::string& place, id val
         return nested(control.path) || (!held->names.empty() && nested(place_of(*held, control.path)));
     };
     const bool rename = steps.size() == 1U && steps.front() == "name" && value != NSNull.null;
-    const bool structure = steps.empty() ? record[@"stage"] != nil || value == NSNull.null
-                                          : !rename && (std::ranges::contains(stage_keys, steps.front()) || steps.back() == "name" || steps.back() == "source" || (steps.back().starts_with('[') && record[@"name"] != nil));
+    const bool structure =
+        steps.empty()
+            ? record[@"stage"] != nil || value == NSNull.null
+            : !rename && (std::ranges::contains(stage_keys, steps.front()) || steps.back() == "name" || steps.back() == "source" || (steps.back().starts_with('[') && record[@"name"] != nil));
     const bool edit_structure = held == design.stages.end() || !holds(*held) || structure || std::ranges::any_of(design.library->listing(held->stage)->parameters, component);
     const auto changed = [&] {
         const id nested = std::ranges::fold_left(steps | std::views::reverse, value, [](id inner, const std::string& key) static -> id { return @{key_of(key) : inner}; });
         Record_decoder reader{.library = *design.library, .stage = *held, .whole = *design.library->listing(held->stage), .fields = design.fields};
         const auto named = [&]() -> std::expected<void, Refusal> {
             reader.stage.name = text_of(as<NSString*>(value));
-            return reader.stage.name.empty() ? refused(place, "takes a nonempty surface name")
+            return reader.stage.name.empty()                                                                                         ? refused(place, "takes a nonempty surface name")
                    : reader.stage.name != held->name && std::ranges::contains(design.stages, reader.stage.name, &Design_stage::name) ? refused(place, "names another surface")
-                                                                                                                            : std::expected<void, Refusal>{};
+                                                                                                                                     : std::expected<void, Refusal>{};
         };
         const auto carried = [&] {
             auto stages = design.stages;
@@ -1024,20 +1030,23 @@ auto design_from_graph(const Library& library, const material_graph& graph, std:
             });
             return checked(library, stages.back(), place);
         };
-        return !listed                                           ? refused(place, std::format("is {}, in no opened listing", node.stage), Cause::missing)
-               : listed->size != node.record.size()              ? refused(place, std::format("holds {} bytes, {} has {}", node.record.size(), node.stage, listed->size))
+        return !listed                              ? refused(place, std::format("is {}, in no opened listing", node.stage), Cause::missing)
+               : listed->size != node.record.size() ? refused(place, std::format("holds {} bytes, {} has {}", node.record.size(), node.stage, listed->size))
                : node.varying.size() != nodes[index].varying_count || node.names.size() != nodes[index].entry_count ? refused(place, "has missing controls or missing or duplicate entries")
-               : node.before > index || node.second > index      ? refused(place, "reads a surface formed after it")
-               : (listed->surfaces == 2U) != (node.second != 0U) ? refused(place, listed->surfaces == 2U ? "takes a second surface" : "takes one surface")
+               : node.before > index || node.second > index                                                         ? refused(place, "reads a surface formed after it")
+               : (listed->surfaces == 2U) != (node.second != 0U)                                     ? refused(place, listed->surfaces == 2U ? "takes a second surface" : "takes one surface")
                : !node.name.empty() && std::ranges::contains(stages, node.name, &Design_stage::name) ? refused(joined(place, "name"), "names an earlier surface")
-               : !node.base.empty() && !preset                   ? refused(place, std::format("stands on {}, no preset of {}", node.base, node.stage))
-                                                                 : keep();
+               : !node.base.empty() && !preset                                                       ? refused(place, std::format("stands on {}, no preset of {}", node.base, node.stage))
+                                                                                                     : keep();
     };
     const auto picture = [&](const material_image& image) -> std::expected<void, Refusal> {
         const auto place = std::format("nodes[{}].varying[{}]", image.node, image.varying);
         const auto bind = [&]() -> std::expected<void, Refusal> {
             auto& held = stages[image.node].varied[image.varying];
-            const auto store = [&]() -> std::expected<void, Refusal> { held.path = image.path; return {}; };
+            const auto store = [&]() -> std::expected<void, Refusal> {
+                held.path = image.path;
+                return {};
+            };
             return held.control.field.kind != material_field_kind_image ? refused(place, "follows no image")
                    : !held.path.empty() || *image.path == '\0'          ? refused(place, "takes one nonempty image path")
                                                                         : store();
@@ -1082,7 +1091,13 @@ constexpr auto kept = [](material_design* _Nullable* _Nonnull into) static { ret
 }
 
 material_design::material_design(const Library& held, std::vector<Design_stage> made, std::size_t relieved, std::string written, std::map<std::string, Field_binding> named, std::string origin)
-    : library{held.shared_from_this()}, stages{std::move(made)}, formed{relieved}, text{std::move(written)}, fields{std::move(named)}, source{std::move(origin)}, surfaces{build_graph_nodes(stages), formed} {
+    : library{held.shared_from_this()},
+      stages{std::move(made)},
+      formed{relieved},
+      text{std::move(written)},
+      fields{std::move(named)},
+      source{std::move(origin)},
+      surfaces{build_graph_nodes(stages), formed} {
     std::ranges::for_each(std::views::indices(stages.size()), [&](std::size_t node) {
         const auto& varied = stages[node].varied;
         const auto pictured = std::views::filter([&](std::size_t varying) { return varied[varying].control.field.kind == material_field_kind_image; });
@@ -1159,9 +1174,9 @@ auto material_program_create_design(material_library* library,
                 .transform_error([](Failure held) static { return Refusal{std::move(held)}; })
                 .transform([&](material_program* made) { *program = made; });
         };
-        return design->library != library->state                                ? refused({}, "the design belongs to another material library")
+        return design->library != library->state                                                     ? refused({}, "the design belongs to another material library")
                : texture_count != design->images.size() || textures_by_image.size() != texture_count ? refused({}, "the design takes one texture for each image")
-               : absent != textures_by_image.end()                              ? missing()
-                                                                                 : compile();
+               : absent != textures_by_image.end()                                                   ? missing()
+                                                                                                     : compile();
     }));
 }

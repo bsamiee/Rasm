@@ -285,9 +285,8 @@ public:
             });
         };
         const auto frame = [&](scene::Clock::time_point now) {
-            return values::contain(true, [&] {
-                return deliver([&](std::optional<const CRhinoViewport&> viewport, CChannelAttributes& attrs) { return submit(channel, pipeline, viewport, attrs, now); });
-            });
+            return values::contain(
+                true, [&] { return deliver([&](std::optional<const CRhinoViewport&> viewport, CChannelAttributes& attrs) { return submit(channel, pipeline, viewport, attrs, now); }); });
         };
         const bool objects = (channel & CSupportChannels::SC_OBJECT_BASED_CHANNEL) != 0U;
         return objects ? values::unpooled_catch([](rhino_status) static noexcept { return true; }, object) : frame(scene::Clock::now());
@@ -454,8 +453,7 @@ public:
 
 private:
     static auto for_hosts(scene::Scene& state, std::invocable<const std::shared_ptr<scene::Host>&> auto work) -> void {
-        std::ranges::for_each(state.hosts.keys() | std::views::take_while([&](rhino_handle) { return state.open(); }),
-            [&](rhino_handle handle) { return state.hosts.copy(handle).transform(work); });
+        std::ranges::for_each(state.hosts.keys() | std::views::take_while([&](rhino_handle) { return state.open(); }), [&](rhino_handle handle) { return state.hosts.copy(handle).transform(work); });
     }
 
     auto retire_pipeline(const CRhinoDisplayPipeline& pipeline, scene::Clock::time_point now) -> void {
@@ -477,7 +475,8 @@ private:
         ankerl::unordered_dense::set<const scene::List*> visited;
         for_hosts(state, [&](const std::shared_ptr<scene::Host>& host) {
             const auto list = visible(*host) ? state.lists.copy(host->list()).value_or(nullptr) : nullptr;
-            std::ranges::for_each(values::borrowed(list && visited.emplace(list.get()).second ? list.get() : nullptr), work);
+            const auto unseen = list && visited.emplace(list.get()).second ? std::optional<scene::List&>{*list} : std::nullopt;
+            std::ranges::for_each(unseen, work);
         });
     }
 

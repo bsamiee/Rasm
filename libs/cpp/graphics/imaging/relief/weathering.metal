@@ -137,7 +137,8 @@ auto fold_neighbors(const metal::texture2d<float, metal::access::read> states,
     constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const float4 state = states.read(pixel);
-    const float3 excess = fold_neighbors(states, winds, settings, domain, pixel, layer_heights(state), float3(0.0F), [](const Neighbor_flux neighbor, const float3 sum) { return sum + neighbor.outflow; });
+    const float3 excess =
+        fold_neighbors(states, winds, settings, domain, pixel, layer_heights(state), float3(0.0F), [](const Neighbor_flux neighbor, const float3 sum) { return sum + neighbor.outflow; });
     const float limit = stable_mobility(settings, domain);
     const float2 rates = metal::min(safe_div(float2(limit), float2(state.y, state.z + state.w)), safe_div(float2(1.0F), excess.yz, float2(INFINITY)));
     const float3 shares = state.yzw * rates.xyy * (1.0F - float(metal::numeric_limits<half>::epsilon())) - float(metal::numeric_limits<half>::denorm_min());

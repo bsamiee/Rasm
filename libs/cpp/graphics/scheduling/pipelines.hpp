@@ -65,11 +65,17 @@ public:
     explicit Pipeline(id<MTLComputePipelineState> compiled);
 
     auto state() const -> id<MTLComputePipelineState> { return state_; }
+
     auto cost() const -> Cost { return timing_.read(); }
+
     auto uses_buffer(std::size_t slot) const -> bool { return buffers_[slot]; }
+
     auto uses_texture(std::size_t slot) const -> bool { return textures_[slot]; }
+
     auto writes_buffer(std::size_t slot) const -> bool { return written_buffers_[slot]; }
+
     auto writes_texture(std::size_t slot) const -> bool { return written_textures_[slot]; }
+
     auto needs_scratch() const -> bool { return needs_scratch_; }
 
 private:

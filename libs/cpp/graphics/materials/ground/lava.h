@@ -42,9 +42,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
     const Dual<2> lobe_shape = width * (drag + chilling) > 0.0F ? undulation(at, width, branch(seed, 1U)) : Dual<2>();
     const Dual<2> flow_displacement = lobe_shape * drag;
     const Surface_location flow_coordinates{
-        at.point + float3(heading * flow_displacement.value, 0.0F),
-        at.dx + float3(heading * flow_displacement.slope.x, 0.0F),
-        at.dy + float3(heading * flow_displacement.slope.y, 0.0F)
+        at.point + float3(heading * flow_displacement.value, 0.0F), at.dx + float3(heading * flow_displacement.slope.x, 0.0F), at.dy + float3(heading * flow_displacement.slope.y, 0.0F)
     };
     const float reference = metal::max(safe_div(folds.wavelength, folds.index), cooling);
     const float crust_scale = thickness > 0.0F ? metal::sqrt(safe_div(thickness, reference, 1.0F)) : 1.0F;

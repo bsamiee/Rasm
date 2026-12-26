@@ -2,11 +2,11 @@
 
 #include <stddef.h>
 
+#include "graphics/pacing/pace.h"
 #include "graphics/shading/fiber.h"
 #include "graphics/shading/lights.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/pacing/pace.h"
 #include "lighting.h"
 #include "materials.h"
 #include "texel.h"

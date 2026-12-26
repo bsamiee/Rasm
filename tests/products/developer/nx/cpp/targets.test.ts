@@ -42,6 +42,14 @@ describe('build', () => {
         expect([...workspace.files('.cache').difference(before)].filter((file) => !file.startsWith(folder))).toStrictEqual([]);
     });
 
+    test('depends on the build of each project its targets link', async ({ graphed }) => {
+        const graph = await graphed(TREE);
+
+        const { dependencies, tasks } = createTaskGraph(graph, {}, ['tool'], ['build'], undefined, {});
+        expect(dependencies['tool:build:default']).toStrictEqual(['core:build:default']);
+        expect(Record.keys(tasks).toSorted()).toStrictEqual(['core:build:default', 'tool:build:default']);
+    });
+
     test('builds a project a preset provides, and skips it under one that leaves it out', async ({ workspace, graphed }) => {
         const graph = await graphed({ 'CMakeLists.txt': `${ROOT}if(EXTRAS)\n    add_subdirectory(extras)\nendif()\n`, 'extras/CMakeLists.txt': 'project(extras LANGUAGES CXX)\nadd_executable(extras main.cpp)\n', 'extras/main.cpp': MAIN }, { presets: { plain: {}, extended: { EXTRAS: true } } });
         const task = { graph, project: 'extras', target: 'build' };

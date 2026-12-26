@@ -118,15 +118,18 @@ describe('postTasksExecution', () => {
         expect(printed.mock.calls).toStrictEqual([]);
         expect(read(exports[0]?.resource.attributes ?? [])).toMatchObject({ 'service.name': 'nx', 'service.version': label(nxVersion), 'deployment.environment.name': 'ci' });
         expect(values('nx.tasks', 'nx.task.outcome')).toStrictEqual({ unit: '{task}', temporality: 1, points: { local_hit: 1, local_kept: 1, remote_hit: 1, miss: 4, uncacheable: 1, failure: 1, skipped: 1, stopped: 1 } });
-        expect(values('nx.task.duration', 'nx.task.target')).toStrictEqual({ unit: 's', temporality: 1, points: { build: 5, serve: 1.5, test: 2, check: 0 } });
-        expect(values('nx.run.duration', 'nx.run.outcome')).toStrictEqual({ unit: 's', temporality: 1, points: { failure: 60 } });
+        expect(metrics['nx.task.duration']).toBeUndefined();
+        expect(metrics['nx.run.duration']).toBeUndefined();
 
         const spans = payloads('/v1/traces').flatMap((body) => Schema.decodeUnknownSync(Traces)(body).resourceSpans[0].scopeSpans.flatMap(Struct.get('spans')));
         const root = spans.find(({ name }) => name === 'nx build test');
         const children = spans.filter(({ spanId }) => spanId !== root?.spanId);
         const records = payloads('/v1/logs').flatMap((body) => Schema.decodeUnknownSync(Logs)(body).resourceLogs[0].scopeLogs.flatMap(Struct.get('logRecords')));
 
-        expect(read(root?.attributes ?? [])).toMatchObject({ 'nx.run.outcome': 'failure', 'process.working_directory': workspace.root });
+        const rootAttributes = read(root?.attributes ?? []);
+
+        expect(rootAttributes).toMatchObject({ 'nx.run.outcome': 'failure', 'process.working_directory': workspace.root });
+        expect(rootAttributes['process.cpu.time']).toBeGreaterThanOrEqual(0);
         expect(children.map(({ name, parentSpanId }) => [name, parentSpanId])).toStrictEqual(['build', 'build', 'build', 'build', 'serve', 'test', 'check', 'build', 'build'].map((name) => [name, root?.spanId]));
         expect(records.map(({ spanId, body, attributes }) => ({ spanId, body, ...read(attributes) }))).toMatchObject([{ spanId: children.find(({ name }) => name === 'test')?.spanId, body: { stringValue: 'f:test failed' }, 'nx.task.project': 'f', 'nx.task.outcome': 'failure', 'nx.task.hash': 'h-fail' }]);
     });

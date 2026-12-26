@@ -363,7 +363,8 @@ let layouts: [Target] = [
         name: "ImagingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/imaging",
         exclude: ["analysis", "color", "depth", "filters", "lens", "media", "painting", "present", "print", "procedural", "relief", "warping"], publicHeadersPath: ".", cSettings: cSettings),
     .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"), .systemLibrary(name: "SchedulingLayout", path: "libs/cpp/graphics/pacing"),
-    .systemLibrary(name: "ShadingLayout", path: "libs/cpp/graphics/shading"), .systemLibrary(name: "VectorLayout", path: "libs/cpp/graphics/vector")
+    .systemLibrary(name: "ShadingLayout", path: "libs/cpp/graphics/shading"),
+    .target(name: "VectorLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/vector", sources: ["paths.cpp"], publicHeadersPath: ".", cxxSettings: cxxSettings)
 ]
 
 let plugins: [Target] = [

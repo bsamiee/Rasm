@@ -69,7 +69,8 @@ inline auto write_plate_textures(const metal::array<metal::texture2d<float, meta
         return safe_div(printed_reflectance(paper, count, [&](const uint plate) { return plates[plate]; }, [&](const uint plate) { return contrasts[plate]; }, films, films).color(), white);
     };
     const float darkest =
-        key < count ? rec709_luma(predict_reflectance(solid_plate(key))) : fold(Steps<print_limit_plates>(count), 1.0F, [&](const uint plate, const float held) { return metal::min(held, rec709_luma(predict_reflectance(solid_plate(plate)))); });
+        key < count ? rec709_luma(predict_reflectance(solid_plate(key)))
+                    : fold(Steps<print_limit_plates>(count), 1.0F, [&](const uint plate, const float held) { return metal::min(held, rec709_luma(predict_reflectance(solid_plate(plate)))); });
 
     const float3 coded = float3(uint3(position.x % separation_table_side, position.x / separation_table_side, position.y)) / float(separation_table_side - 1U);
     const float3 wanted = coded * coded;

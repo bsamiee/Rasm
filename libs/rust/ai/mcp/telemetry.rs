@@ -23,8 +23,6 @@ use tracing::field::Empty;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const BOUNDARIES: [f64; 14] = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0];
-
 pub const TARGET: &str = env!("CARGO_CRATE_NAME");
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -90,12 +88,11 @@ impl Instrumentation {
     }
 
     pub(crate) fn finish<T>(self, result: Result<T, ErrorData>) -> Result<T, ErrorData> {
-        static OPERATION: LazyLock<Histogram<f64>> = LazyLock::new(|| duration(env!("CARGO_PKG_NAME"), MCP_SERVER_OPERATION_DURATION, BOUNDARIES.to_vec()));
-        let Self { mut call, cancelled, version, failed } = self;
-        call.attributes.extend(version.map(|version| {
+        static OPERATION: LazyLock<Histogram<f64>> = LazyLock::new(|| duration(env!("CARGO_PKG_NAME"), MCP_SERVER_OPERATION_DURATION, Vec::new()));
+        let Self { call, cancelled, version, failed } = self;
+        version.into_iter().for_each(|version| {
             call.span.record(MCP_PROTOCOL_VERSION, version.as_str());
-            KeyValue::new(MCP_PROTOCOL_VERSION, version.as_str().to_owned())
-        }));
+        });
         let named = |kind: &'static str| Some((StringValue::from(kind), Cow::Borrowed(kind)));
         let refused = result.as_ref().err();
         let status = refused.map(|error| StringValue::from(error.code.0.to_string()));
@@ -111,15 +108,15 @@ impl Instrumentation {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Session(OnceLock<(Instant, ProtocolVersion)>);
+pub(crate) struct Session(OnceLock<Instant>);
 
 impl Session {
-    pub(crate) fn open(&self, version: &ProtocolVersion) { self.0.get_or_init(|| (Instant::now(), version.clone())); }
+    pub(crate) fn open(&self) { self.0.get_or_init(Instant::now); }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        static SESSION: LazyLock<Histogram<f64>> = LazyLock::new(|| duration(env!("CARGO_PKG_NAME"), MCP_SERVER_SESSION_DURATION, BOUNDARIES.to_vec()));
-        self.0.take().into_iter().for_each(|(opened, version)| SESSION.record(opened.elapsed().as_secs_f64(), &[KeyValue::new(MCP_PROTOCOL_VERSION, version.as_str().to_owned())]));
+        static SESSION: LazyLock<Histogram<f64>> = LazyLock::new(|| duration(env!("CARGO_PKG_NAME"), MCP_SERVER_SESSION_DURATION, Vec::new()));
+        self.0.take().into_iter().for_each(|opened| SESSION.record(opened.elapsed().as_secs_f64(), &[]));
     }
 }

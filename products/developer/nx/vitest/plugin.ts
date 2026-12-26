@@ -31,7 +31,7 @@ const Reply = Schema.Struct({
 const plugin = Plugin({
     module: import.meta.url,
     glob: Plugin.configFile('{vite,vitest}'),
-    options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
+    options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString), packageWeights: Schema.optionalKey(Schema.Record(Schema.String, Schema.Int.check(Schema.isGreaterThan(0)))) }),
     nodes: (_missed, context) => {
         const { workspaceRoot, configFiles, nxJsonConfiguration, options, commands, executor, targetName, isProject, namedInput, readProjectSettings, relativize, resolveOutput, glob, platformInput, browserInputs, readDeclaredTargets, readJson } = context;
         const testRootInput = 'test' in (nxJsonConfiguration.namedInputs ?? {}) ? 'test' : 'default';
@@ -115,7 +115,9 @@ const plugin = Plugin({
                               );
                               const projectNodes = preparedRoots.map(({ root, group, setup, loadedConfigFiles, benches, tests }) => {
                                   const output = UndefinedOr.map(options.outputPath, (template) => resolveOutput(template, root));
-                                  const { host, platforms, implicitDependencies } = readProjectSettings(root);
+                                  const { host, platforms, implicitDependencies, ...sections } = readProjectSettings(root);
+                                  const dependencyWeights = NxWorkspace.dependencyNames(sections).flatMap((dependency) => Record.toEntries(options.packageWeights ?? {}).flatMap(([pattern, floor]) => (dependency === pattern || dependency.startsWith(`${pattern}/`) ? [floor] : [])));
+                                  const minimumWeight = Array.isReadonlyArrayNonEmpty(dependencyWeights) ? Number.min(context.parallel, Array.max(dependencyWeights, Number.Order)) : 1;
                                   const isHostSuite = host !== undefined && host !== 'browser';
                                   const { packages, installed } = Plugin.imports({ workspaceRoot, file, files: loadedConfigFiles.filter((configFile) => existsSync(join(workspaceRoot, configFile))), specifiers: ['vitest'] });
                                   const configInput = Plugin.configInputs({ workspaceRoot, root, input: namedInput(root), loaded: loadedConfigFiles, packages, folders: [root, ...setup.map(posix.dirname)], codegen: targetName('codegen') });
@@ -150,7 +152,7 @@ const plugin = Plugin({
                                               randomSeed: { flags: [suite.seedFlag] },
                                               target: {
                                                   executor: executor('test'),
-                                                  weight: Number.clamp(files.size, { minimum: 1, maximum: Array.max(Array.map(poolProjects, Struct.get('maxWorkers')), Number.Order) }),
+                                                  weight: Number.clamp(files.size, { minimum: minimumWeight, maximum: Number.max(minimumWeight, Array.max(Array.map(poolProjects, Struct.get('maxWorkers')), Number.Order)) }),
                                                   options: stepOptions,
                                                   cache: !isHostSuite,
                                                   dependsOn: [...configInput.dependsOn, ...buildDeps],

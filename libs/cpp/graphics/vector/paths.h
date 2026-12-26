@@ -372,23 +372,7 @@ extern "C" {
 
 // --- [COVERAGE]
 
-static inline uint32_t vector_distance_rounds(const vector_view view, const vector_totals totals, const simd_uint2 extent, const float reach) {
-    const uint32_t longest = simd_reduce_max(extent);
-    const simd_float2 limits = simd_float(simd_make_uint2(view.tile_size, vector_grid_limit));
-    const float radius = __builtin_ceilf(reach / limits.x);
-    const uint32_t span = radius < limits.y ? 2U * simd_uint(simd_make_float2(radius, 0.0F)).x + 2U : vector_grid_limit;
-    const simd_uint2 nearby = simd_min(extent, simd_make_uint2(span, span));
-    const uint32_t leaves = nearby.x * nearby.y;
-    const uint32_t segments = leaves > 0U && totals.most > totals.segments / leaves ? totals.segments : leaves * totals.most;
-    uint32_t children = 0U;
-    for (uint32_t side = 2U; side <= vector_grid_limit && side / 2U < longest; side *= 2U) {
-        const uint32_t across = span / side + 2U;
-        const simd_uint2 cells = simd_min((extent + side - 1U) / side, simd_make_uint2(across, across));
-        const uint32_t branches = cells.x * cells.y;
-        children += 4U * (branches < totals.segments ? branches : totals.segments);
-    }
-    return 1U + segments / vector_distance_window + (children + segments % vector_distance_window) / vector_distance_window;
-}
+uint32_t vector_distance_rounds(const vector_view view, const vector_totals totals, const simd_uint2 extent, const float reach);
 
 static inline uint32_t vector_segment_windows(const vector_totals totals) { return totals.most / vector_dense_window + (totals.most % vector_dense_window != 0U); }
 
@@ -485,22 +469,7 @@ static inline vector_tile_range vector_outline_tiles(const vector_view view, con
     return vector_tiles_between(first, seen ? last : first);
 }
 
-static inline uint32_t vector_dash_slices(const vector_view view, const vector_shape shape, const vector_stroke* _Nullable const strokes, const float* _Nullable const dashes) {
-    const vector_stroke plain = {};
-    const vector_stroke stroke = shape.stroke != vector_none ? strokes[shape.stroke] : plain;
-    const uint32_t entries = stroke.dash_count < vector_dash_limit ? stroke.dash_count : vector_dash_limit;
-    const uint32_t doubled = (entries & 1U) + 1U;
-    const simd_float4 counts = simd_float(simd_make_uint4(doubled, entries * doubled, vector_none / vector_slice_dashes, vector_slice_dashes));
-    float period = 0.0F;
-    for (uint32_t index = 0U; index < entries; ++index) {
-        period += dashes[stroke.first_dash + index] > 0.0F ? counts.x * dashes[stroke.first_dash + index] : 0.0F;
-    }
-    const float unit = stroke.space == vector_width_space_path ? 1.0F : __builtin_sqrtf(__builtin_fabsf(simd_determinant(vector_shape_matrix(view, shape))));
-    const float cycles = period > 0.0F ? (unit * shape.longest_curve + 2.0F * vector_stroke_reach(stroke)) / period + 4.0F : 0.0F;
-    const float drawn = cycles * 0.5F * counts.y;
-    const float slices = __builtin_ceilf(drawn / counts.w);
-    return slices >= counts.z ? vector_none : slices > 1.0F ? simd_uint(simd_make_float2(slices, 0.0F)).x : 1U;
-}
+uint32_t vector_dash_slices(const vector_view view, const vector_shape shape, const vector_stroke* _Nullable const strokes, const float* _Nullable const dashes);
 
 static inline bool vector_drawable(const vector_view view, const vector_storage storage) {
     return view.tile_size != 0U && view.tile_size <= UINT16_MAX && simd_reduce_max(vector_tile_grid(view)) <= vector_grid_limit && view.shape_count <= vector_shape_limit
@@ -510,14 +479,7 @@ static inline bool vector_drawable(const vector_view view, const vector_storage 
 
 static inline uint32_t vector_accumulated(const uint32_t before, const uint32_t count) { return count > vector_none - before ? vector_none : before + count; }
 
-static inline uint32_t vector_shared_mask(const vector_shape* _Nullable const shapes, const vector_shape shape, const uint32_t count) {
-    simd_uint2 masks = {shape.mask, shape.over < count ? shapes[shape.over].mask : vector_none};
-    for (uint32_t left = count; left > 0U && masks.x != masks.y && simd_reduce_max(masks) < count; --left) {
-        const uint32_t later = masks.y > masks.x;
-        masks[later] = shapes[masks[later]].mask;
-    }
-    return masks.x == masks.y ? masks.x : vector_none;
-}
+uint32_t vector_shared_mask(const vector_shape* _Nullable const shapes, const vector_shape shape, const uint32_t count);
 
 MEANING("Places the shape after the ones before it, whose storage is given, and returns the storage up to and with it. Hosts fold it over all shapes from an empty storage")
 
@@ -554,61 +516,12 @@ static inline vector_storage vector_arranged(const vector_view view,
 
 MEANING("Most drawn shapes one tile can hold. changes has a place for each corner of the tile grid, one more a side than there are tiles, and starts at 0")
 
-static inline uint32_t vector_deepest_tile(const vector_view view, const vector_shape* _Nullable const shapes, const vector_placement* _Nullable const placements, uint32_t* _Nullable const changes) {
-    const simd_uint2 grid = vector_tile_grid(view);
-    const uint32_t stride = grid.x + 1U;
-    uint32_t most = 0U;
-    for (uint32_t index = 0U; index < view.shape_count; ++index) {
-        const simd_uint2 first = placements[index].shown.first;
-        const simd_uint2 last = first + placements[index].shown.extent;
-        const uint32_t drawn = shapes[index].drawn != 0U && placements[index].shown.extent.x > 0U ? 1U : 0U;
-        changes[first.y * stride + first.x] += drawn;
-        changes[first.y * stride + last.x] -= drawn;
-        changes[last.y * stride + first.x] -= drawn;
-        changes[last.y * stride + last.x] += drawn;
-    }
-    for (uint32_t row = 0U; row < grid.y; ++row) {
-        for (uint32_t column = 0U; column < grid.x; ++column) {
-            const uint32_t left = column > 0U ? changes[row * stride + column - 1U] : 0U;
-            const uint32_t above = row > 0U ? changes[(row - 1U) * stride + column] : 0U;
-            const uint32_t corner = column > 0U && row > 0U ? changes[(row - 1U) * stride + column - 1U] : 0U;
-            changes[row * stride + column] += left + above - corner;
-            most = changes[row * stride + column] > most ? changes[row * stride + column] : most;
-        }
-    }
-    return most;
-}
+uint32_t vector_deepest_tile(const vector_view view, const vector_shape* _Nullable const shapes, const vector_placement* _Nullable const placements, uint32_t* _Nullable const changes);
 
 // --- [LAYERS]
 
-static inline uint32_t vector_layer_planes(const vector_view view,
-    const vector_shape* _Nullable const shapes,
-    const vector_paint* _Nullable const paints,
-    vector_placement* _Nullable const placements,
-    const uint32_t coverage) {
-    uint32_t planes = coverage;
-    for (uint32_t index = 0U; index < view.shape_count; ++index) {
-        const vector_shape shape = shapes[index];
-        vector_placement* const placement = placements + index;
-        const simd_uint2 extent = vector_tiles_shared(placement->outline, placement->shown).extent;
-        const uint32_t outline = extent.x * extent.y;
-        const uint32_t shown = placement->shown.extent.x * placement->shown.extent.y;
-        const uint32_t mesh = outline > 0U && shape.paint != vector_none && paints[shape.paint].kind == vector_paint_kind_mesh
-                                  ? vector_mesh_rounds(paints[shape.paint].count, paints[shape.paint].columns)
-                                  : 0U;
-        const uint32_t shared = placement->shared_mask == vector_none ? 0U : placements[placement->shared_mask].mask_depth + 1U;
-        const uint32_t upper = shape.over == vector_none ? 0U : placements[shape.over].mask_depth - shared;
-        const uint32_t depth = placement->mask_depth > upper ? placement->mask_depth : upper;
-        const uint32_t masks = shape.drawn != 0U && shown > 0U && depth > vector_mask_window ? 1U + (depth - 1U) / vector_mask_window : 0U;
-        const vector_layer_range shaded = {planes, mesh};
-        planes = vector_accumulated(planes, mesh > 0U ? vector_layer_words * outline : 0U);
-        const vector_layer_range clipped = {planes, masks};
-        planes = vector_accumulated(planes, masks > 0U ? vector_layer_words * shown : 0U);
-        placement->mesh = shaded;
-        placement->masks = clipped;
-    }
-    return planes;
-}
+uint32_t vector_layer_planes(
+    const vector_view view, const vector_shape* _Nullable const shapes, const vector_paint* _Nullable const paints, vector_placement* _Nullable const placements, const uint32_t coverage);
 
 static inline uint32_t vector_layer_passes(const vector_view view, const vector_placement placement, const bool mesh) {
     const uint32_t full = placement.shown.extent.y * view.tile_size;
@@ -618,14 +531,14 @@ static inline uint32_t vector_layer_passes(const vector_view view, const vector_
     return mesh ? placement.mesh.rounds : rows > 0U ? placement.masks.rounds * (height / rows + (height % rows != 0U)) : 0U;
 }
 
-static inline vector_layer_request vector_layer_at(const vector_view view, const vector_placement placement, const bool mesh, const uint32_t shape, const uint32_t index) {
+static inline vector_layer_request vector_layer_at(const vector_view view, const vector_placement placement, const bool mesh, const uint32_t shape, const uint32_t pass) {
     const vector_tile_range bounds = mesh ? vector_tiles_shared(placement.outline, placement.shown) : placement.shown;
     const simd_uint2 origin = bounds.first * view.tile_size;
     const simd_uint2 size = simd_min(bounds.extent * view.tile_size, simd_make_uint2(view.width, view.height) - origin);
     const uint32_t rows = mesh ? size.y : vector_tile_grid(view).y;
     const uint32_t rounds = mesh ? placement.mesh.rounds : placement.masks.rounds;
-    const uint32_t row = (index / rounds) * rows;
-    const vector_layer_request request = {{origin.x, origin.y + row}, {size.x, size.y - row < rows ? size.y - row : rows}, shape, index % rounds};
+    const uint32_t row = (pass / rounds) * rows;
+    const vector_layer_request request = {{origin.x, origin.y + row}, {size.x, size.y - row < rows ? size.y - row : rows}, shape, pass % rounds};
     return request;
 }
 

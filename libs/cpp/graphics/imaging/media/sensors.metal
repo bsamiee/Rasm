@@ -2,7 +2,7 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto sensor_exposure(const float4 color, const uint2 position, const uint2 extent, const Photon_noise_parameters parameters) -> float4 {
+[[gnu::always_inline]] static inline auto sensor_exposure(const float4 color, const uint2 position, const uint2 extent, const Photon_noise_parameters parameters) -> float4 {
     const float4 straight = unpremultiply_translucent(color);
     const float4 levels = float4(straight.rgb, metal::dot(float3(parameters.luminance), straight.rgb));
     const uint field = seeded(parameters.seed);

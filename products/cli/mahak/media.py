@@ -1,6 +1,7 @@
 """Source image neighborhoods and continuous film evidence."""
 
 from fractions import Fraction
+from itertools import starmap
 from pathlib import Path
 import subprocess
 import tempfile
@@ -44,6 +45,7 @@ class _Probe(msgspec.Struct, frozen=True):
     streams: tuple[_Stream, ...]
     frames: tuple[_Moment, ...]
 
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -59,9 +61,20 @@ def capture_views(side: Side, pictures: Pictures, /) -> Outcome[tuple[str, Views
             file = Path(moment.file)
             time = moment.index / moment.rate if moment.time is None and moment.index is not None and moment.rate is not None else moment.time
             frame = Frame(
-                side=side, source=content[file], view=moment.view, light=moment.light, channel=moment.channel, place=moment.place,
-                time=time, index=moment.index if time is None else None, width=moment.width, origin=moment.origin, elevation=moment.elevation,
-                form=moment.form, setting=moment.setting, rate=moment.rate,
+                side=side,
+                source=content[file],
+                view=moment.view,
+                light=moment.light,
+                channel=moment.channel,
+                place=moment.place,
+                time=time,
+                index=moment.index if time is None else None,
+                width=moment.width,
+                origin=moment.origin,
+                elevation=moment.elevation,
+                form=moment.form,
+                setting=moment.setting,
+                rate=moment.rate,
             )
             folder = CACHE / "views" / digest(runner, msgspec.json.encode(frame))
             record = RecordFile(path=folder / "frames.json", decoder=msgspec.json.Decoder(tuple[Frame, ...]))
@@ -69,8 +82,7 @@ def capture_views(side: Side, pictures: Pictures, /) -> Outcome[tuple[str, Views
             def still(codes: Codes, /) -> Outcome[Views]:
                 height, width = codes.shape[:2]
                 whole = msgspec.structs.replace(
-                    frame, columns=width, rows=height, source_size=(width, height), bounds=(0, 0, width, height),
-                    source=digest(str(codes.shape), codes.tobytes()), resolution=min(width, height),
+                    frame, columns=width, rows=height, source_size=(width, height), bounds=(0, 0, width, height), source=digest(str(codes.shape), codes.tobytes()), resolution=min(width, height)
                 )
                 return written(folder / whole.file, codes).map(lambda path: ((whole, path),))
 
@@ -115,16 +127,16 @@ def neighborhoods(frame: Frame, path: Path, seed: int, /) -> Outcome[Views]:
 
 def decode_video(file: Path, frame: Frame, folder: Path, /) -> Outcome[Views]:
     """Keeps every presented frame at native resolution and its presentation timestamp."""
+
     def called(*words: str) -> bytes:
         return subprocess.run(words, capture_output=True, check=True).stdout
 
     try:
         raw = called(
-            "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_frames", "-show_streams", "-show_entries",
-            "stream=avg_frame_rate:frame=best_effort_timestamp_time", "-of", "json", str(file),
+            "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_frames", "-show_streams", "-show_entries", "stream=avg_frame_rate:frame=best_effort_timestamp_time", "-of", "json", str(file)
         )
         probe = msgspec.json.decode(raw, type=_Probe, strict=False)
-        stream, = probe.streams
+        (stream,) = probe.streams
         match probe.frames:
             case ():
                 return Error(Fault.of(Reason.ABSENT, file, member="video frames"))
@@ -133,25 +145,47 @@ def decode_video(file: Path, frame: Frame, folder: Path, /) -> Outcome[Views]:
         folder.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=folder) as decoded:
             called(
-                "ffmpeg", "-v", "error", "-xerror", "-i", str(file), "-map", "0:v:0", "-map_metadata", "-1",
-                "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-bitexact", str(Path(decoded, "%09d.png")),
+                "ffmpeg",
+                "-v",
+                "error",
+                "-xerror",
+                "-i",
+                str(file),
+                "-map",
+                "0:v:0",
+                "-map_metadata",
+                "-1",
+                "-fps_mode",
+                "passthrough",
+                "-pix_fmt",
+                "rgb24",
+                "-bitexact",
+                str(Path(decoded, "%09d.png")),
             )
 
             def keep(moment: _Moment, image: Path, /) -> tuple[Frame, Path]:
                 spec = OpenImageIO.ImageBuf(str(image)).spec()
                 width, height = spec.width, spec.height
                 held = msgspec.structs.replace(
-                    frame, time=offset + moment.best_effort_timestamp_time, rate=stream.rate, columns=width, rows=height,
-                    source_size=(width, height), bounds=(0, 0, width, height), resolution=min(width, height),
+                    frame,
+                    time=offset + moment.best_effort_timestamp_time,
+                    rate=stream.rate,
+                    columns=width,
+                    rows=height,
+                    source_size=(width, height),
+                    bounds=(0, 0, width, height),
+                    resolution=min(width, height),
                 )
                 return held, image.replace(folder / held.file)
 
-            return Ok(tuple(keep(moment, path) for moment, path in zip(probe.frames, sorted(Path(decoded).iterdir()), strict=True)))
+            return Ok(tuple(starmap(keep, zip(probe.frames, sorted(Path(decoded).iterdir()), strict=True))))
     except subprocess.CalledProcessError as error:
         return Error(Fault.of(Reason.UNREADABLE, file, error.stderr.decode(errors="replace").strip()[-800:]))
     except (OSError, ValueError, ZeroDivisionError, msgspec.DecodeError) as error:
         return Error(Fault.of(Reason.UNREADABLE, file, error))
 
+
 # --- [EXPORTS] --------------------------------------------------------------------------
+
 
 __all__ = ()

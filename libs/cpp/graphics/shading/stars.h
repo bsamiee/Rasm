@@ -104,7 +104,7 @@ static inline auto star_light(const float size, const float gain) -> float { ret
 
 static inline auto star_has_instrument(const metal_star_parameters& stars) -> bool { return stars.instrument_radius > 0.0F && !metal::is_null_texture(stars.instrument); }
 
-static inline auto star_reach(const metal_star_parameters stars, const float size, const float gain, const float pixel) -> float {
+[[gnu::always_inline]] static inline auto star_reach(const metal_star_parameters stars, const float size, const float gain, const float pixel) -> float {
     const float light = star_light(size, gain);
     const auto modeled = [&] {
         const Star_spread spread = star_spread(stars, size);

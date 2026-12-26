@@ -133,7 +133,12 @@
             "dressing": {
                 "aggregate": {
                     "packing": { "shape": "crushed", "volume": 0.32, "patch": 0.13, "segregation": 0.45 },
-                    "parts": [{ "name": "limestone", "kind": "limestone", "share": 0.52 }, { "name": "quartz", "share": 0.22 }, { "name": "sandstone", "share": 0.17 }, { "name": "granite", "share": 0.09 }]
+                    "parts": [
+                        { "name": "limestone", "kind": "limestone", "share": 0.52 },
+                        { "name": "quartz", "share": 0.22 },
+                        { "name": "sandstone", "share": 0.17 },
+                        { "name": "granite", "share": 0.09 }
+                    ]
                 },
                 "exposure": { "recess": 0.00016, "fillet": 0.00012, "hold": 0.06, "hold_spread": 0.045 },
                 "air": { "volume": 0.006, "patch": 0.14 },

@@ -37,9 +37,7 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-auto host_handles(const Scene& state, rhino_handle list) -> std::vector<rhino_handle> {
-    return hosts_of(state, list) | std::views::keys | std::ranges::to<std::vector>();
-}
+auto host_handles(const Scene& state, rhino_handle list) -> std::vector<rhino_handle> { return hosts_of(state, list) | std::views::keys | std::ranges::to<std::vector>(); }
 
 // --- [COMPARISON]
 
@@ -330,9 +328,8 @@ auto notify_redefinition(List& list, Clock::time_point now, bool observed = fals
             .and_then(standing)
             .transform([&] { return host_handles(*state, list.handle); })
             .and_then([&](const std::vector<rhino_handle>& attached) {
-                std::ranges::for_each(attached | std::views::take_while([&](rhino_handle) { return current(); }), [&](rhino_handle handle) {
-                    return state->hosts.copy(handle).transform([now](const std::shared_ptr<Host>& host) { host->redefined(now); });
-                });
+                std::ranges::for_each(attached | std::views::take_while([&](rhino_handle) { return current(); }),
+                    [&](rhino_handle handle) { return state->hosts.copy(handle).transform([now](const std::shared_ptr<Host>& host) { host->redefined(now); }); });
                 return values::require(!attached.empty() && current(), values::Rhino_error::missing);
             })
             .transform([&list] { redraw(list); });
@@ -644,7 +641,7 @@ auto presentation(const List& list, const CRhinoViewport& view) -> rhino_display
     };
 }
 
-auto read_list_bounds(Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error> {
+auto read_list_bounds(const Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error> {
     return state.lists.copy(handle).transform([now](const std::shared_ptr<List>& list) { return std::bit_cast<rhino_bounding_box>(bounds_of(*list, std::nullopt, now)); });
 }
 

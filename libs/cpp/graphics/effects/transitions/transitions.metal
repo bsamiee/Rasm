@@ -18,21 +18,20 @@ constant bool filtering [[function_constant(0)]];
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Prism_exposure {
-    enum : uint { least_taps = shader_prism_transition::least_taps, visits = shader_prism_transition::visits, slabs = shader_prism_transition::slabs };
+    enum Sampling : uint { least_taps = shader_prism_transition::least_taps, visits = shader_prism_transition::visits, slabs = shader_prism_transition::slabs };
 
     const shader_prism_transition& settings;
     Worker worker;
 
     template <typename Shots>
-    auto exposed(const Shots shots, const Picture_pair pictures) const -> metal::float2x4 {
+    [[gnu::always_inline]] auto exposed(const Shots shots, const Picture_pair pictures) const -> metal::float2x4 {
         constexpr uint lanes = shader_transition_lanes;
         constexpr uint full = (Shots::most_samples + lanes - 1U) / lanes;
         constexpr uint rounds = full > uint(Shots::most_channels) ? full : uint(Shots::most_channels);
         const Prism_form form = Prism_form::of(settings, shots.at);
         const auto delay = [&](const float2 cell, const float2) { return pictures.field.image.read(form.indices(uint2(cell))).x; };
-        const auto exposed_sample = [&](const uint index, const metal::float2x4 prior) {
-            return prior + shots.weighed(index, prisms_drawn(settings, form, shots(index), pictures, delay));
-        };
+        const auto exposed_sample = [&](const uint index, const metal::float2x4 prior)
+                                        __attribute__((always_inline)) { return prior + shots.weighed(index, prisms_drawn(settings, form, shots(index), pictures, delay)); };
         const metal::float2x4 sum = fold_share<rounds>(shots.count(), worker, metal::float2x4(0.0F), exposed_sample);
         const auto reduced = [&](const float4 value) {
             const auto paired = [](const uint shift, const float4 held) { return held + metal::simd_shuffle_xor(held, ushort(1U << shift)); };

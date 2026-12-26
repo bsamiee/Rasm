@@ -29,11 +29,11 @@ namespace rhino::events {
 namespace {
 
 constexpr auto sdk_phase_kinds = bit_for(rhino_event_kind_before_post_read_view_update)
-                                  | bit_for(rhino_event_kind_after_post_read_view_update)
-                                  | bit_for(rhino_event_kind_document_closing)
-                                  | bits_between(rhino_event_kind_display_update_begin, rhino_event_kind_display_update_ended)
-                                  | bits_between(rhino_event_kind_content_blossom_begin, rhino_event_kind_content_blossom_end)
-                                  | bits_between(rhino_event_kind_factory_deleting, rhino_event_kind_factory_deleted);
+                                 | bit_for(rhino_event_kind_after_post_read_view_update)
+                                 | bit_for(rhino_event_kind_document_closing)
+                                 | bits_between(rhino_event_kind_display_update_begin, rhino_event_kind_display_update_ended)
+                                 | bits_between(rhino_event_kind_content_blossom_begin, rhino_event_kind_content_blossom_end)
+                                 | bits_between(rhino_event_kind_factory_deleting, rhino_event_kind_factory_deleted);
 
 }
 

@@ -18,8 +18,8 @@
 
 using graphics::materials::answered;
 using graphics::materials::available;
-using graphics::materials::borrowed;
 using graphics::materials::Baked_maps;
+using graphics::materials::borrowed;
 using graphics::materials::independent;
 using graphics::materials::levels_of;
 using graphics::materials::Library;
@@ -163,8 +163,8 @@ auto usable(const material_camera& camera) -> bool {
         const auto length = simd_length_squared(loaded(value));
         return length > 0.0F && std::isfinite(length);
     };
-    return axis(camera.across) && axis(camera.up) && axis(camera.forward) && std::isfinite(simd_length_squared(loaded(camera.eye)))
-           && camera.perspective >= 0.0F && camera.perspective <= 1.0F && camera.nearest >= 0.0F && camera.farthest > camera.nearest && std::isfinite(camera.farthest);
+    return axis(camera.across) && axis(camera.up) && axis(camera.forward) && std::isfinite(simd_length_squared(loaded(camera.eye))) && camera.perspective >= 0.0F && camera.perspective <= 1.0F
+           && camera.nearest >= 0.0F && camera.farthest > camera.nearest && std::isfinite(camera.farthest);
 }
 
 auto handle(id<MTLTexture> _Nullable image) -> std::uint64_t { return image != nil ? std::bit_cast<std::uint64_t>(image.gpuResourceID) : 0U; }
@@ -244,8 +244,9 @@ auto make_studio(Library& library, const material_lighting& lighting) -> std::ex
     const bool halves = std::has_single_bit(lighting.side) && std::has_single_bit(lighting.filtered_side) && lighting.filtered_side >> filtered_levels > 0U;
     const auto refused = !halves ? failure(Cause::invalid, std::format("maps of the surroundings take sides that are powers of 2, the filtered one at least {}", 1U << filtered_levels))
                          : std::max(lighting.side, lighting.filtered_side) > library.longest_side() ? failure(Cause::invalid, "the lighting map exceeds this device's texture dimensions")
-                         : !(lighting.size > 0.0F) || !std::isfinite(lighting.size) ? failure(Cause::invalid, "the lights state no finite positive size")
-                         : lights.size() != lighting.light_count || lights.size() > metal_most_lamps ? failure(Cause::invalid, std::format("a studio takes a list of up to {} lights", std::to_underlying(metal_most_lamps)))
+                         : !(lighting.size > 0.0F) || !std::isfinite(lighting.size)                 ? failure(Cause::invalid, "the lights state no finite positive size")
+                         : lights.size() != lighting.light_count || lights.size() > metal_most_lamps
+                             ? failure(Cause::invalid, std::format("a studio takes a list of up to {} lights", std::to_underlying(metal_most_lamps)))
                          : !readable(borrowed(lighting.panorama)) || !std::ranges::all_of(textures | std::views::transform(images_of) | std::views::join, readable)
                              ? failure(Cause::invalid, "the panorama and light maps must be readable on the studio device")
                              : std::expected<void, Failure>{};
@@ -273,7 +274,7 @@ struct Map_cache {
         const auto provided = [&]() -> std::expected<Baked_maps, Failure> {
             const auto rows = borrowed(maps.rows);
             return held.rows(rows, maps.row_mask, MTLTextureUsageShaderRead) ? std::expected<Baked_maps, Failure>{Baked_maps{.maps = maps, .rows = rows}}
-                : failure(Cause::invalid, "the row mask and readable floating point array do not describe the same rows on this device");
+                                                                             : failure(Cause::invalid, "the row mask and readable floating point array do not describe the same rows on this device");
         };
         const auto rendered = [&]() -> std::expected<Baked_maps, Failure> {
             const auto key = std::tuple{maps.program, maps.texels, std::array<float, 4U>{maps.corner.x, maps.corner.y, maps.extent.x, maps.extent.y}};
@@ -289,16 +290,16 @@ struct Map_cache {
                 };
                 return graphics::materials::rasterized(*maps.program, domain, pace, wanted).transform([&](Baked_maps result) { return baked.emplace(key, std::move(result)).first->second; });
             };
-            return found != baked.end() ? std::expected<Baked_maps, Failure>{found->second}
-                : library_of(*maps.program).device() != held.device() ? failure(Cause::invalid, "the program and the scene use different devices")
-                : maps.texels == 0U || maps.texels > held.longest_side() || !(texel > 0.0F) || !std::isfinite(texel) ? failure(Cause::invalid, "the maps exceed this device's resolution")
-                : made();
+            return found != baked.end()                                                                                 ? std::expected<Baked_maps, Failure>{found->second}
+                   : library_of(*maps.program).device() != held.device()                                                ? failure(Cause::invalid, "the program and the scene use different devices")
+                   : maps.texels == 0U || maps.texels > held.longest_side() || !(texel > 0.0F) || !std::isfinite(texel) ? failure(Cause::invalid, "the maps exceed this device's resolution")
+                                                                                                                        : made();
         };
         const bool metric = maps.extent.x > 0.0F && maps.extent.y > 0.0F && std::isfinite(maps.extent.x) && std::isfinite(maps.extent.y);
-        return !metric ? failure(Cause::invalid, "maps state their finite positive extent in meters")
-               : maps.program == nullptr ? provided()
+        return !metric                                                          ? failure(Cause::invalid, "maps state their finite positive extent in meters")
+               : maps.program == nullptr                                        ? provided()
                : !std::isfinite(maps.corner.x) || !std::isfinite(maps.corner.y) ? failure(Cause::invalid, "the bake needs a finite corner")
-                                                                                 : rendered();
+                                                                                : rendered();
     }
 };
 
@@ -348,13 +349,13 @@ auto relief_layer(const Library& library, const material_shape& shape, const Bak
             .scatters = scatters
         };
     };
-    const auto refused = graphics::scheduling::valid({
-        {.holds = relief.form <= material_form_positions, .reason = "the relief names no supported shape"},
-        {.holds = relief.columns >= 4U && relief.rows >= 4U && std::in_range<std::uint32_t>(corners), .reason = "a relief needs four or more vertices along each side and 32-bit triangle indices"},
-        {.holds = relief.size.x > 0.0F && relief.size.y > 0.0F && std::isfinite(relief.size.x) && std::isfinite(relief.size.y), .reason = "a relief needs a finite positive extent"},
-        {.holds = !cube || (relief.columns >= 8U && relief.rows >= 6U && relief.rounding > 0.0F && relief.rounding <= 1.0F), .reason = "a cube needs a rounded grid with at least two vertices across each face"},
-        {.holds = relief.form != material_form_positions || library.accepts(positions, MTLTextureUsageShaderRead), .reason = "a surface given by positions needs a readable map on this device"}
-    });
+    const auto refused = graphics::scheduling::valid(
+        {{.holds = relief.form <= material_form_positions, .reason = "the relief names no supported shape"},
+            {.holds = relief.columns >= 4U && relief.rows >= 4U && std::in_range<std::uint32_t>(corners), .reason = "a relief needs four or more vertices along each side and 32-bit triangle indices"},
+            {.holds = relief.size.x > 0.0F && relief.size.y > 0.0F && std::isfinite(relief.size.x) && std::isfinite(relief.size.y), .reason = "a relief needs a finite positive extent"},
+            {.holds = !cube || (relief.columns >= 8U && relief.rows >= 6U && relief.rounding > 0.0F && relief.rounding <= 1.0F),
+                .reason = "a cube needs a rounded grid with at least two vertices across each face"},
+            {.holds = relief.form != material_form_positions || library.accepts(positions, MTLTextureUsageShaderRead), .reason = "a surface given by positions needs a readable map on this device"}});
     return refused.and_then([&] { return buffer(device, sizeof(material_vertex) * nodes); }).and_then([&](id<MTLBuffer> vertices) {
         return buffer(device, sizeof(std::uint32_t) * corners).transform([&](id<MTLBuffer> indices) { return meshed(vertices, indices); });
     });
@@ -387,19 +388,22 @@ auto strand_layer(const Library& library, const material_strand_set& set, const 
         geometry.opaque = YES;
         const auto starts = viewed(static_cast<const std::uint32_t*>(indices.contents), set.segment_count);
         return std::ranges::all_of(starts, [&](std::uint32_t first) { return first <= set.point_count - controls; })
-            ? std::expected<Scene_geometry, Failure>{Scene_geometry{.part = part, .geometry = geometry, .reached = {points, indices}}}
-            : failure(Cause::invalid, "a strand segment reaches past its control points");
+                   ? std::expected<Scene_geometry, Failure>{Scene_geometry{.part = part, .geometry = geometry, .reached = {points, indices}}}
+                   : failure(Cause::invalid, "a strand segment reaches past its control points");
     };
     const auto copied = [&](id<MTLBuffer> indices) {
         Schedule schedule{*library.machine, library.queue};
         const auto copy = [=](id<MTL4ComputeCommandEncoder> encoder) { [encoder copyFromBuffer:segments sourceOffset:0U toBuffer:indices destinationOffset:0U size:index_bytes]; };
         return schedule.run(Command{.touched = {{.resource = segments}, {.resource = indices, .written = true}}, .encode = copy, .bytes = index_bytes})
-            .and_then([&] { return schedule.finish(); }).and_then([&] { return arranged(indices); });
+            .and_then([&] { return schedule.finish(); })
+            .and_then([&] { return arranged(indices); });
     };
     return points.device != device || segments.device != device || aliases(points, segments) ? failure(Cause::invalid, "strands need distinct point and index buffers on this device")
-        : set.point_count < controls || !std::in_range<std::uint32_t>(set.point_count) || point_bytes > points.length ? failure(Cause::invalid, "the strand buffer does not hold its Catmull-Rom control points")
-        : set.segment_count == 0U || !std::in_range<std::uint32_t>(set.segment_count) || index_bytes > segments.length ? failure(Cause::invalid, "the strand index buffer does not hold its segments")
-        : buffer(device, index_bytes, MTLResourceStorageModeShared).and_then(copied);
+           : set.point_count < controls || !std::in_range<std::uint32_t>(set.point_count) || point_bytes > points.length
+               ? failure(Cause::invalid, "the strand buffer does not hold its Catmull-Rom control points")
+           : set.segment_count == 0U || !std::in_range<std::uint32_t>(set.segment_count) || index_bytes > segments.length
+               ? failure(Cause::invalid, "the strand index buffer does not hold its segments")
+               : buffer(device, index_bytes, MTLResourceStorageModeShared).and_then(copied);
 }
 
 auto openings_of(Library& library, const std::vector<Scene_geometry>& layers) -> std::expected<id<MTLBuffer>, Failure> {
@@ -453,7 +457,12 @@ auto make_scene(Library& library, const material_body& body) -> std::expected<ma
                         return buffer(device, std::as_bytes(std::span{parts})).transform([&](id<MTLBuffer> table) {
                             reached.append_range(std::array<id<MTLAllocation>, 2>{openings, mesh});
                             return material_scene{
-                                .library = library.shared_from_this(), .mesh = mesh, .parts = table, .openings = openings, .reached = reached, .scatters = std::ranges::any_of(layers, &Scene_geometry::scatters)
+                                .library = library.shared_from_this(),
+                                .mesh = mesh,
+                                .parts = table,
+                                .openings = openings,
+                                .reached = reached,
+                                .scatters = std::ranges::any_of(layers, &Scene_geometry::scatters)
                             };
                         });
                     });
@@ -463,15 +472,16 @@ auto make_scene(Library& library, const material_body& body) -> std::expected<ma
     const auto strands = viewed(body.strands, body.strand_count);
     const auto count = std::saturating_add(body.shape_count, body.strand_count);
     const auto assembled = [&](const auto& section, const auto build) {
-        return surfaces.formed(section.maps).and_then([&](const Baked_maps& made) {
-            return build(library, section, made).transform([&](Scene_geometry layer) { added(made, std::move(layer)); });
-        });
+        return surfaces.formed(section.maps).and_then([&](const Baked_maps& made) { return build(library, section, made).transform([&](Scene_geometry layer) { added(made, std::move(layer)); }); });
     };
     return !device.supportsRaytracing || ![device supportsFamily:MTLGPUFamilyApple9] ? failure(Cause::unsupported, "this device has no intersection function buffers")
-        : count == 0U || count > UINT32_MAX / material_ray_kinds || shapes.size() != body.shape_count || strands.size() != body.strand_count ? failure(Cause::invalid, "a body needs addressable surfaces or strands")
-        : each(shapes, [&](const material_shape& shape) { return assembled(shape, relief_layer); })
-            .and_then([&] { return each(strands, [&](const material_strand_set& set) { return assembled(set, strand_layer); }); })
-            .and_then(built);
+           : count == 0U || count > UINT32_MAX / material_ray_kinds || shapes.size() != body.shape_count || strands.size() != body.strand_count
+               ? failure(Cause::invalid, "a body needs addressable surfaces or strands")
+               : each(shapes, [&](const material_shape& shape) {
+                     return assembled(shape, relief_layer);
+                 }).and_then([&] {
+                       return each(strands, [&](const material_strand_set& set) { return assembled(set, strand_layer); });
+                   }).and_then(built);
 }
 
 auto trace_scene(const material_scene& scene,
@@ -537,8 +547,8 @@ auto trace_scene(const material_scene& scene,
         const auto& [guide, expected] = pair;
         const auto format = guide.pixelFormat;
         const bool fits = format == MTLPixelFormatRGBA16Float || format == MTLPixelFormatRGBA32Float
-            || (expected == MTLPixelFormatRG16Float && (format == MTLPixelFormatRG16Float || format == MTLPixelFormatRG32Float))
-            || ((expected == MTLPixelFormatR16Float || expected == MTLPixelFormatR32Float) && (format == MTLPixelFormatR16Float || format == MTLPixelFormatR32Float));
+                          || (expected == MTLPixelFormatRG16Float && (format == MTLPixelFormatRG16Float || format == MTLPixelFormatRG32Float))
+                          || ((expected == MTLPixelFormatR16Float || expected == MTLPixelFormatR32Float) && (format == MTLPixelFormatR16Float || format == MTLPixelFormatR32Float));
         return fits && guide.width == size.width && guide.height == size.height && scene.library->accepts(guide, MTLTextureUsageShaderWrite);
     };
     const auto picture = targets.front();
@@ -548,12 +558,13 @@ auto trace_scene(const material_scene& scene,
            : !bare && !std::ranges::all_of(std::views::zip(guides, guide_formats | std::views::drop(1U)), paired)
                ? failure(Cause::invalid, "the six floating point guides must be writable together at the size of the radiance")
            : !independent(targets, reached) ? failure(Cause::invalid, "the picture and guides overlap one another or a scene input")
-           : !usable(shot.camera) || shot.samples == 0U || shot.samples > 65536U || shot.frame > UINT32_MAX - (shot.samples - 1U) || shot.bounces > material_most_bounces || shot.scatterings > material_most_scatterings
+           : !usable(shot.camera) || shot.samples == 0U || shot.samples > 65536U || shot.frame > UINT32_MAX - (shot.samples - 1U) || shot.bounces > material_most_bounces
+                   || shot.scatterings > material_most_scatterings
                ? failure(Cause::invalid, "the camera or path sample range is outside the shot limits")
            : rows == 0U ? failure(Cause::out_of_memory, "a row of paths does not fit in device memory")
-           : buffer(device, length).and_then([&](id<MTLBuffer> paths) {
-               return each(std::views::indices(strips * shot.samples * rounds), [&](std::size_t index) { return traced(paths, index); });
-           });
+                        : buffer(device, length).and_then([&](id<MTLBuffer> paths) {
+                              return each(std::views::indices(strips * shot.samples * rounds), [&](std::size_t index) { return traced(paths, index); });
+                          });
 }
 
 auto targets_of(const material_picture& picture) -> std::array<id<MTLTexture> _Nullable, sizeof(material_picture) / sizeof(void*)> {
@@ -562,8 +573,7 @@ auto targets_of(const material_picture& picture) -> std::array<id<MTLTexture> _N
     return targets;
 }
 
-auto render_maps(Library& library, const material_studio& studio, const material_maps& maps, const material_shot& shot, id<MTLTexture> output, scheduling_pace pace)
-    -> std::expected<void, Failure> {
+auto render_maps(Library& library, const material_studio& studio, const material_maps& maps, const material_shot& shot, id<MTLTexture> output, scheduling_pace pace) -> std::expected<void, Failure> {
     const auto rounds = std::max((studio.light_count + material_look_lamps - 1U) / material_look_lamps, 1U);
     const auto drawn = [&](const Baked_maps& made) {
         const auto part = part_of(made.maps);
@@ -590,10 +600,11 @@ auto render_maps(Library& library, const material_studio& studio, const material
         }).and_then([&] { return schedule.finish(); });
     };
     return studio.lights.device != library.device() || !usable(shot.camera) ? failure(Cause::invalid, "the view requires a camera and lights on this device")
-        : !library.accepts(output, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite) || (output.pixelFormat != MTLPixelFormatRGBA16Float && output.pixelFormat != MTLPixelFormatRGBA32Float)
-            ? failure(Cause::invalid, "a flat view uses a readable and writable RGBA floating point texture")
-        : !independent(std::array{output}, studio.reached) || (maps.program == nullptr && aliases(output, borrowed(maps.rows))) ? failure(Cause::invalid, "the view overlaps a material or light map")
-        : Map_cache{.library = library, .pace = pace, .wanted = looked_rows}.formed(maps).and_then(drawn);
+           : !library.accepts(output, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite) || (output.pixelFormat != MTLPixelFormatRGBA16Float && output.pixelFormat != MTLPixelFormatRGBA32Float)
+               ? failure(Cause::invalid, "a flat view uses a readable and writable RGBA floating point texture")
+           : !independent(std::array{output}, studio.reached) || (maps.program == nullptr && aliases(output, borrowed(maps.rows)))
+               ? failure(Cause::invalid, "the view overlaps a material or light map")
+               : Map_cache{.library = library, .pace = pace, .wanted = looked_rows}.formed(maps).and_then(drawn);
 }
 
 // --- [TEMPORAL_SCALING]
@@ -613,7 +624,8 @@ auto view_to_clip(const material_camera& camera) -> simd_float4x4 {
 }
 
 auto make_temporal_scaler(Library& library, MTLSize size, id<MTLTexture> output) -> std::expected<material_scene::Temporal_scaler, Failure> {
-    const auto scaler = [graphics::viewport::create_scaler_descriptor(guide_formats, size, output) newTemporalDenoisedScalerWithDevice:library.device() compiler:library.machine->pipelines().compiler()];
+    const auto scaler = [graphics::viewport::create_scaler_descriptor(guide_formats, size, output) newTemporalDenoisedScalerWithDevice:library.device()
+                                                                                                                              compiler:library.machine->pipelines().compiler()];
     return required(scaler, nil, "MetalFX makes no scaler between these sizes and formats", Cause::unsupported).and_then([&](id<MTL4FXTemporalDenoisedScaler> made) {
         const auto guide = [&](std::size_t index) {
             const auto usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | graphics::viewport::guide_bindings[index].usage(made);
@@ -633,7 +645,8 @@ auto render_scene(material_scene& scene, const material_studio& studio, material
     const auto& previous = shot.previous.farthest > shot.previous.nearest ? shot.previous : shot.camera;
     const bool fits = history.screen && history.screen->fits(size, output);
     const bool proceeds = fits && history.lighting == studio.lights && sequence > 0U && sequence - 1U == history.frame
-                          && std::ranges::equal(std::as_bytes(std::span{&previous, 1UZ}).first(offsetof(material_camera, reserved)), std::as_bytes(std::span{&history.camera, 1UZ}).first(offsetof(material_camera, reserved)));
+                          && std::ranges::equal(std::as_bytes(std::span{&previous, 1UZ}).first(offsetof(material_camera, reserved)),
+                              std::as_bytes(std::span{&history.camera, 1UZ}).first(offsetof(material_camera, reserved)));
     const auto offset = simd_float(simd_fract((sequence + 1.0) * simd_double2{1.0 / plastic_number, 1.0 / (plastic_number * plastic_number)}) - 0.5);
     const auto draw = [&](const material_scene::Temporal_scaler& screen) -> std::expected<void, Failure> {
         const auto& [scaler, guides] = screen;
@@ -786,11 +799,11 @@ auto material_scene_show(
         const auto& library = *scene->library;
         const auto side = scale * static_cast<float>(std::max(destination.width, destination.height));
         return !material_scene_show_supports((__bridge void*)library.device()) ? failure(Cause::unsupported, "MetalFX denoises nothing on this device")
-            : !library.accepts(destination, MTLTextureUsageUnknown) || destination.storageMode != MTLStorageModePrivate || !independent(std::array{destination}, scene->reached, studio->reached)
-                ? failure(Cause::invalid, "MetalFX needs a private output on the scene device separate from its inputs")
-            : !(side > 0.0F && side <= static_cast<float>(library.longest_side())) || !usable(shot->camera)
-                ? failure(Cause::invalid, "the view needs a camera and a positive scale within this device's texture dimensions")
-            : render_scene(*scene, *studio, *shot, destination, scale, pace);
+               : !library.accepts(destination, MTLTextureUsageUnknown) || destination.storageMode != MTLStorageModePrivate || !independent(std::array{destination}, scene->reached, studio->reached)
+                   ? failure(Cause::invalid, "MetalFX needs a private output on the scene device separate from its inputs")
+               : !(side > 0.0F && side <= static_cast<float>(library.longest_side())) || !usable(shot->camera)
+                   ? failure(Cause::invalid, "the view needs a camera and a positive scale within this device's texture dimensions")
+                   : render_scene(*scene, *studio, *shot, destination, scale, pace);
     }));
 }
 
@@ -823,7 +836,7 @@ auto material_sheet_preview(const material_sheet_layer* layers,
         auto lighting = material_lighting_photographic;
         lighting.size = wanted.size;
         return stacked.empty() || std::ranges::contains(stacked, nullptr, &material_sheet_layer::program) ? failure(Cause::invalid, "a preview needs a program for each layer")
-               : wanted.cells == 0U || wanted.cells > UINT32_MAX - 3U ? failure(Cause::invalid, "the relief grid is outside the addressable range")
+               : wanted.cells == 0U || wanted.cells > UINT32_MAX - 3U                                     ? failure(Cause::invalid, "the relief grid is outside the addressable range")
                : studio != nullptr ? render_sheet(stacked, wanted, *studio, into)
                                    : make_studio(library_of(*stacked.front().program), lighting).and_then([&](const material_studio& made) { return render_sheet(stacked, wanted, made, into); });
     }));

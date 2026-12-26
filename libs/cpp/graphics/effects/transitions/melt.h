@@ -7,7 +7,7 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Pictures>
-inline auto shader_melt_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+[[gnu::always_inline]] inline auto shader_melt_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     constexpr float contrast = 6.0F;
     constexpr float2 second_run(2.0F, 0.35F);
     const float2 whole = 2.0F * at.half_size();

@@ -98,11 +98,12 @@ const plugin = Plugin({
                           .filter(({ rowSuites }) => rowSuites.length > 0)
                           .map((row) => {
                               const reachable = reach(row.rowSuites);
+                              const maxWorkers = Number.min(resolved.workers, context.parallel);
                               return {
                                   ...row,
-                                  run: (...extraFlags: readonly string[]) => ['playwright', 'test', '--forbid-only', ...(packSuites.length > 0 ? row.rowSuites.map(({ name }) => `--project=${name}`) : []), ...row.flags, ...extraFlags],
+                                  run: (...extraFlags: readonly string[]) => ['playwright', 'test', '--forbid-only', '--workers={args.workers}', ...(packSuites.length > 0 ? row.rowSuites.map(({ name }) => `--project=${name}`) : []), ...row.flags, ...extraFlags],
                                   files: new Set(reachable.flatMap(Struct.get('files'))),
-                                  weight: Number.clamp(Number.sumAll(reachable.map(Struct.get('workers'))), { minimum: 1, maximum: resolved.workers }),
+                                  weight: Number.clamp(Number.sumAll(reachable.map(Struct.get('workers'))), { minimum: 1, maximum: maxWorkers }),
                               };
                           })
                           .toArray();

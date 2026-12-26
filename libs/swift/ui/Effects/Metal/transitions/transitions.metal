@@ -120,14 +120,8 @@ static inline auto flipped(const shader_prism_transition& settings, const Transi
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[stitchable]] half4 transition_prism_delays_view(const float2 position,
-    const device void* const record,
-    const int,
-    const device float* const values,
-    const int count,
-    const float2 grid,
-    const float pixel,
-    const metal::texture2d<half> image) {
+[[stitchable]] half4 transition_prism_delays_view(
+    const float2 position, const device void* const record, const int, const device float* const values, const int count, const float2 grid, const float pixel, const metal::texture2d<half> image) {
     const device shader_prism_transition& settings = *static_cast<const device shader_prism_transition*>(record);
     const Transition_location at{float2(0.5F), settings.extent, float2(pixel)};
     const Delay_picture picture{{values, uint(count), uint2(grid)}, {float4(0.0F, 0.0F, at.extent), float2(0.0F), pixel, metal_display_encoding_linear_srgb, image}};

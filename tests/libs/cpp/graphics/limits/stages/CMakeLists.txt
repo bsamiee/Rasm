@@ -11,7 +11,8 @@ set(libraries "${CMAKE_SOURCE_DIR}/libs/cpp")
 set(materials "${libraries}/graphics/materials")
 file(GLOB listers CONFIGURE_DEPENDS "${materials}/*.jq" "${materials}/listing.*")
 file(
-    GLOB_RECURSE records CONFIGURE_DEPENDS
+    GLOB_RECURSE records
+    CONFIGURE_DEPENDS
     "${materials}/*.h"
     "${materials}/*.json"
     "${libraries}/graphics/imaging/relief/*.h"

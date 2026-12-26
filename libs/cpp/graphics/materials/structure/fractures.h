@@ -521,7 +521,8 @@ static inline auto fractures(const material_fractures& set, const Surface_locati
     const Fractured whole{.edge = INFINITY, .stock = stock, .gathering = frame.gathering, .gap = frame.gap.value};
     const Divided<Fractured> broken = network(set, frame, whole, [&](const Fracture at, const Fractured current) { return opened(set, frame, at, set.rounding * at.length, current); });
     const auto crossed = [&](const Fracture at, const Fractured current) { return opened(set, frame, at, 0.0F, current); };
-    const Fractured found = fold(Steps<material_fracture_sheets>(set.sheets), broken.state, [&](const uint generation, const Fractured current) { return sheets(set, frame, generation, current, crossed); });
+    const Fractured found =
+        fold(Steps<material_fracture_sheets>(set.sheets), broken.state, [&](const uint generation, const Fractured current) { return sheets(set, frame, generation, current, crossed); });
     const float3 center = frame.axes * (broken.piece.center * set.size());
     const auto spun = [&] {
         const float4 pose = signed_draws(pcg(uint4(broken.piece.identity, set.seed, spins, 0U)));

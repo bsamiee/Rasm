@@ -395,7 +395,9 @@ struct Sigmoid_profile {
             const float3 bend = sharpness * sharpness * metal::mix(inner.bend, outer.bend, share);
             const float3 power = spread(inner.variance, outer.variance, outer.level - inner.level);
             const float3 steepness = sharpness * sharpness * spread(inner.slope_variance, outer.slope_variance, outer.rate - inner.rate);
-            return Response<float3>{metal::mix(inner.level, outer.level, share), rate, bend, metal::select(variance * rate * rate, power, resolved), metal::select(variance * bend * bend, steepness, resolved)};
+            return Response<float3>{
+                metal::mix(inner.level, outer.level, share), rate, bend, metal::select(variance * rate * rate, power, resolved), metal::select(variance * bend * bend, steepness, resolved)
+            };
         };
         return metal::any(resolved) ? filtered() : sharp();
     }

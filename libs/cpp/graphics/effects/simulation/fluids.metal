@@ -9,7 +9,7 @@ struct Step {
     Flow flow;
 
     template <typename Texture>
-    static auto of(constant fluid_step& step, const Texture cells, const Grid_field velocity, const Grid_field faces) -> Step {
+    [[gnu::always_inline]] static auto of(constant fluid_step& step, const Texture cells, const Grid_field velocity, const Grid_field faces) -> Step {
         return {step, {Grid::of(step.domain, cells), velocity, faces, float3(step.fluid.wind)}};
     }
 

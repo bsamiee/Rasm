@@ -223,7 +223,8 @@ typedef struct simulation_potential {
 
 [[gnu::nothrow]] MEANING("Particle slots until the next advance, null before the first successful advance") void* _Nullable simulation_particles_buffer_read(const simulation_particles* particles);
 
-[[gnu::nothrow]] MEANING("Indices of live particles until the next advance, null before the first successful advance") void* _Nullable simulation_particles_alive_read(const simulation_particles* particles);
+[[gnu::nothrow]] MEANING("Indices of live particles until the next advance, null before the first successful advance") void* _Nullable simulation_particles_alive_read(
+    const simulation_particles* particles);
 
 [[gnu::nothrow]] uint32_t simulation_particles_count_read(const simulation_particles* particles);
 
@@ -256,9 +257,11 @@ typedef struct simulation_potential {
 [[gnu::nothrow]] simulation_status simulation_ocean_advance(
     simulation_ocean* ocean, double time, float choppiness, const simulation_foam* _Nullable foam, const simulation_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("The ocean_maps layers that render_ocean draws until the next advance, null before the first successful advance") void* _Nullable simulation_ocean_waves_read(const simulation_ocean* ocean);
+[[gnu::nothrow]] MEANING("The ocean_maps layers that render_ocean draws until the next advance, null before the first successful advance") void* _Nullable simulation_ocean_waves_read(
+    const simulation_ocean* ocean);
 
-[[gnu::nothrow]] MEANING("Bands from the first successful advance until destruction, otherwise null. The first texel holds slope variance") void* _Nullable simulation_ocean_spectrum_read(const simulation_ocean* ocean);
+[[gnu::nothrow]] MEANING("Bands from the first successful advance until destruction, otherwise null. The first texel holds slope variance") void* _Nullable simulation_ocean_spectrum_read(
+    const simulation_ocean* ocean);
 
 [[gnu::nothrow]] MEANING("Array texture of foam, null after an advance without foam") void* _Nullable simulation_ocean_foam_read(const simulation_ocean* ocean);
 

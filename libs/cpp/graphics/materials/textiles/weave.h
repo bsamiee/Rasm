@@ -259,9 +259,7 @@ inline auto material_weave::operator()(const Surface_state held) const -> Surfac
         };
         const Weave_span ends = interval(0U);
         const Weave_span picks = interval(1U);
-        const auto over = [&](const float2 place) {
-            return (drawn && motif.share((place + 0.5F) * pitch) > 0.5F ? pattern(place) : ground(place)) != back ? 1.0F : -1.0F;
-        };
+        const auto over = [&](const float2 place) { return (drawn && motif.share((place + 0.5F) * pitch) > 0.5F ? pattern(place) : ground(place)) != back ? 1.0F : -1.0F; };
         const auto laid = [&](const uint index) {
             const uint side = index / neighbors;
             const material_yarns& system = side == 0U ? warp : weft;
@@ -350,8 +348,8 @@ inline auto material_weave::operator()(const Surface_state held) const -> Surfac
             const float3 color = dyed(side, at + 0.5F * count * float2(-1.0F, 1.0F), in_figure) * tone;
             const float below = safe_div(tops[1U - side] * (1.0F - upper[1U - side]) * lower[side], areas[side]);
             const float open = 1.0F - below * fiber_horizon(pressed[1U - side], pitch[1U - side]);
-            const auto average =
-                average_yarn_appearance(system.yarn, color, side == 0U ? float2(0.0F, 1.0F) : float2(1.0F, 0.0F), M_PI_F * bending[side] / step.x * metal::sqrt(0.5F * laced[side + 1U]), system.compression);
+            const auto average = average_yarn_appearance(
+                system.yarn, color, side == 0U ? float2(0.0F, 1.0F) : float2(1.0F, 0.0F), M_PI_F * bending[side] / step.x * metal::sqrt(0.5F * laced[side + 1U]), system.compression);
             return with<&Cloth_sample::open>(average.warped(strain_axes), open) * areas[side];
         };
         return Crossed_sample{mean(0U), mean(1U)};

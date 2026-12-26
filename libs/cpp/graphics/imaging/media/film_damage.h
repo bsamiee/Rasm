@@ -237,7 +237,7 @@ struct Film_mark {
     float4 draw;
     float2 local;
 
-    static auto drawn(const Film_marks kind, const float2 apart, const uint4 words, const float blur) -> Film_mark {
+    [[gnu::always_inline]] static auto drawn(const Film_marks kind, const float2 apart, const uint4 words, const float blur) -> Film_mark {
         constexpr float widest = 2.5F;
         const float4 shape = unit_draws(words);
         const float size = kind.size * metal::exp(kind.size_spread * metal::clamp(normal_quantile(shape.x), -widest, widest));
@@ -246,7 +246,7 @@ struct Film_mark {
         return {kind, size, kind.curl * (2.0F * shape.z - 1.0F), blur, words.w, unit_draws(pcg(words)), across * apart};
     }
 
-    auto reached() const -> bool {
+    [[gnu::always_inline]] auto reached() const -> bool {
         constexpr float tails = 6.0F;
         const bool slender = kind.shape == film_mark_code_stroke;
         const float2 bound = size * (slender ? float2(0.5F, 0.125F * metal::abs(turn) + 1.5F * kind.roughness) : float2(1.0F)) + tails * kind.width + blur;
@@ -355,7 +355,7 @@ struct Film_mark {
         return {0.0F, kind.opacity * (rim(0.0F, 1.0F, 3U) + rim(0.06F * (1.0F + draw.x), 0.35F, 4U) + rim(0.17F * (1.0F + draw.y), 0.2F, 5U) + 0.35F * silt)};
     }
 
-    auto wear() const -> Film_wear {
+    [[gnu::always_inline]] auto wear() const -> Film_wear {
         switch (kind.shape) {
         case film_mark_code_stroke:
             return stroke();
@@ -394,7 +394,7 @@ struct Film_population {
         bool near;
     };
 
-    auto candidate(const uint step) const -> Candidate {
+    [[gnu::always_inline]] auto candidate(const uint step) const -> Candidate {
         const uint corner = step / places;
         const int2 at = first + int2(uint2(corner % span.x, corner / span.x));
         const uint4 words = pcg(uint4(uint2(at + int2(0, row)), step % places, field));
@@ -409,12 +409,12 @@ struct Film_population {
         };
     }
 
-    auto reached(const uint step) const -> bool {
+    [[gnu::always_inline]] auto reached(const uint step) const -> bool {
         const Candidate held = candidate(step);
         return held.near && held.mark.reached();
     }
 
-    auto wear(const uint step) const -> Film_wear {
+    [[gnu::always_inline]] auto wear(const uint step) const -> Film_wear {
         const Candidate held = candidate(step);
         const auto gathered = [&] {
             const float level = normal_survival(-3.0F * gradient_noise(held.along, branch(field, 1U)));
@@ -430,7 +430,7 @@ struct Film_strip {
     Film_damage film;
     float2 at;
 
-    auto population(const Film_marks kind, const uint order) const -> Film_population {
+    [[gnu::always_inline]] auto population(const Film_marks kind, const uint order) const -> Film_population {
         constexpr float square_centimeter = 1.0e+8F;
         constexpr float largest = 2.5F;
         constexpr uint most = film_damage_limit_crowd;
@@ -475,10 +475,13 @@ struct Film_strip {
         constexpr uint sides = 2U;
         constexpr uint candidates = uint(film_damage_limit_neighbors) * uint(film_damage_limit_neighbors) * uint(film_damage_limit_crowd);
         constexpr uint groups = sides * uint(film_damage_limit_populations);
-        const auto opened = [&](const uint order) { return population(marks[order / sides], order); };
+        const auto opened = [&](const uint order) __attribute__((always_inline)) { return population(marks[order / sides], order); };
         metal::array<ushort, film_damage_limit_overlap> reached;
-        const uint found = fold_groups(
-            Steps<groups*(candidates + 1U)>(), sides * Steps<film_damage_limit_populations>(film.populations).count, 0U, opened, [&](const Film_population held, const uint step, const uint count) {
+        const uint found = fold_groups(Steps<groups*(candidates + 1U)>(),
+            sides * Steps<film_damage_limit_populations>(film.populations).count,
+            0U,
+            opened,
+            [&](const thread Film_population& held, const uint step, const uint count) __attribute__((always_inline)) {
                 const bool kept = count < uint(film_damage_limit_overlap) && held.reached(step);
                 kept ? void(reached[count] = ushort(held.order * candidates + step)) : void();
                 return count + uint(kept);

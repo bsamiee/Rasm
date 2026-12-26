@@ -42,7 +42,13 @@ impl Call {
 
 #[must_use]
 pub fn duration(package: &'static str, name: &'static str, boundaries: Vec<f64>) -> Histogram<f64> {
-    global::meter_with_scope(scope(package)).f64_histogram(name).with_unit("s").with_boundaries(boundaries).build()
+    let meter = global::meter_with_scope(scope(package));
+    let histogram = meter.f64_histogram(name).with_unit("s");
+    match &boundaries {
+        [] => histogram,
+        _ => histogram.with_boundaries(boundaries),
+    }
+    .build()
 }
 
 pub(super) fn scope(package: &'static str) -> InstrumentationScope { InstrumentationScope::builder(package).with_schema_url(SCHEMA_URL).build() }

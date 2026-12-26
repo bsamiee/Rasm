@@ -62,7 +62,8 @@ inline auto material_beads::operator()(const Surface_state held) const -> Surfac
         return Bead_sample{before.rise + drawn.rise * level.seen + far, before.cover + covered * (1.0F - before.cover), before.seen + level.share * level.seen};
     };
     const auto apply_beads = [&] {
-        const Bead_sample found = strewn<2>(Strewing{.share = share, .size = size, .levels = metal::min(halvings, uint(material_bead_sizes)) + 1U}, held.stock, seed, Bead_sample{}, sample_bead, combine_bead_sizes);
+        const Bead_sample found =
+            strewn<2>(Strewing{.share = share, .size = size, .levels = metal::min(halvings, uint(material_bead_sizes)) + 1U}, held.stock, seed, Bead_sample{}, sample_bead, combine_bead_sizes);
         const auto returned = with<&metal_surface_properties::conductor,
             &metal_surface_properties::edge,
             &metal_surface_properties::roughness,

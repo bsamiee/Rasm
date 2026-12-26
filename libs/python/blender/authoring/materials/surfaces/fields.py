@@ -106,7 +106,16 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def from_maps(
-        cls, maps: MaterialMaps, /, *, name: str, uv_map: str = "", white_luminance: float = REFERENCE_WHITE, geometry_m: Scalar | Plane | None = None, padding: float = inf, periodic: bool | None = None
+        cls,
+        maps: MaterialMaps,
+        /,
+        *,
+        name: str,
+        uv_map: str = "",
+        white_luminance: float = REFERENCE_WHITE,
+        geometry_m: Scalar | Plane | None = None,
+        padding: float = inf,
+        periodic: bool | None = None,
     ) -> Self:
         """Binds a bake with its chart gutters filled to every OpenPBR input the listing names.
 

@@ -32,7 +32,7 @@ const checkOutMergeBase = Object.assign(
         const location = resolveSharedDataLocation(root);
         const tree = location.share === 'user' ? join(yield* UserDirectories.make().cache('merge-base'), location.dirName) : join(dirname(cacheDirectoryForWorkspace(root)), 'merge-base');
         const environment = environmentIn({ root, tree });
-        const inside = { cwd: tree, env: { ...environment, NX_CACHE_DIRECTORY: undefined, NX_WORKSPACE_DATA_DIRECTORY: undefined, NX_PROJECT_GRAPH_CACHE_DIRECTORY: undefined, CALLER_PLATFORM: undefined } };
+        const inside = { cwd: tree, env: { ...environment, NX_CACHE_DIRECTORY: undefined, NX_WORKSPACE_DATA_DIRECTORY: undefined, NX_PROJECT_GRAPH_CACHE_DIRECTORY: undefined, BOATPARTY_HAND_BACK: undefined, CALLER_PLATFORM: undefined } };
         yield* NxRuntime.lock(`${tree}.lock`);
         const sha = yield* Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;

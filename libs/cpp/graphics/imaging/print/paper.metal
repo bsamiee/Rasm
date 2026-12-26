@@ -42,6 +42,7 @@ struct Illuminant_response {
             Band_spectrum through;
             float3 color;
         };
+
         const auto over = [&](const uint index, const Emitted held) {
             const uint plate = count - 1U - index;
             const float share = near[plate];
@@ -66,9 +67,14 @@ static inline auto sample_spectral_power(const constant metal_sampled_spectrum& 
 }
 
 template <typename Color>
-static inline auto sample_printed_surface(const uint2 position, const uint2 extent, const metal::array<metal::texture2d<float, metal::access::sample>, 2> films,
-    const metal::texture2d<float, metal::access::read> inks, const metal::texture2d<float, metal::access::sample> relief, const constant Print_process& process,
-    const constant Paper_sheet& sheet, const Color shade) -> Printed_surface {
+static inline auto sample_printed_surface(const uint2 position,
+    const uint2 extent,
+    const metal::array<metal::texture2d<float, metal::access::sample>, 2> films,
+    const metal::texture2d<float, metal::access::read> inks,
+    const metal::texture2d<float, metal::access::sample> relief,
+    const constant Print_process& process,
+    const constant Paper_sheet& sheet,
+    const Color shade) -> Printed_surface {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const Paper_stock stock = process.stock;
     const float texel = process.texel_size;
@@ -114,17 +120,24 @@ static inline auto sample_printed_surface(const uint2 position, const uint2 exte
     const float3 aged_reflectance = metal::pow(float3(sheet.age.color), form.browning);
     const auto show_through = [&] { return 1.0F - stock.show_through * metal::saturate(ink_coverage_at(float2(-form.picture.x, form.picture.y)).total()); };
     const float backing_transmission = stock.show_through > 0.0F ? show_through() : 1.0F;
-    const Band_spectrum paper = product(sheet_bands(process.stock), Band_spectrum::reflecting(aged_reflectance * (formation_gain * backing_transmission * (1.0F - stock.fleck_depth * fleck_coverage))));
+    const Band_spectrum paper =
+        product(sheet_bands(process.stock), Band_spectrum::reflecting(aged_reflectance * (formation_gain * backing_transmission * (1.0F - stock.fleck_depth * fleck_coverage))));
 
-    const Printed_light layers = printed_layers(process.count, [&](const uint plate) { return solved_ink(inks, plate); },
-        [&](const uint plate) { return unresolved_contrast(process.plates[plate].screen, stock, texel); }, near, scattered_coverage);
+    const Printed_light layers = printed_layers(
+        process.count,
+        [&](const uint plate) { return solved_ink(inks, plate); },
+        [&](const uint plate) { return unresolved_contrast(process.plates[plate].screen, stock, texel); },
+        near,
+        scattered_coverage);
     const Band_spectrum reflected = printed_reflectance(paper, layers);
     const float3 color = shade(reflected, near) * (1.0F - form.charred);
     const float surface_roughness = fold(Steps<print_limit_plates>(process.count), stock.roughness, [&](const uint plate, const float held) {
         return metal::mix(held, metal::saturate(process.press.roughness + process.plates[plate].dulling), metal::saturate(near[plate]));
     });
     const auto transmitted = [](const float4 returned) { return metal::sqrt(metal::saturate(returned)); };
-    return {color, form.height + ink_relief_at(float2(0.0F)) + tooth.value, slope, metal::max(surface_roughness, 0.02F), field_coverage(-form.inside, texel), layers.passed.mapped(transmitted).color()};
+    return {
+        color, form.height + ink_relief_at(float2(0.0F)) + tooth.value, slope, metal::max(surface_roughness, 0.02F), field_coverage(-form.inside, texel), layers.passed.mapped(transmitted).color()
+    };
 }
 
 static inline auto shade_printed_surface(const Printed_surface surface, const Sheet_light lamp) -> float4 {
@@ -180,8 +193,13 @@ static inline auto shade_printed_surface(const Printed_surface surface, const Sh
             const float4 absorbed = ink != nullptr ? power * metal::saturate(sample_spectral_power(ink->excitation, sample.at)) : float4(0.0F);
             const auto matching = cie_1931_observer(sample.at);
             const float4 visible = float4(wave >= start);
-            return Light{held.seen + matching * (visible * emission * band), held.luminance + (matching * (visible * power)).y,
-                held.incident + metal::dot(power, float4(1.0F)), held.emitted + metal::dot(emission, float4(1.0F)), held.absorbed + metal::dot(absorbed, band)};
+            return Light{
+                held.seen + matching * (visible * emission * band),
+                held.luminance + (matching * (visible * power)).y,
+                held.incident + metal::dot(power, float4(1.0F)),
+                held.emitted + metal::dot(emission, float4(1.0F)),
+                held.absorbed + metal::dot(absorbed, band)
+            };
         });
         const float reference = total.luminance > 0.0F ? total.luminance : total.incident;
         const float3 color = safe_div(transform(rec709_gamut.from_xyz) * total.seen, float3(ink != nullptr ? total.emitted : reference));
@@ -240,6 +258,7 @@ static inline auto shade_printed_surface(const Printed_surface surface, const Sh
     constant Print_process& process [[buffer(0)]],
     constant Paper_sheet& sheet [[buffer(2)]]) {
     const uint2 at = grid_position();
-    const Printed_surface surface = sample_printed_surface(at, texture_extent(output), films, inks, relief, process, sheet, Illuminant_response{lamp, inks, metal::min(process.count, uint(print_limit_plates))});
+    const Printed_surface surface =
+        sample_printed_surface(at, texture_extent(output), films, inks, relief, process, sheet, Illuminant_response{lamp, inks, metal::min(process.count, uint(print_limit_plates))});
     output.write(shade_printed_surface(surface, sheet.light), at);
 }

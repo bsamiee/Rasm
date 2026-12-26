@@ -95,7 +95,8 @@ static inline auto sample_cut_tuft(const material_yarn yarn, const material_tuft
     const float bend = 16.0F * bow * rest;
     const float rise = stand * flatness * down / span;
     const float2 lay = safe_normalize(float2(down, stand));
-    return {.along = offset.x,
+    return {
+        .along = offset.x,
         .offset = float2(offset.x - metal::clamp(offset.x, 0.0F, down), offset.y - bend * rest),
         .heading = heading,
         .lift = stand - rise * (1.0F - spread),
@@ -107,7 +108,8 @@ static inline auto sample_cut_tuft(const material_yarn yarn, const material_tuft
         .widening = tufts.splay * rate / width,
         .lay = lay,
         .cut = metal::saturate(1.0F - yarn.fiber.diameter / yarn.diameter),
-        .drift = 2.0F * bend * (1.0F - 2.0F * u) / span};
+        .drift = 2.0F * bend * (1.0F - 2.0F * u) / span
+    };
 }
 
 // --- [WALES]
@@ -193,8 +195,8 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
                         const float2 crown = carry + bow * float2(-way.y, way.x);
                         return float4(root + crown * arch + tufts.reach * narrow * (u - 0.5F) * way, stand * arch, 0.5F * yarn.diameter);
                     };
-                    const Yarn_path path = looped ? sample_yarn_crest<8U>(curve, point, float2(0.0F, 1.0F), length, flatness, key.x)
-                                                  : sample_cut_tuft(yarn, tufts, point - root, carry, stand, way, bow, key.x);
+                    const Yarn_path path =
+                        looped ? sample_yarn_crest<8U>(curve, point, float2(0.0F, 1.0F), length, flatness, key.x) : sample_cut_tuft(yarn, tufts, point - root, carry, stand, way, bow, key.x);
                     return held_layers.included({yarn_section(yarn, path, footprint), clumped.z, place.y});
                 };
                 const float clearance = wandering + thickest + pixel;

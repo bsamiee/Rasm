@@ -176,14 +176,12 @@ struct Shard_instance {
         const float3 gravity = inverse_rotate(attitude, float3(0.0F, 0.5F * shard->fall * half_time * half_time, 0.0F));
         const float3 axis = inverse_rotate(attitude, safe_normalize(spin));
         const float chord = 2.0F * metal::length(float2(shard->radius, thickness)) * metal::sin(0.5F * metal::min(metal::length(spin) * half_time, M_PI_F));
-        const auto sweep = [&](const float3 normal) {
-            return metal::max(0.0F, metal::dot(normal, gravity)) + chord * metal::length(metal::cross(axis, normal));
-        };
+        const auto sweep = [&](const float3 normal) { return metal::max(0.0F, metal::dot(normal, gravity)) + chord * metal::length(metal::cross(axis, normal)); };
         const auto clipped = [](const float2 window, const float gap, const float rate) {
-            return rate < 0.0F    ? float2(metal::max(window.x, gap / rate), window.y)
-                   : rate > 0.0F  ? float2(window.x, metal::min(window.y, gap / rate))
-                   : gap < 0.0F   ? float2(INFINITY, -INFINITY)
-                                   : window;
+            return rate < 0.0F   ? float2(metal::max(window.x, gap / rate), window.y)
+                   : rate > 0.0F ? float2(window.x, metal::min(window.y, gap / rate))
+                   : gap < 0.0F  ? float2(INFINITY, -INFINITY)
+                                 : window;
         };
         const auto projected = [&](const uint side, const float4 held) {
             const float3 edge = geometry->edges[side].xyz;
@@ -251,18 +249,23 @@ struct Shatter_transition {
 
     auto merged(const Shard_composite start) const -> Shard_composite {
         const auto available = [](const Shard_composite held) { return held.color.a < 1.0F && metal::simd_any(held.front != UINT_MAX); };
-        return fold(Steps<Shard_tile_masks::bits>(), start, [&](const uint, const Shard_composite held) {
-            const float depth = held.front != UINT_MAX ? layers[held.front].depth : INFINITY;
-            const float nearest = metal::simd_min(depth);
-            const uint slot = metal::simd_min(depth == nearest ? held.front : UINT_MAX);
-            const bool taken = held.front == slot;
-            const float4 color = metal::simd_shuffle(taken ? float4(layers[slot].color) : float4(0.0F), ushort(slot % Shard_tile_masks::bits));
-            return Shard_composite{taken ? layers[slot].next : held.front, held.shade, blend_normal_premul(color, held.color)};
-        }, available);
+        return fold(
+            Steps<Shard_tile_masks::bits>(),
+            start,
+            [&](const uint, const Shard_composite held) {
+                const float depth = held.front != UINT_MAX ? layers[held.front].depth : INFINITY;
+                const float nearest = metal::simd_min(depth);
+                const uint slot = metal::simd_min(depth == nearest ? held.front : UINT_MAX);
+                const bool taken = held.front == slot;
+                const float4 color = metal::simd_shuffle(taken ? float4(layers[slot].color) : float4(0.0F), ushort(slot % Shard_tile_masks::bits));
+                return Shard_composite{taken ? layers[slot].next : held.front, held.shade, blend_normal_premul(color, held.color)};
+            },
+            available);
     }
 
     template <typename Pictures>
-    [[gnu::always_inline]] auto traced(const Transition_location at, const uint slot, const uint count, const uint2 pieces, const Shard_composite prior, const float opacity, const Pictures& pictures) const -> Shard_composite {
+    [[gnu::always_inline]] auto traced(
+        const Transition_location at, const uint slot, const uint count, const uint2 pieces, const Shard_composite prior, const float opacity, const Pictures& pictures) const -> Shard_composite {
         const shader_transition_light& light = settings.light;
         const float interval = settings.frame.shutter.interval;
         const float seconds = at.progress * interval;

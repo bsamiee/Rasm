@@ -106,7 +106,12 @@ auto render_atmosphere(const simulation_library& library, const atmosphere_scene
     const bool optics = sky || cloudy || aerial != nil;
     const MTLSize cells{.width = scene.cells, .height = scene.cells / 4U, .depth = scene.cells};
     const auto flat = [](MTLSize extent) static { return Shape{.format = MTLPixelFormatRGBA32Float, .extent = extent}; };
-    const std::array layout{requested_shape(optics, flat(depth_cells)), requested_shape(optics, flat(scattering_cells)), requested_shape(sky, flat(radiance_cells)), requested_shape(cloudy, volume(MTLPixelFormatRGBA16Float, cells))};
+    const std::array layout{
+        requested_shape(optics, flat(depth_cells)),
+        requested_shape(optics, flat(scattering_cells)),
+        requested_shape(sky, flat(radiance_cells)),
+        requested_shape(cloudy, volume(MTLPixelFormatRGBA16Float, cells))
+    };
     return allocate_textures(library.device(), layout).and_then([&](const auto& made) {
         const auto& [depth, scattered, radiance, shadow] = made;
         const std::array passes{

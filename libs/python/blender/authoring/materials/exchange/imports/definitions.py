@@ -172,17 +172,9 @@ class Definitions(Struct, frozen=True, kw_only=True):
             case _:
                 return self.literal(value, kind, encoding=encoding, unit=port.getUnit() or port.getActiveUnit())
 
-    def reader(
-        self, scope: Document | NodeGraph, instance: Instance, /, *, interface: Callable[[str], PortValue] | None = None
-    ) -> Callable[[PortElement], PortValue]:
+    def reader(self, scope: Document | NodeGraph, instance: Instance, /, *, interface: Callable[[str], PortValue] | None = None) -> Callable[[PortElement], PortValue]:
         """Read the graph with units applied independently at each connection and interface."""
-        return graph_values(
-            scope,
-            partial(self.translate, instance=instance),
-            self.port_value,
-            interface=interface,
-            connection=lambda port, value: value.at_unit(port.getUnit()),
-        )
+        return graph_values(scope, partial(self.translate, instance=instance), self.port_value, interface=interface, connection=lambda port, value: value.at_unit(port.getUnit()))
 
     def length(self, node: PlacedNode, key: str, target: float, default: str = "", /) -> Term:
         """Convert an authored distance to the target coordinate system."""
@@ -217,12 +209,7 @@ class Definitions(Struct, frozen=True, kw_only=True):
 
         if declaration.getDocument() != self.library and isinstance(implementation, NodeGraph):
             return expanded(implementation)
-        node = PlacedNode(
-            kind=kind,
-            inputs={key: resolved(port) for key, port in ports.items()},
-            kinds={key: port.getType() for key, port in ports.items()},
-            instance=placed,
-        )
+        node = PlacedNode(kind=kind, inputs={key: resolved(port) for key, port in ports.items()}, kinds={key: port.getType() for key, port in ports.items()}, instance=placed)
         if name in TRANSLATIONS and (translated := TRANSLATIONS[name](self, node)) is not None:
             return translated
         try:

@@ -92,7 +92,7 @@ struct Usage {
 };
 
 struct Timeline {
-    std::chrono::steady_clock::time_point (*now)() noexcept{std::chrono::steady_clock::now};
+    std::chrono::steady_clock::time_point (*now)() noexcept {std::chrono::steady_clock::now};
     std::stop_token stop{};
 };
 
@@ -114,7 +114,9 @@ private:
     static constexpr auto max_pending_buffers = 1UZ;
 
     explicit Machine(std::unique_ptr<Pipelines> pipelines)
-        : pipelines_{std::move(pipelines)} { dispatch_queue_set_specific(submissions_, this, this, nullptr); }
+        : pipelines_{std::move(pipelines)} {
+        dispatch_queue_set_specific(submissions_, this, this, nullptr);
+    }
 
     std::unique_ptr<Pipelines> pipelines_;
     std::array<std::shared_ptr<Command_slot>, max_pending_buffers + 1U> command_slots_{};

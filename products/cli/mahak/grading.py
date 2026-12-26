@@ -281,6 +281,8 @@ def tables() -> str:
         f"Half steps are allowed below {HALVES:g}.",
     ))
 
+
 # --- [EXPORTS] --------------------------------------------------------------------------
+
 
 __all__ = ()

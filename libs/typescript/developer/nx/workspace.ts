@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createRequire, findPackageJSON } from 'node:module';
 import { availableParallelism, homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from 'node:path';
@@ -5,7 +6,7 @@ import process, { platform } from 'node:process';
 import { escapeGlob, type NxJsonConfiguration, normalizePath, workspaceRoot } from '@nx/devkit';
 import type { PackageJsonDependencySection } from '@nx/devkit/internal';
 import detectIndent from 'detect-indent';
-import { Array, Context, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, Struct, UndefinedOr } from 'effect';
+import { Array, Context, Effect, FileSystem, Function, flow, Number, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { applyEdits, type JSONPath, type ModificationOptions, modify } from 'jsonc-parser';
 import { readParallelFromArgsAndEnv } from 'nx/src/command-line/yargs-utils/shared-options';
@@ -44,6 +45,9 @@ const MACHINE_VARIABLES: ReadonlySet<string> = new Set([
     'GITHUB_RUN_ATTEMPT',
     'RUNNER_TEMP',
 ]);
+const CGROUP_V2_PATH = /^0::(?<path>\/.*)$/mv;
+const CGROUP_QUOTA = /^(?<quota>\d+)\s+(?<period>\d+)/v;
+const PERCENT = /^(?<value>\d+(?:\.\d+)?)%$/v;
 const PLATFORMS = { darwin: /(?<!\p{L})(?:apple|darwin|ios|mac(?:catalyst|osx?)?|osx|tvos)(?!\p{L})/iv, linux: /(?<!\p{L})(?:many|musl)?linux/iv, win32: /(?<!\p{L})win(?:dows)?(?!\p{L})/iv } as const;
 const STORE_PATH = /^\/nix\/store\/[0-9a-df-np-sv-z]{32}-[^\/]+(?:\/|$)/v;
 
@@ -61,7 +65,7 @@ const decodePackageManifest = Schema.decodeUnknownResult(Schema.Struct({ name: S
 const decodePlatform = Schema.decodeUnknownOption(Platform);
 const decodePlacement = Schema.decodeUnknownOption(Placement);
 const decodeSettings = Schema.decodeUnknownSync(Schema.Struct({ cacheDirectory: Schema.optionalKey(Schema.NonEmptyString) }));
-const calling = () => Option.all({ system: decodePlatform(process.env['CALLER_PLATFORM']), remote: Option.some(Array.getSomes((process.env['REMOTE_PLATFORMS'] ?? '').split(' ').map((name) => decodePlatform(name)))), commands: Option.fromUndefinedOr(process.env['BOATPARTY_HAND_BACK']) });
+const calling = () => Option.all({ system: decodePlatform(process.env['CALLER_PLATFORM'] ?? platform), remote: Option.some(Array.getSomes((process.env['REMOTE_PLATFORMS'] ?? '').split(' ').map((name) => decodePlatform(name)))), commands: Option.fromUndefinedOr(process.env['BOATPARTY_HAND_BACK']) });
 
 Reflect.deleteProperty(process.env, 'BOATPARTY_ROUTE');
 
@@ -90,6 +94,30 @@ const readPackageManifest = (moduleUrl: string) =>
         Result.getOrThrow,
     );
 
+const readText = UndefinedOr.liftThrowable((path: string) => readFileSync(path, 'utf-8'));
+
+const availableCpus = (): number => {
+    const host = availableParallelism();
+    return platform === 'linux'
+        ? Option.fromUndefinedOr(readText('/proc/self/cgroup')).pipe(
+              Option.flatMap((text) => Option.fromNullishOr(CGROUP_V2_PATH.exec(text)?.groups?.['path'])),
+              Option.getOrElse(() => '/'),
+              (cgroup) =>
+                  Array.getSomes(
+                      [cgroup, ...ancestors(cgroup)].map((folder) =>
+                          Option.fromUndefinedOr(readText(join('/sys/fs/cgroup', folder, 'cpu.max'))).pipe(
+                              Option.flatMap((text) => Option.fromNullishOr(CGROUP_QUOTA.exec(text.trim())?.groups)),
+                              Option.map(({ quota, period }) => ({ quota: globalThis.Number(quota), period: globalThis.Number(period) })),
+                              Option.filter(({ quota, period }) => quota > 0 && period > 0),
+                              Option.map(({ quota, period }) => Number.clamp(Math.floor(quota / period), { minimum: 1, maximum: host })),
+                          ),
+                      ),
+                  ),
+              (quotas) => Array.min([host, ...quotas], Number.Order),
+          )
+        : host;
+};
+
 const NxWorkspace = {
     Current: Context.Reference('@rasm/nx/workspace/Current', { defaultValue: () => workspaceRoot }),
     MANIFESTS: ['package.json', 'pnpm-workspace.yaml', 'lerna.json'] as const,
@@ -117,7 +145,13 @@ const NxWorkspace = {
     },
     filesIn: (folder: string): readonly [files: string, markdown: string] => [NxWorkspace.fileset(folder, '**/*'), `!${NxWorkspace.fileset(folder, '**/*.md')}`],
     cacheRoot: (root: string, { pluginsConfig }: Pick<NxJsonConfiguration, 'pluginsConfig'>): string => NxWorkspace.relativize(root, resolve(root, decodeSettings(pluginsConfig?.[NxWorkspace.ownManifest.name] ?? {}).cacheDirectory ?? process.env['CACHE_DIR'] ?? '.cache')),
-    parallel: (): number => readParallelFromArgsAndEnv({}) ?? availableParallelism(),
+    availableCpus,
+    parallel: (): number =>
+        Option.fromUndefinedOr(process.env['NX_PARALLEL']).pipe(
+            Option.flatMap((raw) => Option.fromNullishOr(PERCENT.exec(raw.trim())?.groups?.['value'])),
+            Option.map((value) => Number.max(1, Math.floor((availableCpus() * globalThis.Number(value)) / 100))),
+            Option.getOrElse(() => readParallelFromArgsAndEnv({}) ?? availableCpus()),
+        ),
     projectSelector: (root: string): string => `directory:${escapeGlob(root)}`,
     slug: (name: string): string => name.replace(/^@/v, '').replaceAll('/', '-'),
     Root: Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.NonEmptyString, SchemaTransformation.transform({ decode: normalizeRoot, encode: Function.identity }))),

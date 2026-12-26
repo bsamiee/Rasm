@@ -81,17 +81,13 @@ static_assert(sizeof(vector_stop) == 20U && alignof(vector_stop) == 4U);
 static_assert(sizeof(vector_ramp_stop) == 36U && alignof(vector_ramp_stop) == 4U);
 static_assert(sizeof(vector_mesh_point) == 56U && alignof(vector_mesh_point) == 4U);
 
-static inline bool vector_paint_has_ramp(const vector_paint_kind kind) {
-    return kind == vector_paint_kind_linear || kind == vector_paint_kind_radial || kind == vector_paint_kind_conic;
-}
+static inline bool vector_paint_has_ramp(const vector_paint_kind kind) { return kind == vector_paint_kind_linear || kind == vector_paint_kind_radial || kind == vector_paint_kind_conic; }
 
 static inline bool vector_mesh_drawable(const uint32_t count, const uint32_t columns) {
     return count == 0U || (count <= vector_mesh_point_limit && columns > 1U && columns <= count / 2U && count % columns == 0U && (columns - 1U) * (count / columns - 1U) <= vector_patch_limit);
 }
 
-static inline uint32_t vector_ramp_continuations(const vector_paint paint) {
-    return vector_paint_has_ramp(paint.kind) && paint.count > 0U ? (paint.count - 1U) / vector_ramp_window : 0U;
-}
+static inline uint32_t vector_ramp_continuations(const vector_paint paint) { return vector_paint_has_ramp(paint.kind) && paint.count > 0U ? (paint.count - 1U) / vector_ramp_window : 0U; }
 
 static inline uint32_t vector_mesh_rounds(const uint32_t count, const uint32_t columns) {
     const uint32_t patches = count > 0U && vector_mesh_drawable(count, columns) ? (columns - 1U) * (count / columns - 1U) : 0U;
@@ -253,9 +249,9 @@ template <typename Piece>
         const auto across = [&] {
             const float2 ends(period - phase.x, phase.y);
             const float whole = metal::max(span - ends.x - ends.y, 0.0F);
-            return ((ends.x > 0.0F ? ends.x * piece(float2(phase.x, period)) : float4(0.0F))
-                    + (ends.y > 0.0F ? ends.y * piece(float2(0.0F, phase.y)) : float4(0.0F))
-                    + (whole > 0.0F ? whole * piece(float2(0.0F, period)) : float4(0.0F))) / span;
+            return ((ends.x > 0.0F ? ends.x * piece(float2(phase.x, period)) : float4(0.0F)) + (ends.y > 0.0F ? ends.y * piece(float2(0.0F, phase.y)) : float4(0.0F))
+                       + (whole > 0.0F ? whole * piece(float2(0.0F, period)) : float4(0.0F)))
+                   / span;
         };
         return turns.x < turns.y && span > 0.0F ? across() : piece(phase);
     };
@@ -272,9 +268,7 @@ static inline auto ramp_average(const Paint_blend blend, const vector_paint pain
                 const float above = held.y - 1.0F;
                 return (below * ramp_mean(blend, paint, stops, float2(held.x, 1.0F)) + above * ramp_mean(blend, paint, stops, float2(2.0F - held.y, 1.0F))) / (held.y - held.x);
             };
-            return !mirror || held.y <= 1.0F ? ramp_mean(blend, paint, stops, held)
-                   : held.x >= 1.0F         ? ramp_mean(blend, paint, stops, 2.0F - held.yx)
-                                             : mixed();
+            return !mirror || held.y <= 1.0F ? ramp_mean(blend, paint, stops, held) : held.x >= 1.0F ? ramp_mean(blend, paint, stops, 2.0F - held.yx) : mixed();
         });
     });
 }
@@ -364,8 +358,13 @@ static inline auto patch_hit(const Bicubic_patch patch, const uint2 cell, const 
 }
 
 template <uint Rows>
-static inline auto mesh_color(const vector_paint paint, const vector_mesh_point* const points, const packed_float4* const hulls, const float2 pixel, const Paint_coordinates place,
-    const uint round = 0U, const float4 previous = float4(0.0F, 0.0F, 0.0F, INFINITY)) -> float4 {
+static inline auto mesh_color(const vector_paint paint,
+    const vector_mesh_point* const points,
+    const packed_float4* const hulls,
+    const float2 pixel,
+    const Paint_coordinates place,
+    const uint round = 0U,
+    const float4 previous = float4(0.0F, 0.0F, 0.0F, INFINITY)) -> float4 {
     const float2 target = place(pixel);
     const float reach = metal::max(metal::length_squared(place(pixel + float2(1.0F, 0.0F)) - target), metal::length_squared(place(pixel + float2(0.0F, 1.0F)) - target));
     const float closeness = 0x1p-14F * reach;
@@ -413,8 +412,7 @@ static inline auto mesh_color(const vector_paint paint, const vector_mesh_point*
         });
     };
     const float covered = paint.across == metal_wrap_mode_code_black && hit.squared > closeness ? metal::saturate(1.0F - metal::sqrt(hit.squared / reach)) : 1.0F;
-    return block > 0U ? float4(hit.uv, float(hit.cell.y * columns + hit.cell.x), hit.squared)
-           : levels.counts.x > 0U && covered > 0.0F ? covered * mixed() : float4(0.0F);
+    return block > 0U ? float4(hit.uv, float(hit.cell.y * columns + hit.cell.x), hit.squared) : levels.counts.x > 0U && covered > 0.0F ? covered * mixed() : float4(0.0F);
 }
 
 // --- [IMAGES]
@@ -446,9 +444,7 @@ static inline auto image_color(const vector_paint paint, const float2 pixel, con
 
 // --- [PAINTS]
 
-static inline auto layer_value(const device uint* const words) -> float4 {
-    return as_type<float4>(uint4(words[0], words[1], words[2], words[3]));
-}
+static inline auto layer_value(const device uint* const words) -> float4 { return as_type<float4>(uint4(words[0], words[1], words[2], words[3])); }
 
 static inline auto write_layer(device uint* const words, const float4 value) -> void {
     const uint4 bits = as_type<uint4>(value);
