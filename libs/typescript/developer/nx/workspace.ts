@@ -61,7 +61,7 @@ const decodePackageManifest = Schema.decodeUnknownResult(Schema.Struct({ name: S
 const decodePlatform = Schema.decodeUnknownOption(Platform);
 const decodePlacement = Schema.decodeUnknownOption(Placement);
 const decodeSettings = Schema.decodeUnknownSync(Schema.Struct({ cacheDirectory: Schema.optionalKey(Schema.NonEmptyString) }));
-const calling = () => Option.all({ system: decodePlatform(process.env['CALLER_PLATFORM']), remote: Option.some(Array.getSomes((process.env['REMOTE_PLATFORMS'] ?? '').split(' ').map((name) => decodePlatform(name)))), commands: Option.fromUndefinedOr(process.env['BOATPARTY_HAND_BACK']) });
+const calling = () => Option.all({ system: decodePlatform(process.env['CALLER_PLATFORM'] ?? platform), remote: Option.some(Array.getSomes((process.env['REMOTE_PLATFORMS'] ?? '').split(' ').map((name) => decodePlatform(name)))), commands: Option.fromUndefinedOr(process.env['BOATPARTY_HAND_BACK']) });
 
 Reflect.deleteProperty(process.env, 'BOATPARTY_ROUTE');
 

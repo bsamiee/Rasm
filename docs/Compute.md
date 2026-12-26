@@ -59,10 +59,10 @@ devSandbox = {
 
 [LINKED_NAMES]:
 - `programs` names programs of `node_modules/.bin` and `.venv/bin` (`nx`, `tsc`, `vitest`), as their names stand in no file before an install
-- `drivers` links each toolchain's build programs (`cargo`, `dotnet`, `cmake`, `pnpm`, `uv`, and on Linux `swift` and `swiftc`) and `dev-setup`
+- `drivers` links each toolchain's build programs (`cargo`, `dotnet`, `cmake`, `ninja`, `pnpm`, `uv`, `clang-tidy` and `clangd` where `llvm-sysroot` is installed, and on Linux `swift` and `swiftc`) and `dev-setup`
 - `drivers` is on for Linux alone unless stated, as a Mac keeps dependency folders and real drivers for targets it alone runs
-- Forge links `npx`, `ty` and `docker` where a shell or the definition holds what they read
-- Checkers of named files (`ty`, `oxlint`) link on Linux alone, as a Mac's own dependency folders serve them in less time than a sync takes
+- Forge links `npx`, `ty`, `clang-tidy-cache` and `docker` where a shell or the definition holds what they read
+- Checkers of named files (`ty`, `oxlint`, `clang-tidy-cache`) link on Linux alone, as a Mac's own dependency folders serve them in less time than a sync takes
 - `hk` never links, and `BOATPARTY` in its configuration keeps each tool a step starts on the same machine
 - Files of its Node and Python steps go to a sandbox as one run where a checkout holds no `node_modules` or no generated `infra/sdks`
 - Programs a Nix shell supplies whole (`ruff`, `rustfmt`, `clang-format`) stay unlinked, and `bash`, `git`, `nix`, `sh` and `ssh` never link
@@ -94,8 +94,8 @@ Callers count as an agent or a terminal by a terminal on a standard stream or by
 [HOST]:
 - Commands run in a workspace on their calling machine only where a row of their definition names the host, on Linux alone
 - Workspaces take the sync as a sandbox does and run the rows naming the host, and a row that states nothing never runs on a machine
-- Commands take a workspace ahead of a sandbox where their past runs ended no later there, and at once where no sandbox is ready
-- Workspace commands run under a thread grant their kernel enforces, which starts at their past peak and grows to free threads while held back
+- Commands take a workspace when no sandbox is ready, their memory peak fits and no task waits for a CPU
+- Workspace commands run under a thread grant their kernel enforces, which starts at their past peak and grows to free threads across every project on the machine while held back
 - Workspace commands see their workspace at their caller's checkout root, in a user namespace where another owner's files read as nobody's
 - Workspaces are deleted with their folder by the rule that deletes a sandbox
 - Commands wait for a sandbox while a task of their machine waits for a CPU, or where under one thread is free
@@ -256,7 +256,7 @@ Files cross by Git's rules:
 - Settings changing a verdict, a cache key or a test result sit in the repository, as a sandbox reads no home folder's configuration
 
 [BASE]:
-- That helper builds a base Boat lacks, an aged one or one of another definition, in a checkout at a commit of its default remote branch
+- That helper builds a base Boat lacks, an aged one or one of another definition, from a clean checkout at the tip of its default remote branch
 - Each base builds on a new blank builder, saved while it runs and deleted after, so a base holds what its steps wrote alone
 - Builders attach no environment, so a base holds no credential
 - Failed builds keep the base before them, and refreshed bases reach sandboxes created after them alone
