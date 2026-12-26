@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import Charts
 internal import Color
-internal import ColorStyles
+internal import ColorUI
 public import Foundation
 internal import Interface
 internal import MemberwiseInit

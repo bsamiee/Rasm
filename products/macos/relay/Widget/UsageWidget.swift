@@ -1,5 +1,5 @@
 public import AppIntents
-internal import ColorStyles
+internal import ColorUI
 internal import Foundation
 public import SwiftUI
 public import WidgetKit

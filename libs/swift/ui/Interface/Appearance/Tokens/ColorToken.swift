@@ -1,5 +1,5 @@
 public import Color
-public import ColorStyles
+public import ColorUI
 private import Containers
 public import Foundation
 internal import MemberwiseInit

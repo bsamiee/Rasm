@@ -163,10 +163,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             ], exclude: ["AGENTS.md", "CLAUDE.md", "icons", "Relay.entitlements", "RelayMain.swift", "Widget"], packageAccess: false, swift: resourceSwiftSettings + [.defaultIsolation(MainActor.self)]
         ), ["Concurrency", "Encoding", "Interface", "AsyncAlgorithms", "CasePathsCore", "IdentifiedCollections", "InMemoryTracing", "OrderedCollections", "Subprocess", "Tracing"]
     ),
-    (
-        library("RelayWidget", "products/macos/relay/Widget", ["ColorStyles", "MemberwiseInit"], exclude: ["Info.plist", "RelayWidgetMain.swift"], packageAccess: false, swift: resourceSwiftSettings),
-        nil
-    ),
+    (library("RelayWidget", "products/macos/relay/Widget", ["ColorUI", "MemberwiseInit"], exclude: ["Info.plist", "RelayWidgetMain.swift"], packageAccess: false, swift: resourceSwiftSettings), nil),
 
     // --- [DATA]
 
@@ -331,16 +328,16 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Canvas", "libs/swift/ui/Canvas",
             [
-                "Color", "ColorStyles", "Concurrency", "Containers", "Desktop", "Effects", "Host", "Interface", "Pointer", "Rendering", "Algorithms", "CasePaths", "HeapModule", "MemberwiseInit",
+                "Color", "ColorUI", "Concurrency", "Containers", "Desktop", "Effects", "Host", "Interface", "Pointer", "Rendering", "Algorithms", "CasePaths", "HeapModule", "MemberwiseInit",
                 "OrderedCollections", "Tagged"
             ], swift: resourceSwiftSettings), Suite(["Effects", "Interface", "Pointer", "Algorithms", "OrderedCollections"], metal: [])
-    ), (library("ColorStyles", "libs/swift/ui/ColorStyles", ["Color"], swift: resourceSwiftSettings), nil),
+    ), (library("ColorUI", "libs/swift/ui/Color", ["Color"], swift: resourceSwiftSettings), nil),
     (
         library(
             "Effects", "libs/swift/ui/Effects",
             [
-                "Color", "ColorStyles", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "Algorithms", "CasePaths",
-                "CasePathsCore", "ConcurrencyExtras", "MemberwiseInit"
+                "Color", "ColorUI", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "Algorithms", "CasePaths", "CasePathsCore",
+                "ConcurrencyExtras", "MemberwiseInit"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(
             ["EffectsLayout", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "Tagged"],
@@ -350,7 +347,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Interface", "libs/swift/ui/Interface",
             [
-                "Color", "ColorStyles", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Keyboard", "Pointer", "Search", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
+                "Color", "ColorUI", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Keyboard", "Pointer", "Search", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
                 "Clocks", "ConcurrencyExtras", "HashTreeCollections", "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections", "Tagged", "_RopeModule"
             ], resources: [.copy("Input/Editors/highlightjs")], swift: resourceSwiftSettings),
         [

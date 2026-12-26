@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import CasePathsCore
 internal import Color
-internal import ColorStyles
+internal import ColorUI
 internal import CoreText
 internal import Foundation
 public import SwiftUI

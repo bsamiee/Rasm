@@ -1,5 +1,5 @@
 internal import Color
-internal import ColorStyles
+internal import ColorUI
 public import CoreGraphics
 public import Interface
 @unsafe @preconcurrency internal import Metal

@@ -2,7 +2,7 @@ internal import Accessibility
 internal import Algorithms
 internal import AppKit
 internal import Color
-internal import ColorStyles
+internal import ColorUI
 public import CoreGraphics
 internal import Desktop
 public import Foundation

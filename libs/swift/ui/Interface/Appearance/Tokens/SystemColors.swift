@@ -1,6 +1,6 @@
 internal import AppKit
 internal import Color
-internal import ColorStyles
+internal import ColorUI
 internal import Foundation
 internal import Observation
 internal import SwiftUI

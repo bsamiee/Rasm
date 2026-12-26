@@ -1,6 +1,6 @@
 internal import Algorithms
 public import Color
-internal import ColorStyles
+internal import ColorUI
 private import Containers
 public import CoreFoundation
 internal import MemberwiseInit

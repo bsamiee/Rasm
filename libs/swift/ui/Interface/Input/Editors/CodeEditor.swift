@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import AppKit
 public import Color
-internal import ColorStyles
+internal import ColorUI
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
