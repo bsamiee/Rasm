@@ -4,6 +4,43 @@
         "burnisher": { "length": 0.06, "length_spread": 1.5, "width": 0.0006, "width_spread": 1.0, "depth": -1e-5, "depth_spread": 1.0, "orientation_spread": 0.1, "density": 0.15, "density_spread": 1.0, "taper": 0.9, "displaced": 0.3, "seed": 6 }
     },
     "material_plaster_coat": {
+        "limewash": {
+            "mix": {
+                "sand": { "size": 0.0045, "share": 0.4, "relief": 0.1, "raggedness": 0.32, "halvings": 2, "seed": 27 },
+                "grit": { "size": 0.009, "share": 0.17, "relief": -0.075, "opening": 0.44, "raggedness": 0.38, "halvings": 2, "seed": 28 },
+                "color": [0.59, 0.49, 0.413],
+                "porosity": 0.32,
+                "relief": 0.000125,
+                "pitch": 0.022,
+                "persistence": 0.57,
+                "mottle": 0.085,
+                "patch": 0.043,
+                "marbling": 0.68,
+                "roughness": 0.91,
+                "seed": 26
+            },
+            "tool": {
+                "base": "brush",
+                "marks": { "length": 0.062, "width": 0.0024, "depth": -0.000105, "density": 0.65, "density_spread": 1.0, "asymmetry": 0.38 },
+                "pass": [0.29, 0.092],
+                "overlap": 0.28,
+                "direction": 0.0,
+                "swing": 1.15,
+                "bow": 1.25,
+                "feather": 0.016,
+                "load": 0.2,
+                "spending": 0.42,
+                "stipple": [0.037, 0.005],
+                "relief": 0.00013,
+                "persistence": 0.51,
+                "seed": 29
+            },
+            "thickness": 0.00059,
+            "penetration": 0.00018,
+            "hiding": 0.00019,
+            "abrasion": 0.00034,
+            "compliance": 0.0021
+        },
         "floated": {
             "mix": {
                 "sand": { "color": [0.567, 0.4995, 0.40500003], "dark": [0.21, 0.185, 0.165], "opacity": 0.4, "size": 0.0026, "share": 0.6, "relief": 0.5, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "seed": 30 },
@@ -213,6 +250,7 @@
                 "burnish": 0.7
             }
         },
+        "checked_lime": { "base": "tadelakt", "undercoat": { "checking": { "base": "hairlines", "filling": { "body": { "relief": -0.006 } }, "curl": 0.00015, "curl_reach": 0.003 }, "tear": 0.0016 } },
         "tadelakt": {
             "undercoat": {
                 "mix": {

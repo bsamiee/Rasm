@@ -12,14 +12,10 @@ constexpr constant float fujii_flattening = 0.5F - 2.0F * M_1_PI_F / 3.0F;
 constexpr constant float fujii_mean = 2.0F / 3.0F - 28.0F * M_1_PI_F / 15.0F;
 constexpr constant Monomial fujii_retro[]{{0.0571085289F, {1, 0, 0}}, {0.491881867F, {2, 0, 0}}, {-0.332181442F, {3, 0, 0}}, {0.0714429953F, {4, 0, 0}}};
 constexpr constant float two_stream_scattering = 0.75F;
-constexpr constant float faintest_albedo = 0x1p-12F;
-constexpr constant float brightest_color = 1.0F - 0x1p-10F;
 
 // --- [VAN_DE_HULST]
 
-constexpr constant float2 hulst_color(0.139F, 1.17F);
-constexpr constant float2 hulst_line(4.09712F, 4.20863F);
-constexpr constant float3 hulst_root(9.59217F, 41.6808F, 17.7126F);
+constexpr constant float2 van_de_hulst_coefficients(0.139F, 1.17F);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -51,8 +47,10 @@ struct Sheet {
 
     static auto clear(const float3 face, const float3 passed) -> Sheet {
         const float3 entering = 1.0F - face;
-        const float3 crossed = entering * entering * passed / metal::max(1.0F - face * face * passed * passed, FLT_EPSILON);
-        return {face + crossed * face * passed, crossed};
+        const float3 returned = face * passed;
+        const float3 remaining = entering + face * (1.0F - passed);
+        const float3 transmitted = entering * passed * safe_div(entering, remaining) / (1.0F + returned);
+        return {metal::fma(transmitted, returned, face), transmitted};
     }
 };
 
@@ -62,28 +60,40 @@ struct Scattering_body {
     float asymmetry;
 
     auto sheet(const float thickness) const -> Sheet {
-        const float forward = metal::min(asymmetry, 1.0F - faintest_albedo);
-        const float3 scattered = metal::max(albedo, faintest_albedo);
-        const float3 similarity = metal::sqrt((1.0F - scattered) / (1.0F - forward * scattered));
-        const float3 deep = metal::min((1.0F - similarity) * (1.0F - hulst_color.x * similarity) / (1.0F + hulst_color.y * similarity), brightest_color);
-        const float3 squared = deep * deep;
-        const float3 optical_depth = two_stream_scattering * (1.0F - forward) * scattered * extinction * thickness;
-        const float3 decay = metal::exp((squared - 1.0F) / (2.0F * deep) * optical_depth);
-        const float3 remaining = 1.0F / (1.0F - squared * decay * decay);
-        return {deep * (1.0F - decay * decay) * remaining, (1.0F - squared) * decay * remaining};
+        const float3 absorbed = 1.0F - albedo;
+        const float3 scattered = (1.0F - asymmetry) * albedo;
+        const float3 transport = scattered + absorbed;
+        const float3 similarity = metal::sqrt(safe_div(absorbed, transport));
+        const float3 reduction = transport * (1.0F + similarity) * (1.0F + van_de_hulst_coefficients.y * similarity) / (1.0F - van_de_hulst_coefficients.x * similarity);
+        const float3 half_space_reflectance = safe_div(scattered, reduction, float3(1.0F));
+        const float3 gap = (1.0F - half_space_reflectance) * (1.0F + half_space_reflectance);
+        const float3 rate = metal::select(2.0F * absorbed, two_stream_scattering * gap * reduction, scattered > 0.0F);
+        const float span = metal::min(thickness, FLT_MAX);
+        const float3 transmitted = rate * extinction * span;
+        const float3 decay = metal::exp(-0.5F * transmitted);
+        const float3 removed = removed_share(transmitted, decay * decay);
+        const float3 loss = gap + half_space_reflectance * half_space_reflectance * removed;
+        const float3 limit = 1.0F / (1.0F + two_stream_scattering * scattered * extinction * span);
+        const bool3 conservative = gap <= 0.0F;
+        return {metal::select(safe_div(half_space_reflectance * removed, loss), 1.0F - limit, conservative), metal::select(safe_div(gap * decay, loss), limit, conservative)};
     }
 
     auto leaf() const -> Sheet { return Sheet{float3(0.5F * (1.0F - asymmetry)), float3(0.5F * (1.0F + asymmetry))}; }
 
-    auto cloud(const float thickness, const float slant) const -> Sheet { return sheet(thickness) * (1.0F - metal::exp(-albedo * extinction * thickness * slant)); }
+    auto cloud(const float thickness) const -> Sheet {
+        const float3 scattering_transmission = metal::exp(-albedo * extinction * metal::min(thickness, FLT_MAX));
+        return (leaf() * scattering_transmission + sheet(thickness) * (1.0F - scattering_transmission)) * albedo;
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto scattering_albedo(const float3 color, const float asymmetry) -> float3 {
-    const float3 similarity = hulst_line.x + hulst_line.y * color - metal::sqrt(hulst_root.x + color * (hulst_root.y + hulst_root.z * color));
-    const float3 squared = similarity * similarity;
-    return metal::saturate((1.0F - squared) / (1.0F - asymmetry * squared));
+    const float3 level = (1.0F + van_de_hulst_coefficients.y) * color;
+    const float3 slope = 1.0F - van_de_hulst_coefficients.x + van_de_hulst_coefficients.y * color;
+    const float3 rise = 2.0F * level / (slope + metal::sqrt(slope * slope + 4.0F * van_de_hulst_coefficients.x * level));
+    const float3 scattering = rise * (2.0F - rise);
+    return metal::saturate(safe_div(scattering, 1.0F - asymmetry + asymmetry * scattering));
 }
 
 }

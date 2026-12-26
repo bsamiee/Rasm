@@ -2,24 +2,28 @@
 #include "graphics/materials/composition.h"
 #include "graphics/materials/program.h"
 #include "graphics/shading/color.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/projections.h"
+#include "graphics/shading/sampling.h"
 
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Field_level {
+struct Material_field_sample {
     Dual<2> level;
     float4 lanes;
 
-    Field_level(const Dual<2> seen)
-        : Field_level(seen, float4(seen.value)) {}
+    Material_field_sample(const Dual<2> seen)
+        : Material_field_sample(seen, float4(seen.value)) {}
 
-    Field_level(const Dual<2> seen, const float4 each)
+    Material_field_sample(const Dual<2> seen, const float4 each)
         : level(seen), lanes(each) {}
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SURFACE]
 
 auto placed(const Surface_location at, const material_placement placement) -> Surface_location {
     return {rotated(placement.turn, at.point) + float3(placement.origin), rotated(placement.turn, at.dx), rotated(placement.turn, at.dy)};
@@ -29,18 +33,25 @@ auto planar(const float3 point, const float width) -> Surface_location { return 
 
 auto extent_of(const constant Material_region& region) -> uint2 { return uint2(region.extent.x, region.extent.y); }
 
+auto combine_curvatures(const float2 relief, const float2 mesh) -> float2 {
+    const float2 spans(relief.x - relief.y, mesh.x - mesh.y);
+    const float narrowing = safe_div(spans.x * spans.y, spans.x + spans.y + metal::length(spans));
+    return relief + mesh + float2(-narrowing, narrowing);
+}
+
 // --- [FIELDS]
 
-auto sampled_field(const device material_field& field, const Surface_state held, const constant Material_region& region, const uint2 pixel) -> Field_level {
+auto sample_image_field(const device material_field& field, const Surface_state held, const constant Material_region& region, const uint2 pixel) -> Material_field_sample {
     const auto image = field.image;
-    const bool metric = field.scale > 0.0F;
+    const bool metric = field.kind == material_field_kind_image && field.space != material_field_space_raster && field.scale > 0.0F;
+    const auto location = field.space == material_field_space_stock ? held.stock : held.site;
     const float2 extent = float2(texture_extent(image));
     const float density = metric ? extent.x / field.scale : 0.0F;
     const float2 share = extent / float2(extent_of(region));
     const auto wrap = [&](const metal_wrap_mode_code edge) { return metric || edge == metal_wrap_mode_code_periodic ? metal_wrap_mode_code_periodic : metal_wrap_mode_code_clamp; };
-    const float2 point = metric ? (held.site.point.xy - float3(field.offset).xy) * density : shading::sample_position(pixel) * share;
-    const auto steps = metric ? density * metal::float2x2(held.site.dx.xy, held.site.dy.xy) : metal::float2x2(float2(share.x, 0.0F), float2(0.0F, share.y));
-    const float span = metric ? density * held.site.footprint() : metal::max(share.x, share.y);
+    const float2 point = metric ? (location.point.xy - float3(field.offset).xy) * density : shading::sample_position(pixel) * share;
+    const auto steps = metric ? density * metal::float2x2(location.dx.xy, location.dy.xy) : metal::float2x2(float2(share.x, 0.0F), float2(0.0F, share.y));
+    const float span = metric ? density * location.footprint() : metal::max(share.x, share.y);
     const uint level = metal::min(uint(metal::rint(span_level(span))), image.get_num_mip_levels() - 1U);
     const auto lanes = image_duals(image, Relief_domain{float2(1.0F), wrap(region.domain.across), wrap(region.domain.down)}, point, level);
     const uint lane = field.lane;
@@ -50,12 +61,13 @@ auto sampled_field(const device material_field& field, const Surface_state held,
     return {{seen.value, seen.slope * steps}, each_lane ? float4(lanes[0].value, lanes[1].value, lanes[2].value, lanes[3].value) : float4(seen.value)};
 }
 
-auto noise_field(const device material_field& field, const Surface_state held) -> Dual<2> {
+auto sample_noise_field(const device material_field& field, const Surface_state held) -> Dual<2> {
+    const auto location = field.space == material_field_space_stock ? held.stock : held.site;
     const auto noise = fbm(field.seed, {.detail = float(field.octaves) - 1.0F, .roughness = 0.5F, .lacunarity = 2.0F}).shifted(-float3(field.offset)).scaled(float3(1.0F / field.scale));
-    return along(noise(placed(held.site)), held.site);
+    return along(noise(placed(location)), location);
 }
 
-auto property_field(const device material_field& field, const device Surface_state& state, const Surface_state held) -> Dual<2> {
+auto sample_property_field(const device material_field& field, const device Surface_state& state, const Surface_state held) -> Dual<2> {
     const auto measured = [&]() -> Dual<2> {
         const auto surface = [&](const uint wanted) { return reinterpret_cast<const device float4*>(&state.surface)[wanted]; };
         const auto whole = [&] {
@@ -66,6 +78,7 @@ auto property_field(const device material_field& field, const device Surface_sta
         const float4 value = field.property < material_property_height ? property_value(surface, field.property) : whole();
         return metal::dot(metal::select(float4(0.0F), value, uint4(0U, 1U, 2U, 3U) == field.lane), float4(1.0F));
     };
+    const auto identity = [&](const uint key) -> Dual<2> { return field.kind == material_field_kind_identity ? Dual<2>(unit_draws(pcg(uint3(key, field.seed, uint(field.property)))).x) : measured(); };
     switch (uint(field.property)) {
     case material_property_height:
         return held.height;
@@ -73,24 +86,33 @@ auto property_field(const device material_field& field, const device Surface_sta
         return held.coat;
     case material_property_edge_distance:
         return held.edge;
+    case material_property_region:
+        return identity(held.surroundings.region);
+    case material_property_part:
+        return identity(held.part);
+    case material_property_constituent:
+        return identity(held.constituent);
+    case material_property_element:
+        return identity(held.element);
     }
     return measured();
 }
 
-auto field_share(const device material_field& field, const device Surface_state& state, const Surface_state held, const constant Material_region& region, const uint2 pixel) -> Field_level {
-    const auto read = [&]() -> Field_level {
+auto evaluate_field(const device material_field& field, const device Surface_state& state, const Surface_state held, const constant Material_region& region, const uint2 pixel) -> Material_field_sample {
+    const auto read = [&]() -> Material_field_sample {
         switch (field.kind) {
         case material_field_kind_noise:
-            return Field_level(noise_field(field, held));
+            return Material_field_sample(sample_noise_field(field, held));
         case material_field_kind_property:
-            return Field_level(property_field(field, state, held));
+        case material_field_kind_identity:
+            return Material_field_sample(sample_property_field(field, state, held));
         case material_field_kind_image:
         case material_field_kind_cavity:
         case material_field_kind_curvature:
-            return metal::is_null_texture(field.image) ? Field_level(field.least) : sampled_field(field, held, region, pixel);
+            return metal::is_null_texture(field.image) ? Material_field_sample(field.least) : sample_image_field(field, held, region, pixel);
         }
     };
-    const Field_level found = read();
+    const Material_field_sample found = read();
     const float scale = 1.0F / (field.most - field.least);
     const Dual<2> level = saturate((found.level - field.least) * scale);
     const float4 lanes = metal::saturate((found.lanes - field.least) * scale);
@@ -101,10 +123,10 @@ auto field_share(const device material_field& field, const device Surface_state&
 
 // --- [TILES]
 
-auto cut_place(const constant Material_region& region, const uint2 pixel) -> uint2 { return region.axis == 0U ? pixel : pixel.yx; }
+auto seam_coordinates(const constant Material_region& region, const uint2 pixel) -> uint2 { return region.axis == 0U ? pixel : pixel.yx; }
 
-auto own_share(const device float* const cuts, const constant Material_region& region, const uint2 pixel) -> Dual<2> {
-    const uint2 place = cut_place(region, pixel);
+auto seam_weight(const device float* const cuts, const constant Material_region& region, const uint2 pixel) -> Dual<2> {
+    const uint2 place = seam_coordinates(region, pixel);
     const uint last = region.cut.y - 1U;
     const uint along = metal::min(place.y, last);
     const uint2 ends(metal::max(along, 1U) - 1U, metal::min(along + 1U, last));
@@ -113,9 +135,27 @@ auto own_share(const device float* const cuts, const constant Material_region& r
     return place.x < region.cut.x ? crossed() : Dual<2>(1.0F);
 }
 
+// --- [EXPORT]
+
+auto encode_channels(const float4 value, const constant Material_region& region, const float4) -> float4 {
+    return metal::select(float4(0.0F, 0.0F, 0.0F, 1.0F), value * region.scale + region.bias, uint4(0U, 1U, 2U, 3U) < region.lanes);
+}
+
+auto encode_channels(const float4 value, const constant Material_region& region, const uint4) -> uint4 {
+    const uint4 counts = uint4(metal::clamp(encode_channels(value, region, float4(0.0F)), 0.0F, 0x1.fffffep+31F));
+    return region.property == material_property_element ? uint4(counts.x | (counts.y << 16U), 0U, 0U, 1U) : counts;
+}
+
+auto encode_channels(const float4 value, const constant Material_region& region, const int4) -> int4 {
+    const int4 counts = int4(metal::clamp(encode_channels(value, region, float4(0.0F)), -0x1p+31F, 0x1.fffffep+30F));
+    return region.property == material_property_element ? as_type<int4>(encode_channels(value, region, uint4(0U))) : counts;
+}
+
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+// --- [SURFACE]
 
 [[kernel]] void material_placed(metal::texture2d<float, metal::access::read> positions [[texture(0)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(1)]],
@@ -124,9 +164,10 @@ auto own_share(const device float* const cuts, const constant Material_region& r
     metal::texture2d<uint, metal::access::read> units [[texture(4)]],
     metal::texture2d<float, metal::access::read> cuts [[texture(5)]],
     metal::texture2d<float, metal::access::read> lifts [[texture(6)]],
+    metal::texture2d<float, metal::access::read> mesh [[texture(7)]],
     constant Material_region& region [[buffer(2)]],
     device Surface_state* after [[buffer(4)]]) {
-    const Texel texel{region};
+    const Bake_pixel texel{region};
     const material_placement placement = region.placement;
     const uint2 extent = extent_of(region);
     const float2 period = placement.texel * metal::select(float2(0.0F), float2(extent), wraps(region.domain, metal_wrap_mode_code_periodic));
@@ -136,7 +177,9 @@ auto own_share(const device float* const cuts, const constant Material_region& r
     };
     const auto flat = [&] { return planar(float3(shading::sample_position(texel.pixel + extent * uint2(region.continued.x, region.continued.y)) * placement.texel, 0.0F), placement.texel); };
     const auto rise = [&] { return image_duals(relief, region.domain, shading::sample_position(texel.pixel))[0]; };
-    const Surface_state bare = unformed(placed(metal::is_null_texture(positions) ? flat() : stated(), placement), {.sky = float4(0.0F, 0.0F, 1.0F, 1.0F)}, period);
+    const float3 shape = read_or(mesh, texel.pixel % extent, float4(0.0F, 0.0F, 1.0F, 0.0F)).xyz;
+    const Surface_surroundings around{.sky = float4(0.0F, 0.0F, 1.0F, shape.z), .shapes = {{{float2(0.0F), shape.xy}}}};
+    const Surface_state bare = unformed(placed(metal::is_null_texture(positions) ? flat() : stated(), placement), around, period);
     const Surface_state risen = metal::is_null_texture(relief) ? bare : bare.raised(rise());
     const auto drawn = [&] {
         const float2 texel_size(region.domain.texel_size);
@@ -157,12 +200,43 @@ auto own_share(const device float* const cuts, const constant Material_region& r
     const device material_varying& control [[buffer(4)]],
     device uint* values [[buffer(5)]],
     device Dual<2>* shares [[buffer(6)]]) {
-    const Texel texel{region};
-    const Field_level share = field_share(control.field, before[texel.index], before[texel.index], region, texel.pixel);
+    const Bake_pixel texel{region};
+    const Material_field_sample share = evaluate_field(control.field, before[texel.index], before[texel.index], region, texel.pixel);
     const float4 value = metal::mix(float4(control.least), float4(control.most), share.lanes);
-    const uint4 stored = control.scalar == material_scalar_float32 ? as_type<uint4>(value) : as_type<uint4>(int4(metal::rint(value)));
+    const auto stored = [&]() -> uint4 {
+        switch (control.scalar) {
+        case material_scalar_float32:
+            return as_type<uint4>(value);
+        case material_scalar_int32:
+            return as_type<uint4>(int4(metal::rint(value)));
+        case material_scalar_uint32:
+        case material_scalar_uint16:
+        case material_scalar_uint8:
+            return uint4(metal::rint(value));
+        }
+    }();
     each(Steps<4U>(control.lanes), [&](const uint lane) { values[texel.index * region.words + region.word + lane] = stored[lane]; });
     region.led != 0U ? void(shares[texel.index] = share.level * (control.most.x - control.least.x) + control.least.x) : void();
+}
+
+[[kernel]] void material_sky(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
+    metal::texture2d<float, metal::access::read> mesh [[texture(2)]],
+    constant Relief_exposure& settings [[buffer(0)]],
+    constant Relief_domain& domain [[buffer(1)]]) {
+    const uint2 pixel = grid_position();
+    const float4 sky = sky_exposure(heights, domain, settings, pixel);
+    output.write(float4(sky.xyz, sky.w * mesh.read(pixel).z), pixel);
+}
+
+[[kernel]] void material_curvature(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
+    metal::texture2d<float, metal::access::read> mesh [[texture(2)]],
+    constant Relief_curvature& settings [[buffer(0)]],
+    constant Relief_domain& domain [[buffer(1)]]) {
+    const uint2 pixel = grid_position();
+    const auto [convexity, axis] = principal_curvature(relief_dual(heights, domain, shading::sample_position(pixel), settings.radius), domain.texel_size);
+    output.write(float4(combine_curvatures(convexity, mesh.read(pixel).xy), axis), pixel);
 }
 
 [[kernel]] void material_surrounded(metal::texture2d<float, metal::access::read> sky [[texture(0)]],
@@ -172,87 +246,62 @@ auto own_share(const device float* const cuts, const constant Material_region& r
     metal::texture2d<uint, metal::access::read> regions [[texture(4)]],
     metal::texture2d<float, metal::access::sample> heights [[texture(5)]],
     metal::texture2d<float, metal::access::read> washed [[texture(6)]],
+    metal::texture2d<float, metal::access::read> mesh [[texture(7)]],
     constant Material_region& region [[buffer(2)]],
+    const device Surface_state* before [[buffer(3)]],
     device Surface_state* states [[buffer(4)]]) {
-    const Texel texel{region};
+    const Bake_pixel texel{region};
+    const Surface_state held = before != nullptr ? before[texel.index] : states[texel.index];
     const float2 at = shading::sample_position(texel.pixel);
-    const auto read = [&](const auto image, const auto absent) { return metal::is_null_texture(image) ? absent : image.read(texel.pixel); };
-    const metal::array<Surface_shape, material_shape_scales> stated{{{float2(0.0F), read(curvature, float4(0.0F)).xy}}};
+    const metal::array<Surface_shape, material_shape_scales> stated{{{float2(0.0F), read_or(curvature, texel.pixel, float4(0.0F)).xy}}};
+    const bool has_curvature = !metal::is_null_texture(curvature);
+    const bool measure_curvature = !has_curvature && region.finest > 0.0F;
     const auto measured = [&] {
+        const float2 base = read_or(mesh, texel.pixel, float4(0.0F)).xy;
         return fold(Steps<material_shape_scales>(), stated, [&](const uint scale, metal::array<Surface_shape, material_shape_scales> shapes) {
             const Dual<2> relief = relief_dual(heights, region.domain, at, metal::ldexp(region.finest, int(material_shape_octaves * scale)));
-            shapes[scale] = {safe_div(relief.slope, float2(region.domain.texel_size)), principal_curvature(relief, region.domain.texel_size).convexity};
+            const float2 convexity = principal_curvature(relief, region.domain.texel_size).convexity;
+            shapes[scale] = {safe_div(relief.slope, float2(region.domain.texel_size)), metal::is_null_texture(mesh) ? convexity : combine_curvatures(convexity, base)};
             return shapes;
         });
     };
     const auto flowing = [&] { return domain_sample(runoff, region.domain, at * float2(texture_extent(runoff)) / float2(extent_of(region)), 0.0F).xy; };
     const auto surrounded = [&](const Dual<2> loose, const Dual<2> water, const Dual<2> worn) -> Surface_surroundings {
         return {
-            .sky = read(sky, float4(0.0F, 0.0F, 1.0F, 1.0F)),
-            .shapes = metal::is_null_texture(curvature) && region.finest > 0.0F ? measured() : stated,
-            .finest = metal::is_null_texture(curvature) ? region.finest : 0.0F,
-            .runoff = metal::is_null_texture(runoff) ? float2(0.0F) : flowing(),
+            .sky = read_or(sky, texel.pixel, held.surroundings.sky),
+            .shapes = has_curvature ? stated : measure_curvature ? measured() : held.surroundings.shapes,
+            .finest = has_curvature ? 0.0F : measure_curvature ? region.finest : held.surroundings.finest,
+            .runoff = metal::is_null_texture(runoff) ? held.surroundings.runoff : flowing(),
             .loose = loose,
             .water = water,
             .worn = worn,
-            .washed = read(washed, float4(0.0F))[region.lane & 3U],
-            .region = read(regions, uint4(0U)).x
+            .washed = read_or(washed, texel.pixel, float4(held.surroundings.washed))[region.lane & 3U],
+            .region = read_or(regions, texel.pixel, uint4(held.surroundings.region)).x
         };
     };
     const auto weathered = [&] {
         const auto levels = image_duals(ground, region.domain, at);
-        return surrounded(max(levels[1], 0.0F), max(levels[2], 0.0F), image_duals(heights, region.domain, at)[0] - levels[0]);
+        return surrounded(max(levels[1], 0.0F), max(levels[2], 0.0F), max(image_duals(heights, region.domain, at)[0] - levels[0], 0.0F));
     };
-    const Surface_surroundings found = metal::is_null_texture(ground) ? surrounded(0.0F, 0.0F, 0.0F) : weathered();
-    states[texel.index] = states[texel.index].with<&Surface_state::surroundings>(found).raised(-found.worn);
+    const bool has_erosion = !metal::is_null_texture(ground);
+    const Surface_surroundings found = has_erosion ? weathered() : surrounded(held.surroundings.loose, held.surroundings.water, held.surroundings.worn);
+    states[texel.index] = held.with<&Surface_state::surroundings>(found).raised(has_erosion ? -found.worn : Dual<2>());
 }
+
+// --- [TILES]
 
 [[kernel]] void material_closed(
     const device float* cuts [[buffer(0)]], constant Material_region& region [[buffer(2)]], device Surface_state* own [[buffer(4)]], const device Surface_state* continuation [[buffer(5)]]) {
-    const Texel texel{region};
-    const Dual<2> share = own_share(cuts, region, texel.pixel + extent_of(region) * uint2(region.continued.x, region.continued.y));
+    const Bake_pixel texel{region};
+    const Dual<2> share = seam_weight(cuts, region, texel.pixel + extent_of(region) * uint2(region.continued.x, region.continued.y));
     const auto continued = [&]() -> Surface_state { return share.value > 0.0F ? blended(continuation[texel.index], own[texel.index], share) : continuation[texel.index]; };
     share.value < 1.0F ? void(own[texel.index] = continued()) : void();
 }
 
-[[kernel]] void material_rows(metal::texture2d_array<float, metal::access::write> rows [[texture(0)]],
-    metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    constant Material_region& region [[buffer(2)]],
-    const device Surface_state* state [[buffer(3)]]) {
-    const Texel texel{region};
-    const float coverage = metal::is_null_texture(positions) ? 1.0F : positions.read(texel.pixel).a;
-    const material_texel held = coverage > 0.0F ? texel_of(state[texel.index], coverage) : material_texel{};
-    each_row(held, [&](const uint row, const float4 value) {
-        (region.rows >> row & 1U) != 0U ? rows.write(value, texel.stored, material_row_slice(region.rows, row)) : void();
-        return 0;
-    });
-}
-
-static auto exported(const float4 value, const constant Material_region& region, const float4) -> float4 {
-    return metal::select(float4(0.0F, 0.0F, 0.0F, 1.0F), value * region.scale + region.bias, uint4(0U, 1U, 2U, 3U) < region.lanes);
-}
-
-static auto exported(const float4 value, const constant Material_region& region, const uint4) -> uint4 {
-    return uint4(uint(value.x) | (region.property == material_property_element ? uint(value.y) << 16U : 0U), 0U, 0U, 1U);
-}
-
-template <typename Channel>
-[[kernel]] void material_export(
-    metal::texture2d<Channel, metal::access::write> output [[texture(0)]], metal::texture2d_array<float, metal::access::read> rows [[texture(1)]], constant Material_region& region [[buffer(2)]]) {
-    const Texel texel{region};
-    const float4 value = property_value([&](const uint row) { return rows.read(texel.stored, material_row_slice(region.rows, row)); }, region.property);
-    output.write(exported(value, region, metal::vec<Channel, 4>(0)), texel.pixel);
-}
-
-INSTANTIATE_KERNEL("material_export", material_export, float);
-INSTANTIATE_KERNEL("material_export_counts", material_export, uint);
-
-// --- [TILES]
-
 [[kernel]] void material_difference(
     constant Material_region& region [[buffer(2)]], const device Surface_state* own [[buffer(3)]], const device Surface_state* continuation [[buffer(4)]], device float* costs [[buffer(5)]]) {
-    const Texel texel{region};
-    const uint2 place = cut_place(region, texel.pixel);
+    const Bake_pixel texel{region};
+    const uint2 place = seam_coordinates(region, texel.pixel);
     const material_texel a = texel_of(own[texel.index], 1.0F);
     const material_texel b = texel_of(continuation[texel.index], 1.0F);
     const auto squared = [](const auto difference) { return metal::length_squared(float4(difference)); };
@@ -292,3 +341,42 @@ INSTANTIATE_KERNEL("material_export_counts", material_export, uint);
         return metal::min(across + moves[row * width + across] - 1U, width - 1U);
     });
 }
+
+// --- [EXPORT]
+
+[[kernel]] void material_rows_compared(device material_survey& survey [[buffer(0)]], constant Material_region& region [[buffer(2)]], const device Surface_state* state [[buffer(3)]]) {
+    const Bake_pixel texel{region};
+    const material_texel held = texel_of(state[texel.index], 1.0F);
+    const material_texel reference = region.first.x == 0U && region.first.y == 0U ? texel_of(state[0], 1.0F) : survey.texel;
+    const uint differs = each_row(held, [&](const uint row, const float4 value) {
+        return uint(metal::any(value != reinterpret_cast<const thread float4*>(&reference)[row])) << row;
+    });
+    const uint varying = metal::simd_or(differs & region.rows);
+    metal::all(texel.pixel == 0U) ? void(survey.texel = held) : void();
+    varying != 0U && metal::simd_is_first() ? void(metal::atomic_fetch_or_explicit(reinterpret_cast<device metal::atomic_uint*>(&survey.varying), varying, metal::memory_order_relaxed)) : void();
+}
+
+[[kernel]] void material_rows(metal::texture2d_array<float, metal::access::write> rows [[texture(0)]],
+    metal::texture2d<float, metal::access::read> positions [[texture(1)]],
+    constant Material_region& region [[buffer(2)]],
+    const device Surface_state* state [[buffer(3)]]) {
+    const Bake_pixel texel{region};
+    const float coverage = metal::is_null_texture(positions) ? 1.0F : positions.read(texel.pixel).a;
+    const material_texel held = coverage > 0.0F ? texel_of(state[texel.index], coverage) : material_texel{};
+    each_row(held, [&](const uint row, const float4 value) {
+        (region.rows >> row & 1U) != 0U ? rows.write(value, texel.stored, material_row_slice(region.rows, row)) : void();
+        return 0;
+    });
+}
+
+template <typename Channel>
+[[kernel]] void material_export(
+    metal::texture2d<Channel, metal::access::write> output [[texture(0)]], metal::texture2d_array<float, metal::access::read> rows [[texture(1)]], constant Material_region& region [[buffer(2)]]) {
+    const Bake_pixel texel{region};
+    const float4 value = property_value([&](const uint row) { return rows.read(texel.stored, material_row_slice(region.rows, row)); }, region.property);
+    output.write(encode_channels(value, region, metal::vec<Channel, 4>(0)), texel.pixel);
+}
+
+INSTANTIATE_KERNEL("material_export", material_export, float);
+INSTANTIATE_KERNEL("material_export_integer", material_export, int);
+INSTANTIATE_KERNEL("material_export_counts", material_export, uint);

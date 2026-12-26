@@ -81,7 +81,8 @@ struct Bolt_subfork {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto bolt_draw(const Bolt_path parameters, const int3 cell) -> float {
-    return 0.5F + 0.5F * gradient_noise(float4(2.0F * float3(cell) + 0.5F, parameters.clock), seeded(parameters.seed));
+    const uint field = hashed(cell, seeded(parameters.seed)).x;
+    return metal::saturate(0.5F + 0.5F * gradient_noise(parameters.clock, field));
 }
 
 template <int Levels>
@@ -97,7 +98,7 @@ static inline auto bolt_vertex(const Bolt_path parameters, const int2 at, const 
     const int vertex_depth = Levels - metal::ctz(at.x | segments);
     const int detail = metal::min(vertex_depth, parameters.roughness > 0.0F ? Levels : 1);
     const uint depth = parameters.displacement != 0.0F && length != 0.0F ? uint(metal::clamp(parameters.depth, 0, detail)) : 0U;
-    return start + float(at.x) * length / float(segments) * direction + fold(Steps<bolt_limit_levels>(depth), 0.0F, displaced) * float2(-direction.y, direction.x);
+    return start + float(at.x) * length / float(segments) * direction + fold(Steps<Levels>(depth), 0.0F, displaced) * float2(-direction.y, direction.x);
 }
 
 static inline auto bolt_channel(const Bolt_path parameters, const int node) -> float2 {

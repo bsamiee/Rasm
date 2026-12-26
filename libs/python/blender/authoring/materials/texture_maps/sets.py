@@ -14,13 +14,14 @@ import msgspec
 
 from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.image_data.sources.files import tiled_path
-from rasm.materials.surfaces.closures import bsdf, bsdf_inputs
+from rasm.image_data.sources.tags import Tag
+from rasm.materials.surfaces.closures import bsdf, bsdf_inputs, openpbr_role
 from rasm.materials.surfaces.normals import bump, displacement, shading_vector, tangent_normal, uv_frame
-from rasm.materials.texture_maps.channels import map_kind, MapKind
-from rasm.materials.texture_maps.sampling import image_texture, ImagePlane, ImageSource
-from rasm.nodes.expressions.terms import Expr, math, mixed, Term, vector, xyz
+from rasm.materials.texture_maps.sampling import DATA_TAG, image_texture, ImagePlane, ImageSource
+from rasm.nodes.expressions.terms import Component, Expr, math, mixed, Term, vector, xyz
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Case, Finite, Unit
+from rasm.textures.materials.channels import map_kind, MapKind
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -68,36 +69,41 @@ class Textured(Case, frozen=True, kw_only=True):
         relief = self.displacement
         deforms = relief is not None and MapKind.DISPLACEMENT in bindings
         placed = _placed(self, self.normal_base or ("ORIGINAL" if deforms else "DISPLACED"))
-        colors = {member: placed(member, source) for member, source in bindings.items()}
-        maps = {role: color[lane] for member, color in colors.items() for lane, role in member.lanes.items()} | colors
+        rgba: tuple[Component, ...] = ("Red", "Green", "Blue", "Alpha")
+        packed = {role: placed(member, source, rgba[lane]) for member, source in bindings.items() for lane, role in member.lanes.items()}
+        maps = packed | {member: placed(member, source, None) for member, source in bindings.items() if not member.lanes}
         normal = maps.get(MapKind.NORMAL) or maps.get(MapKind.NORMAL_DX)
         height, gloss, displaced = map(maps.get, (MapKind.BUMP, MapKind.GLOSS, MapKind.DISPLACEMENT))
+        base = bindings.get(MapKind.BASE_COLOR) if self.opacity_channel == "Alpha" and MapKind.ALPHA not in maps else None
         kind = bpy.types.ShaderNodeBsdfOpenPBR if self.openpbr else bpy.types.ShaderNodeBsdfPrincipled
         defaults = (
-            (MapKind.ROUGHNESS.socket, 1.0 - gloss if gloss is not None else None),
+            (openpbr_role(MapKind.ROUGHNESS.input), 1.0 - gloss if gloss is not None else None),
+            (openpbr_role(MapKind.ALPHA.input), placed(MapKind.BASE_COLOR, base, "Alpha") if base is not None else None),
             ("Emission Luminance", 1.0 if MapKind.EMISSION in maps else None),
             ("Geometry Normal", bump(height, normal=normal) if height is not None else normal),
         )
-        inputs = bsdf_inputs(kind, (*defaults, *((member.socket, value) for member, value in maps.items())))
+        inputs = bsdf_inputs(kind, (*defaults, *((openpbr_role(member.input), value) for member, value in maps.items() if member.input)))
         return bsdf(inputs, kind=kind), displacement(displaced, scale=relief.scale, midlevel=relief.midlevel) if displaced is not None and relief is not None else None
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Callable[[MapKind, ImageSource], Expr]:
+def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Callable[[MapKind, ImageSource, Component | None], Expr]:
     mirror_u, mirror_v = (copysign(1.0, scale) for scale in setup.repeat)
 
-    def sampled(member: MapKind, source: ImageSource, coordinates: Expr, /) -> Expr:
-        image = image_texture(source, coordinates, tag=member.tag if isinstance(source, Path | ImagePlane) else None)
-        return image["Alpha"] if member is MapKind.ALPHA and setup.opacity_channel == "Alpha" else image
+    def sampled(member: MapKind, source: ImageSource, coordinates: Expr, component: Component | None, /) -> Expr:
+        tag = Tag() if member in {MapKind.BASE_COLOR, MapKind.EMISSION} else DATA_TAG
+        image = image_texture(source, coordinates, tag=tag if isinstance(source, Path | ImagePlane) else None)
+        channel: Component | None = "Alpha" if member is MapKind.ALPHA and setup.opacity_channel == "Alpha" else component
+        return image[channel] if channel is not None else image
 
     if setup.projection is TextureProjection.FLAT:
         uv, _ = uv_frame(setup.uv_map)
         coordinates = uv if setup.repeat == (1.0, 1.0) else vector("MULTIPLY", uv, (*setup.repeat, 1.0))
 
-        def flat(member: MapKind, source: ImageSource, /) -> Expr:
-            color = sampled(member, source, coordinates)
+        def flat(member: MapKind, source: ImageSource, component: Component | None, /) -> Expr:
+            color = sampled(member, source, coordinates, component)
             if (convention := member.convention) is None:
                 return color
             encoded = color if mirror_u == mirror_v == 1.0 else vector("MULTIPLY_ADD", color, (mirror_u, mirror_v, 1.0), ((1.0 - mirror_u) * 0.5, (1.0 - mirror_v) * 0.5, 0.0))
@@ -128,8 +134,8 @@ def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Calla
     px, py, pz = position["X"], position["Y"], position["Z"]
     frames = (frame(normal["X"], py, pz, axis_y, axis_z), frame(-normal["Y"], px, pz, axis_x, axis_z), frame(-normal["Z"], py, px, axis_y, axis_x))
 
-    def box(member: MapKind, source: ImageSource, /) -> Expr:
-        colors = tuple(sampled(member, source, coordinates) for coordinates, _, _ in frames)
+    def box(member: MapKind, source: ImageSource, component: Component | None, /) -> Expr:
+        colors = tuple(sampled(member, source, coordinates, component) for coordinates, _, _ in frames)
         if (convention := member.convention) is None:
             return mixed(c / (a + b + c), mixed(b / (a + b), colors[0], colors[1]), colors[2])
 

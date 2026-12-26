@@ -41,6 +41,7 @@ static inline auto dispersed(const Tap tap, const float2 at, const float2 spread
 }
 ```
 
+- `dispersed` keeps the center alpha. Use it on opaque input or straight color with an explicit convention for transparent samples
 - Capture the sampler or layer in the entry point. Return a configured callable when its coefficients serve repeated evaluations
 - Accept callable types through function templates, and put static taps in a generic lambda with a pack (`[&](const auto... tap)`)
 - Pass an operation as `template <auto& Step>` and a field as `template <auto Member>` read through `value.*Member`
@@ -49,7 +50,7 @@ static inline auto dispersed(const Tap tap, const float2 at, const float2 spread
 - Qualify standard library calls and types with `metal::`
 - Move an invariant to a preparatory operation when it determines resource shape, is reused across commands, or dominates repeated evaluation
 
-Compose callables in a record that holds both and is itself callable. Its deduction guide spells the closure types, so a stack of layers nests as an expression.
+Compose layers in a callable record. Both layers return premultiplied linear color. A fully opaque top hides the base. Each tap is pure, captures any required footprint, and can run independently.
 
 ```metal
 template <typename Top, typename Base>
@@ -59,7 +60,7 @@ struct Over {
 
     auto operator()(const float2 at) const -> float4 {
         const float4 source = top(at);
-        return source + (1.0F - source.a) * base(at);
+        return source.a == 1.0F ? source : source + (1.0F - source.a) * base(at);
     }
 };
 
@@ -67,7 +68,7 @@ template <typename Top, typename Base>
 Over(Top, Base) -> Over<Top, Base>;
 ```
 
-- `Over{stain, Over{wear, ground}}` evaluates 3 layers, and a caller adds, removes or reorders one by changing the expression
+- `Over{stain, Over{wear, ground}}` evaluates layers from front to back until one is opaque
 - Omit the guide and deduction fails, as MSL has no aggregate deduction
 
 Pass a state forward when operations build on each other. Each stage takes the state so far and returns the next, and a recipe is a C struct of stage records that a host fills by name.
@@ -87,8 +88,8 @@ struct Formed {
 ```
 
 - `Formed<Finish, &Finish::polish, &Finish::dust>` runs both stages of a recipe `Finish`. The fold needs parentheses around `recipe.*Stage`
-- Give a stage the finished state in place of a callback for the stages before it, where each tap repeats them all and 3 taps in 3 stages cost 27
-- Move a stage that reads neighbors into a pass over the stored result, which the next group of stages reads as a field
+- Pass state forward for the same sample. Resample a field when position or footprint changes
+- Store an intermediate when consumers need results from other threadgroups
 
 ## [03]-[BRANCHING]
 
@@ -106,9 +107,12 @@ static inline auto composite(const float4 source, const float4 destination, cons
 - Factor codes 0 to 3 select 0, 1, α, and 1 − α. Source-over packs 1 and 3 as `13U`
 - Use `metal::select` for total operands. Both expressions evaluate before scalar or per-component selection
 - Use scalar `?:` around optional resource reads or expensive expressions. Divergent SIMD lanes can execute different arms
-- Vote at the required scope before selecting an arm that uses derivatives or collectives. Select excluded lanes' result after the evaluation
+- Use `metal::mix` when a fractional weight blends two values
+- Compute fragment derivatives in uniform control flow. Pass those gradients to a sample that only some fragments take
+- A SIMD reduction includes the lanes executing it. For a full group reduction, contribute the identity for padding and keep every thread at each barrier
+- Use `if constexpr` when the discarded expression would be ill-formed, as at the end of a template pack
 - Keep runtime lookup indices in range. Dynamic matrix column selection can require scratch storage
-- Map a finite set of distinct operations with exhaustive cases. Use `visible_function_table` for callable sequences supplied at runtime
+- Map a finite set of distinct operations with exhaustive cases. Use `visible_function_table` when the shader selects a callee at runtime
 
 Choose the representation at the point where its value becomes known.
 
@@ -118,21 +122,23 @@ Choose the representation at the point where its value becomes known.
 |  [02]   | Pipeline variant            | Function constant                                      |
 |  [03]   | Authored control            | Uniform or spatial field                               |
 |  [04]   | Per-thread choice           | Coefficients or scalar expression                      |
-|  [05]   | Chain the library publishes | Template over its stages                               |
-|  [06]   | Chain a user composes       | Stitched graph, which costs the same as the template   |
-|  [07]   | Chain changing while edited | Function table until its stitched pipeline is compiled |
+|  [05]   | Fixed stage sequence        | Template fold                                          |
+|  [06]   | Graph fixed at link time    | Stitched function                                      |
+|  [07]   | Callee chosen in the shader | Visible function table                                 |
 
-- Key a stitched chain by its ordered stages. Parameter values stay in the bound record, so moving a control compiles nothing
-- Export each stage once as `[[stitchable]]` through one template. Stages then add up where a specialization per chain multiplies
+- Key a stitched graph by ordered calls and connections. Keep live parameters in bound records
+- Export each stitchable stage once as `[[stitchable]]`
 
 ## [04]-[ITERATION]
 
-Map independent outputs over the grid, expand static taps with packs, and express variable work as a fold, the one place a loop appears. Its type carries the most steps it can take, as macOS never stops a command that runs on and the screen waits behind it.
+Map independent outputs over the grid and expand static taps with packs. A saturating control stops at its declared maximum. A bound on one dispatch leaves the remaining input for later dispatches.
+
+Here each pass applies up to 16 stencils to the same nine texels. The host binds all `total` matrices. Starting at zero, it advances `first` by `min(stencils_per_pass, total − first)` until it reaches `total`. The componentwise maximum carries the result between passes.
 
 ```metal
 template <uint Most>
 struct Steps {
-    uint count = Most;
+    const uint count = Most;
 
     constexpr Steps() = default;
     explicit constexpr Steps(const uint wanted) : count(wanted < Most ? wanted : Most) {}
@@ -146,17 +152,27 @@ static inline auto fold(const Steps<Most> steps, const State start, const Step s
     return state;
 }
 
-static inline auto strongest(const metal::array<float3, 9> window, constant metal::float3x3* const weights, const uint count) -> float3 {
-    return fold(Steps<16U>(count), float3(0.0F), [&](const uint index, const float3 peak) {
-        const auto response = [=](const auto... tap) { return (... + (window[tap] * weights[index][tap / 3U][tap % 3U])); };
+struct Stencils {
+    uint first;
+    uint total;
+};
+
+constexpr constant uint stencils_per_pass = 16U;
+
+static inline auto strongest(const metal::array<float3, 9> window, const device metal::float3x3* const weights,
+                             const Stencils range, const float3 previous) -> float3 {
+    const Steps<stencils_per_pass> steps(metal::subsat(range.total, range.first));
+    return fold(steps, previous, [&](const uint index, const float3 peak) {
+        const auto weight = weights[range.first + index];
+        const auto response = [&](const auto... tap) { return (... + (window[tap] * weight[tap / 3U][tap % 3U])); };
         return metal::max(peak, metal::abs(response(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U)));
     });
 }
 ```
 
-- Bound a count from a record, buffer, texture or float in the shader, and let the constant that bounds it state the control's range too
+- Share the pass capacity with the host. A seventeenth stencil starts a second pass and can supply the largest response
 - Bound a walk over links by the number of links, and a walk along a ray by the cells it can cross
-- Multiply nested bounds and the grid they run over before the first dispatch, as each can be small and their product minutes
+- Count nested visits across the grid, including transitions between lists and any final pass that applies the last result
 - Derive static tap indices with `metal::integer_sequence` when the stencil follows one pattern
 - Derive positions from the step count, as a `half` or `float` counter stops moving once its spacing passes the step
 - Put termination on the state before the next step. A covered pixel can stop sampling early when the step has no collective operations
@@ -205,7 +221,7 @@ static inline auto two_sum(const float a, const float b) -> float2 {
 | :-----: | :------------------------ | :------------------------------------------------------------------ |
 |  [01]   | Work in powers of 2       | `exp2` and `log2` for exposure stops                                |
 |  [02]   | Normalize bounded data    | `v * fast::rsqrt(length_squared(v) + FLT_MIN)` if zero maps to zero |
-|  [03]   | Exact zeros at half-turns | `sinpi` and `cospi`, `fast::sin` where speed matters more           |
+|  [03]   | Angles in half-turns      | `sinpi(x)` and `cospi(x)` avoid rounding the product `π * x` first    |
 |  [04]   | Preserve quadrant or sign | `precise::atan2` with a defined zero-vector result                  |
 |  [05]   | Wrap integer indices      | Integer remainder with a nonnegative projection                     |
 |  [06]   | Separate nearby squares   | `(a - b) * (a + b)` when factors stay in range                      |
@@ -214,7 +230,7 @@ static inline auto two_sum(const float a, const float b) -> float2 {
 
 - Use `math_mode(safe)` where reassociation changes the result. The pragma applies to its lexical scope, including lambdas
 - Use `contract(off)` when separate rounding matters and explicit `fma` when one rounding is part of the equation
-- Recover a product's rounding error with `fma(a, b, -product)`
+- Recover a product's rounding error with `fma(a, b, -product)`. Both residual formulas need finite intermediates and representable errors
 - Keep accumulators and sensitive intermediates in `float`. Scale representations that depend on subnormal values on devices that flush them
 - Scope `safe` and `precise::` to the call or function that needs them, as precise division costs far more than its fast form
 - Apply the representable range at every narrowing store, including imageblocks. Choose wider storage when higher values must survive
@@ -224,17 +240,20 @@ static inline auto two_sum(const float a, const float b) -> float2 {
 At the kernel boundary, acquire inputs, evaluate the result, and publish it. Share a sampled window across all operators consuming it. For a variable window, fold over signed texel coordinates. Reserve the sampler's offset argument for taps whose components fit `-8...7`.
 
 ```metal
-[[kernel]] void edges(metal::texture2d<float, metal::access::write> out [[texture(0)]],
+[[kernel]] void edges(metal::texture2d<float, metal::access::read_write> out [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    constant metal::float3x3* weights [[buffer(0)]],
-    constant uint& count [[buffer(1)]],
+    const device metal::float3x3* weights [[buffer(0)]],
+    constant Stencils& range [[buffer(1)]],
     uint2 at [[thread_position_in_grid]]) {
     constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
     const auto window = [&](const auto... tap) { return metal::array<float3, 9>{{source.read(edge, int2(at), int2(tap % 3 - 1, tap / 3 - 1)).rgb...}}; };
-    out.write(float4(strongest(window(0, 1, 2, 3, 4, 5, 6, 7, 8), weights, count), 1.0F), at);
+    const float3 previous = range.first == 0U ? float3(0.0F) : out.read(at).rgb;
+    out.write(float4(strongest(window(0, 1, 2, 3, 4, 5, 6, 7, 8), weights, range, previous), 1.0F), at);
 }
 ```
 
+- Dispatch one thread per output texel. Keep the source separate and order each pass's writes before the next pass reads them
+- Preserve the full peak in `rgba32Float` until the last pass. For an empty stencil set, clear the output to opaque black
 - Combine adjacent positive weights with linear sampling at `b / (a + b)` and weight `a + b` when sampler rounding fits the error budget
 - Match scratch formats to the consumer's values. A scalar uses one channel and a discrete label uses an integer texture
 - Fuse pointwise transformations when they share a compatible working domain. Keep observable color conversion and quantization boundaries
@@ -247,7 +266,7 @@ Express style choices through parameters with named units and valid ranges. Pres
 - Turn the domain between octaves, as aligned lattices stack into visible lines, and damp each octave by the slope above it to keep ridges crisp
 - Compute the footprint from derivatives or the coordinate transform. Keep normalization, support bounds, and sample offsets in the same space
 
-Write a field once over a dual number, which holds a value with its exact slope. One evaluation then supplies the normal, the filter width, and the variance roughness gains with distance. Separate taps cost an evaluation each, and their step size blurs every edge narrower than it.
+Evaluate a differentiable field over a dual number to get its value and local slope together. Estimate unresolved slope variance from the field and pixel footprint.
 
 ```metal
 template <int N>
@@ -267,16 +286,18 @@ struct Dual {
 };
 
 static inline auto coverage(const Dual<2> distance) -> float {
-    return metal::saturate(0.5F - distance.value / metal::max(metal::length(distance.slope), FLT_MIN));
+    const float width = metal::length(distance.slope);
+    return width > 0.0F ? metal::saturate(0.5F - distance.value / width) : float(distance.value <= 0.0F);
 }
 ```
 
-- Seed each coordinate with its change per pixel, so the slope of a distance is its filter width. Divide by pixel size for the slope of a height
+- Seed coordinates with their change per pixel. `coverage` approximates a one-pixel ramp, with the boundary inside when the slope vanishes
+- Convert height derivatives to metric slopes with both surface steps. A pixel gradient changes with the view
 - Overload each function a field calls (`sqrt`, `exp`) through `mapped` with its derivative, and return the chosen side at `min` and `select`
-- Guard the rate of `sqrt` and `length` at zero, where the derivative is infinite and one NaN spreads through every later stage
-- Scope `math_mode(fast)` to the products, which lets the compiler drop slopes known to be zero. Relaxed math keeps those multiplications
-- Return the gradient noise already has at its corners, and carry second derivatives where wear or growth reads curvature
-- Fade an octave as its wavelength nears the pixel, and add the squared slope it loses to the variance beside the value
+- Define the slope convention for `sqrt` and `length` at zero. At a tie `max` above takes the second slope
+- Use `math_mode(fast)` for products only where its assumptions hold. It allows the compiler to drop terms with known zero slopes
+- Differentiate both the corner values and the interpolation weights of gradient noise. Carry second derivatives where a consumer reads curvature
+- Fade an octave as its wavelength nears the pixel and carry its unresolved slope variance separately from the local derivative
 
 ## [08]-[SPECIALIZATION]
 
@@ -327,10 +348,10 @@ Use the expression that represents the operation's meaning.
 | :-----: | :------------------------------------------------------------ | :------------------------------------------------------------------ |
 |  [01]   | `return -1.0F` for no hit, `Optional<float>` per distance     | NaN, `fmin` folds, `isfinite` where a hit is read                   |
 |  [02]   | `switch (op)` over cases of one formula, `rank == 1 ? x : y`  | Bits decoded into coefficients, `template <int Rank>`               |
-|  [03]   | `float m; if (c) m = a; else m = b;`, an `if` mutating `.rgb` | `const float m = select(b, a, c);`, `float4(mix(c.rgb, r, w), c.a)` |
-|  [04]   | `out.write(blank, at); return;` before costly work            | One `write` of `valid ? texel() : blank` over closure `texel`       |
+|  [03]   | `float m; if (c) m = a; else m = b;`, an `if` mutating `.rgb` | `const float m = c ? a : b;`, `change ? float4(rgb(), color.a) : color` |
+|  [04]   | Two writes in alternate arms for the same valid texel          | One write of `covered ? shade() : blank` for independent shading   |
 |  [05]   | Rounded-up grid for independent outputs                       | Exact threads where the kernel permits partial groups               |
 |  [06]   | Derivative function, or taps beside a height for its slope    | One field over `Dual`                                               |
 |  [07]   | Struct or function per combination of layers                  | Callable record with a deduction guide                              |
 |  [08]   | Row of `bool` and `uint` template parameters                  | One struct value                                                    |
-|  [09]   | Loop to `record.count`, `UINT_MAX` or `end - first`           | `fold(Steps<Most>(count), start, step)`, `metal::subsat(end, first)` |
+|  [09]   | Saturating an input length at a dispatch limit                 | Fold each remaining window into the previous result                |

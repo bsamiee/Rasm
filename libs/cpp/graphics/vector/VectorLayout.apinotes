@@ -61,6 +61,7 @@ Tags:
           - { Name: shape_count, SwiftName: shapeCount }
           - { Name: segment_capacity, SwiftName: segmentCapacity }
     - { Name: vector_distance_request, SwiftName: VectorDistanceRequest }
+    - { Name: vector_distance_cursor, SwiftName: VectorDistanceCursor }
     - { Name: vector_resolve_request, SwiftName: VectorResolveRequest }
     - { Name: vector_tile_range, SwiftName: VectorTileRange }
     - Name: vector_placement
@@ -69,12 +70,18 @@ Tags:
           - { Name: first_tile, SwiftName: firstTile }
           - { Name: preceding_curves, SwiftName: precedingCurves }
           - { Name: mask_depth, SwiftName: maskDepth }
+          - { Name: shared_mask, SwiftName: sharedMask }
     - { Name: vector_tile, SwiftName: VectorTile }
     - { Name: vector_totals, SwiftName: VectorTotals }
     - { Name: vector_exposure, SwiftName: VectorExposure }
+    - { Name: vector_exposure_cursor, SwiftName: VectorExposureCursor }
+    - { Name: vector_layer_range, SwiftName: VectorLayerRange }
+    - { Name: vector_layer_request, SwiftName: VectorLayerRequest }
+    - { Name: vector_mask_cursor, SwiftName: VectorMaskCursor }
     - { Name: vector_tile_bin, SwiftName: VectorTileBin }
     - { Name: vector_tile_row, SwiftName: VectorTileRow }
     - { Name: vector_tile_reference, SwiftName: VectorTileReference }
+    - { Name: vector_dense_request, SwiftName: VectorDenseRequest }
     - { Name: vector_segment, SwiftName: VectorTileSegment }
     - Name: vector_storage
       SwiftName: VectorStorage

@@ -102,8 +102,9 @@ typedef struct rhino_viewport_settings {
     double frame_rate;
     int32_t samples;
     rhino_viewport_flags flags;
+    uint32_t document;
     bool downgrade;
-    uint8_t reserved[7];
+    uint8_t reserved[3];
 } rhino_viewport_settings;
 
 // --- [MODES]
@@ -147,6 +148,12 @@ typedef struct rhino_mode_iso {
 
 // --- [PIPELINES]
 
+[[gnu::nothrow]] rhino_status rhino_pipeline_register(rhino_session* session, const rhino_pipeline* pipeline, rhino_pipeline_callbacks callbacks, rhino_handle* handle);
+
+[[gnu::nothrow]] rhino_status rhino_frame_start_add(rhino_session* session, rhino_frame_start_callbacks callbacks, rhino_handle* handle);
+
+[[gnu::nothrow]] rhino_status rhino_viewport_settings_add(rhino_session* session, const rhino_viewport_settings* settings, rhino_handle* handle);
+
 [[gnu::nothrow]] rhino_status rhino_display_mode_pipeline_read(rhino_uuid mode, rhino_uuid* pipeline);
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_pipelines_read(rhino_rows rows);
@@ -155,7 +162,7 @@ typedef struct rhino_mode_iso {
 
 [[gnu::nothrow]] rhino_status rhino_display_pipelines_reset(uint32_t document);
 
-[[gnu::nothrow]] rhino_status rhino_viewport_frame_rate_read(rhino_uuid viewport, uint32_t* frames_per_second);
+[[gnu::nothrow]] rhino_status rhino_viewport_frame_rate_read(uint32_t document, rhino_uuid viewport, uint32_t* frames_per_second);
 
 // --- [MODES]
 

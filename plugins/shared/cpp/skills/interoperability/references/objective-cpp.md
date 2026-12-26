@@ -4,30 +4,48 @@ Covers Objective-C++ boundaries under ARC.
 
 ## [01]-[FUNCTIONS]
 
-Open an autorelease pool on entry from threads that lack one. Catch exceptions inside the pool so return drains it. Transfer an owned `CFErrorRef` when a caller needs an error after pool exit.
+Open an autorelease pool on entry from threads that lack one. Catch exceptions inside the pool so return drains it. Declare the owned error slot in the C header's linkage block:
+
+```c
+[[gnu::nothrow]] document_status document_create(
+    const char* _Nonnull path, document* _Nullable* _Nonnull out, CFErrorRef _Nullable* _Nullable error CF_RETURNS_RETAINED);
+[[gnu::nothrow]] void document_destroy(document* _Nonnull handle);
+```
+
+`document_create` takes a file system path and a writable output slot. Only success transfers a document to the caller, who releases it with `document_destroy`. Only `document_status_unreadable` writes the optional error slot, transferring a +1 reference when Foundation supplies an error and writing null otherwise.
 
 ```objcpp
+struct document {
+    NSData* data;
+};
+
+extern "C" auto document_destroy(document* handle) noexcept -> void { delete handle; }
+
 extern "C" auto document_create(const char* path, document** out, CFErrorRef* error) noexcept -> document_status {
     @autoreleasepool {
-        return boundary([&] {
-            const auto reported = error != nullptr ? std::optional<CFErrorRef&>{*error} : std::nullopt;
-            return require(path != nullptr && out != nullptr, document_status_invalid_argument).and_then([&] {
-                NSError* failure = nil;
-                NSURL* const url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
-                NSData* const data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:&failure];
-                return require(data != nil, document_status_unreadable)
-                    .transform([&] { *out = std::make_unique<document>(data).release(); })
-                    .transform_error([&](document_status status) {
-                        return reported.transform([&](CFErrorRef& slot) { slot = (__bridge_retained CFErrorRef)failure; return status; }).value_or(status);
-                    });
-            });
-        });
+        try {
+            NSError* failure = nil;
+            NSURL* const url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+            NSData* const data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:&failure];
+            return require(data != nil, document_status_unreadable)
+                .transform([&] { *out = std::make_unique<document>(data).release(); })
+                .transform_error([&](document_status status) {
+                    const auto reported = error != nullptr ? std::optional<CFErrorRef&>{*error} : std::nullopt;
+                    std::ranges::for_each(reported, [&](CFErrorRef& slot) { slot = (__bridge_retained CFErrorRef)failure; });
+                    return status;
+                })
+                .error_or(document_status_success);
+        } catch (const std::bad_alloc&) {
+            return document_status_out_of_memory;
+        } catch (...) {
+            return document_status_failed;
+        }
     }
 }
 ```
 
-- Release a `__bridge_retained` result with `CFRelease` or transfer it back to ARC with `CFBridgingRelease`
-- Annotate functions returning an owned Core Foundation object with `CF_RETURNS_RETAINED`
+- ARC keeps the document's strong `data` field alive past the pool drain. Release a non-null transferred error with `CFRelease` or return it to ARC with `CFBridgingRelease`
+- Apply `CF_RETURNS_RETAINED` to a function returning an owned Core Foundation object or to the parameter receiving it
 - Open inner pools around high-volume traversals when autoreleased temporaries accumulate between drains
 - `OBJC_DEBUG_MISSING_POOLS=YES` logs autoreleases outside active pools
 - On macOS, .NET's `<AutoreleasePoolSupport>true</AutoreleasePoolSupport>` drains a pool after each thread pool work item
@@ -37,19 +55,19 @@ extern "C" auto document_create(const char* path, document** out, CFErrorRef* er
 Copying a block copies C++ value captures. Reference captures and raw `this` pointers borrow their objects. Transfer move-only work to `dispatch_async_f`.
 
 ```cpp
-template <std::invocable Work>
+template <std::destructible Work>
+    requires std::is_nothrow_invocable_v<Work> && std::same_as<std::invoke_result_t<Work>, void>
 auto run_on(dispatch_queue_t queue, Work work) -> void {
-    dispatch_async_f(queue, std::make_unique<Work>(std::move(work)).release(), [](void* context) {
-        contain([&] {
-            auto held = std::unique_ptr<Work>{static_cast<Work*>(context)};
-            std::invoke(std::move(*held));
-        });
+    dispatch_async_f(queue, std::make_unique<Work>(std::move(work)).release(), [](void* context) noexcept {
+        auto held = std::unique_ptr<Work>{static_cast<Work*>(context)};
+        std::invoke(std::move(*held));
     });
 }
 ```
 
 - Reclaim submitted storage at callback entry in the worker. Objective-C work in the callback needs a pool when the queue supplies none
-- `contain` applies the owning library's exception policy at the dispatch callback
+- Allocation can throw before submission. Submitted work handles its own failures without unwinding through Dispatch
+- When a lambda forms an escaping block, trace each capture through both scopes and give the block ownership where a borrow would expire
 - `__block` and `std::shared_ptr` captures can retain owners on either thread, so they do not guarantee destruction on the worker
 
 ## [03]-[EXCEPTIONS]

@@ -9,25 +9,14 @@
             { "stage": "pointing", "base": "lime", "mortar": { "color": [0.27, 0.2, 0.133] }, "joint": { "recess": 0.004 } }
         ]
     },
-    {
-        "name": "perforated-clay",
-        "title": "Perforated Stretcher Bond Clay Brick Wall_12354_Poliigon",
-        "width": 2.5,
-        "missing": "Holes through a unit, in rows that follow its own frame",
-        "formed": [
-            { "stage": "units", "base": "hexagon_pavers", "turns": 1, "size": [0.335, 0.235], "joint": [0.015, 0.015], "depth": 0.02, "cell": "running", "scatter": [0.02, 0], "tolerance": "molded", "edge": "handled", "cut": [1, 1, 1] },
-            { "stage": "matrix", "base": "clay_terracotta", "color": [0.5, 0.36, 0.24], "sand": "ironstone" },
-            { "stage": "firing", "base": "flashed" },
-            { "stage": "pointing", "base": "cement", "mortar": { "color": [0.33, 0.28, 0.22] }, "joint": { "recess": 0.004 } }
-        ]
-    },
+    { "name": "perforated-clay", "title": "Perforated Stretcher Bond Clay Brick Wall_12354_Poliigon", "width": 2.5, "formed": [{ "stage": "brick", "base": "perforated" }] },
     {
         "name": "whitewashed-old",
         "title": "Old Whitewashed Running Bond Brick_12225_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "brick", "base": "handmade", "clay": { "color": [0.3, 0.12, 0.075] }, "units": { "size": [0.19, 0.062], "joint": [0.013, 0.013], "cell": "running" }, "pointing": { "mortar": { "color": [0.4, 0.32, 0.25] }, "joint": { "recess": 0.002 } } },
-            { "stage": "coating", "base": "whitewash", "film": { "thickness": 0.00025 }, "loss": { "dose": 3 } }
+            { "stage": "brick", "base": "flush_pointed", "clay": { "porosity": 0.28 }, "pointing": { "mortar": { "porosity": 0.41 } } },
+            { "stage": "plaster_coat", "base": "limewash", "tool": { "direction": 0.12, "spending": 0.54 }, "compliance": 0.00185 }
         ]
     },
     {
@@ -80,7 +69,8 @@
             { "stage": "pointing", "base": "cement", "mortar": { "color": [0.2, 0.18, 0.15] }, "joint": { "recess": 0.008 } }
         ]
     },
-    { "name": "sandfaced-yellow", "title": "Sandfaced Arch Pattern Brick, Yellow_12527_Poliigon", "width": 2.5, "missing": "An arch ring of wedge-shaped bricks cut into a bond", "formed": [{ "stage": "brick", "base": "wirecut" }] },
+    { "name": "wirecut-against-arch", "title": "Sandfaced Arch Pattern Brick, Yellow_12527_Poliigon", "width": 2.5, "missing": "Historical mismatch of wirecut brick against a sandfaced arch", "formed": [{ "stage": "brick", "base": "wirecut" }] },
+    { "name": "sandfaced-yellow", "title": "Sandfaced Arch Pattern Brick, Yellow_12527_Poliigon", "width": 2.5, "formed": [{ "stage": "brick", "base": "sandfaced_arch" }] },
     { "name": "smooth-red", "title": "Smooth Brick Wall, Red_10212_Poliigon", "width": 2.5, "formed": [{ "stage": "brick", "base": "pressed" }] },
     {
         "name": "spotted-red",

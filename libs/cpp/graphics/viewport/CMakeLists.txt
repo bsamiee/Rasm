@@ -6,7 +6,7 @@ endif()
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-set(package_dependencies rasm-imaging-shaders rasm-shading)
+set(package_dependencies rasm-shading)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -19,3 +19,8 @@ target_sources(
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap ViewportLayout.apinotes
 )
 target_link_libraries(rasm-viewport-shaders INTERFACE ${package_dependencies})
+if(APPLE)
+    target_sources(rasm-viewport-shaders INTERFACE FILE_SET metalfx_headers TYPE HEADERS BASE_DIRS ../.. FILES reconstruction/denoised_scaling.hpp)
+    set_source_files_properties(reconstruction/denoised_scaling.hpp PROPERTIES LANGUAGE OBJCXX)
+    target_frameworks(rasm-viewport-shaders INTERFACE MetalFX)
+endif()

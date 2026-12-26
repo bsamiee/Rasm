@@ -178,41 +178,14 @@ public final class ImagingQueue: Sendable {
     ) async throws(RenderingError) {
         try await waitForInput(producer, gpuWaits: gpuWaits)
         let output = try colorContract.outputImage(image, for: role, highlights: highlights)
-        try RenderingError.checkCancellation()
-        try await ImagingContextCache.renders.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) in
-            let commandBuffer = try renderCommandBuffer(output, to: destinationTexture, bounds: bounds, role: role, dithered: dithered)
-            commandBuffer.commit()
-            commandBuffer.waitUntilCompleted()
-            switch commandBuffer.status {
-            case .completed: ()
-            default: throw .renderFailed(commandBuffer.error as NSError?)
-            }
+        try await ciContext.render(output, to: destinationTexture, bounds: bounds, on: classicQueue) { destination throws(RenderingError) in
+            try colorContract.configureDestination(destination, for: role, dithered: dithered)
         }
-        try RenderingError.checkCancellation()
     }
 
     fileprivate func waitForInput(_ producer: GPUSubmission?, gpuWaits: [QueueEventWait]) async throws(RenderingError) {
         _ = try await producer?.completion()
         try await ring.waitForEvents(gpuWaits)
-    }
-
-    private func renderCommandBuffer(_ image: CIImage, to destinationTexture: any MTLTexture, bounds: CGRect?, role: ColorRole, dithered: Bool) throws(RenderingError) -> any MTLCommandBuffer {
-        try RenderingError.require(destinationTexture.device === device, .sameDevice)
-        try RenderingError.require(destinationTexture.textureType == .type2D, .textureType(.type2D))
-        try RenderingError.require(!destinationTexture.isFramebufferOnly && destinationTexture.storageMode != .memoryless, .parameters)
-        let targetBounds = CGRect(x: 0, y: 0, width: destinationTexture.width, height: destinationTexture.height)
-        let sourceRegion = bounds ?? (image.extent.hasFinitePixels ? CGRect(origin: image.extent.integral.origin, size: targetBounds.size) : targetBounds)
-        let sourceBounds = try sourceRegion.finitePixelExtent().integral
-        try RenderingError.require(sourceBounds.width <= targetBounds.width && sourceBounds.height <= targetBounds.height, .region)
-        let commandBuffer: any MTLCommandBuffer =
-            switch classicQueue.makeCommandBuffer() {
-            case let buffer?: buffer
-            case nil: throw .renderFailed(nil)
-            }
-        let destination = CIRenderDestination(mtlTexture: destinationTexture, commandBuffer: commandBuffer)
-        try colorContract.configureDestination(destination, for: role, dithered: dithered)
-        _ = try RenderingError.bridging(as: RenderingError.renderFailed, { try ciContext.startTask(toRender: image, from: sourceBounds, to: destination, at: .zero) })
-        return commandBuffer
     }
 
     public func toneMappedForDisplay(_ image: CIImage, displayHeadroom: Float? = nil, preferredDynamicRange: CIDynamicRangeOption? = nil) async throws(RenderingError) -> CIImage {
@@ -347,6 +320,46 @@ public final class ImagingQueue: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CIContext {
+    package func render(
+        _ image: CIImage, to texture: any MTLTexture, bounds: CGRect?, on queue: any MTLCommandQueue, configure: (CIRenderDestination) throws(RenderingError) -> Void
+    ) async throws(RenderingError) {
+        try RenderingError.require(texture.device === queue.device, .sameDevice)
+        try RenderingError.require(texture.textureType == .type2D, .textureType(.type2D))
+        try RenderingError.require(!texture.isFramebufferOnly && texture.storageMode != .memoryless, .parameters)
+        let target = CGRect(x: 0, y: 0, width: texture.width, height: texture.height)
+        let region = bounds ?? (image.extent.hasFinitePixels ? CGRect(origin: image.extent.integral.origin, size: target.size) : target)
+        let source = try region.finitePixelExtent().integral
+        try RenderingError.require(source.width <= target.width && source.height <= target.height, .region)
+        let schedule = ImagingContextCache.renders
+        try await schedule.settled()
+        _ = try schedule.clearFault()
+        let slot = try await schedule.acquire()
+        let result = Deferred<Void, RenderingError>()
+        do throws(RenderingError) {
+            let commands = switch queue.makeCommandBuffer() {
+            case let buffer?: buffer
+            case nil: throw RenderingError.unavailable(.commandBuffer(slot))
+            }
+            let destination = CIRenderDestination(mtlTexture: texture, commandBuffer: commands)
+            try configure(destination)
+            _ = try RenderingError.bridging(as: RenderingError.renderFailed) { try startTask(toRender: image, from: source, to: destination, at: .zero) }
+            let ticket = try schedule.begin(
+                on: slot, answer: { _, outcome in result.resolve(with: outcome.map { _ in () }) },
+                retire: { [self] in withExtendedLifetime((self, queue, image, texture)) {} })
+            commands.addCompletedHandler { commands in
+                schedule.complete(ticket, with: .init(start: commands.gpuStartTime, end: commands.gpuEndTime, error: commands.error as NSError?))
+            }
+            commands.commit()
+        } catch {
+            schedule.release(slot)
+            throw error
+        }
+        try await withTaskCancellationShield { () async throws(RenderingError) in try await result.value() }
+        try RenderingError.checkCancellation()
+    }
+}
 
 extension Renderer {
     public func image(

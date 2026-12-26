@@ -24,8 +24,8 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/document/documents.hpp"
 #include "rhino/document/editing.hpp"
-#include "rhino/document/holds.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
@@ -36,6 +36,7 @@
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/viewport/views.hpp"
 
 namespace rhino::document {
 
@@ -378,7 +379,7 @@ auto query_objects(std::uint32_t document, const rhino_object_filter& query, con
             return values::build_from(
                 [&](const CRhinoDoc& doc, std::span<const std::int32_t> layers) {
                     return values::require(std::ranges::all_of(layers, [](std::int32_t layer) static { return layer >= 0; }), values::Rhino_error::out_of_range)
-                        .and_then([&] { return values::decode_optional(viewport, std::bind_front(viewport_in, std::cref(doc))); })
+                        .and_then([&] { return values::decode_optional(viewport, std::bind_front(viewport::viewport_in, std::cref(doc))); })
                         .transform([&](const auto& view) { return scan_objects(doc, query, layers, view, activity, project); });
                 },
                 document_at(document),

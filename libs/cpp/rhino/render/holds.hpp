@@ -25,27 +25,29 @@ inline constexpr auto content_kinds = values::Correspondence{
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-inline auto require_rdk(values::Rhino_error refusal) noexcept -> std::expected<void, values::Rhino_error> { return values::require(RhRdkIsAvailable(), refusal); }
-
-class Holds {
+class Display_updates {
 public:
     static constexpr std::uint32_t pool_count{1U};
 
-    explicit Holds(std::uint32_t first_pool) noexcept
-        : pauses_{first_pool} {}
+    explicit Display_updates(std::uint32_t first_pool)
+        : updates_{first_pool} {}
 
-    auto pause(std::int32_t expected_changes, bool wait_cursor) -> std::expected<rhino_handle, values::Rhino_error> {
-        return values::require(expected_changes >= -1, values::Rhino_error::out_of_range).and_then([] { return require_rdk(values::Rhino_error::declined); }).and_then([&] {
-            return pauses_.add([&] { return std::make_unique<CRhRdkDisplayUpdate>(expected_changes, wait_cursor); });
-        });
-    }
+    auto begin(std::int32_t expected_changes, bool wait_cursor) -> std::expected<rhino_handle, values::Rhino_error>;
 
-    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
-        return pauses_.take(handle).transform([](std::unique_ptr<CRhRdkDisplayUpdate>) static noexcept {});
-    }
+    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> { return values::all(updates_.take(handle)); }
 
 private:
-    data::handles::Slot_map<std::unique_ptr<CRhRdkDisplayUpdate>, rhino_handle, values::Rhino_error> pauses_;
+    data::handles::Slot_map<std::unique_ptr<CRhRdkDisplayUpdate>, rhino_handle, values::Rhino_error> updates_;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto require_rdk(values::Rhino_error unavailable) noexcept -> std::expected<void, values::Rhino_error> { return values::require(RhRdkIsAvailable(), unavailable); }
+
+inline auto Display_updates::begin(std::int32_t expected_changes, bool wait_cursor) -> std::expected<rhino_handle, values::Rhino_error> {
+    return values::require(expected_changes >= -1, values::Rhino_error::out_of_range).and_then([] { return require_rdk(values::Rhino_error::declined); }).and_then([&] {
+        return updates_.add([&] { return std::make_unique<CRhRdkDisplayUpdate>(expected_changes, wait_cursor); });
+    });
+}
 
 }

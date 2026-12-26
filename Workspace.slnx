@@ -49,6 +49,7 @@
     <Folder Name="/products/apps/rhino/">
         <Project Path="products/apps/rhino/Arches/Arches.csproj" />
         <Project Path="products/apps/rhino/Darkroom/Darkroom.csproj" />
+        <Project Path="products/apps/rhino/MaterialStudio/MaterialStudio.csproj" />
     </Folder>
     <Folder Name="/products/developer/nx/dotnet/msbuild/">
         <Project Path="products/developer/nx/dotnet/msbuild/MsbuildAnalyzer.csproj" />

@@ -6,41 +6,24 @@
         "config": { "type": "string", "minLength": 1, "description": "Metal compiler and static analyzer configuration file relative to the workspace root" },
         "groups": {
             "type": "array",
-            "minItems": 1,
             "description": "Shader translation unit groups analyzed with their include paths",
-            "items": [
-                {
-                    "type": "object",
-                    "properties": {
-                        "units": { "type": "array", "minItems": 1, "description": "Workspace-relative .metal translation units to compile and analyze", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
-                        "includes": { "type": "array", "description": "Workspace-relative include search directories passed as -I", "default": [], "items": { "type": "string" } },
-                        "pkgConfig": { "type": "array", "description": "pkg-config modules supplying system header and framework search paths", "default": [], "items": { "type": "string", "minLength": 1 } }
-                    },
-                    "required": ["units"],
-                    "additionalProperties": true
-                }
-            ],
-            "additionalItems": {
+            "items": {
                 "type": "object",
                 "properties": {
-                    "units": { "type": "array", "minItems": 1, "description": "Workspace-relative .metal translation units to compile and analyze", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
+                    "units": { "type": "array", "minItems": 1, "description": "Workspace-relative .metal translation units to compile and analyze", "items": { "type": "string" } },
                     "includes": { "type": "array", "description": "Workspace-relative include search directories passed as -I", "default": [], "items": { "type": "string" } },
-                    "pkgConfig": { "type": "array", "description": "pkg-config modules supplying system header and framework search paths", "default": [], "items": { "type": "string", "minLength": 1 } }
+                    "pkgConfig": { "type": "array", "description": "pkg-config modules supplying system header and framework search paths", "default": [], "items": { "type": "string", "minLength": 1 } },
+                    "options": { "type": "array", "description": "Metal compiler options supplied by the owning target", "default": [], "items": { "type": "string", "minLength": 1 } }
                 },
                 "required": ["units"],
                 "additionalProperties": true
             }
         },
-        "instructions": {
-            "type": "number",
-            "description": "Most instructions one thread may run, by default what it issues in one 60 Hz refresh at the 1.278 GHz of an M1 GPU. The count follows the longest path a thread can take, and a SIMD group with threads on different arms runs each arm in turn, so it takes up to as many times longer as it has arms",
-            "default": 21300000
-        },
-        "owners": { "type": "string", "minLength": 1, "description": "JSON object of owner to path pattern, the first match owning a file. Runs on, checking a snapshot of each new state of the checkout with clangd beside the shaders, and writes the findings of each owner to found/<owner>.md beside this file" },
-        "also": { "type": "string", "minLength": 1, "description": "Shell command each round of owners runs in the checkout, its findings handed out with the others" },
+        "cmake": { "type": "object", "description": "CMake tree and preset supplying commands for selected shaders", "properties": { "tree": { "type": "string" }, "preset": { "type": "string", "minLength": 1 }, "units": { "type": "array", "items": { "type": "string" } } }, "required": ["tree", "preset", "units"] },
+        "instructions": { "type": "number", "description": "Estimated per-thread AIR instruction budget. The count follows the longest path one thread can take. Groups can execute several divergent arms", "default": 21300000 },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["config", "groups"],
     "additionalProperties": true,
-    "description": "Compiles shaders whose files changed, checks the LLVM AIR of those that compile for recursion and instruction limits, then runs Metal static analysis over them. Workspace-relative files or folders after the target select the shaders below them, or else the shaders that include a file there, and a header named is compiled by itself too"
+    "description": "Compiles shaders, inspects LLVM AIR, and runs Metal static analysis. Paths select shaders below them and shaders that include a file there. An explicitly named header is also analyzed in each selected reader context"
 }

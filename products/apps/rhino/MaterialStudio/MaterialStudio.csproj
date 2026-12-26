@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Version>0.1.0</Version>
+        <Description>Design, place, and export physically scaled surfaces in Rhino</Description>
+        <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
+        <PlugInId>25ff818a-4ae0-4bd6-9fb9-a967be5518f3</PlugInId>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Packages">
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="Meziantou.Polyfill" />
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
+        <PackageReference Include="RhinoCommon" />
+        <PackageReference Include="SkiaSharp" />
+        <PackageReference Include="UnitsNet" />
+        <PackageReference Include="Wacton.Unicolour" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Metal.Materials/Rasm.Metal.Materials.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Platforms">
+        <SupportedPlatform Remove="Linux;Windows" />
+    </ItemGroup>
+</Project>

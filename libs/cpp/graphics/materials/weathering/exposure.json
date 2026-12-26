@@ -1,0 +1,11 @@
+{
+    "material_weathering": {
+        "wall_rain": { "sky": { "radius": 0.045, "slices": 8, "steps": 8 }, "weather": { "drift": [0.0, 1.0], "scale": 0.0027, "rain": 0.0008, "evaporation": 4.0, "strength": 3.2, "mobility": 0.7, "capacity": 3.0, "abrasion": 6.0, "settling": 12.0 }, "finest": 0.001, "burnish": 0.00008, "run": 0.15, "reach": 0.05 },
+        "exposed_ground": {
+            "sky": { "radius": 0.12, "slices": 8, "steps": 8 },
+            "weather": { "slant": [0.2, 0.1], "wind": [0.08, 0.03], "scale": 0.0027, "wake": 0.1, "rain": 0.0012, "evaporation": 7.0, "fall": 0.0001, "repose": 0.55, "strength": 1.1, "mobility": 0.7, "capacity": 4.0, "abrasion": 12.0, "settling": 28.0 },
+            "finest": 0.003,
+            "burnish": 0.0001
+        }
+    }
+}

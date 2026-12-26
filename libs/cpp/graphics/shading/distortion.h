@@ -25,12 +25,16 @@ static_assert(sizeof(metal_lens_distortion_parameters) == 24U && alignof(metal_l
 // --- [FIELDS]
 
 static inline auto turbulent(const float2 offset, const metal_noise_source_parameters source, const metal_seed_parameters seed, const float2 amount) -> float2 {
-    const float4 point = float4(offset.x, -offset.y, 0.0F, 0.0F);
-    const uint field = seeded(seed);
-    const auto sample = [&](const uint lane) __attribute__((always_inline)) { return noise_sample(source, point, branch(field, lane)).value; };
-    const float2 motion = source.basis == metal_noise_basis_code_perlin && source.perlin.fractal == metal_fractal_code_fbm ? 2.0F * float2(sample(0U), sample(2U)) - 1.0F
-                                                                                                                           : float2(sample(0U) - sample(1U), sample(2U) - sample(3U));
-    return metal::fma(amount, motion, offset);
+    const bool uniform = source.basis == metal_noise_basis_code_magic || (source.basis == metal_noise_basis_code_wave && source.distortion == 0.0F);
+    const auto moved = [&] {
+        const float4 point(offset.x, -offset.y, 0.0F, 0.0F);
+        const uint field = seeded(seed);
+        const auto pair = [&](const uint lane) { return noise_pair(source, point, uint2(branch(field, lane), branch(field, lane + 2U))); };
+        const float2 positive = pair(0U);
+        const bool centered = source.basis == metal_noise_basis_code_perlin && source.perlin.fractal == metal_fractal_code_fbm;
+        return metal::fma(amount, centered ? 2.0F * positive - 1.0F : positive - pair(1U), offset);
+    };
+    return uniform || metal::all(amount == 0.0F) ? offset : moved();
 }
 
 static inline auto polar_point(const float2 at, const float2 extent, const float2 origin, const bool inverse) -> float2 {

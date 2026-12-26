@@ -23,11 +23,9 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private enum Submission { Open, Submitted, Abandoned }
 
     private const double UnitsPerSecond = 6e10;
-    private const long ParallelGroups = 1L << 5;
 
     internal const long WatchdogBudget = 1L << 30;
     internal const long GroupBudget = WatchdogBudget >> 6;
-    private const long CoreBudget = WatchdogBudget >> 3;
 
     private static readonly ConditionalWeakTable<IMTLCommandBuffer, TaskCompletionSource<Fin<Unit>>> s_submissions = [];
 
@@ -356,14 +354,22 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal Fin<Seq<MTLRegion>> Regions(string operation, nuint width, nuint height, long workUnits, MTLSize group) {
         long units = long.Max(workUnits, 1L);
-        long texels = long.Min(WatchdogBudget / units, long.Max(_queue.UnitsPerSlice(operation, _pace) / units, ParallelGroups * group.Width * group.Height));
+        long limit = WatchdogBudget / units;
         nint minimumRows = nint.Min((nint)height, group.Height);
-        nint wide = AlignedLength((nint)width, (nint)(texels / minimumRows), group.Width);
-        nint tall = AlignedLength((nint)height, (nint)(texels / wide), group.Height);
-        return CoreBudget / units < (long)nint.Min((nint)width, group.Width) * minimumRows
-            ? Fault.Of(MetalReason.Timeout, (workUnits, group.Width, group.Height))
-            : toSeq(Range(0, (int)(((nint)height + tall - 1) / tall))).Bind(row => toSeq(Range(0, (int)(((nint)width + wide - 1) / wide))).Map(column =>
-                MTLRegion.Create2D(column * wide, row * tall, nint.Min(wide, (nint)width - column * wide), nint.Min(tall, (nint)height - row * tall))));
+        long minimum = (long)nint.Min((nint)width, group.Width) * minimumRows;
+        return (width, height) switch {
+            (0, _) or (_, 0) => Seq<MTLRegion>(),
+            _ when minimum > limit => Fault.Of(MetalReason.Timeout, (workUnits, group.Width, group.Height)),
+            _ => Tiled(long.Clamp(_queue.UnitsPerSlice(operation, _pace) / units, minimum, limit)),
+        };
+
+        Seq<MTLRegion> Tiled(long texels) {
+            nint wide = AlignedLength((nint)width, (nint)(texels / minimumRows), group.Width);
+            nint tall = AlignedLength((nint)height, (nint)(texels / wide), group.Height);
+            return toSeq(from y in Enumerable.Sequence(nint.Zero, (nint)height - 1, tall)
+                         from x in Enumerable.Sequence(nint.Zero, (nint)width - 1, wide)
+                         select MTLRegion.Create2D(x, y, nint.Min(wide, (nint)width - x), nint.Min(tall, (nint)height - y)));
+        }
 
         static nint AlignedLength(nint extent, nint available, nint alignment)
             => available >= extent ? extent : nint.Max(alignment, available / alignment * alignment);

@@ -115,7 +115,8 @@ internal sealed unsafe class WidgetPeer<TState>(
     private readonly Ref<HashMap<ulong, Capture>> _captures = Ref(HashMap<ulong, Capture>());
     private readonly Ref<HashMap<ulong, GripEdit>> _gripEdits = Ref(HashMap<ulong, GripEdit>());
     private readonly Ref<HashMap<DisplayImage, Owned<rhino_handle>>> _images = Ref(HashMap<DisplayImage, Owned<rhino_handle>>());
-    private readonly Ref<HashMap<(Guid Id, uint Runtime), Owned<rhino_handle>>> _attached = Ref(HashMap<(Guid, uint), Owned<rhino_handle>>());
+    private readonly Ref<HashMap<(uint Document, Guid Id, uint Runtime), Owned<rhino_handle>>> _attached = Ref(HashMap<(uint, Guid, uint), Owned<rhino_handle>>());
+    private readonly uint _documentSerial = source.Host.Held.Map(static doc => doc.RuntimeSerialNumber).IfNone(0u);
     private readonly DisplayIdentity _identity = new();
     private readonly Paintings _paintings = new();
     private readonly WidgetFocus _focus = new(source.Focus);
@@ -134,7 +135,7 @@ internal sealed unsafe class WidgetPeer<TState>(
     private rhino_handle LiveHandle() => Volatile.Read(ref _closing) ? default : _mount.Value.Handle;
 
     internal ShownWidget Widget
-        => ShownWidget.Of(LiveHandle) with {
+        => ShownWidget.Of(_documentSerial, LiveHandle) with {
             IsAdopting = () => _mount.Value is ( { IsSome: true } shown, var pending, _, _)
                 && (pending.IsSome || shown.Exists(static held => held.Authored.AwaitingSamples)),
             Targets = Current.Map(static held => held.Targets),
@@ -154,13 +155,13 @@ internal sealed unsafe class WidgetPeer<TState>(
         .Map(static _ => true) | @catch(static error => error.Only(RhinoReason.Missing, RhinoReason.Declined), static _ => IO.pure(value: false));
 
     private IO<Option<bool>> PresentedIn(Guid viewport, object request)
-        => ShownWidget.Observed(viewport, LiveHandle).Bind(shown => !ReferenceEquals(_requested, request) ? IO.pure(Option<bool>.None) : shown.Match(
+        => ShownWidget.Observed(_documentSerial, viewport, LiveHandle).Bind(shown => !ReferenceEquals(_requested, request) ? IO.pure(Option<bool>.None) : shown.Match(
             Some: facts => facts.flags.HasFlag(rhino_display_presentation_flags.attached)
                 ? IO.pure(Some(!facts.flags.HasFlag(rhino_display_presentation_flags.staged) && facts.definition == _nativeDefinition
                     && _mount.Value.Shown.Exists(frame => ReferenceEquals(frame.Request, request) && !frame.Authored.AwaitingSamples
                         && CameraPicture.ReadyIn(frame.Pictures, viewport, readiness.Value))))
-                : source.Host is WidgetHost.Overlay { Restricted: true } && !_attached.Value.ContainsKey((viewport, facts.viewport_serial))
-                    ? source.Host.Presentation(viewport, document, () => ReferenceEquals(_requested, request), static _ => false)
+                : source.Host is WidgetHost.Overlay { Restricted: true } && !_attached.Value.Keys.Any(port => port.Runtime == facts.viewport_serial)
+                    ? source.Host.Presentation(viewport, () => ReferenceEquals(_requested, request), static _ => false)
                     : IO.pure(Option<bool>.None),
             None: static () => IO.pure(Option<bool>.None)));
 
@@ -268,13 +269,14 @@ internal sealed unsafe class WidgetPeer<TState>(
     }
 
     private bool ShowsPicture(DisplayPipeline pipeline)
-        => pipeline.Viewport is { } viewport && (FrameStage.Completes(pipeline)
+        => pipeline.Viewport is { Id: var id, ParentView: var view } && (FrameStage.Completes(pipeline)
             ? source.Host switch {
-                WidgetHost.Overlay { Restricted: true } => _attached.Value.Keys.Any(port => port.Id == viewport.Id),
-                WidgetHost.Overlay overlay => viewport.ParentView is not { } view || overlay.Includes(view),
+                WidgetHost.Overlay { Restricted: true } => _attached.Value.Keys.Any(port => port.Id == id
+                    && (view?.Document is not { } owner || port.Document == owner.RuntimeSerialNumber)),
+                WidgetHost.Overlay overlay => view is null || overlay.Includes(view),
                 WidgetHost.DocumentObject or WidgetHost.Unselectable or WidgetHost.Grips or WidgetHost.Drawn
-                    => viewport.ParentView?.Document?.RuntimeSerialNumber == document.RuntimeSerialNumber,
-            } : Serves(viewport.Id));
+                    => view?.Document?.RuntimeSerialNumber == _documentSerial,
+            } : Serves(id, view?.Document?.RuntimeSerialNumber ?? 0u));
 
     internal override rhino_status Patterned(ulong definition, uint part, uint primitive, uint fill, DisplayPipeline pipeline)
         => !Volatile.Read(ref _closing) && _nativeDefinition == definition
@@ -387,13 +389,14 @@ internal sealed unsafe class WidgetPeer<TState>(
     private IO<Unit> Attached
         => source.Host switch {
             WidgetHost.Overlay { Restricted: true } overlay => Reconcile(overlay).Scoped(Some(scope)),
-            WidgetHost.Overlay or WidgetHost.DocumentObject or WidgetHost.Unselectable or WidgetHost.Grips => Attach((Guid.Empty, 0u)).Scoped(Some(scope)),
+            WidgetHost.Overlay or WidgetHost.DocumentObject or WidgetHost.Unselectable or WidgetHost.Grips => Attach((_documentSerial, Guid.Empty, 0u)).Scoped(Some(scope)),
             WidgetHost.Drawn => unitIO,
         };
 
     private IO<Unit> Reconcile(WidgetHost.Overlay overlay)
         => from sites in overlay.Sites
-           from resolved in toSeq(sites).MapM(site => ShownWidget.Observed(site.Id, LiveHandle).Map(facts => facts.Map(current => (site.Id, Runtime: current.viewport_serial))))
+           from resolved in toSeq(sites).MapM(site => ShownWidget.Observed(site.Document, site.Id, LiveHandle)
+               .Map(facts => facts.Map(current => (site.Document, site.Id, Runtime: current.viewport_serial))))
            let wanted = toHashSet(resolved.Somes())
            let current = toHashSet(_attached.Value.Keys)
            from added in toSeq(wanted - current).IterM(Attach)
@@ -402,13 +405,13 @@ internal sealed unsafe class WidgetPeer<TState>(
            from repainted in when(wanted != current, overlay.Documents.Bind(documents => documents.IterM(doc => Commits.Drawn(doc, new Redraw.Overlays(), unitIO)))).As()
            select unit;
 
-    private bool Serves(Guid viewport) => ShownWidget.Observed(viewport, LiveHandle).RunSafe().Exists(static found =>
-        found.Exists(static facts => facts.flags.HasFlag(rhino_display_presentation_flags.live)));
+    private bool Serves(Guid viewport, uint owner = 0u)
+        => ShownWidget.Live(owner is 0u ? _documentSerial : owner, viewport, LiveHandle).RunSafe().IfFail(alternative: false);
 
-    private IO<Unit> Attach((Guid Id, uint Runtime) port)
-        => Scopes.Replace(_attached, port, Native.Acquire(source.Host, (session, attached) => Hosted(session, port.Id, attached))).Map(unit);
+    private IO<Unit> Attach((uint Document, Guid Id, uint Runtime) port)
+        => Scopes.Replace(_attached, port, Native.Acquire(source.Host, (session, attached) => Hosted(session, port.Document, port.Id, attached))).Map(unit);
 
-    private rhino_status Hosted(rhino_session* session, Guid viewport, rhino_handle* attached) {
+    private rhino_status Hosted(rhino_session* session, uint owner, Guid viewport, rhino_handle* attached) {
         rhino_status AddHost(rhino_host host) {
             host.flags = source.Responses.GripsDeleted.IsSome && host.kind is rhino_host_kind.grips or rhino_host_kind.widget or rhino_host_kind.phantom
                 ? rhino_host_flags.grips_deletable : rhino_host_flags.none;
@@ -418,9 +421,7 @@ internal sealed unsafe class WidgetPeer<TState>(
         return source.Host switch {
             WidgetHost.Overlay overlay => AddHost(new() {
                 kind = rhino_host_kind.overlay, data = new() {
-                    overlay = new() {
-                        viewport = viewport, owner = overlay.Owner.IfNone(Guid.Empty), document = overlay.Document.Map(static doc => doc.RuntimeSerialNumber).IfNone(0u),
-                    }
+                    overlay = new() { viewport = viewport, owner = overlay.Owner.IfNone(Guid.Empty), document = owner }
                 }
             }),
             WidgetHost.DocumentObject placed => Native.Archived(placed.Attributes, archived => {
@@ -430,15 +431,15 @@ internal sealed unsafe class WidgetPeer<TState>(
                         data = new() {
                             widget = new() {
                                 associated = pinned, associated_count = (nuint)placed.Associated.Count, attributes = archived,
-                                document = placed.Document.RuntimeSerialNumber, follows = placed.MovesWithAssociated,
+                                document = owner, follows = placed.MovesWithAssociated,
                             },
                         },
                     });
             }).IfFail(rhino_status.invalid),
-            WidgetHost.Unselectable phantom => AddHost(new() { kind = rhino_host_kind.phantom, data = new() { phantom = phantom.Document.RuntimeSerialNumber } }),
+            WidgetHost.Unselectable => AddHost(new() { kind = rhino_host_kind.phantom, data = new() { phantom = owner } }),
             WidgetHost.Grips grips => AddHost(new() {
                 kind = rhino_host_kind.grips,
-                data = new() { grips = new() { document = grips.Document.RuntimeSerialNumber, id = grips.Object } }
+                data = new() { grips = new() { document = owner, id = grips.Object } }
             }),
             WidgetHost.Drawn => rhino_status.invalid,
         };
@@ -500,7 +501,7 @@ internal sealed unsafe class WidgetPeer<TState>(
             rhino_display_event_kind.hovered => Shown.Map(shown => Point(raised)
                 .Return(Pointed(shown.Part(raised.held).Bind(static part => part.HoverKey), raised.viewport)).Return(rhino_status.done)),
             rhino_display_event_kind.focused => Shown.Map(shown => shown.Part(raised.held).Bind(static part => part.StableTarget)
-                .Filter(_ => Serves(raised.viewport)).Match(
+                .Filter(_ => Serves(raised.viewport, raised.@object.document)).Match(
                     Some: key => _focus.Claim(raised.viewport, key),
                     None: () => _focus.Retain((viewport, _) => raised.viewport != Guid.Empty && viewport != raised.viewport)).Return(rhino_status.done)),
             rhino_display_event_kind.acquired => Acquired(raised),
@@ -571,7 +572,7 @@ internal sealed unsafe class WidgetPeer<TState>(
             : unit;
 
     private Unit FieldOpened(DisplayList list, rhino_display_event raised)
-        => raised.contact is not null && Serves(raised.contact->origin.viewport)
+        => raised.contact is not null && Serves(raised.contact->origin.viewport, raised.@object.document)
             ? list.Field(raised.contact->part, raised.edit).Iter(target => {
                 _fieldHold = raised.contact->hold;
                 _ = _field.Claim(raised.contact->origin.viewport, target);

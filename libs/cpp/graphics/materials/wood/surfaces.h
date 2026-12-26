@@ -25,6 +25,9 @@ typedef struct material_tooling {
     material_strands scratches MEANING("Scratches of grit or wire along the board");
     float erosion PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Depth a brush tears out of the softest wood") USUAL(0.0F, 0.001F);
     float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way to a matte face that torn fibers take it") USUAL(0.0F, 0.4F);
+#ifdef __METAL_VERSION__
+    auto operator()(const Surface_state blank, const Surface_location face, const uint key, const material_sawing sawing, const material_log wood, const Dual<2> eased = {}) const -> Wood_sample;
+#endif
 } material_tooling;
 
 typedef struct material_charring {
@@ -85,41 +88,48 @@ typedef struct ROLE(substance, 1.0F) material_timber {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [MACHINING]
+
 static inline auto gouged(const material_gouging cuts, const Surface_location at, const uint field) -> Dual<2> {
-    constexpr float square_slope = 16.0F / 3.0F;
     const Strand_guide guide = cuts.arc > 0.0F ? swept_guide(at, cuts.angle, cuts.arc) : straight_guide(at, cuts.angle);
     const Dual<2> along = guide.along / cuts.length;
     const Dual<2> across = guide.across / cuts.width;
     const float2 first = metal::floor(float2(along.value, across.value)) - 1.0F;
-    const float seen = noise_visibility(metal::length(across.slope));
-    const Dual<2> lowest = fold(Steps<9U>(), Dual<2>(INFINITY), [&](const uint index, const Dual<2> held) {
+    const float seen = noise_visibility(metal::max(metal::length(along.slope), metal::length(across.slope)));
+    const Dual<2> lowest = fold(Steps<9U>(seen > 0.0F ? 9U : 0U), Dual<2>(), [&](const uint index, const Dual<2> held) {
         const float2 cell = first + float2(index % 3U, index / 3U) + 0.5F;
         const float4 draw = cuts.spread * (unit_draws(int4(int2(metal::floor(cell)), 0, 0), field) - 0.5F);
         const Dual<2> u = along - (cell.x + draw.x);
         const Dual<2> v = across - (cell.y + draw.y);
-        return min(held, (squared(u) + squared(v)) * 4.0F + draw.z);
+        return min(held, (4.0F * (squared(u) + squared(v)) - 1.0F) * (1.0F + draw.z));
     });
-    return lowest * (cuts.depth * seen) + Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), 0.0F, (1.0F - seen * seen) * square_slope * cuts.depth * cuts.depth * metal::length_squared(across.slope));
+    const float power = M_PI_F * (1.0F + cuts.spread * cuts.spread / 12.0F);
+    return (lowest * seen - 0.5F * M_PI_4_F * (1.0F - seen) + hidden(along, power, seen) + hidden(across, power, seen)) * cuts.depth;
 }
 
-static inline auto recolored(const Grown wood, const float3 absorbed, const float roughness, const Dual<2> loss) -> Grown {
+inline auto material_tooling::operator()(const Surface_state blank, const Surface_location face, const uint key, const material_sawing sawing, const material_log wood, const Dual<2> eased) const -> Wood_sample {
+    const auto cut = [&](const material_gouging tool, const uint lane) { return tool.depth * tool.width * tool.length > 0.0F ? gouged(tool, face, branch(key, lane)) : Dual<2>(); };
+    const Strand_sample marks = scratches(straight_guide(face, 0.0F));
+    const Dual<2> shape = cut(blade, 1U) + cut(feed, 2U) + marks.height;
+    const Dual<2> level = shape + eased;
+    const bool whole = sawing.match == material_match_continuous;
+    const Surface_location stock = whole ? blank.stock : face;
+    const Surface_location exposed{stock.point + float3(0.0F, 0.0F, level.value), stock.dx + float3(0.0F, 0.0F, level.slope.x), stock.dy + float3(0.0F, 0.0F, level.slope.y)};
+    const Wood_sample sawn = wood.grown(sawing(blank.with<&Surface_state::stock, &Surface_state::element>(exposed, whole ? blank.element : key).raised(shape)));
+    const auto scored = roughened(sawn.state.surface, marks.spread, face);
+    const auto torn = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy>(scored, fourth_mean(scored.roughness, 1.0F, fuzz), scored.anisotropy * (1.0F - fuzz));
+    return sawn.resurfaced(sawn.state.with<&Surface_state::surface>(torn).raised(-sawn.softness() * erosion));
+}
+
+// --- [FINISHING]
+
+static inline auto recolored(const Wood_sample wood, const float3 absorbed, const float roughness, const Dual<2> loss) -> Wood_sample {
     const auto surface =
         with<&metal_surface_properties::base, &metal_surface_properties::roughness>(wood.state.surface, float4(deep_reflectance(absorbed, float3(1.0F)), 1.0F), metal::saturate(roughness));
     return wood.resurfaced(wood.state.with<&Surface_state::surface>(surface).raised(-loss));
 }
 
-static inline auto worked(const material_tooling tool, const Grown wood, const Surface_location face) -> Grown {
-    const auto scratched = [&] {
-        const Strand_sample marks = tool.scratches(straight_guide(face, 0.0F));
-        return wood.resurfaced(wood.state.with<&Surface_state::surface>(roughened(wood.state.surface, marks.spread, face)).raised(marks.height));
-    };
-    const Grown marked = tool.scratches.density > 0.0F ? scratched() : wood;
-    const auto held = marked.state.surface;
-    return marked.resurfaced(
-        marked.state.with<&Surface_state::surface>(with<&metal_surface_properties::roughness>(held, metal::mix(held.roughness, 1.0F, tool.fuzz))).raised(-(wood.softness() * tool.erosion)));
-}
-
-static inline auto charred(const material_charring burn, const Grown wood, const Surface_location face) -> Grown {
+static inline auto charred(const material_charring burn, const Wood_sample wood, const Surface_location face) -> Wood_sample {
     struct Crust {
         Dual<2> open = 0.0F;
         Dual<2> fall = 0.0F;
@@ -138,12 +148,12 @@ static inline auto charred(const material_charring burn, const Grown wood, const
     return recolored(wood, metal::mix(scorched, absorption_ratio(float3(burn.color)), burnt), fourth_mean(held.roughness, burn.roughness, burnt), (soft * burn.depth + crust.fall) * burn.degree);
 }
 
-static inline auto greyed(const material_greying weather, const Grown wood, const uint field) -> Grown {
+static inline auto greyed(const material_greying weather, const Wood_sample wood, const uint field) -> Wood_sample {
     const Grain_point at = wood.grain;
     const Dual<2> soft = wood.softness();
     const float cloud = weather.unevenness * gradient_noise(branch(field, 1U)).scaled(float3(1.0F / weather.patch_length, 1.0F, 1.0F) / weather.patch)(at.location().point).value / noise_deviation;
     const float reached = metal::saturate(weather.degree * (1.0F + cloud + weather.unevenness * (soft.value - 0.5F)));
-    const Opening check = rays_cut(weather.checks, at, branch(field, 2U));
+    const Lumen_sample check = rays_cut(weather.checks, at, branch(field, 2U));
     const float open = metal::saturate(check.share);
     const float mildewed = metal::saturate(weather.mildew_share * (2.0F * soft.value + cloud) + wood.pore.share + open);
     const float3 silver = metal::mix(absorption_ratio(float3(weather.color)), absorption_ratio(float3(weather.mildew)), mildewed);
@@ -154,12 +164,12 @@ static inline auto greyed(const material_greying weather, const Grown wood, cons
         soft * (weather.erosion * reached) + check.depth * weather.opening);
 }
 
-static inline auto oiled(const material_oiling oil, const Grown wood) -> Grown {
+static inline auto oiled(const material_oiling oil, const Wood_sample wood) -> Wood_sample {
     const float soaked = oil.uptake * metal::mix(1.0F - wood.solid, 1.0F, wood.pore.share);
     const float skinned = oil.uptake * (1.0F - wood.pore.share);
     const auto held = wood.state.surface;
     const float3 deepened = deep_reflectance(absorption_ratio(held.base.rgb) * (1.0F + oil.deepening * soaked), float3(1.0F)) * metal::powr(float3(oil.tint), 2.0F * soaked);
-    const Grown rubbed = recolored(wood,
+    const Wood_sample rubbed = recolored(wood,
         absorption_ratio(metal::mix(deepened, float3(oil.filler), metal::max(wood.pore.share * oil.filling, oil.veil * metal::saturate(wood.softness().value)))),
         fourth_mean(held.roughness, oil.roughness, skinned),
         -(wood.pore.depth * oil.filling));
@@ -168,24 +178,19 @@ static inline auto oiled(const material_oiling oil, const Grown wood) -> Grown {
     return rubbed.resurfaced(rubbed.state.with<&Surface_state::surface>(shown));
 }
 
+// --- [SURFACE_SAMPLING]
+
 inline auto material_timber::operator()(const Surface_state held) const -> Surface_state {
     const bool laid_out = boards.size.x > 0.0F;
-    const Laid_unit laid = laid_out ? boards.laid(held) : Laid_unit{held, held.stock.point.xy, float2(INFINITY)};
-    const Surface_location face{float3(laid.local, laid.state.stock.point.z), laid.state.stock.dx, laid.state.stock.dy};
+    const Laid_unit laid = laid_out ? boards.laid(held) : Laid_unit{.state = held, .within = held.stock};
+    const Surface_location face{float3(laid.within.point.xy, laid.state.stock.point.z), laid.within.dx, laid.within.dy};
     const uint key = laid.state.element;
-    const auto cut = [&](const material_gouging marks, const uint lane) { return marks.depth > 0.0F ? gouged(marks, face, branch(key, lane)) : Dual<2>(0.0F); };
-    const Dual<2> shape = cut(tooling.blade, 1U) + cut(tooling.feed, 2U);
     const Dual<2> eased = laid_out && laid.state.edge.value < 0.0F ? rimmed(laid.state).height - held.height : Dual<2>(0.0F);
-    const Dual<2> level = shape + eased;
-    const bool whole = sawing.match == material_match_continuous;
-    const Surface_location stock = whole ? held.stock : face;
-    const Surface_location exposed{stock.point + float3(0.0F, 0.0F, level.value), stock.dx + float3(0.0F, 0.0F, level.slope.x), stock.dy + float3(0.0F, 0.0F, level.slope.y)};
-
-    const Surface_state board = laid.state.with<&Surface_state::stock, &Surface_state::element>(exposed, whole ? held.element : key).raised(shape);
-    const Grown planed = worked(tooling, wood.grown(sawing(board)), face);
-    const Grown burnt = charring.degree > 0.0F ? charred(charring, planed, face) : planed;
-    const Grown weathered = metal::max(greying.degree, greying.checks.pitch) > 0.0F ? greyed(greying, burnt, branch(key, 3U)) : burnt;
-    const Grown soaked = oiling.uptake > 0.0F ? oiled(oiling, weathered) : weathered;
+    const Surface_state board = laid.state.with<&Surface_state::stock, &Surface_state::element>(held.stock, held.element);
+    const Wood_sample planed = tooling(board, face, key, sawing, wood, eased);
+    const Wood_sample burnt = charring.degree > 0.0F ? charred(charring, planed, face) : planed;
+    const Wood_sample weathered = metal::max(greying.degree, greying.checks.pitch) > 0.0F ? greyed(greying, burnt, branch(key, 3U)) : burnt;
+    const Wood_sample soaked = oiling.uptake > 0.0F ? oiled(oiling, weathered) : weathered;
     const auto rounded = [&] {
         const Dual<2> beyond = soaked.grain.growth - wood.stem.radius;
         const Dual<2> outside = beyond - rind_thickness;

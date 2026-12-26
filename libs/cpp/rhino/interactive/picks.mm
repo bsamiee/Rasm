@@ -14,6 +14,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stop_token>
 #include <utility>
 #include <vector>
 
@@ -55,17 +56,20 @@ constexpr auto style_bit(std::uint32_t style) noexcept -> std::uint32_t { return
 
 }
 
-class Defined_pick_filter final : public values::Protected_region::Retire_node {
+class Registered_pick_filter final : public values::Protected_region::Retire_node {
 public:
-    Defined_pick_filter(Pick_rule rule, rhino_pick_filter_callbacks callbacks, std::shared_ptr<const std::atomic<bool>> open)
-        : rule_{std::move(rule)}, registration_{callbacks.on != nullptr ? std::optional{values::Registration<rhino_pick_filter_callbacks>{callbacks}} : std::nullopt}, open_{std::move(open)} {}
+    Registered_pick_filter(Pick_rule rule, rhino_pick_filter_callbacks callbacks, std::stop_token closing)
+        : rule_{std::move(rule)}, registration_{callbacks.on != nullptr ? std::optional{values::Registration{callbacks, closing}} : std::nullopt}, closing_{std::move(closing)} {}
 
     auto adopt() noexcept -> void {
         std::ranges::for_each(registration_, &values::Registration<rhino_pick_filter_callbacks>::adopt);
         enabled_.store(true, std::memory_order_release);
     }
 
-    auto disable() noexcept -> void { enabled_.store(false, std::memory_order_release); }
+    auto disable() noexcept -> void {
+        enabled_.store(false, std::memory_order_release);
+        std::ranges::for_each(registration_, &values::Registration<rhino_pick_filter_callbacks>::retire);
+    }
 
     auto allows(const CRhinoObject& object, const rhino_pick_filter_event& event) const -> bool {
         const auto attributes_match = [&] {
@@ -74,19 +78,20 @@ public:
         };
         const auto accepted = [&] {
             *event.accepted = 0U;
-            return registration_->ask(event).has_value() && *event.accepted != 0U;
+            const auto response = registration_->ask(event);
+            return !enabled() || (response && *event.accepted != 0U);
         };
         return !enabled()
                || ((rule_.styles == 0U || (rule_.styles & style_bit(event.style)) != 0U) && (rule_.types == 0U || (rule_.types & event.object_type) != 0U)
                    && (rule_.ids.empty() || rule_.ids.contains(object.ModelObjectId())) && (!rule_.attributes || attributes_match()) && (!registration_ || accepted()));
     }
 
-    auto enabled() const noexcept -> bool { return enabled_.load(std::memory_order_acquire) && open_->load(std::memory_order_acquire); }
+    auto enabled() const noexcept -> bool { return enabled_.load(std::memory_order_acquire) && !closing_.stop_requested(); }
 
 private:
     Pick_rule rule_;
     std::optional<values::Registration<rhino_pick_filter_callbacks>> registration_;
-    std::shared_ptr<const std::atomic<bool>> open_;
+    const std::stop_token closing_;
     std::atomic<bool> enabled_{};
 };
 
@@ -96,7 +101,7 @@ class Pick_dispatcher final : public CRhinoPickFilter {
 public:
     Pick_dispatcher() { Register(); }
 
-    auto attach(const std::shared_ptr<Defined_pick_filter>& filter, data::handles::Slot_map<std::shared_ptr<Defined_pick_filter>, rhino_handle, values::Rhino_error>& handles)
+    auto attach(const std::shared_ptr<Registered_pick_filter>& filter, data::handles::Slot_map<std::shared_ptr<Registered_pick_filter>, rhino_handle, values::Rhino_error>& handles)
         -> std::expected<rhino_handle, values::Rhino_error> {
         return gate_.run([&] {
             auto next = retained_besides(filter);
@@ -109,7 +114,7 @@ public:
         });
     }
 
-    auto detach(const std::shared_ptr<Defined_pick_filter>& filter) -> void {
+    auto detach(const std::shared_ptr<Registered_pick_filter>& filter) -> void {
         gate_.run([&] { publish(retained_besides(filter)); });
     }
 
@@ -142,20 +147,20 @@ public:
     }
 
 private:
-    auto retained_besides(const std::shared_ptr<Defined_pick_filter>& excluded) const -> std::shared_ptr<std::vector<std::weak_ptr<Defined_pick_filter>>> {
-        auto next = std::make_shared<std::vector<std::weak_ptr<Defined_pick_filter>>>();
+    auto retained_besides(const std::shared_ptr<Registered_pick_filter>& excluded) const -> std::shared_ptr<std::vector<std::weak_ptr<Registered_pick_filter>>> {
+        auto next = std::make_shared<std::vector<std::weak_ptr<Registered_pick_filter>>>();
         next->reserve(current_->size() + 1U);
         std::ranges::copy_if(*current_, std::back_inserter(*next), [&excluded](const auto& entry) { return !entry.expired() && (entry.owner_before(excluded) || excluded.owner_before(entry)); });
         return next;
     }
 
-    auto publish(std::shared_ptr<const std::vector<std::weak_ptr<Defined_pick_filter>>> next) noexcept -> void {
+    auto publish(std::shared_ptr<const std::vector<std::weak_ptr<Registered_pick_filter>>> next) noexcept -> void {
         current_ = std::move(next);
         attached_.store(!current_->empty(), std::memory_order_release);
     }
 
     values::Unfair_lock gate_;
-    std::shared_ptr<const std::vector<std::weak_ptr<Defined_pick_filter>>> current_{std::make_shared<const std::vector<std::weak_ptr<Defined_pick_filter>>>()};
+    std::shared_ptr<const std::vector<std::weak_ptr<Registered_pick_filter>>> current_{std::make_shared<const std::vector<std::weak_ptr<Registered_pick_filter>>>()};
     std::atomic<bool> attached_{};
 };
 
@@ -208,24 +213,23 @@ auto dispatcher() -> Pick_dispatcher& {
 
 }
 
-Pick_filters::Pick_filters(std::uint32_t serial)
-    : open_{std::make_shared<std::atomic<bool>>(true)}, filters_{serial} {}
+Pick_filters::Pick_filters(std::uint32_t serial, std::stop_token closing)
+    : closing_{std::move(closing)}, filters_{serial} {}
 
 auto Pick_filters::add(const rhino_pick_filter& described, rhino_pick_filter_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
     return decode_rule(described).and_then([this, callbacks](Pick_rule rule) {
-        return dispatcher().attach(std::shared_ptr<Defined_pick_filter>{new Defined_pick_filter{std::move(rule), callbacks, open_}, values::Release_on_main_thread<Defined_pick_filter>{}}, filters_);
+        return dispatcher().attach(
+            std::shared_ptr<Registered_pick_filter>{new Registered_pick_filter{std::move(rule), callbacks, closing_}, values::Release_on_main_thread<Registered_pick_filter>{}}, filters_);
     });
 }
 
 auto Pick_filters::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
-    return filters_.take(handle).transform([](std::shared_ptr<Defined_pick_filter> filter) static noexcept {
+    return filters_.take(handle).transform([](std::shared_ptr<Registered_pick_filter> filter) static noexcept {
         filter->disable();
         values::contain([&filter] { dispatcher().detach(filter); });
         values::Protected_region::end(std::move(filter));
     });
 }
-
-auto Pick_filters::close() noexcept -> void { open_->store(false, std::memory_order_release); }
 
 // --- [CLIPPING]
 

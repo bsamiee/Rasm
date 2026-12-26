@@ -122,6 +122,10 @@ typedef struct rhino_realtime_camera {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[[gnu::nothrow]] rhino_status rhino_realtime_mode_register(rhino_session* session, const rhino_realtime_mode* mode, rhino_realtime_callbacks callbacks, rhino_handle* handle);
+
+[[gnu::nothrow]] rhino_status rhino_realtime_state_set(rhino_session* session, rhino_handle mode, uint32_t instance, const rhino_realtime_state* state);
+
 [[gnu::nothrow]] rhino_status rhino_realtime_camera_read(const void* view, const void* _Nullable viewport, rhino_realtime_camera* camera);
 
 [[gnu::nothrow]] rhino_status rhino_realtime_mesh_read(const void* mesh, void* copy);

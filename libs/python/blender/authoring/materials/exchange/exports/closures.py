@@ -14,6 +14,7 @@ from rasm.materials.exchange.exports.operands import scalar_operation
 from rasm.materials.exchange.exports.preview_surface import area_mix, conductor_preview, open_pbr_preview, PreviewFields
 from rasm.materials.exchange.exports.sampling import operand_field
 from rasm.materials.exchange.exports.sources import MaterialExport, socket_inputs
+from rasm.materials.exchange.usd_shaders import input_value
 from rasm.nodes.trees.traversal import SocketOccurrence
 from rasm.textures.errors import MaterialXError
 
@@ -36,16 +37,22 @@ def closure_author(
     network, sockets = export.network, export.source.sockets
     native, _, _ = shade.Material(network.owner).ComputeSurfaceSource(CONTEXT)
     scalar, read = partial(scalar_operation, network), partial(operand_field, sample)
-    record, record_native = normal_recorder(export, native=False), normal_recorder(export)
+    recorded = normal_recorder(export, native=True)
 
     def open_pbr(occurrence: SocketOccurrence, /) -> tuple[object, PreviewFields]:
         identifier = "ND_open_pbr_surface_surfaceshader"
         definition = network.definition(identifier)
         ports = {name.lower().replace(" ", "_"): port for name, port in socket_inputs(occurrence).items()}
         linked = {name: held for name, port in ports.items() if name != "weight" for held in sockets.outputs(port)}
-        reused = bool(occurrence == export.source.surface and native and native.GetIdAttr().Get() == identifier)
-        if reused:
+        if occurrence == export.source.terminals.get("Surface") and native and native.GetIdAttr().Get() == identifier:
             shader, output = native, network.output(native)
+            for name, provider in linked.items():
+                _, attr = input_value(shader, definition, name)
+                connected = attr is not None and shade.Output(attr)
+                if not connected and not isinstance(provider.node, bpy.types.ShaderNodeRGB | bpy.types.ShaderNodeValue):
+                    raise MaterialXError(shade.Shader.GetPath(shader), name, "native MaterialX omitted a linked value", provider.node.bl_idname)
+                if isinstance(provider.node, bpy.types.ShaderNodeBump | bpy.types.ShaderNodeNormalMap):
+                    recorded(connected, provider)
         else:
             inputs = {
                 name: operand(ports[name], port.getType())
@@ -54,7 +61,6 @@ def closure_author(
             }
             output = network.materialx(identifier, **inputs)
             shader = shade.Shader(shade.Output.GetPrim(output))
-        (record_native if reused else record)(shader, definition, linked)
         scale_lengths(network, shader, definition, export.meters_per_unit)
         return output, open_pbr_preview(shader, definition, sample) if universal else PreviewFields()
 
@@ -90,7 +96,6 @@ def closure_author(
         for name in ("ior", "extinction"):
             shader.GetInput(name).GetAttr().SetColorSpace(PyOpenColorIO.ROLE_DATA)
         shader.GetPrim().SetCustomDataByKey("blender:conductorDistribution", distribution)
-        record(shader, network.definition(identifier), linked)
         output = network.materialx("ND_surface", bsdf=reflected)
         if not universal:
             return output, PreviewFields()
@@ -126,19 +131,31 @@ def author_displacement(export: MaterialExport, root: SocketOccurrence, operand:
     """Write MaterialX displacement and return its preview offset in stage units when requested."""
     network, method, node = export.network, export.source.displacement_method, root.node
     owner, path = network.owner, usd.Prim.GetPath(network.owner)
-    if not isinstance(node, bpy.types.ShaderNodeDisplacement) or method == "BUMP":
+    if not isinstance(node, bpy.types.ShaderNodeDisplacement | bpy.types.ShaderNodeVectorDisplacement) or method == "BUMP":
         raise MaterialXError(path, "unsupported displacement mode", node.bl_idname, method)
     ports = socket_inputs(root)
-    if export.source.sockets.outputs(ports["Normal"]):
-        raise MaterialXError(path, "displacement uses an explicit direction")
     scalar = partial(scalar_operation, network)
-    height, midlevel, gain = (operand(ports[name], "float") for name in ("Height", "Midlevel", "Scale"))
-    offset, world = scalar("subtract", height, midlevel), node.space == "WORLD"
-    stage_scale = export.meters_per_unit / float(geom.GetStageMetersPerUnit(usd.Prim.GetStage(owner))) if world else 1.0
-    scale = scalar("multiply", gain, stage_scale / export.meshes.world_scale()) if world else gain
-    connect(shade.Material(owner).CreateDisplacementOutput(CONTEXT), network.materialx("ND_displacement_float", displacement=offset, scale=scale))
+    midlevel, gain = (operand(ports[name], "float") for name in ("Midlevel", "Scale"))
+    unit = export.meters_per_unit / float(geom.GetStageMetersPerUnit(usd.Prim.GetStage(owner)))
+    match node:
+        case bpy.types.ShaderNodeVectorDisplacement(space="TANGENT"):
+            offset = network.materialx("ND_subtract_vector3FA", operand(ports["Vector"], "vector3"), midlevel)
+            axes = network.shader("ND_separate3_vector3", **{"in": offset})
+            tangent, normal, bitangent = (network.output(axes, name) for name in ("outx", "outy", "outz"))
+            vector = network.materialx("ND_combine3_vector3", tangent, bitangent, normal)
+            output = network.materialx("ND_displacement_vector3", vector, gain)
+        case bpy.types.ShaderNodeDisplacement() if not export.source.sockets.outputs(ports["Normal"]):
+            normal = scalar("subtract", operand(ports["Height"], "float"), midlevel)
+            scale = scalar("multiply", gain, unit / export.meshes.world_scale()) if node.space == "WORLD" else gain
+            output = network.materialx("ND_displacement_float", normal, scale)
+        case _:
+            raise MaterialXError(path, "unsupported displacement frame", node.space)
+    connect(shade.Material(owner).CreateDisplacementOutput(CONTEXT), output)
     usd.Prim.SetCustomDataByKey(owner, "blender:displacementMethod", method)
-    return scalar("multiply", offset, scalar("multiply", gain, stage_scale if world else export.meshes.world_scale())) if universal else None
+    if not universal:
+        return None
+    distance = unit if node.space == "WORLD" else export.meshes.world_scale()
+    return scalar("multiply", normal, scalar("multiply", gain, distance))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

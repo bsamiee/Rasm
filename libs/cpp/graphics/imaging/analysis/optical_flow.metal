@@ -5,6 +5,8 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+// --- [FLOW_ESTIMATION]
+
 [[kernel]] void optical_flow(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> reference [[texture(1)]],
     metal::texture2d<float> target [[texture(2)]],
@@ -22,6 +24,8 @@
     output.write(flow_matching::agreed(forward, backward, settings, id), id);
 }
 
+// --- [FRAME_INTERPOLATION]
+
 [[kernel]] void interpolated_frame(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> first [[texture(1)]],
     metal::texture2d<float> second [[texture(2)]],
@@ -32,12 +36,15 @@
     constant Interpolated_frame& settings [[buffer(0)]]) {
     const uint2 id = grid_position();
     const float2 at = shading::sample_position(id);
-    const auto seen =
+    const auto sample_motion_compensated =
         [&](const metal::texture2d<float> picture, const metal::texture2d<float, metal::access::read> motion, const metal::texture2d<float, metal::access::read> maximum, const float moment) {
-            return shading::Moving_picture<flow_matching::Flat_depth>{picture, motion, maximum, {}, 0.0F, settings.reach, moment, settings.tile}.seen(at, -moment);
+            return shading::Motion_blur_sampler<flow_matching::Flat_depth>{picture, motion, maximum, {}, 0.0F, settings.reach, moment, settings.tile}.sample(at, -moment);
         };
-    const shading::Seen before = seen(first, forward, first_maximum, settings.moment);
-    const shading::Seen after = seen(second, backward, second_maximum, 1.0F - settings.moment);
-    const float2 weight = (float2(before.share, after.share) + FLT_EPSILON) * float2(1.0F - settings.moment, settings.moment);
-    output.write(metal::float2x4(before.color, after.color) * weight / (weight.x + weight.y), id);
+    const auto interpolate_motion = [&] {
+        const shading::Motion_blur_sample before = sample_motion_compensated(first, forward, first_maximum, settings.moment);
+        const shading::Motion_blur_sample after = sample_motion_compensated(second, backward, second_maximum, 1.0F - settings.moment);
+        const float2 weight = (float2(before.share, after.share) + FLT_EPSILON) * float2(1.0F - settings.moment, settings.moment);
+        return metal::float2x4(before.color, after.color) * weight / (weight.x + weight.y);
+    };
+    output.write(settings.moment <= 0.0F ? first.sample(shading::flow_nearest, at) : settings.moment >= 1.0F ? second.sample(shading::flow_nearest, at) : interpolate_motion(), id);
 }

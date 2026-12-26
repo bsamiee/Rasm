@@ -25,6 +25,44 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
 
     public IO<RenderMeshes> Meshes(RhinoObject rhinoObject, Seq<InstanceObject> ancestry = default) => Awaited(rhinoObject.Document, Finished(rhinoObject, ancestry));
 
+    public static Fin<Mesh[]> Tessellate(GeometryBase geometry, MeshType type, Option<MeshingParameters> meshing = default)
+        => Try.lift(Fin<Mesh[]> () => {
+            using MeshingParameters? fallback = (meshing.IsNone, geometry, type) switch {
+                (true, Brep or Surface, MeshType.Analysis) => MeshingParameters.DefaultAnalysisMesh,
+                (true, Brep or Surface, _) => MeshingParameters.Default,
+                _ => null,
+            };
+            MeshingParameters? parameters = meshing.ValueUnsafe() ?? fallback;
+            return geometry switch {
+                Mesh mesh => One(mesh.DuplicateMesh()),
+                Brep brep => Trimmed(brep),
+                BrepFace face => Face(face),
+                SubD subd => One(meshing.Match(
+                    Some: active => {
+                        using SubDDisplayParameters display = active.SubDDisplayParameters();
+                        return display.MeshLocation switch {
+                            SubDComponentLocation.ControlNet => Mesh.CreateFromSubDControlNetWithTextureCoordinates(subd),
+                            _ => Mesh.CreateFromSubD(subd, checked((int)display.DisplayDensity(subd))),
+                        };
+                    },
+                    None: () => Mesh.CreateFromSubD(subd))),
+                Extrusion extrusion when meshing.IsNone && extrusion.GetMesh(type) is { } existing => One(existing.DuplicateMesh()),
+                Extrusion extrusion => One(Mesh.CreateFromExtrusion(extrusion, parameters)),
+                Surface surface => One(Mesh.CreateFromSurface(surface, parameters)),
+                _ => Fault.Of(RhinoReason.Unsupported, geometry.GetType()),
+            };
+
+            Fin<Mesh[]> One(Mesh? mesh) => Conversions.Required(mesh, subject: geometry.ObjectType).Map<Mesh[]>(static mesh => [mesh]);
+
+            Fin<Mesh[]> Trimmed(Brep brep) => Optional(Mesh.CreateFromBrep(brep, parameters)).Filter(static parts => parts.Length > 0)
+                .ToFin(Fault.Of(RhinoReason.Declined, brep.ObjectType));
+
+            Fin<Mesh[]> Face(BrepFace face) {
+                using Brep? trimmed = face.DuplicateFace(duplicateMeshes: false);
+                return Conversions.Required(trimmed, subject: face.FaceIndex).Bind(Trimmed);
+            }
+        }).Run();
+
     public static IO<Unit> Ready(RhinoDoc doc, Seq<Guid> objects, Option<IProgress<double>> progress = default)
         => Awaited(doc,
             from rows in IO.lift(() => toSeq(RenderMeshProvider.ProgressForAll(doc, objects.IsEmpty ? null : [.. objects])))

@@ -45,7 +45,7 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
     let second = try Renderer(device: device, pipelineArchive: folder)
     _ = try await second.pipelineLibrary().pipeline(for: .vector(into: [.init(.bgra8Unorm)]))
     try await second.flushPipelineArchive()
-    expectNoDifference(PipelineArchives(of: .rendering, in: folder).load { url in try? device.makeArchive(url: url) }.count, 2)
+    expectNoDifference(PipelineArchives(of: .rendering, in: folder, device: device).load { url in try? device.makeArchive(url: url) }.count, 2)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -207,9 +207,10 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
     @Test(.temporaryFolder, arguments: [Array("no archive".utf8), [], [0xCB, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2]] as [[UInt8]]) func drawsWhenItsPipelineArchiveCannotBeRead(_ content: [UInt8]) async throws
     {
         let folder = try TemporaryFolder.current.url
-        let stale = try PipelineArchives(of: .rendering, in: folder).next()
+        let device = try GPU.current.device
+        let stale = try PipelineArchives(of: .rendering, in: folder, device: device).next()
         try Data(content).write(to: stale)
-        let library = try Renderer(device: GPU.current.device, pipelineArchive: folder).pipelineLibrary()
+        let library = try Renderer(device: device, pipelineArchive: folder).pipelineLibrary()
         _ = try await library.pipeline(for: ComputeRequest("signal_color"))
         #expect(!FileManager.default.fileExists(atPath: stale.path(percentEncoded: false)))
     }

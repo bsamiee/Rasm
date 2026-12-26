@@ -35,7 +35,9 @@
             },
             "lifts": { "height": 0.125, "variation": 0.35, "slump": 0.008, "reach": 0.35, "tone": 0.12, "bleed": 0.14, "depth": 0.03, "seam": 0.0012, "seed": 3 },
             "ties": { "breaks": { "share": 0.35, "size": 0.014, "slope": 0.4, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "spacing": [1.2, 0.75], "origin": [0.6, 0.4], "radius": 0.013, "taper": 0.9, "depth": 0.05, "tolerance": 0.006, "seed": 4 },
-            "sorting": 0.8
+            "compaction": 0.16,
+            "sorting": 0.82,
+            "erosion": 0.0023
         }
     }
 }

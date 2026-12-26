@@ -142,7 +142,7 @@ static_assert(sizeof(shader_surface_blur) == 128U && alignof(shader_surface_blur
 
 #ifdef __METAL_VERSION__
 #include "../shading/filter.h"
-#include "../shading/flow.h"
+#include "../shading/motion_blur.h"
 #include "../shading/hash.h"
 #include "../shading/primitives.h"
 #include "../shading/random/sequences.h"

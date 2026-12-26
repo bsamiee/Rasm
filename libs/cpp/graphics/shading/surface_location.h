@@ -31,14 +31,15 @@ struct Surface_location {
     }
 
     auto hidden(const float power, const float seen = 0.0F) const -> Dual<2> {
-        return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, 0.5F * power * (1.0F - seen * seen) * (metal::length_squared(dx) + metal::length_squared(dy))};
+        const metal::float2x3 tangent_jacobian(dx, dy);
+        return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, (metal::transpose(tangent_jacobian) * tangent_jacobian) * (0.5F * power * (1.0F - seen * seen))};
     }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto hidden(const Dual<2> across, const float power, const float seen = 0.0F) -> Dual<2> {
-    return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, power * (1.0F - seen * seen) * metal::length_squared(across.slope)};
+    return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, (across.slope_covariance + Dual<2>::outer(across.slope, across.slope)) * (power * (1.0F - seen * seen))};
 }
 
 static inline auto along(const Dual<3> field, const Surface_location at) -> Dual<2> { return along(field, at.dx, at.dy); }

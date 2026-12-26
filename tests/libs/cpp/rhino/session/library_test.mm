@@ -7,10 +7,14 @@
 #include <ranges>
 #include <utility>
 
+#include "rhino/document/history.h"
+#include "rhino/document/snapshots.h"
 #include "rhino/headless_document.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/library_session.hpp"
 #include "rhino/session/library.h"
+#include "rhino/values/errors.h"
+#include "rhino/values/identities.h"
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

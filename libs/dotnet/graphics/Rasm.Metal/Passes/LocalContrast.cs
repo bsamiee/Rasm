@@ -42,7 +42,7 @@ internal static class LocalContrast {
                     Some: haze => from measured in target.Scope.Scratch(s_air)
                                   from encoded in target.Scope.Dispatch(
                                       KernelPrograms.Kernel(haze.Estimate(), 64L) with {
-                                          GroupLimit = Some(new MTLSize(s_air.Width, s_air.Height, 1)),
+                                          Collective = Some(new ThreadgroupShape(new MTLSize(s_air.Width, s_air.Height, 1))),
                                           Block = (s_air.Width, s_air.Height),
                                       }, measured, [target.Source])
                                   select (MPSImage)measured,
@@ -81,7 +81,7 @@ internal static class LocalContrast {
             from curves in target.Scope.Scratch(extent, 1)
             from counted in target.Scope.Dispatch(Parameters.Of(record).Called("equalization_curves",
                     1L + (long)target.Extent.Width * target.Extent.Height / ((long)extent.Width * extent.Height)) with {
-                GroupLimit = Some(new MTLSize(nint.MaxValue, 1, 1)),
+                Collective = Some(ThreadgroupShape.AtMost(nint.MaxValue)),
                 Block = (extent.Width, 1),
             }, curves, [target.Source])
             from equalized in target.Dispatch(Parameters.Of(record).Called("equalized", 5L), [target.Source, curves])

@@ -28,6 +28,8 @@ description: "Use when writing or reviewing memory-sensitive C++, covering data 
 - Swap-erase with nonthrowing move assignment, update the moved row's slot, and skip the move when erasing the last row
 - Derive handle index and generation widths from capacity and reuse limits. Retire slots before generation wrap
 - Include owner identity in handles a consumer can mix across tables
+- Traverse borrowed entries while membership and storage stay stable. Across reentrant callbacks, snapshot handles and resolve each again before use
+- End existing borrows before removing an entry. A callback consuming the removed value can borrow it only until return or unwind
 - Group concrete types in homogeneous arrays when traversals benefit from static dispatch
 
 ## [02]-[CONTAINERS]
@@ -70,7 +72,8 @@ Select contiguous and open-addressing containers by capacity bound, lookup order
 |  [07]   | Uninitialized buffer overwritten at once  | `std::make_unique_for_overwrite<T[]>(n)`, `string::resize_and_overwrite`             |
 
 - Budget for every vector reallocation in a monotonic arena. Discarded buffers consume space until release
-- Reuse a scratch vector with `clear()`, which keeps its capacity. Destroy arena-backed containers before `release()`
+- Reuse a scratch vector with `clear()`, which keeps its capacity
+- Keep bindings and storage alive through the last access, even after a timeout. Separate storage or synchronize conflicting reads and writes
 - Release oversized `thread_local` buffers after bursts
 - Propagate the allocator into nested elements with allocator-aware types (`std::pmr::vector<std::pmr::string>`) or uses-allocator constructors
 - Pass the destination PMR allocator when copying. With unequal allocators, move assignment moves elements and swap is invalid

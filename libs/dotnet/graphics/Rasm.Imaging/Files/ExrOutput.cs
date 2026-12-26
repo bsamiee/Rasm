@@ -60,15 +60,22 @@ internal static class ExrOutput {
                 from linear in Fault.Unless(held.Encoding.ForAll(static encoding => encoding.Transfer is Transfer.Linear), ImagingReason.Unsupported, held.Encoding)
                 select held)
            let groups = file.Multipart ? file.Layers.Map(static layer => Seq(layer)) : Seq(file.Layers)
-           from parts in IO.lift(groups.Traverse(layers => Planned(file, layers, canvas.Encoding, metadata)).As())
-           from output in IO.lift(() => new StreamDataSink(stream, stream.Position, leaveOpen: true)).Using(sink =>
-               IO.lift(() => ExrWriter.OpenAsyncSink(sink, new WriterOptions(forceMultipart: file.Multipart))).Using(writer =>
-                   from added in IO.lift(() => parts.Iter(part => ignore(writer.AddPart(part.Header))))
-                   from begun in Written(writer.BeginAsync)
-                   from stored in Store(writer, parts)
-                   from ended in Written(writer.EndAsync)
-                   select ended))
+           let first = metadata with { Fields = metadata.Fields.AddOrUpdateRange(file.Fields.ToSeq()) }
+           from parts in IO.lift(groups.Map((layers, index) => (layers, header: index switch { 0 => first, _ => metadata }))
+               .Traverse(part => Planned(file, part.layers, canvas.Encoding, part.header)).As())
+           from output in Write(stream, file.Multipart, parts.Map(static part => part.Header),
+               writer => Store(writer, Enumerable.Range(0, parts.Count), (part, region, buffers) =>
+                   parts[part].Layers.Iter(layer => layer.Pack(region, parts[part].Header.DataWindow.MinY, buffers))))
            select output;
+
+    internal static IO<Unit> Write(Stream stream, bool multipart, Seq<Header> headers, Func<ExrWriter, IO<Unit>> store)
+        => IO.lift(() => new StreamDataSink(stream, stream.Position, leaveOpen: true)).Using(sink =>
+            IO.lift(() => ExrWriter.OpenAsyncSink(sink, new WriterOptions(forceMultipart: multipart))).Using(writer =>
+                from added in IO.lift(() => headers.Iter(header => ignore(writer.AddPart(header))))
+                from begun in Written(writer.BeginAsync)
+                from stored in store(writer)
+                from ended in Written(writer.EndAsync)
+                select ended));
 
     private static Fin<(Header Header, Seq<ExrLayerPlan> Layers)> Planned(
         ImageFile.Exr file, Seq<ExrLayer<PixelFrame>> sources, Option<ColorEncoding> encoding, FileMetadata metadata)
@@ -87,14 +94,14 @@ internal static class ExrOutput {
                .MapFail(error => Fault.Contextualize(error, ImagingReason.Refused, sources.Map(static layer => layer.Name)))
            select (header, layers);
 
-    private static IO<Unit> Store(ExrWriter writer, Seq<(Header Header, Seq<ExrLayerPlan> Layers)> parts) {
-        (int Part, Box2i Region)[] blocks = [.. Enumerable.Range(0, parts.Count)
+    internal static IO<Unit> Store(ExrWriter writer, IEnumerable<int> parts, Action<int, Box2i, List<ChannelBuffer>> pack) {
+        (int Part, Box2i Region)[] blocks = [.. parts
             .SelectMany(part => Enumerable.Range(0, writer.GetNumBlocks(part)).Select(block => (part, writer.GetBlockInfo(part, block).Region)))];
         return Kernels.Ordered(blocks.Length, IO.lift(static () => new List<ChannelBuffer>()),
             (index, buffers) => {
                 (int part, Box2i region) = blocks[index];
                 buffers.Clear();
-                parts[part].Layers.Iter(layer => layer.Pack(region, parts[part].Header.DataWindow.MinY, buffers));
+                pack(part, region, buffers);
             },
             async (index, buffers, token) => Written(await writer.WriteScanlineBlockAsync(blocks[index].Part, blocks[index].Region.MinY, buffers, token).ConfigureAwait(false)));
     }

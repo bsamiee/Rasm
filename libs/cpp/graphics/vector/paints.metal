@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/grid.h"
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
 
@@ -11,29 +12,32 @@
     const device vector_mesh_point* const points [[buffer(9)]],
     device packed_float4* const hulls [[buffer(10)]],
     device vector_ramp_stop* const mixed_stops [[buffer(11)]],
-    device vector_mesh_point* const mixed_points [[buffer(12)]],
-    const uint index [[thread_position_in_grid]]) {
-    const vector_paint paint = paints[index];
+    device vector_mesh_point* const mixed_points [[buffer(12)]]) {
+    const uint2 at = grid_position();
+    const vector_paint paint = paints[at.x];
     const Paint_blend blend{view.encoding, paint.interpolation};
     const auto entered = [&](const packed_float4 color) { return packed_float4(blend.entered(float4(color))); };
-    const bool ramp = paint.kind == vector_paint_kind_linear || paint.kind == vector_paint_kind_radial || paint.kind == vector_paint_kind_conic;
-    fold(Steps<vector_stop_limit>(ramp ? paint.count : 0U), float4(0.0F), [&](const uint step, const float4 held) {
-        const vector_stop stop = stops[paint.first + step];
-        device vector_ramp_stop* const mixed = mixed_stops + paint.first + step;
+    const uint first = at.y * uint(vector_ramp_window);
+    const uint count = vector_paint_has_ramp(paint.kind) ? metal::min(metal::subsat(paint.count, first), uint(vector_ramp_window)) : 0U;
+    const vector_ramp_stop previous = first > 0U && count > 0U ? mixed_stops[paint.first + first - 1U] : vector_ramp_stop{};
+    fold(Steps<vector_ramp_window>(count), previous, [&](const uint index, const vector_ramp_stop prior) {
+        const uint step = first + index;
+        const vector_stop stop = stops[paint.source + step];
         const float4 color(entered(stop.color));
-        const float4 before = step > 0U ? held + (stop.position - mixed[-1].position) * blend.between(float4(mixed[-1].color), color, 0.5F) : held;
-        *mixed = {packed_float4(color), packed_float4(before), stop.position};
-        return before;
+        const float4 sum = step > 0U ? float4(prior.before) + (stop.position - prior.position) * blend.average(float4(prior.color), color, float2(0.0F, 1.0F)) : float4(0.0F);
+        const vector_ramp_stop mixed{packed_float4(color), packed_float4(sum), stop.position};
+        mixed_stops[paint.first + step] = mixed;
+        return mixed;
     });
     const bool mesh = paint.kind == vector_paint_kind_mesh;
     each(Steps<vector_mesh_point_limit>(mesh ? paint.count : 0U), [&](const uint step) {
-        const vector_mesh_point point = points[paint.first + step];
+        const vector_mesh_point point = points[paint.source + step];
         mixed_points[paint.first + step] = {point.position, point.leading, point.top, point.trailing, point.bottom, entered(point.color)};
     });
     const uint2 patches = mesh_patches(paint);
     const Hull_levels levels = Hull_levels::of(mesh ? metal::min(patches.x * patches.y, uint(vector_patch_limit)) : 0U);
-    device packed_float4* const own = hulls + uint(vector_hulls_a_point) * paint.first;
-    each(Steps<vector_patch_limit>(levels.counts[0]), [&](const uint step) { own[step] = packed_float4(mesh_patch(paint, points, uint2(step % patches.x, step / patches.x)).hull()); });
+    device packed_float4* const own = hulls + (mesh ? size_t(vector_hulls_a_point) * paint.first : 0U);
+    each(Steps<vector_patch_limit>(levels.counts[0]), [&](const uint step) { own[step] = packed_float4(mesh_patch(paint, mixed_points, uint2(step % patches.x, step / patches.x)).hull()); });
     each(Steps<2U>(), [&](const uint below) {
         constexpr uint children = vector_hull_children;
         const device packed_float4* const held = own + levels.starts[below];
@@ -45,4 +49,25 @@
                 }));
         });
     });
+}
+
+[[kernel]] void vector_mesh_colors(constant vector_view& view [[buffer(0)]],
+    const device vector_shape* const shapes [[buffer(1)]],
+    const device vector_placement* const placements [[buffer(2)]],
+    const device vector_tile* const tiles [[buffer(3)]],
+    constant vector_layer_request& request [[buffer(6)]],
+    const device vector_paint* const paints [[buffer(7)]],
+    const device vector_mesh_point* const points [[buffer(9)]],
+    const device packed_float4* const hulls [[buffer(10)]],
+    device uint* const areas [[buffer(11)]]) {
+    const uint2 pixel = request.origin + grid_position();
+    const vector_placement placement = placements[request.shape];
+    const vector_shape shape = shapes[request.shape];
+    const vector_tile tile = tiles[outline_tile(placement, pixel / view.tile_size)];
+    const vector_paint paint = paints[shape.paint];
+    const Paint_coordinates place{scene_projection(view), transform(paint.frame)};
+    device uint* const color = areas + mesh_offset(view, placement, pixel);
+    const float4 before = request.round == 0U ? float4(0.0F, 0.0F, 0.0F, INFINITY) : layer_value(color);
+    const bool inked = tile.count > 0U || winding_filled(tile.backdrop, shape.fill_rule);
+    write_layer(color, inked ? mesh_color<vector_hull_children>(paint, points, hulls, shading::sample_position(pixel), place, request.round, before) : float4(0.0F));
 }

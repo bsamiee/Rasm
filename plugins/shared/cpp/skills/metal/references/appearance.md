@@ -10,7 +10,7 @@ Group settings by what a caller changes together. A preset is a set of values fo
 - Carry authored fields through a named layout to their use in shading, sampling, or composition
 - Supply an editable response curve when a value changes how an effect responds to position, luminance, or time
 - Keep display exposure, light intensity, and geometric coverage independent when they act at different stages
-- Apply a quality budget to sample counts and resolution, as one scaling radii or distances changes an effect's look on battery
+- Spend a quality budget on sample counts and resolution. Scaling physical radii or distances changes the authored effect
 - Bind values that change during interaction as uniforms, per-element data, or textures according to their rate of variation
 - Put algorithm choices that change resources or execution stages in the pass that selects their pipeline
 
@@ -18,15 +18,14 @@ Group settings by what a caller changes together. A preset is a set of values fo
 
 Define a domain before generating candidates. State what controls candidate spacing, what selects candidates, and what changes the appearance of a selected candidate.
 
-- Compute expected population from candidate density and the integral of occupancy over the authored domain
-- Generate an explicit population for exact counts and choose its feasible extent and spacing together
+- Integrate candidate density times acceptance probability over the domain for the expected count. Overlap changes the area covered
+- For an exact count, select that many distinct feasible sites. Independent draws give an expected count with variation
 - Use a minimum-distance placement algorithm for hard spacing guarantees, including across neighboring tiles
 - Assign stable identities in domain coordinates and include the period or cohort when populations renew
-- Derive independent draws for occupancy, displacement, radius, radiance, and color from stable identities
+- Give independent quantities separate draws from the same stable identity. Share a draw when one event drives several properties
 - Thin a population by comparing its stable ranks with a varying threshold, preserving surviving identities and radiance
 - Apply low-frequency clustering to local occupancy or placement, with cluster scale separate from the spacing of members
-- Use independent radius and gain ranges when depth falloff is shared, and correlate draws only where the model calls for it
-- Derive radius and intensity bounds from each distribution endpoint and use them in both culling and evaluation
+- Bound support over the whole parameter domain. Endpoints suffice for monotone responses
 
 Radius variation in octaves scales a radius by `exp2(mix(lower, upper, draw))`. Exposure variation in stops uses the same formula for radiance but takes its own draw. The upper endpoint expands the support bound before the renderer selects candidate sites.
 
@@ -40,7 +39,7 @@ static inline auto pixel_half_extent(const metal::float2x2 jacobian) -> float2 {
 }
 ```
 
-Jacobian columns give the local change in sample coordinates per output pixel. The result bounds a transformed pixel along each sample axis. Use that bound for culling and use the full footprint for anisotropic filtering.
+Jacobian columns give the change in sample coordinates per output pixel. For an affine map the result bounds the pixel on each sample axis. Keep both columns for anisotropic filtering. For a nonlinear warp this is a local estimate. Cull against an enclosure of the whole warped region, subdividing it where a tighter bound matters.
 
 - Compute fragment derivatives before divergent evaluation and supply explicit footprints to compute kernels
 - Map texel centers through subregion transforms and carry the valid rectangle of a shared texture separately from its allocation extent
@@ -68,18 +67,18 @@ Represent emitted radiance, transmittance, and geometric coverage as distinct qu
 
 ## [05]-[MATERIALS]
 
-Build a material from a reference of known physical size, in the order it formed:
-1. Read the reference before writing: feature sizes and their spread, relief depth, mean tone and its variation, and which marks belong to one event
-2. Take color, index, free path, and roughness from published measurements, and vary them within the spread of the substance
-3. List the stages that formed it, and mark each stage that reads neighbors as a pass over the relief
-4. Build height alone and light it gray at a grazing angle. Shape that fails there stays wrong under any color
-5. Derive color, roughness, moisture, and constituent from the same stages, then add films and deposits
-6. Render beside the reference at one metric scale under one light: a whole wall, a grazing view, and a close-up
-7. Fix the scale that reads as synthetic first, and match the reference's spread before adding contrast
+Use a reference of known scale to identify feature sizes, relief, tone, variation and which marks belong to one event. Record which optical values come from measurements, which fit a model and which the author chose.
 
-- Reach a variety through values alone. Varieties needing a branch show a parameter the stage lacks
-- Tile the result over a wall many times its period and look from afar, where a repeat shows first
-- Move each control to its limits. A material that breaks there has wrong limits or lost a dependence between controls
+- Order evaluation by dependency. Assembly locates a cut in raw stock before the shader samples the grain there
+- Carry one event through the affected properties. A chip cuts relief and exposes the color and roughness of the underlying constituent
+- Resample a pure field for a new footprint, as when a coat levels the ground. Order a pass boundary where neighbors need other groups' results
+- Mix lobe parameters by their contributors. An uncovered region changes coat coverage and leaves the thickness over covered regions intact
+- Keep discrete identity separate from optical mixtures. A minority of flakes can supply every glint
+
+- Compare at matching metric scales and lighting. Grazing light isolates relief, distance exposes tiling, and close views show individual marks
+- Fix the scale that reads as synthetic first, and match the reference's spread before adding contrast
+- Small views expose filtering faults. Extreme settings expose incorrect limits or missing dependencies between controls
+
 ## [06]-[TIME]
 
 Use elapsed scene time for authored motion, frame duration for integration, and jitter for sampling. Keep input time and distribution identities independent for a static field.
@@ -90,7 +89,6 @@ Use elapsed scene time for authored motion, frame duration for integration, and 
 - Reject history at disocclusions and reset it when the projection or scene continuity changes
 - Hold flicker, strobes, and lightning steady under the system setting against flashing (`accessibilityDimFlashingLights`)
 - Clamp reused history against the current neighborhood in a compatible linear domain when lighting or coverage changes
-- Rotate history after its producing submission commits and invalidate history from a failed submission
 
 ## [07]-[ENTRY_POINTS]
 

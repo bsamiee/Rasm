@@ -29,7 +29,7 @@ let package = Package(
                 .product(name: "EffectsLayout", package: workspaceIdentity), .product(name: "Rendering", package: workspaceIdentity), .product(name: "SchedulingLayout", package: workspaceIdentity),
                 .product(name: "ShadingLayout", package: workspaceIdentity), .product(name: "VectorLayout", package: workspaceIdentity)
             ], path: "Benchmarks/MetalBenchmarks",
-            swiftSettings: [.defaults, .unsafeFlags(["-Xcc", "-std=c2y", "-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])],
+            swiftSettings: [.defaults, .unsafeFlags(["-Xcc", "-std=c2y", "-Xcc", "-I\(workspace.appending(path: "libs/cpp").path(percentEncoded: false))", "-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-fatal_warnings"]), .linkedFramework("Metal"), .linkedFramework("MetalFX"), .linkedFramework("CoreGraphics")],
             plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
     ])

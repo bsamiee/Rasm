@@ -64,8 +64,6 @@ static_assert(sizeof(fluid_source) == 120U && alignof(fluid_source) == 8U && __b
 static_assert(sizeof(fluid_parameters) == 96U && alignof(fluid_parameters) == 4U && __builtin_offsetof(fluid_parameters, density) == 56U);
 static_assert(sizeof(fluid_step) == 148U && alignof(fluid_step) == 4U && __builtin_offsetof(fluid_step, time) == 132U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
 
 struct Flow {
@@ -94,6 +92,8 @@ struct Flow {
     }
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 template <typename Read>
 [[gnu::always_inline]] static inline auto limited(const Grid grid, const float3 place, const Read read) {
 
@@ -112,7 +112,7 @@ template <typename Read>
 }
 
 static inline auto active_time(const fluid_source source, const float time, const float interval) -> float {
-    return metal::max(metal::min(source.active.y, time + interval) - metal::max(source.active.x, time), 0.0F);
+    return metal::max(metal::min(source.active.y - time, interval) - metal::max(source.active.x - time, 0.0F), 0.0F);
 }
 
 static inline auto supplied(const fluid_source source, const float3 point, const float width, const float time, const float active) -> float {
@@ -120,7 +120,5 @@ static inline auto supplied(const fluid_source source, const float3 point, const
     const auto patchy = [&] { return metal::saturate(1.0F - source.variation * (0.5F - gradient_noise(float4(point / source.patch, time / source.patch_life), source.seed))); };
     return share > 0.0F && source.variation > 0.0F ? share * patchy() : share;
 }
-
-static inline auto approached(const float rate, const float interval) -> float { return 1.0F - metal::exp(-rate * interval); }
 
 #endif

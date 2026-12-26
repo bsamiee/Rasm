@@ -20,13 +20,28 @@ public struct FilmStock: Equatable, Sendable {
         self.texels = texels
     }
 
-    public static func developed(_ process: FilmProcess, measured stocks: [MeasuredFilm] = [], into table: any MTLTexture) throws(RenderingError) -> Pass {
+    public static func developed(_ process: FilmProcess, measured stocks: [MeasuredFilm] = [], lab: FilmLab? = nil, into table: any MTLTexture) throws(RenderingError) -> Pass {
         try requireTable(table)
+        let settings = try settings(for: process, measured: stocks)
+        return lab.map { ImageGPU.kernel("film_lab_tables", into: table, reading: [], buffers: [settings, .value($0)]) }
+            ?? ImageGPU.kernel("film_tables", into: table, reading: [], buffers: [settings])
+    }
+
+    public static func captured(_ radiantExposure: any MTLTexture, by process: FilmProcess, measured stocks: [MeasuredFilm] = [], into layers: any MTLTexture) throws(RenderingError) -> Pass {
+        try RenderingError.require(radiantExposure.textureType == .type2DArray, .textureType(.type2DArray))
+        try RenderingError.require(layers.textureType == .type2D, .textureType(.type2D))
+        try RenderingError.require(radiantExposure.device === layers.device, .sameDevice)
+        try ImageGPU.requireDisjoint([radiantExposure], from: layers)
+        let settings = try settings(for: process, measured: stocks)
+        return ImageGPU.kernel("film_spectral_capture", into: layers, reading: [radiantExposure], buffers: [settings])
+    }
+
+    private static func settings(for process: FilmProcess, measured stocks: [MeasuredFilm]) throws(RenderingError) -> Pass.Argument {
         let measured: [FilmStockCode] = [process.camera, process.print].filter { $0 == .measured }
         try RenderingError.require(measured.count == stocks.count, .parameters)
         let record: [UInt8] = withUnsafeBytes(of: process) { unsafe Array($0) }
         let layers: [UInt8] = stocks.withUnsafeBytes { unsafe Array($0) }
-        return ImageGPU.kernel("film_tables", into: table, reading: [], buffers: [.bytes(record + layers)])
+        return .bytes(record + layers)
     }
 
     static func requireTable(_ table: any MTLTexture) throws(RenderingError) {

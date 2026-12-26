@@ -1,11 +1,11 @@
 ---
 name: test
-description: "Use when writing, fixing, reviewing, or rebuilding tests and their infrastructure or choosing what to test next, covering oracles, cases, doubles, fixtures, suite layout, and fault injection"
+description: "Use when designing, reviewing, or rebuilding tests and their infrastructure, covering independent expectations, cases, fixtures, suite layout, and deliberate fault studies"
 ---
 
 # [CODE_TEST]
 
-Tests are detectors: each answers whether one behavior is correct, turns red when it is wrong, and stays green when it is right, whatever happens to code structure. Reading an implementation and asserting what it does is the cheapest way to a passing test, and that test agrees with every fault in code it was copied from. Work starts at a behavior's source of truth, chooses what decides pass or fail before test code exists, and ends when each test was seen red for a named reason.
+Tests detect incorrect behavior through an interface callers use. Start with the source of expected behavior and choose what decides pass or fail before writing assertions. A test copied from the implementation shares its mistakes. The task and project rules determine when to edit tests. The execution owner runs the suites for the combined change.
 
 - Use `<language>:testing` for runners, harnesses, and assertion members
 - Use `code:benchmark` for cost claims
@@ -19,55 +19,36 @@ Tests are detectors: each answers whether one behavior is correct, turns red whe
 
 ## [01]-[DETECTOR]
 
-Passing tests prove only that they ran. Lines count as checked when some assertion would fail if their result changed. Each property below is lost in a way a reader can see:
+Passing results cover only the cases that ran and the outcomes their assertions distinguish.
 
 | [INDEX] | [PROPERTY]  | [HOLDS_WHEN]                                     | [LOST_WHEN]                                                         |
 | :-----: | :---------- | :----------------------------------------------- | :------------------------------------------------------------------ |
 |  [01]   | Sensitivity | Wrong behavior turns test red                    | Expected value has no source outside code, or no assertion runs     |
 |  [02]   | Specificity | Correct rewrite of internals leaves test green   | Test reads call order, private members, or incidental wording       |
 |  [03]   | Signal      | Same code, same verdict, failure names its input | Verdict varies between runs, or failure hides which input broke     |
-|  [04]   | Cost        | Test runs inside edit loop                       | Suite is skipped while editing, unrelated changes force a test edit |
+|  [04]   | Cost        | Setup and run cost fit the behavior at stake     | Setup dominates, or unrelated changes force a test edit            |
 
-## [02]-[SEQUENCE]
-
-Task decides where work enters:
+## [02]-[TASK]
 
 | [INDEX] | [TASK]                      | [ENTRY]                                                    |
 | :-----: | :-------------------------- | :--------------------------------------------------------- |
-|  [01]   | New behavior                | Steps in order, each test before its implementation        |
-|  [02]   | Bug fix                     | Test red on bug before any fix, kept afterward as guard    |
-|  [03]   | Existing code, source known | Steps in order, red at step 8 from a break in production   |
-|  [04]   | Existing code, no source    | Characterization before any change                         |
+|  [01]   | New behavior                | Derive expectations from the intended contract             |
+|  [02]   | Bug fix                     | Use a case that distinguishes the bug from the correct result |
+|  [03]   | Existing code, source known | Derive expectations independently of production code       |
+|  [04]   | Existing code, no source    | Characterize behavior where a change needs a baseline      |
 |  [05]   | Red test                    | Cause explained from source before any edit                |
 |  [06]   | Flaky test                  | Uncontrolled input found and fixed where it enters         |
-|  [07]   | Next test not chosen        | Worth, then steps in order for the behavior it ranks first |
+|  [07]   | Next test not chosen        | Find consequential failures that existing tests would miss |
 
-1. Source: read specification, issue, documentation, worked example, or user's statement of behavior before reading or writing implementation
-2. Contract: state each behavior as precondition, action, and postcondition at an interface callers use, and ask the user about undecided cases
-3. Worth: test behavior that holds a decision, and skip code with none, facts a type checker proves, dependency internals, and covered behavior
-4. Scope: choose the lowest scope where behavior is observable and keep every collaborator inside it real
-5. Oracle: choose what decides pass or fail, strongest available, before test code exists
-6. Cases: list partitions and boundaries from the source, one case per partition
-7. Test: write one test and name the production change that turns it red, a test with none is rebuilt around observable behavior
-8. Red: run it and read its failure, which must come from the missing or broken behavior it names
-9. Green: write only code the red test demands, and leave the test as written
-10. Next: return to step 7 with one more case, chosen from what the last cycle showed
-11. Form: once cases share a shape, raise them to a table, property, or fixture
+Use the smallest scope where a caller can observe the behavior. Keep collaborators real within that scope. Substitute a peer at a slow, nondeterministic, or external boundary when the behavior under study permits it.
 
-Scope is drawn around one behavior, at the point a caller can observe it, and can span more than one class or function. Use a double only where code meets something slow, nondeterministic, or outside its process. When one fault fails many tests, narrow scope to locate it and keep collaborators real.
+Distinguish compilation and setup from case selection, execution, and the assertion that observed the outcome. A failure establishes sensitivity to a fault when that fault reached the assertion and caused the failure. Resolve disagreements against the source of the contract.
 
-Tests that pass before their implementation exists check behavior that was already there, or check nothing: rewrite them until they fail. When a test fails after step 9, decide from its source whether code or test is wrong, then fix code, or rewrite the test for a contract that changed on purpose. Expected values change only when their source changes.
-
-Tests written in bulk before any code describe imagined behavior and lock in structure before anything was learned. Each test is a tracer bullet: its result shows where to aim the next one.
-
-Repeated runs of a flaky test locate its uncontrolled input:
-- Red when repeated alone -> input sits inside the test or code (clock, random source, iteration order, race)
-- Red only beside other tests -> tests share a resource (port, path, environment, global, table)
-- Red only on a loaded or slower machine -> a wait or deadline stands in for an event
+For intermittent failures, use the circumstances to guide diagnosis. A failure in isolation can involve time, randomness, or a race. A failure beside other tests suggests shared resources. Under load, look for deadlines standing in for events. Trace the uncontrolled input before changing the test.
 
 ## [03]-[WORTH]
 
-Tests gather where they are easy to write (pure helpers, constants, formats), and faults where code decides, changes, and meets other programs. Next test goes where a wrong answer costs most and is noticed least:
+Prioritize decisions where a wrong result would be costly and hard to notice.
 
 | [INDEX] | [SIGNAL]    | [WORTH_MORE]                                                       | [WORTH_LESS]                              |
 | :-----: | :---------- | :----------------------------------------------------------------- | :---------------------------------------- |
@@ -77,37 +58,17 @@ Tests gather where they are easy to write (pure helpers, constants, formats), an
 |  [04]   | Decisions   | Branches, limits, order, state, retries, parsing                   | Pass-through and field mapping            |
 |  [05]   | Reach       | Many callers, or callers outside the repository                    | One caller with tests through it          |
 
-1. Map: list behaviors each module decides from its entry points and source of truth, and mark each one no test asserts, modules with no suite first
-2. History: rank files by fixes and by commits that changed no test
-3. Read: open the silent commits of top files, as each that changed behavior names a decision nothing guards, and a refactor is rightly silent
-4. Rank: order marked behaviors by the table, consequence and detection before the rest
-5. Oracle: between equal behaviors take the one with a specification, a real peer, or a closed form
-6. Next: rank again after each test, moving on once each partition of a behavior is held
+Trace a consequential decision from a public entry point to the assertions that would detect a wrong result. Use past fixes to find plausible faults. A change that touched no tests can still be covered by existing assertions.
 
-```bash
-SINCE=<date> SOURCE=<source folder> TESTS='<regex of test paths>'
-git log --since="$SINCE" --name-only --format='%x01%s' | jq -Rrs --arg source "$SOURCE/" --arg tests "$TESTS" --rawfile tracked <(git ls-files) '
-  ($tracked | split("\n") | map({(.): true}) | add) as $live
-  | split("\u0001")[1:]
-  | map(split("\n") | map(select(. != "")) | {fix: (.[0] | test("\\bfix"; "i")), silent: (.[1:] | any(test($tests)) | not), file: .[1:][]})
-  | map(select((.file | startswith($source)) and (.file | test($tests) | not) and $live[.file]))
-  | group_by(.file)
-  | map({file: .[0].file, fixes: (map(select(.fix)) | length), silent: (map(select(.silent)) | length), commits: length})
-  | sort_by(-.fixes, -.silent)[]
-  | [.fixes, .silent, .commits, .file] | @tsv'
-```
-
-Columns read fixes, commits with no test changed, all commits, and path. Commits spanning much of a tree count for every file in them and say little of one.
-
-Behavior skipped as hard to test names what its code needs:
-- Decision mixed with an effect -> decision split out as a function over values, the effect run once against its real dependency
+When a behavior is difficult to observe, trace the difficulty to its cause.
+- Decision mixed with an effect -> separate the pure decision from the boundary that performs the effect
 - Collaborator outside the process -> real engine, or scripted peer on loopback
 - Outcome no interface exposes -> signal its callers need as well (status, event, returned value), added to the interface
 - Construction needing many objects -> parts the behavior reads passed in as parameters
 
 ## [04]-[ORACLE]
 
-Oracles decide pass or fail. Left unchosen, an oracle defaults to what code returned when run, which can only confirm. Use the strongest row available:
+Choose an oracle that distinguishes the required result from a plausible fault. Use independent evidence for each claim.
 
 | [INDEX] | [ORACLE]        | [FORM]                                                                               |
 | :-----: | :-------------- | :----------------------------------------------------------------------------------- |
@@ -117,22 +78,20 @@ Oracles decide pass or fail. Left unchosen, an oracle defaults to what code retu
 |  [04]   | Property        | Fact every correct output has                                                        |
 |  [05]   | Relation        | Fact linking outputs of related inputs                                               |
 |  [06]   | Approved output | Output a person read against its input and approved                                  |
-|  [07]   | No crash        | Absence of failure, when no other row applies                                        |
+|  [07]   | No crash        | Absence of failure when survival itself is the specified property                    |
 
-- Write expected values in a form unlike the computation under test: a literal in another notation, a hand-worked value, a specification vector
-- Write each expected value before the first run, as one typed after a run printed it is a pin under any label
-- Settle a first run that disagrees from the source before touching either side, as that disagreement is what the test exists to find
-- Give inputs distinct, non-default, asymmetric values, a reused, swapped, reversed, or echoed input then changes the result
-- Take one side of each comparison from outside the library under test, as its inverse, distance, or parser shares its misreadings
-- Derive tolerances and limits from a stated precision, a representation's step, or input size, as a bound widened until green fits faults too
-- Run a peer in the test or record its answers by a script kept beside them, with a row per version where versions differ
+- Derive expected values from a specification, a worked example, or a trusted reference. Recorded output establishes a baseline
+- Choose distinct, asymmetric inputs that expose swapped, reversed, repeated, or echoed values
+- Derive relations from the contract. For wire compatibility, use an external example to expose errors shared by both halves of a round trip
+- Derive tolerances and limits from stated precision, representation, or input size. Revisit the derivation when the precision requirement changes
+- Compare a peer on the same inputs and settings. Keep the source and relevant version with recorded answers
 - Give unknown and refused answers expected values of their own, as a comparison skipping them passes code that always abstains
 - Test an algorithm's cost by counting work (comparisons, calls) against the bound it gives, on input where a worse growth order breaks it
 - With no specified value, take a weaker independent row before recorded output
 
 ## [05]-[CASES]
 
-Happy path is one partition. Faults sit at limits, empty inputs, and error paths:
+Choose cases that distinguish different required outcomes. At a documented saturation point, compare values on either side with the specified result. At a per-call work limit, make the first item beyond the limit change the expected result. A constant result there can hide dropped input.
 
 | [INDEX] | [FORM]                                                                | [SIGN_OF_FAILURE]                                      |
 | :-----: | :-------------------------------------------------------------------- | :----------------------------------------------------- |
@@ -141,107 +100,53 @@ Happy path is one partition. Faults sit at limits, empty inputs, and error paths
 |  [03]   | Zero, one, and many, each form of empty its own case                  | One "empty" case for null, empty, missing, and blank   |
 |  [04]   | Each sub-condition decides one case's outcome alone                   | Compound condition met by all-true and all-false cases |
 |  [05]   | Negative case names its rejection: error kind, message key, or branch | Deleting its guard leaves test green                   |
-|  [06]   | New code path adds rows to its behavior's table                       | Optimization merged with no row routed through it      |
+|  [06]   | Distinct supported paths exercise the same public contract            | All cases exercise only the default path              |
 |  [07]   | Setup asserts it reached its partition (change made before rollback)  | Empty result equals empty expectation                  |
 |  [08]   | Silence has a control: one changed input, and the event is seen       | Nothing happened, and nothing could have               |
-|  [09]   | Failure injected at each step in turn until a run completes untouched | One failure point picked by hand                       |
+|  [09]   | Each distinct failure outcome follows from a reachable input or effect | Failure case has no connection to the public outcome   |
 |  [10]   | Option left out has a row of its own                                  | Every row states the option, its default never read    |
 
 Assert message text only when code under test owns it and users read it.
 
 ## [06]-[TESTS]
 
-Each test reads as a specification of one behavior: arrange, act once, assert, with its distinguishing input, action, and expected outcome visible in its body:
+Show the distinguishing input, action, and expected outcome together. For stateful behavior, include the sequence of actions that creates the state.
 
 | [INDEX] | [FORM]                                                    | [SIGN_OF_FAILURE]                                              |
 | :-----: | :-------------------------------------------------------- | :------------------------------------------------------------- |
 |  [01]   | Name states behavior and condition                        | Name states mechanism, a package, an issue number, a counter   |
 |  [02]   | One behavior, as many assertions as it needs              | Failure leaves open which behavior or input broke              |
 |  [03]   | Read-back through a caller's interface or a second client | Production member only tests call, private field               |
-|  [04]   | Whole result compared once                                | Fields picked one by one, rest free to be wrong                |
+|  [04]   | Compare the complete promised result                      | Relevant fields omitted or incidental details asserted         |
 |  [05]   | Case name or fixture path names an outside value's source | Literal no reader can trace                                    |
 |  [06]   | Failure prints input from case data, then got and want    | Row index, hand-typed label, `expected true`                   |
 |  [07]   | Logic enumerates inputs or derives cases from an oracle   | Loop or branch recomputes expected value or picks an assertion |
 |  [08]   | Clock, random source, locale, zone, order, network fixed  | Retry, raised threshold, or skip added after a flaky run       |
-|  [09]   | Unordered results compared as sets or sorted              | Assertion on iteration order no contract states                |
+|  [09]   | Compare unordered results with their required multiplicity | Set comparison hides lost or duplicated entries                |
 |  [10]   | Fake blocks until released, test waits for idle tasks     | Sleep or poll loop deciding task order                         |
-|  [11]   | Runner lists the added test by name                       | Name absent from its run, "not applicable" reported as a pass  |
+|  [11]   | Selected case ran and reached its assertion                | Discovery, skip, or empty selection reported as a pass        |
 |  [12]   | Setup names only what decides its result                  | Reader cannot tell which setup an outcome depends on           |
 
-Assert on internals only for a property no interface exposes, in a separate file that states why. Waiting for idle tasks lets a test assert absence exactly, which a poll with a timeout cannot.
+Isolate assertions about required internal properties that callers cannot observe. For an absent event, wait until all producers have completed and show that the same observer receives the event under a triggering input.
 
 ## [07]-[STRUCTURE]
 
-State mechanics once and keep every case written out with its data visible:
-- Split cases that differ in kind into separate tables or tests, a mode column turns into branches inside the loop
-- Read the installed runner's docs and use its parametrization, subtests, fixtures, diff matchers, and traces before writing assertions
-- Start builder defaults empty and let each test opt in to what decides its result
+Keep case data and independent expectations visible. Use the runner's tables, fixtures, subtests, and matchers when cases share the same action and assertion. Separate cases that require different test logic.
 
-Files follow the code they test:
-- One suite covers one module, at that module's path in the test tree and under its name
-- Shared support modules hold construction and harness alone, with expected values staying in their tests or a case set backends share
+Group tests where callers look for the behavior. Keep shared construction and harness code separate from expected results. Backends implementing one contract can share its cases.
 
 ## [08]-[BREAKS]
 
-Breaks show what a test detects: one deliberate fault in production code, and an assertion that turns red for it. Tests of existing code, tests never seen red, and oracles relaxed against a false positive each take one:
-1. Name: state a fault the source rules out before running anything (`>` for `>=`, wrong branch, dropped effect, swapped arguments, removed guard)
-2. Apply: edit production code, or revert a bug's fix with its tests kept, as an imagined break proves nothing
-3. Read: run tests claiming that behavior and read each failure, as red counts from an assertion on behavior alone, never a compile or setup step
-4. Restore: put code back from a copy taken before the break, as a checkout from version control drops uncommitted edits
+For work that explicitly calls for deliberate faults, the execution owner chooses a fault the public contract rules out and applies it where the run cannot affect concurrent edits or builds. A result counts when the intended behavior assertion fails. Keep transient mutations out of the delivered source.
 
-Files other sessions build or read take their breaks in a separate worktree.
-
-Mutation tools generate breaks where a language has one, and their survivors are read one by one:
+When the task uses a mutation tool, interpret surviving mutations against the contract.
 - Survivor at a limit or branch its source states -> case on each side of that limit, asserted at an interface
-- Survivor changing no observable result -> equivalent code, left or simplified in production
-- Survivor in code no source explains -> behavior put to the user, or code deleted
+- Survivor with no observed difference -> distinguish a missed path or weak assertion from a change that is equivalent for every permitted input
+- Survivor in code no source explains -> determine whether a caller relies on the behavior before proposing its removal
 - Survivors killed by asserting a line's internals turn into coupled tests, and a score raised by them measures nothing
 
-Breaks say nothing of a wrong expected value, as tests copied from faulty code catch breaks too, so expected values are checked against their source apart from breaks.
+Deliberate faults can expose weak assertions. Expected values still need an independent source.
 
 ## [09]-[INDEPENDENCE]
 
-Code and test written from one mental model share its mistakes. Each test needs one row below to be independent of its code's author, and rows 01 to 05 need no second agent:
-
-| [INDEX] | [DIFFERENT]     | [OBTAINED_BY]                                                            |
-| :-----: | :-------------- | :----------------------------------------------------------------------- |
-|  [01]   | Source of truth | Cases and expected values fixed at steps 1 to 6                          |
-|  [02]   | Time            | Test red before its implementation exists                                |
-|  [03]   | Mechanism       | Generated inputs under a property, relation, or reference                |
-|  [04]   | Mechanism       | Applied break as proof a test can fail                                   |
-|  [05]   | Mechanism       | Comparison with a real peer, trusted implementation, or previous version |
-|  [06]   | Author          | Contract below                                                           |
-
-Delegating to another agent adds a different author only when the request is the contract below. Prompts written for the occasion carry their writer's reading of implementation, choice of cases, and expected values, and come back confirming them:
-
-```xml
-<request>{{REQUEST}}</request>
-<behavior_source>
-{{BEHAVIOR_SOURCE}}
-</behavior_source>
-<public_interface>
-{{PUBLIC_INTERFACE}}
-</public_interface>
-<tests>{{TEST_PATH}}</tests>
-<run>{{TEST_COMMAND}}</run>
-<rules>
-Sender wrote or read the implementation. Sender's expected values, case list, and reasoning are withheld on purpose: a verdict that shares them shares their mistakes.
-Derive every behavior, case, and expected value from behavior_source. Where behavior_source leaves a case open, return it as unspecified and take no answer from code.
-When request is author: write tests at tests through public_interface before opening any implementation file, then run them. Leave a test that fails against the implementation unchanged, leave the implementation unchanged, and return the disagreement.
-When request is critique: read tests at tests. For each test, name one production change that must turn it red, apply it, run the test, and restore the code. Compare each expected value with behavior_source, never with what the code returns.
-When run is sender: run nothing and return each break as an edit with the test it must turn red.
-</rules>
-<result>
-Per test: name, behavior, source of its expected value, break, and its result under that break.
-Then: behaviors in behavior_source with no test, unspecified cases, disagreements between tests and implementation.
-</result>
-```
-
-- Send: fill slots and send the block whole to a fresh agent, adding no text outside slot values; a fork inherits its sender's conversation
-- `{{REQUEST}}`: `author` or `critique`
-- `{{BEHAVIOR_SOURCE}}`: specification text or paths, copied whole, with no paraphrase and no line derived from implementation
-- `{{PUBLIC_INTERFACE}}`: signatures, commands, or endpoints, without bodies
-- `{{TEST_PATH}}`: where tests are written or read
-- `{{TEST_COMMAND}}`: their run command, or `sender` when the sending session runs suites and applies returned breaks
-- Absent source: code with no source to copy has no independent author, and takes characterization
-- Disagreement: a returned test red against implementation is settled from its source, an edit that turns it green discards its independence
+For independent authorship or review, give the reader the goal, behavior source, public interface, and relevant test paths. Let them derive cases and expected values before sharing a proposed answer. Leave unspecified cases open for the contract owner. Where no source specifies an existing result, label a recorded result as characterization.

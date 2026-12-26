@@ -1,6 +1,14 @@
 {
     "material_weave": {
-        "hessian": { "warp": { "yarn": "jute", "pitch": 0.00156, "crimp": 0.5, "compression": 0.5 }, "weft": { "yarn": "jute", "pitch": 0.00143, "crimp": 0.5, "compression": 0.5 }, "ground": { "crossings": [9], "ends": 2, "picks": 2 }, "hairs": "jute", "distortion": 0.0002, "distortion_reach": 0.02, "seed": 1 },
+        "hessian": {
+            "warp": { "yarn": "jute", "pitch": 0.00156, "crimp": 0.57, "compression": 0.6, "squeeze": 0.075 },
+            "weft": { "yarn": { "base": "jute", "diameter": 0.00076, "twist": 78.0 }, "pitch": 0.00143, "crimp": 0.43, "compression": 0.61, "squeeze": 0.04 },
+            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
+            "hairs": "jute",
+            "distortion": 0.00024,
+            "distortion_reach": 0.014,
+            "seed": 1
+        },
         "linen": { "warp": { "yarn": "linen", "pitch": 0.00055, "crimp": 0.5, "compression": 0.3 }, "weft": { "yarn": "linen", "pitch": 0.00073, "crimp": 0.5, "compression": 0.3 }, "ground": { "crossings": [9], "ends": 2, "picks": 2 }, "hairs": "cotton", "distortion": 0.00012, "distortion_reach": 0.02, "seed": 1 },
         "canvas": {
             "warp": {
@@ -58,11 +66,12 @@
             "warp": {
                 "yarn": {
                     "fiber": "cotton",
-                    "color": [0.012, 0.017, 0.031],
+                    "color": [0.019, 0.027, 0.047],
                     "blend": [0.03, 0.042, 0.072],
                     "blend_share": 0.12,
                     "core": [0.34, 0.36, 0.37],
                     "core_share": 0.03,
+                    "dye_depth": 4e-5,
                     "diameter": 0.0004,
                     "twist": 477.0,
                     "unevenness": 0.13,
@@ -93,10 +102,11 @@
             "rise": 0.04,
             "distortion": 0.0001,
             "distortion_reach": 0.02,
-            "seed": 1
+            "seed": 1,
+            "source": "Indigo warp reflectance from PMC11127970, Table 4. Ring dye depths measured on yarn sections in Fibres and Textiles 2017/3, Table 3."
         },
         "denim_back": { "base": "denim", "reverse": 1 },
-        "denim_washed": { "base": "denim", "warp": { "yarn": { "core_share": 0.5 } } },
+        "denim_washed": { "base": "denim", "warp": { "yarn": { "abrasion": 6e-5, "core_share": 0.14 } } },
         "herringbone": {
             "warp": {
                 "yarn": { "fiber": "wool", "color": [0.15, 0.155, 0.165], "blend": [0.33, 0.31, 0.28], "blend_share": 0.3, "diameter": 0.00068, "plies": 2, "ply_press": 0.35, "ply_twist": -140.0, "twist": 210.0, "unevenness": 0.12, "reach": 0.012, "drift": 5.3, "looseness": 0.65, "shade": 0.05, "wander": 0.06 },
@@ -221,6 +231,7 @@
             "weft": {
                 "yarn": { "fiber": "silk", "color": [0.02, 0.045, 0.1], "diameter": 0.00015, "twist": 40.0, "unevenness": 0.05, "reach": 0.03, "drift": 5.3, "shade": 0.03, "wander": 0.03 },
                 "sett": { "dyes": [0, 1], "counts": [1, 1], "runs": 2 },
+                "figure_sett": { "dyes": [1, 2, 1, 3], "counts": [5, 1, 5, 1], "runs": 4 },
                 "pitch": 0.00014,
                 "crimp": 0.7,
                 "compression": 0.45,
@@ -235,7 +246,7 @@
                 ],
                 "extent": [0.05, 0.066]
             },
-            "dyes": [0.62, 0.4, 0.1],
+            "dyes": [0.62, 0.4, 0.1, 0.28, 0.15, 0.06, 0.72, 0.53, 0.2],
             "rise": 0.1,
             "seed": 1
         },

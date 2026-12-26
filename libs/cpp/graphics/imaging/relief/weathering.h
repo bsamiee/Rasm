@@ -7,7 +7,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Relief_weathering {
-    packed_float2 drift MEANING("Slope of the mean plane downhill, 0 on a floor and (0, 1) on a wall, y down");
+    packed_float2 drift PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Slope of the mean plane downhill, 0 on a floor and (0, 1) on a wall, y down");
     packed_float2 slant PARAMETER(parameter_unit_one,
         -100.0F,
         100.0F,

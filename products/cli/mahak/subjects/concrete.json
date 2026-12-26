@@ -147,10 +147,30 @@
         "formed": [
             {
                 "stage": "concrete",
-                "base": "board_marked",
-                "paste": { "cement": { "color": [0.53, 0.4335, 0.3551] }, "shade": [0.41, 0.3354, 0.2747], "shaded": 0.12, "contrast": 0.0 },
-                "form": { "fin": { "color": [0.47, 0.385, 0.315] }, "panels": { "size": [3.5975, 0.2975], "edge": { "breaks": { "share": 0.45, "size": 0.05, "slope": 0.3, "jag": 0.4, "raggedness": 0.65, "halvings": 3 } } }, "grain": 0.0004 },
-                "dressing": { "share": 0.32, "patch": 0.5, "depth": 0.003, "relief": 0.006, "pitch": 0.09, "persistence": 0.55, "aggregate": { "base": "concrete", "packing": { "volume": 0.12 } }, "exposure": { "recess": 0.0003 }, "fray": 0.28, "roughness": 0.85 }
+                "base": "spalled",
+                "paste": { "cement": { "color": [0.556, 0.456, 0.377] }, "shade": [0.485, 0.398, 0.325] },
+                "form": {
+                    "panels": { "edge": { "breaks": { "size": 0.033, "slope": 0.32, "jag": 0.45 } }, "tolerance": { "thickness": 0.001, "wander": 0.00065 } },
+                    "fin": { "color": [0.364, 0.294, 0.234] },
+                    "tooling": { "feed": { "depth": 0.00023 }, "scratches": { "depth": -0.00074 }, "erosion": 0.001 },
+                    "folds": { "length": 0.19, "width": 0.025, "depth": -0.0036, "density": 0.46 },
+                    "transfer": 0.92
+                },
+                "dressing": {
+                    "aggregate": { "packing": { "volume": 0.45, "segregation": 0.62, "patch": 0.21 } },
+                    "exposure": { "recess": 0.00145, "fillet": 0.00032, "hold": 0.17, "hold_spread": 0.09, "gap": 0.00035, "loosening": 0.16 },
+                    "air": { "volume": 0.011 },
+                    "depth": 0.0036,
+                    "relief": 0.0026,
+                    "pitch": 0.034,
+                    "persistence": 0.57,
+                    "share": 0.26,
+                    "patch": 0.37,
+                    "fray": 0.53,
+                    "tearing": 0.85,
+                    "draw": 0.24,
+                    "roughness": 0.9
+                }
             }
         ]
     },
@@ -163,7 +183,13 @@
                 "stage": "concrete",
                 "base": "board_marked",
                 "paste": { "cement": { "color": [0.371, 0.3466, 0.3138] }, "shade": [0.28, 0.2616, 0.2368], "laitance": 0.3 },
-                "form": { "panels": { "size": [3.595, 0.495], "joint": [0.005, 0.005], "depth": 0.02, "edge": { "breaks": { "share": 0.25, "size": 0.02, "slope": 0.4, "jag": 0.3, "raggedness": 0.6, "halvings": 3 } } }, "joint": { "recess": 0.014 }, "fin": { "color": [0.12, 0.11, 0.1] }, "grain": 0.0, "saw": 0.0 },
+                "form": {
+                    "panels": { "size": [3.595, 0.495], "joint": [0.005, 0.005], "depth": 0.02, "edge": { "breaks": { "share": 0.25, "size": 0.02, "slope": 0.4, "jag": 0.3, "raggedness": 0.6, "halvings": 3 } } },
+                    "joint": { "recess": 0.014 },
+                    "fin": { "color": [0.12, 0.11, 0.1] },
+                    "transfer": 0.0,
+                    "thirst": 0.0
+                },
                 "dressing": { "air": { "volume": 0.03 }, "share": 0.3, "patch": 0.3, "depth": 0.0015, "relief": 0.0015, "pitch": 0.02, "persistence": 0.65, "aggregate": "concrete", "exposure": { "recess": 0.0004 }, "fray": 0.3 }
             },
             { "stage": "spots", "base": "ironstone", "color": [0.44, 0.33, 0.22], "dark": [0.33, 0.24, 0.16], "opacity": 0.55, "size": 0.02, "share": 0.12, "relief": 0.0, "raggedness": 0.35, "grading": 0.6, "halvings": 3 }

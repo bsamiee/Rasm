@@ -36,7 +36,7 @@ internal static class Painting {
         KernelDispatch Stage(string entry, long taps) => Parameters.Of(new Watercolor {
             water = wash.Water, unevenness = wash.Unevenness, wavelength = wash.Wavelength, staining = wash.Staining, flow = wash.Flow, spreading = wash.Spreading,
             relief = wash.Relief, drying = wash.Drying, rim = wash.Rim, settling = wash.Settling, granulation = wash.Granulation, ending = wash.Ending, bare = wash.Bare,
-            paper_repeat = wash.PaperRepeat, paper_angle = (float)wash.PaperTurn.Radians, seed = wash.Seed,
+            paper_repeat = wash.PaperRepeat, paper_angle = (float)wash.PaperTurn.Radians, seed = wash.Seed, paper_white = wash.PaperWhite, scattering = wash.Scattering,
         }).Called(entry, taps) with { Constants = [((int)InternalMetalTypes.region_constant_numbers, wash.Regions.IsSome.Flag)] };
         return (from valid in IO.lift(Fault.Unless(
                     wash.Steps is >= 0 and <= 512 && wash.Wavelength is >= 1f and < float.PositiveInfinity && wash.PaperRepeat is > 0f and < float.PositiveInfinity
@@ -54,7 +54,7 @@ internal static class Painting {
                     from freed in IO.lift(held.Floating.Free)
                     from released in IO.lift(held.Settled.Free)
                     select (Floating: next, Settled: settled))
-                from drawn in target.Scope.Dispatch("watercolor_dried", target.Destination, [target.Source, dried.Floating, dried.Settled], 3L)
+                from drawn in target.Scope.Dispatch(Stage("watercolor_dried", 3L), target.Destination, [target.Source, dried.Floating, dried.Settled])
                 select drawn).Bracket();
     }
 

@@ -24,14 +24,28 @@ struct Blur {
     float width;
     float shoulder;
 
-    static auto of(const float2 across, const float variance) -> Blur {
+    auto variance() const -> float { return width * width * (1.0F + 24.0F * shoulder) / 12.0F; }
+
+    template <typename T>
+    static auto of(const T x, const T y, const T variance) {
+        struct Width {
+            T width;
+            T shoulder;
+        };
+
         constexpr float normal = 3.0F;
         constexpr float box = 1.8F;
-        const float2 squared = across * across;
-        const float total = metal::max(12.0F * variance, squared.x + squared.y);
-        const float kurtosis = normal - (normal - box) * safe_div(metal::dot(squared, squared), total * total);
-        const float reach = (5.0F * box + metal::sqrt(box * (25.0F * box - 9.0F * kurtosis))) / kurtosis;
-        return {metal::sqrt(total / reach), (reach - 1.0F) / 24.0F};
+        const T total = metal::max(12.0F * variance, x * x + y * y);
+        const T along = safe_div(x * x, total);
+        const T down = safe_div(y * y, total);
+        const T kurtosis = normal - (normal - box) * (along * along + down * down);
+        const T reach = (5.0F * box + metal::sqrt(box * (25.0F * box - 9.0F * kurtosis))) / kurtosis;
+        return Width{metal::sqrt(total / reach), (reach - 1.0F) / 24.0F};
+    }
+
+    static auto of(const float2 across, const float variance) -> Blur {
+        const auto span = of(across.x, across.y, variance);
+        return {span.width, span.shoulder};
     }
 
     template <typename Integral>
@@ -42,15 +56,16 @@ struct Blur {
     }
 };
 
+template <typename T>
 struct Response {
-    float level;
-    float rate;
-    float bend;
-    float energy;
-    float steepness;
+    T level;
+    T rate;
+    T bend;
+    T variance;
+    T slope_variance;
 };
 
-// --- [PLACES]
+// --- [SAMPLING_DOMAINS]
 
 template <int Rank, int N, bool Filtered = false, bool Tiled = false>
 struct Place {
@@ -67,18 +82,18 @@ struct Place {
 
     // --- [DOMAINS]
 
-    auto moved(const Dual_vector<lanes, N> next) const -> Place { return {next, pixel, period, stream, phase}; }
+    [[gnu::always_inline]] auto moved(const Dual_vector<lanes, N> next) const -> Place { return {next, pixel, period, stream, phase}; }
 
-    auto branched(const uint index) const -> Place { return {at, pixel, period, branch(stream, index), phase}; }
+    [[gnu::always_inline]] auto branched(const uint index) const -> Place { return {at, pixel, period, branch(stream, index), phase}; }
 
-    auto animated(const uint turns) const -> Place { return {at, pixel, period, stream, phase + turns}; }
+    [[gnu::always_inline]] auto animated(const uint turns) const -> Place { return {at, pixel, period, stream, phase + turns}; }
 
-    auto tiled(const metal::vec<int, lanes> cells) const -> Place<Rank, N, Filtered, true> { return {at, pixel, cells, stream, phase}; }
+    [[gnu::always_inline]] auto tiled(const metal::vec<int, lanes> cells) const -> Place<Rank, N, Filtered, true> { return {at, pixel, cells, stream, phase}; }
 
-    auto scaled(const metal::vec<float, lanes> frequency) const -> Place {
+    [[gnu::always_inline]] auto scaled(const metal::vec<float, lanes> frequency) const -> Place {
         if constexpr (Tiled) {
             constexpr float exact = 0x1p24F;
-            const auto periodic = period > 0;
+            const auto periodic = period > 0 && frequency != 0.0F;
             const metal::vec<float, lanes> cells = metal::clamp(metal::rint(metal::vec<float, lanes>(period) * metal::abs(frequency)), 1.0F, exact);
             const metal::vec<float, lanes> whole = metal::copysign(cells / metal::vec<float, lanes>(metal::max(period, 1)), frequency);
             return {at * metal::select(frequency, whole, periodic), pixel, metal::select(period, metal::vec<int, lanes>(cells), periodic), stream, phase};
@@ -89,41 +104,58 @@ struct Place {
 
     // --- [COMPOSITION]
 
-    auto local_place() const -> Place<Rank, lanes, Filtered, Tiled> { return {Dual_vector<lanes, lanes>::variables(at.value()), footprint(), period, stream, phase}; }
+    [[gnu::always_inline]] auto local_place() const -> Place<Rank, lanes, Filtered, Tiled> { return {Dual_vector<lanes, lanes>::variables(at.value()), footprint(), period, stream, phase}; }
 
     template <typename Generator>
-    auto local(const Generator generator) const -> Dual<N> {
+    [[gnu::always_inline]] auto local(const Generator generator) const -> Dual<N> {
         return composed<Rank>(generator(local_place()), at);
     }
 
     template <typename Lane>
-    auto vector(const Lane lane) const -> Dual_vector<lanes, N> {
+    [[gnu::always_inline]] auto vector(const Lane lane) const -> Dual_vector<lanes, N> {
         return Dual_vector<lanes, N>::made([&](const int axis) { return axis < Rank ? lane(branched(uint(axis))) : Dual<N>(); });
     }
 
-    // --- [PIXELS]
+    // --- [FOOTPRINT_FILTERING]
 
     auto footprint() const -> metal::matrix<float, 2, lanes> {
         const auto step = [&](const int side) { return lanes_of<lanes, float>([&](const int axis) { return Filtered && axis < Rank ? metal::dot(at[axis].slope, pixel[side]) : 0.0F; }); };
         return {step(0), step(1)};
     }
 
-    auto spread(const float width) const -> float4 {
+    auto spread(const float width) const -> float2 {
         const auto steps = footprint();
-        const float3 squared = float3(metal::length_squared(steps[0]), metal::length_squared(steps[1]), metal::dot(steps[0], steps[1])) / (12.0F * width);
-        return float4(squared, (1.0F + squared.x) * (1.0F + squared.y) - squared.z * squared.z);
+        const float unit = metal::rsqrt(12.0F * width);
+        const auto across = steps[0] * unit;
+        const auto down = steps[1] * unit;
+        const float trace = metal::length_squared(across) + metal::length_squared(down);
+        const auto visible = [&] {
+            const float minor_squares = unrolled<0, Rank>(0.0F, [&](const int first, const float held) {
+                return unrolled<0, Rank>(held, [&](const int second, const float sum) {
+                    const float between = first < second ? metal::fma(across[first], down[second], -across[second] * down[first]) : 0.0F;
+                    return metal::fma(between, between, sum);
+                });
+            });
+            const float determinant = 1.0F + trace + minor_squares;
+            const float remaining = float(Rank) + float(Rank - 1) * trace + float(Rank - 2) * minor_squares;
+            return float2(metal::rsqrt(determinant), remaining / (float(Rank) * determinant));
+        };
+        return trace < 1.0F / (unseen_energy * unseen_energy) ? visible() : float2(0.0F, 1.0F);
     }
 
     template <typename Evaluate>
     auto resolved(const Spectrum spectrum, const Evaluate evaluate) const -> Dual<N> {
         if constexpr (Filtered) {
-            const float4 seen = spread(spectrum.width);
-            const float share = metal::saturate(1.0F - (2.0F - (2.0F + seen.x + seen.y) / seen.w) / float(Rank));
-            const float kept = metal::rsqrt(seen.w) * metal::powr(share, spectrum.falloff);
-            const float lost = spectrum.variance * (1.0F - kept);
-            const float steepness = unrolled<0, Rank>(0.0F, [&](const int axis, const float sum) { return sum + metal::length_squared(at[axis].slope) + at[axis].slope_variance; });
-            const Dual<N> mean(spectrum.mean, 0.0F, metal::matrix<float, N, N>(0.0F), lost, lost * steepness * (0.5F + spectrum.falloff / float(Rank)) / spectrum.width);
-            return kept > unseen_energy ? mean + metal::sqrt(kept) * (evaluate() - spectrum.mean) : mean;
+            const float2 attenuation = spread(spectrum.width);
+            const float kept = attenuation.x * metal::powr(attenuation.y, spectrum.falloff);
+            const float retained = metal::sqrt(kept) * metal::smoothstep(unseen_energy, 2.0F * unseen_energy, kept);
+            const float lost = spectrum.variance * (1.0F - retained * retained);
+            const auto shape = unrolled<0, Rank>(metal::matrix<float, N, N>(0.0F), [&](const int axis, const metal::matrix<float, N, N> sum) {
+                const auto& coordinate = at[axis];
+                return sum + Dual<N>::outer(coordinate.slope, coordinate.slope) + coordinate.slope_covariance;
+            });
+            const Dual<N> mean(spectrum.mean, 0.0F, metal::matrix<float, N, N>(0.0F), lost, shape * (lost * (0.5F + spectrum.falloff / float(Rank)) / spectrum.width));
+            return retained > 0.0F ? mean + retained * (evaluate() - spectrum.mean) : mean;
         } else {
             return evaluate();
         }
@@ -135,15 +167,14 @@ struct Place {
 
     template <typename Profile>
     auto averaged(const Profile profile, const Dual<N> level) const -> Dual<N> {
-        const Response seen = profile.averaged(level.value, Blur::of(across(level), Filtered ? level.variance : 0.0F));
+        const auto seen = profile.averaged(level.value, Blur::of(across(level), level.variance));
         const Dual<N> kept = level.mapped(seen.level, seen.rate, seen.bend);
-        const float steep = metal::length_squared(level.slope);
         return {
             kept.value,
             kept.slope,
             kept.curvature,
-            metal::max(seen.energy - seen.level * seen.level, 0.0F),
-            metal::max(seen.steepness * (steep + level.slope_variance) - seen.rate * seen.rate * steep, 0.0F)
+            seen.variance,
+            level.slope_covariance * metal::fma(seen.rate, seen.rate, seen.slope_variance) + Dual<N>::outer(level.slope, level.slope * seen.slope_variance)
         };
     }
 
@@ -160,14 +191,14 @@ struct Place {
                 mean.slope,
                 mean.curvature,
                 metal::max(level.value * level.value + variance - mean.value * mean.value, 0.0F),
-                level.slope_variance + (1.0F - side * side) * metal::length_squared(level.slope)
+                level.slope_covariance + Dual<N>::outer(level.slope, level.slope * (1.0F - side * side))
             };
         };
         return variance > 0.0F ? folded() : abs(level);
     }
 };
 
-// --- [PLACEMENT]
+// --- [DOMAIN_CONSTRUCTION]
 
 template <int Rank, bool Filtered, int L>
 static inline auto placed_at(const metal::vec<float, L> point, const metal::matrix<float, 2, L> pixel) -> Place<Rank, L, Filtered> {
@@ -215,16 +246,18 @@ template <typename Shape>
 struct Profile {
     Shape shape;
 
-    auto averaged(const float x, const Blur blur) const -> Response {
+    auto averaged(const float x, const Blur blur) const -> Response<float> {
         constexpr float resolution = 0x1p-8F;
         const float finest = metal::max(resolution * shape.feature(), FLT_EPSILON / resolution * metal::abs(x));
         const auto sharp = [&] {
             const float4 at = shape.integral(x);
-            return Response{at.z, at.w, (shape.integral(x + finest).w - shape.integral(x - finest).w) / (2.0F * finest), at.z * at.z, at.w * at.w};
+            const float bend = shape.bend(x);
+            return Response<float>{at.z, at.w, bend, blur.variance() * at.w * at.w, blur.variance() * bend * bend};
         };
         const auto blurred = [&] {
             const float4 mean = blur([&](const float at) { return shape.integral(at); }, x);
-            return Response{mean.x, mean.z, mean.w, mean.y, blur([&](const float at) { return shape.steepness(at); }, x)};
+            const float power = blur([&](const float at) { return shape.steepness(at); }, x);
+            return Response<float>{mean.x, mean.z, mean.w, metal::fdim(mean.y, mean.x * mean.x), metal::fdim(power, mean.z * mean.z)};
         };
         return blur.width > finest ? blurred() : sharp();
     }
@@ -240,6 +273,8 @@ struct Ramp_shape {
     }
 
     auto steepness(const float x) const -> float { return metal::saturate(x); }
+
+    auto bend(const float) const -> float { return 0.0F; }
 };
 
 struct Step_shape {
@@ -265,6 +300,12 @@ struct Step_shape {
         const float t = metal::saturate((x - low) / span);
         return 36.0F / span * t * t * t * (1.0F / 3.0F - 0.5F * t + 0.2F * t * t);
     }
+
+    auto bend(const float x) const -> float {
+        const float span = metal::copysign(feature(), high - low);
+        const float t = (x - low) / span;
+        return t > 0.0F && t < 1.0F ? 6.0F * (1.0F - 2.0F * t) / (span * span) : 0.0F;
+    }
 };
 
 struct Wave_shape {
@@ -289,7 +330,7 @@ struct Wave_shape {
 
     auto steepness(const float x) const -> float {
         const float whole = metal::floor(x);
-        const float2 inverse = 1.0F / metal::max(float2(rise, fall), feature());
+        const float2 inverse = safe_div(float2(1.0F), float2(rise, fall));
         return metal::dot(metal::saturate((x - whole - float2(0.0F, rise + hold)) * inverse) + whole, inverse);
     }
 
@@ -307,23 +348,56 @@ struct Sine_shape {
     }
 
     auto steepness(const float x) const -> float { return 0.5F * M_PI_F * M_PI_F * x - 0.25F * M_PI_F * metal::sinpi(2.0F * x) * metal::cospi(2.0F * x); }
+
+    auto bend(const float x) const -> float { return 2.0F * M_PI_F * M_PI_F * metal::cospi(2.0F * x); }
 };
 
-struct Sigmoid_shape {
+struct Sigmoid_profile {
     float sharpness;
 
-    auto feature() const -> float { return 1.0F / sharpness; }
-
-    auto integral(const float x) const -> float4 {
-        const float ramp = sharpness * x;
-        const float root = metal::sqrt(1.0F + ramp * ramp);
-        return float4(root / sharpness, x - metal::atan(ramp) / sharpness, ramp / root, sharpness / (root * root * root));
-    }
-
-    auto steepness(const float x) const -> float {
-        const float ramp = sharpness * x;
-        const float inverse = 1.0F / (1.0F + ramp * ramp);
-        return sharpness * (0.25F * ramp * inverse * inverse + 0.375F * (ramp * inverse + metal::atan(ramp)));
+    auto averaged(const float3 x, const metal::float2x3 across) const -> Response<float3> {
+        const float3 center = sharpness * x;
+        const auto blur = Blur::of(across[0], across[1], float3(0.0F));
+        const float3 width = sharpness * blur.width;
+        const float3 variance = (across[0] * across[0] + across[1] * across[1]) / 12.0F;
+        const bool3 resolved = width > metal::max(0x1p8F * FLT_EPSILON * metal::abs(center), 0x1p-8F);
+        const auto sharp = [&] {
+            const float3 inverse = metal::rsqrt(1.0F + center * center);
+            const float3 rate = sharpness * inverse * inverse * inverse;
+            const float3 bend = -3.0F * sharpness * center * rate * inverse * inverse;
+            return Response<float3>{center * inverse, rate, bend, variance * rate * rate, variance * bend * bend};
+        };
+        const auto average = [&](const float3 span) {
+            const float3 low = center - 0.5F * span;
+            const float3 high = center + 0.5F * span;
+            const float3 left = metal::sqrt(1.0F + low * low);
+            const float3 right = metal::sqrt(1.0F + high * high);
+            const float3 product = left * right;
+            const float3 inverse = 1.0F / product;
+            const float3 sum = 1.0F / (left + right);
+            const float3 difference = 1.0F - low * high;
+            const float3 rate = metal::select(product + difference, (4.0F * center * center) / metal::max(product - difference, 1.0F), difference < 0.0F) * inverse * sum;
+            const float3 square = inverse * inverse;
+            const float3 ends = (left * left + right * right) * square;
+            const float3 angle = metal::precise::atan2(span, 1.0F + low * high) / metal::select(float3(1.0F), span, resolved);
+            const float3 rational = difference * square;
+            const float3 power = 0.25F * (rational * ends - square) + 0.375F * (rational + angle);
+            const float3 level = 2.0F * center * sum;
+            return Response<float3>{level, rate, -level * inverse * (ends + inverse), metal::fdim(1.0F - level * level, angle), metal::fdim(power, rate * rate)};
+        };
+        const auto filtered = [&] {
+            const float3 span = metal::select(float3(0.0F), width, resolved);
+            const auto inner = average(span);
+            const auto outer = average(3.0F * span);
+            const float3 share = 3.0F * blur.shoulder;
+            const auto spread = [&](const float3 a, const float3 b, const float3 delta) { return metal::mix(a, b, share) + share * (1.0F - share) * delta * delta; };
+            const float3 rate = sharpness * metal::mix(inner.rate, outer.rate, share);
+            const float3 bend = sharpness * sharpness * metal::mix(inner.bend, outer.bend, share);
+            const float3 power = spread(inner.variance, outer.variance, outer.level - inner.level);
+            const float3 steepness = sharpness * sharpness * spread(inner.slope_variance, outer.slope_variance, outer.rate - inner.rate);
+            return Response<float3>{metal::mix(inner.level, outer.level, share), rate, bend, metal::select(variance * rate * rate, power, resolved), metal::select(variance * bend * bend, steepness, resolved)};
+        };
+        return metal::any(resolved) ? filtered() : sharp();
     }
 };
 
@@ -355,13 +429,13 @@ struct Field {
     }
 
     template <typename Step>
-    auto then(const Step step) const {
-        return field_of([held = *this, step](const auto at) { return step(held(at), at); });
+    [[gnu::always_inline]] auto then(const Step step) const {
+        return field_of([held = *this, step](const auto at) __attribute__((always_inline)) { return step(held(at), at); });
     }
 
     template <typename Move>
-    auto over(const Move move) const {
-        return field_of([held = *this, move](const auto at) { return held(move(at)); });
+    [[gnu::always_inline]] auto over(const Move move) const {
+        return field_of([held = *this, move](const auto at) __attribute__((always_inline)) { return held(move(at)); });
     }
 
     // --- [DOMAINS]
@@ -399,7 +473,7 @@ struct Field {
         return over([=](const auto at) { return at.moved(at.at + offset(at)); });
     }
 
-    // --- [LEVELS]
+    // --- [PROFILE_MAPPING]
 
     template <typename Profile>
     auto shaped(const Profile profile) const {
@@ -407,27 +481,54 @@ struct Field {
     }
 
     template <typename Other, typename Mask>
-    auto blended(const Other other, const Mask mask) const {
-        return then([=](const auto level, const auto at) { return mix(level, other(at), mask(at)); });
+    auto blended(const Other& other, const Mask& mask) const {
+        const bool same_field = same_instance(*this, other);
+        const bool mask_is_left = same_instance(*this, mask);
+        const bool mask_is_right = same_instance(other, mask);
+        return then([=](const auto level, const auto at) {
+            const auto joined = [&] {
+                const auto next = other(at);
+                const auto& shared_mask = mask_is_left ? level : next;
+                return mask_is_left || mask_is_right ? mix(level, next, shared_mask) : mix(level, next, mask(at));
+            };
+            return same_field ? level : joined();
+        });
     }
 
     template <typename Law>
-    auto octaves(const Law law) const {
-        return field_of([held = *this, law](const auto at) { return at.local([&](const auto place) { return law(held, place); }); });
+    [[gnu::always_inline]] auto octaves(const Law law) const {
+        return field_of([held = *this, law](const auto at) __attribute__((always_inline)) { return at.local([&](const auto place) __attribute__((always_inline)) { return law(held, place); }); });
     }
 
-    auto vector(const float amount) const {
-        return field_of([held = *this, amount](const auto at) { return at.vector(held) * amount; });
+    [[gnu::always_inline]] auto vector(const float amount) const {
+        return field_of([held = *this, amount](const auto at) __attribute__((always_inline)) { return at.vector(held) * amount; });
+    }
+
+    template <typename Left, typename Right>
+    static auto same_instance(const Left& a, const Right& b) -> bool {
+        if constexpr (metal::is_same_v<Left, Right>) {
+            return &a == &b;
+        } else {
+            return false;
+        }
     }
 
     template <typename Other>
-    friend auto operator+(const Field a, const Other b) {
-        return a.then([=](const auto level, const auto at) { return level + valued(b, at); });
+    friend auto operator+(const Field& a, const Other& b) {
+        return a.then([b, same = same_instance(a, b)](const auto level, const auto at) { return same ? level + level : level + valued(b, at); });
     }
 
     template <typename Other>
     friend auto operator-(const Field a, const Other b) {
         return a.then([=](const auto level, const auto at) { return level - valued(b, at); });
+    }
+
+    friend auto operator-(const Field& a, const Field& b) {
+        return field_of([a, b, same = &a == &b](const auto at) __attribute__((always_inline)) { return same ? decltype(a(at)){} : a(at) - b(at); });
+    }
+
+    friend auto operator*(const Field& a, const Field& b) {
+        return a.then([b, same = &a == &b](const auto level, const auto at) { return same ? level * level : level * b(at); });
     }
 
     template <typename Other>

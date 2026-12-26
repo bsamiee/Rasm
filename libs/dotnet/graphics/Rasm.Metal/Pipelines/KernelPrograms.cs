@@ -16,7 +16,7 @@ internal static class KernelPrograms {
             WorkUnits = kernel.Taps,
             Constants = kernel.Constants,
             Block = kernel.Block.Map(static size => (size.Width, size.Height)).IfNone((1, 1)),
-            GroupLimit = kernel.Group.Map(static size => new MTLSize(size.Width, size.Height, 1)),
+            Collective = kernel.Group.Map(static size => new ThreadgroupShape(new MTLSize(size.Width, size.Height, 1))),
             SupportsRegions = kernel.Library == typeof(KernelPrograms).Assembly || kernel.SupportsRegions,
         };
 

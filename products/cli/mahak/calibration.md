@@ -1,14 +1,13 @@
 # [CALIBRATION]
 
-Grades of one judge who knew which row is ours, kept apart from `grading.md` so no judge of a round reads earlier grades.
+This archive records grades from one informed judge on reduced sheets. The December 25 research inventory locates the images at `docs/research/graphics/next/grading/` in the Mac checkout.
 
-Judges grade three rows of these tables before their first round, unseen, and compare. Differences above 1.0 are talked through on the picture.
-
-- Sheets: `grading/<family>-<name>.jpg` beside this file. Ours above, reference below: whole, grazing, close, color, roughness, height
-- Photographs below ours fill the first two panels with the whole and its enlarged middle. Other panels stay empty
-- Grades are provisional and come from one judge who knew which row is ours
-- Panels have 480 pixels. `lens`, `pore`, `sweep`, `walk` and `kin` are missing, so `D` and `M` rest on whole beside close
-- Keys: C Color, R Relief, S Shine, L Light within, F Formation, V Variety, D Detail, M Motion, H History, B Beauty
+- The archive contains 29 subject sheets and the separate `references-1to1.jpg` montage. Candidate views usually occupy the first row and the reference the second
+- `copper-black_sulfide.jpg` has a single row at 2880 × 480. The other 28 subject sheets each measure 2880 × 960
+- The six panels are whole, grazing, close, color, roughness and height. A single photograph supplies the whole and its enlarged middle
+- The 480-pixel panels lack pore-scale and continuous motion evidence. The judge knew the sides
+- No completed calibration study appeared in the committed ledger from this experiment. The three entries in the Mahak catalogue identify candidate references
+- Keys are C Color, R Relief, S Shine, L Light within, F Formation, V Variety, D Detail, M Motion, H History and B Beauty
 
 Ours:
 
@@ -68,13 +67,13 @@ Reference sets, as downloaded:
 | [10] | `concrete/exposed-aggregate` | 7.5 | 3 | 4 | 5.5 | 7.5 | 7 | 4 | 6 | 5.5 | 6 | 4.0 | False relief, stones float in black moats |
 | [11] | `copper/patina-panels` | 6.5 | 2.5 | 4 | 4 | 6.5 | 6 | 4 | 5.5 | 5.5 | 4.5 | 3.5 | False relief, patina turns to worms |
 
-- Crops at 1:1 texels, 480 pixels each: `grading/references-1to1.jpg`. Relief and Shine come from the lit sheets where there is one
+- Crops at 1:1 texels, 480 pixels each: `next/grading/references-1to1.jpg`. Relief and Shine come from the lit sheets where there is one
 - `polyhaven-castle-brick-02-red` has no lit sheet. Its Relief and Shine come from its maps
 - Sets lead ours by 2 to 5 points in Color, Formation, Variety and History, because a camera saw the real thing
 - Sets fall in Shine, Relief and Detail, because no camera measured them
-- `crystals/photos/porrino.jpg` and `rapbrown.jpg` show 10 for Formation and Variety: contacts, chains of mica, rims, cracks
+- The judge noted mineral contacts, chains of mica, rims and cracks in two granite photographs. The original `porrino.jpg` and `rapbrown.jpg` are absent from the retained collection
 
-Reading of the scale:
+How this judge read the scale in this particular study:
 - 1.5 to 4.5: where ours stand
 - 3.5 to 6: where downloaded sets stand
 - 8: where a judge first has to look twice

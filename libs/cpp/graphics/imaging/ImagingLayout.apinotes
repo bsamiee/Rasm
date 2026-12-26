@@ -34,6 +34,8 @@ Tags:
     - { Name: Mark_outline, SwiftName: MarkOutline, EnumKind: CFClosedEnum }
     - { Name: Screen_layout, SwiftName: ScreenLayout, EnumKind: CFClosedEnum }
     - { Name: Print_ink, SwiftName: PrintInk }
+    - { Name: Ink_fluorescence, SwiftName: InkFluorescence }
+    - { Name: Print_illuminant, SwiftName: PrintIlluminant }
     - { Name: Plate_curve, SwiftName: PlateCurve }
     - { Name: Print_plate, SwiftName: PrintPlate }
     - Name: Print_separation
@@ -426,6 +428,17 @@ Tags:
       SwiftName: FilmProcess
       Fields:
           - { Name: printer_points, SwiftName: printerPoints }
+    - { Name: Film_illuminant, SwiftName: FilmIlluminant }
+    - Name: Film_lab_stage
+      SwiftName: FilmLabStage
+      Fields:
+          - { Name: exposure_seconds, SwiftName: exposureSeconds }
+          - { Name: exposure_reference, SwiftName: exposureReference }
+          - { Name: development_seconds, SwiftName: developmentSeconds }
+          - { Name: development_reference, SwiftName: developmentReference }
+          - { Name: temperature_reference, SwiftName: temperatureReference }
+          - { Name: activation_over_gas_constant, SwiftName: activationOverGasConstant }
+    - { Name: Film_lab, SwiftName: FilmLab }
     - { Name: Film_format, SwiftName: FilmFormat }
     - { Name: Film_spread, SwiftName: FilmSpread }
     - { Name: Film_exposure, SwiftName: FilmExposure }
@@ -596,6 +609,7 @@ Tags:
           - { Name: comb_lines, SwiftName: combLines }
           - { Name: horizontal_slip, SwiftName: horizontalSlip }
           - { Name: vertical_roll, SwiftName: verticalRoll }
+    - { Name: Video_scan_mode, SwiftName: VideoScanMode, EnumKind: CFClosedEnum }
     - { Name: Video_path, SwiftName: VideoPath }
 
     # --- [PAINTING]
@@ -612,6 +626,7 @@ Tags:
       Fields:
           - { Name: paper_repeat, SwiftName: paperRepeat }
           - { Name: paper_angle, SwiftName: paperAngle }
+          - { Name: paper_white, SwiftName: paperWhite }
 
     # --- [OPTICS]
 
@@ -743,6 +758,7 @@ Tags:
     - { Name: Warp_sample_parameters, SwiftName: WarpSampleParameters }
     - { Name: Map_parameters, SwiftName: CoordinateMapParameters }
     - { Name: St_map_map_parameters, SwiftName: STMapInputParameters }
+    - { Name: Placed_map_parameters, SwiftName: PlacedMapParameters }
     - { Name: Offsets_map_parameters, SwiftName: OffsetMapParameters }
     - { Name: Gradient_map_parameters, SwiftName: GradientMapParameters }
     - { Name: Planar_map_parameters, SwiftName: PlanarMapParameters }
@@ -1053,6 +1069,9 @@ Enumerators:
     - { Name: video_wiring_composite, SwiftName: composite }
     - { Name: video_wiring_separate, SwiftName: separate }
     - { Name: video_wiring_component, SwiftName: component }
+    - { Name: video_scan_mode_progressive, SwiftName: progressive }
+    - { Name: video_scan_mode_top_first, SwiftName: topFirst }
+    - { Name: video_scan_mode_bottom_first, SwiftName: bottomFirst }
 
     # --- [OPTICS]
 
@@ -1067,6 +1086,7 @@ Enumerators:
     - { Name: coordinate_map_code_shaken, SwiftName: shaken }
     - { Name: coordinate_map_code_grid, SwiftName: grid }
     - { Name: coordinate_map_code_posed, SwiftName: posed }
+    - { Name: coordinate_map_code_placed, SwiftName: placed }
     - { Name: displacement_code_twirl, SwiftName: twirl }
     - { Name: displacement_code_bulge, SwiftName: bulge }
     - { Name: displacement_code_wave, SwiftName: wave }

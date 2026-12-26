@@ -6,9 +6,20 @@
 #include "../../shading/spectra.h"
 #include "lens.h"
 
+#ifdef __METAL_VERSION__
+#include "../../shading/hash.h"
+#include "../../shading/numerics/bessel.h"
+#include "../../shading/random/sequences.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { pupil_edge_limit = 128 };
+#ifdef __METAL_VERSION__
+constexpr constant float airy_zero = 3.83170597F;
+constexpr constant float eye_core_degrees = 0.02F;
+constexpr constant float eye_core = 0.384F * 2.61e+6F;
+constexpr constant float2 eye_scatter(0.478F * 20.91F, 0.138F * 72.37F);
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -44,37 +55,67 @@ typedef struct Diffraction_spread {
     float radius MEANING("Pixels from the middle to the first dark ring of an equally wide round opening, at 0.55 um");
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Growth of the spread with wavelength, 1 as in nature and 0 for a colorless star");
     metal_working_gamut gamut;
-    SPREAD
 } Diffraction_spread;
 
 static_assert(sizeof(Spread_block) == 16U && sizeof(Eye_spread) == 20U && sizeof(Defocus_spread) == 72U && sizeof(Diffraction_spread) == 120U);
 static_assert(__builtin_offsetof(Defocus_spread, radii) == 56U && __builtin_offsetof(Diffraction_spread, radius) == 40U && __builtin_offsetof(Diffraction_spread, gamut) == 48U);
 
+#ifdef __METAL_VERSION__
+
+struct Aperture_edge {
+    float2 segment;
+    float2 middle;
+};
+
+struct Diffraction_aperture {
+    Iris_boundary boundary;
+    float horizontal_scale;
+    uint count;
+    uint symmetry_order;
+
+    static auto of(const Diffraction_spread spread) -> Diffraction_aperture {
+        const Iris_boundary boundary = iris_radius(spread.iris);
+        const float horizontal_scale = 1.0F / spread.iris.squeeze;
+        const uint blades = metal::min(uint(metal::max(spread.iris.blades, 3)), uint(iris_most_blades));
+        const auto curved_segments_per_blade = [&] {
+            const float2 corner = 0.5F * float2(horizontal_scale * float(spread.block.width), float(spread.block.height));
+            const float shortest = metal::mix(photopic_wavelength, visible_light.shortest, spread.dispersion);
+            const float phase = airy_zero * spread.iris.circumradius * metal::length(corner) * photopic_wavelength / (spread.radius * shortest);
+            return uint(metal::clamp(metal::ceil(M_PI_F * metal::sqrt(phase) / float(blades)), 1.0F, float(uint(iris_most_blades) / blades)));
+        };
+        const uint count = boundary.sector == 0.0F ? 0U : blades * (spread.iris.roundness > 0.0F ? curved_segments_per_blade() : 1U);
+        return {boundary, horizontal_scale, count, 1U + uint(blades % 2U == 0U)};
+    }
+
+    auto edge(const uint index) const -> Aperture_edge {
+        const auto corner = [&](const uint at) {
+            const float angle = boundary.phase + math_tau * float(at) / float(count);
+            return bearing(angle) * boundary(angle) * float2(horizontal_scale, 1.0F);
+        };
+        const float2 from = corner(index);
+        const float2 to = corner(index + 1U);
+        return {to - from, 0.5F * (to + from)};
+    }
+};
+
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-#include "../../shading/random/sequences.h"
 
-constexpr constant float airy_zero = 3.83170597F;
-constexpr constant float erfc_rate = 0.3275911F;
-constexpr constant float erfc_terms[] = {1.061405429F, -1.453152027F, 1.421413741F, -0.284496736F, 0.254829592F};
-constexpr constant float eye_core_degrees = 0.02F;
-constexpr constant float eye_core = 0.384F * 2.61e+6F;
-constexpr constant float2 eye_scatter(0.478F * 20.91F, 0.138F * 72.37F);
-
-static inline auto spread_center(const Spread_block block) -> int2 { return int2(block.width, block.height) / 2; }
+static inline auto point_spread_center(const Spread_block block) -> int2 { return int2(block.width, block.height) / 2; }
 
 // --- [EYE]
 
 static inline auto gaussian_mass(const float2 offset, const float step) -> float2 {
-    const auto tail = [](const float2 t) {
-        const float2 x = 1.0F / metal::fma(erfc_rate, t, 1.0F);
-        return metal::exp(-t * t) * fold(Steps<sizeof(erfc_terms) / sizeof(float)>(), float2(0.0F), [&](const uint term, const float2 sum) { return (sum + erfc_terms[term]) * x; });
-    };
     const float2 center = step * metal::abs(offset);
-    const float2 upper = tail(center + 0.5F * step);
-    const float2 mass = metal::select(tail(metal::max(center - 0.5F * step, 0.0F)) - upper, 2.0F * (1.0F - upper), offset == 0.0F) * (0.5F * metal::sqrt(M_PI_F) / step);
-    return step > metal::sqrt(FLT_EPSILON) ? metal::max(mass, 0.0F) : metal::exp(-center * center);
+    const auto integrated = [&] {
+        const float2 before = normal_survival(M_SQRT2_F * (center - 0.5F * step));
+        const float2 after = normal_survival(M_SQRT2_F * (center + 0.5F * step));
+        return metal::max(before - after, 0.0F) * (metal::sqrt(M_PI_F) / step);
+    };
+    return step > metal::sqrt(FLT_EPSILON) ? integrated() : metal::exp(-center * center);
 }
 
 inline auto Eye_spread::operator()(const float2 offset) const -> float4 {
@@ -92,57 +133,87 @@ inline auto Eye_spread::operator()(const float2 offset) const -> float4 {
     return float4(eye_core * core.x * core.y + (central ? middle() : box_average(scatter, offset, float2(1.0F))));
 }
 
-// --- [OPENING]
+// --- [DEFOCUS]
 
 inline auto Defocus_spread::operator()(const float2 offset) const -> float4 {
     const float4 channels = pupil.channels();
-    const float4 landed = safe_div(float4(iris_outline(pupil.iris)(offset).x), float4(radii) * channels);
-    return iris_pixel(pupil.iris, channels.rgb, float4(radii), offset) * spherical_density(landed, pupil.aberration());
+    const float4 radial_position = safe_div(float4(iris_outline(pupil.iris)(offset).x), float4(radii) * channels);
+    return iris_pixel(pupil.iris, channels.rgb, float4(radii), offset) * spherical_density(radial_position, pupil.aberration());
 }
 
-inline auto Diffraction_spread::operator()(const float2 offset) const -> float4 {
+// --- [DIFFRACTION]
+
+inline auto diffraction_intensity(const Diffraction_spread spread, const float2 offset, const Diffraction_aperture pupil, const threadgroup Aperture_edge* edges) -> float4 {
     const metal_spectral_quadrature range = visible_light;
-    const float scale = airy_zero / radius;
-    const float farthest = scale * photopic_wavelength / range.shortest * 0.5F * metal::length(float2(block.width, block.height));
-    const Iris_boundary boundary = iris_radius(iris);
-    const uint blades = uint(metal::clamp(iris.blades, 3, int(pupil_edge_limit)));
-    const uint bends = iris.roundness > 0.0F ? uint(metal::ceil(M_PI_F * metal::sqrt(farthest) / float(blades))) : 1U;
-    const uint edges = blades * metal::clamp(bends, 1U, uint(pupil_edge_limit) / blades);
-    const uint sides = 1U + uint(blades % 2U == 0U);
-    const auto corner = [&](const uint index) {
-        const float angle = boundary.phase + math_tau * float(index) / float(edges);
-        return bearing(angle) * boundary(angle) * float2(1.0F / iris.squeeze, 1.0F);
-    };
+    const float scale = airy_zero / spread.radius;
     const auto amplitude = [&](const float4 across, const float4 down) {
-        struct Outline {
-            Phasor sum;
-            float2 corner;
+        const auto disk = [&] {
+            const float4 x = across * pupil.horizontal_scale;
+            const float4 radius = pupil.boundary.scale * metal::sqrt(x * x + down * down);
+            const auto jinc = [](const float r) { return safe_div(2.0F * bessel<1U>(r), r, 1.0F); };
+            const float area = M_PI_F * pupil.boundary.scale * pupil.boundary.scale * pupil.horizontal_scale;
+            return Phasor(area * float4(jinc(radius.x), jinc(radius.y), jinc(radius.z), jinc(radius.w)));
         };
-        const Phasor outline = fold(Steps<uint(pupil_edge_limit)>(edges / sides), Outline{Phasor(), corner(0U)}, [&](const uint index, const Outline held) {
-            const float2 next = corner(index + 1U);
-            const float2 edge = next - held.corner;
-            const float2 middle = 0.5F * (next + held.corner);
-            const float4 swept = 0.5F * (across * edge.x + down * edge.y);
-            const float4 slit = metal::select(metal::sin(swept) / swept, float4(1.0F), metal::abs(swept) < metal::sqrt(FLT_EPSILON));
-            return Outline{held.sum + Phasor::turned((across * middle.x + down * middle.y) / -math_tau) * (slit * (across * edge.y - down * edge.x)), next};
-        }).sum;
-        return Phasor(sides == 1U ? outline.real : float4(0.0F), float(sides) * outline.imaginary) * (1.0F / (across * across + down * down));
+        const auto contour = [&](const Aperture_edge edge) {
+            const float4 half_phase_span = 0.5F * (across * edge.segment.x + down * edge.segment.y);
+            const float4 sinc = safe_div(metal::sin(half_phase_span), half_phase_span, float4(1.0F));
+            const float4 phase = -(across * edge.middle.x + down * edge.middle.y);
+            return metal::float2x4(phase, sinc * (across * edge.segment.y - down * edge.segment.x));
+        };
+        const auto symmetric_contour = [&] {
+            const float4 sum = fold(Steps<uint(iris_most_blades) / 2U>(pupil.count / 2U), float4(0.0F), [&](const uint index, const float4 held) {
+                const auto edge = contour(edges[index]);
+                return metal::fma(edge[1], metal::sin(edge[0]), held);
+            });
+            return Phasor(float4(0.0F), 2.0F * sum);
+        };
+        const auto asymmetric_contour = [&] {
+            return fold(Steps<uint(iris_most_blades)>(pupil.count), Phasor(), [&](const uint index, const Phasor held) {
+                const auto edge = contour(edges[index]);
+                return held + Phasor::turned(edge[0] / math_tau) * edge[1];
+            });
+        };
+        return pupil.count == 0U ? disk() : (pupil.symmetry_order == 2U ? symmetric_contour() : asymmetric_contour()) * safe_div(float4(1.0F), across * across + down * down);
     };
-    const Sample_sequence places = sample_sequence(uint2(0U), 0U, 0U, range.count);
-    const float area = iris_area(iris);
-    const float hole = metal::saturate(iris.obstruction);
-    const auto light = [&](const Wavelengths at) -> float4 {
-        const uint4 index = uint4(metal::max((at.length - range.shortest) / at.spacing, 0.0F));
-        const auto placed = [&](const int lane) { return offset + places(index[lane]).square - 0.5F; };
-        const metal::float2x4 axes = metal::transpose(metal::float4x2(placed(0), placed(1), placed(2), placed(3)));
-        const float4 frequency = scale / metal::mix(float4(1.0F), at.length / photopic_wavelength, dispersion);
+    const float area = iris_area(spread.iris);
+    const float obstruction = metal::saturate(spread.iris.obstruction);
+    const bool center = metal::all(offset == 0.0F);
+    const bool use_airy_integral = center && pupil.count == 0U && obstruction == 0.0F && scale * pupil.boundary.scale > 1.0F;
+    const auto airy_pixel_energy = [&](const float frequency) {
+        const float2 sides = 0.5F * frequency * pupil.boundary.scale * float2(pupil.horizontal_scale, 1.0F);
+        const float2 angles = metal::precise::atan2(sides.yx, sides);
+        const auto sector = [](const float width, const float angle) {
+            const float2 rays = 0.5F * angle * (1.0F + metal::rsqrt(3.0F) * float2(-1.0F, 1.0F));
+            const auto energy = [](const float r) { return metal::saturate(1.0F - metal::length_squared(float2(bessel<0U>(r), bessel<1U>(r)))); };
+            return M_1_PI_F * angle * (energy(width / metal::cos(rays.x)) + energy(width / metal::cos(rays.y)));
+        };
+        return sector(sides.x, angles.x) + sector(sides.y, angles.y);
+    };
+    const auto power = [&](const float4 frequency, const metal::float2x4 axes) {
         const float4 across = frequency * axes[0];
         const float4 down = frequency * axes[1];
         const Phasor whole = amplitude(across, down);
-        const Phasor open = hole > 0.0F ? whole - amplitude(hole * across, hole * down) * (hole * hole) : whole;
-        return metal::select(open.power(), float4(area * area), across * across + down * down < metal::sqrt(FLT_EPSILON)) * frequency * frequency / (math_tau * math_tau * area);
+        const Phasor open = obstruction > 0.0F ? whole - amplitude(obstruction * across, obstruction * down) * (obstruction * obstruction) : whole;
+        const float4 energy = metal::select(open.power(), float4(area * area), across * across + down * down < metal::sqrt(FLT_EPSILON));
+        return energy * frequency * frequency / (math_tau * math_tau * area);
     };
-    const metal_daylight white = illuminant_d65;
-    return float4(observed(range, white, light).reflectance(gamut), float(metal::all(offset == 0.0F)));
+    const auto monochromatic_pixel_energy = [&] {
+        const float4 steps = (0.5F * metal::rsqrt(3.0F)) * float4(-1.0F, 1.0F, -1.0F, 1.0F);
+        const float4 energy = power(float4(scale), metal::float2x4(offset.x + steps, offset.y + steps.xxyy));
+        return metal::dot(energy, float4(0.25F));
+    };
+    const auto spectral_intensity = [&] {
+        const Sample_sequence places = sample_sequence(uint2(0U), 0U, 0U, range.count);
+        const auto light = [&](const Wavelengths at) {
+            const uint4 index = uint4(metal::max((at.length - range.shortest) / at.spacing, 0.0F));
+            const auto subpixel_position = [&](const int lane) { return offset + places(index[lane]).square - 0.5F; };
+            const float4 frequency = scale / metal::mix(float4(1.0F), at.length / photopic_wavelength, spread.dispersion);
+            return use_airy_integral ? float4(airy_pixel_energy(frequency.x), airy_pixel_energy(frequency.y), airy_pixel_energy(frequency.z), airy_pixel_energy(frequency.w))
+                        : power(frequency, metal::transpose(metal::float4x2(subpixel_position(0), subpixel_position(1), subpixel_position(2), subpixel_position(3))));
+        };
+        return observed(range, illuminant_d65, light).reflectance(spread.gamut);
+    };
+    const auto monochrome = [&] { return float3(use_airy_integral ? airy_pixel_energy(scale) : monochromatic_pixel_energy()); };
+    return float4(area <= 0.0F ? float3(0.0F) : spread.dispersion == 0.0F ? monochrome() : spectral_intensity(), float(center));
 }
 #endif

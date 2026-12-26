@@ -1,10 +1,7 @@
-internal import Darwin
 public import Foundation
 public import MaterialsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import SchedulingLayout
-internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,11 +17,14 @@ internal import ShadingLayout
         public let usual: ClosedRange<Float>
         public let cases: [String: UInt32]
         public let isColor: Bool
+
+        var bytes: Range<Int> { offset..<(offset + lanes * Int(material_scalar_size(scalar))) }
     }
 
     public struct Preset: Sendable {
         public let record: Data
         public let entries: [String: String]
+        public let source: String?
     }
 
     public struct Stage: Sendable {
@@ -50,24 +50,41 @@ internal import ShadingLayout
         public let unformed: SIMD4<Float>
     }
 
-    private static let names = (binary: "librasm-material-shaders.dylib", shaders: "rasm-material-shaders.metallib", listing: "rasm-material-shaders.json")
+    private static let name = "rasm-material-shaders"
 
-    let runtime: Runtime
-    let address: UInt
+    private let binary: NativeLibrary
+    let runtime: MaterialInterface
+    let handle: MaterialHandle
     public let device: any MTLDevice
     public let stages: [String: Stage]
     public let parts: [String: Stage]
     public let channels: [String: Channel]
 
     public convenience init(folder: URL, device: any MTLDevice, archives: URL? = nil) throws(RenderingError) {
-        try self.init(
-            binary: folder.appending(component: Self.names.binary), shaders: [(folder.appending(component: Self.names.shaders), folder.appending(component: Self.names.listing))], device: device,
-            archives: archives)
+        let adjacent = folder.appending(component: "lib\(Self.name).dylib")
+        let (binary, resources) =
+            switch FileManager.default.fileExists(atPath: adjacent.path(percentEncoded: false)) {
+            case true: (adjacent, folder)
+            case false: (folder.appending(path: "lib/\(adjacent.lastPathComponent)"), folder.appending(path: "share/\(Self.name)"))
+            }
+        let package = resources.appending(component: Self.name)
+        try self.init(binary: binary, shaders: [(package.appendingPathExtension("metallib"), package.appendingPathExtension("json"))], device: device, archives: archives)
     }
 
     public init(binary: URL, shaders: [(library: URL, listing: URL)], device: any MTLDevice, archives: URL? = nil) throws(RenderingError) {
-        let runtime = try Runtime(binary)
+        let module =
+            switch NativeLibrary(binary.path(percentEncoded: false), keepLoaded: true) {
+            case let module?: module
+            case nil: throw RenderingError.unavailable(.materials)
+            }
+        let read = unsafe module.symbol("material_interface_read", as: (@convention(c) () -> UnsafePointer<MaterialInterface>).self)
+        let runtime =
+            switch read?() {
+            case let table? where unsafe table.pointee.digest == materialsLayoutInterfaceDigest: unsafe table.pointee
+            case nil, .some: throw RenderingError.unavailable(.materials)
+            }
         let arena = Arena()
+        defer { withExtendedLifetime((arena, device, module)) {} }
         let sources = try unsafe shaders.map { source throws(RenderingError) in
             let text = try RenderingError.bridging(as: { .libraryNotFound(source.listing, $0) }) { try Data(contentsOf: source.listing) }
             return unsafe MaterialShaders(
@@ -75,22 +92,21 @@ internal import ShadingLayout
                 listingSize: text.count)
         }
         let kept = archives?.path(percentEncoded: false)
-        let opened = try unsafe runtime.made { library, error in
-            unsafe runtime.open(materialsLayoutInterfaceDigest, Unmanaged.passUnretained(device as AnyObject).toOpaque(), arena.copy(sources), sources.count, kept, library, error)
+        let handle = try unsafe runtime.made { library, error in
+            unsafe runtime.libraryOpen(materialsLayoutInterfaceDigest, Unmanaged.passUnretained(device as AnyObject).toOpaque(), arena.copy(sources), sources.count, kept, library, error)
         }
-        let handle = unsafe OpaquePointer(bitPattern: opened)
-        withExtendedLifetime(arena) {}
+        self.binary = module
         self.runtime = runtime
-        self.address = opened
+        self.handle = unsafe MaterialHandle(handle)
         self.device = device
-        stages = unsafe Self.listed { records in unsafe runtime.stages(handle, records) }
-        parts = unsafe Self.listed { records in unsafe runtime.parts(handle, records) }
+        stages = unsafe Self.listed { records in unsafe runtime.libraryStagesRead(handle, records) }
+        parts = unsafe Self.listed { records in unsafe runtime.libraryPartsRead(handle, records) }
         var listed: UnsafePointer<MaterialChannel>?
-        let count = unsafe runtime.channels(handle, &listed)
+        let count = unsafe runtime.libraryChannelsRead(handle, &listed)
         channels = unsafe Dictionary(uniqueKeysWithValues: UnsafeBufferPointer(start: listed, count: count).map { record in unsafe (String(cString: record.name), Channel(record)) })
     }
 
-    deinit { unsafe runtime.close(OpaquePointer(bitPattern: address)) }
+    deinit { unsafe runtime.libraryDestroy(handle.raw) }
 
     private static func listed(_ read: (UnsafeMutablePointer<UnsafePointer<MaterialStage>?>) -> Int) -> [String: Stage] {
         var records: UnsafePointer<MaterialStage>?
@@ -98,17 +114,20 @@ internal import ShadingLayout
         return unsafe Dictionary(uniqueKeysWithValues: UnsafeBufferPointer(start: records, count: count).map { record in unsafe (String(cString: record.name), Stage(record)) })
     }
 
-    public var usage: MaterialUsage { unsafe runtime.usage(OpaquePointer(bitPattern: address)) }
+    public var usage: MaterialUsage { get throws(RenderingError) { try unsafe runtime.libraryUsageRead(handle.pointer) } }
 
     public func material(_ stage: String, _ preset: String? = nil, varying: [Material.Control] = []) throws(RenderingError) -> Material {
-        let listed = stages[stage]
-        let held = preset.map { name in listed?.presets[name] }
-        switch (listed, held) {
-        case (nil, _): throw .functionNotFound([stage])
-        case (_, .some(nil)): throw .functionNotFound([[stage, preset].compactMap(\.self).joined(separator: ".")])
-        case (.some, .some(let held?)): return Material(nodes: [Material.Node(stage, held.record, varying: varying, before: 0, base: preset, entries: held.entries)])
-        case (let listed?, nil): return Material(nodes: [Material.Node(stage, Data(count: listed.size), varying: varying, before: 0)])
+        let listed = switch stages[stage] {
+        case let listed?: listed
+        case nil: throw RenderingError.functionNotFound([stage])
         }
+        let base = try preset.map { name throws(RenderingError) in
+            switch listed.presets[name] {
+            case let preset?: preset
+            case nil: throw .functionNotFound(["\(stage).\(name)"])
+            }
+        }
+        return Material(nodes: [.init(stage, base?.record ?? Data(count: listed.size), varying: varying, before: 0, base: preset, entries: base?.entries ?? [:])])
     }
 }
 
@@ -132,7 +151,11 @@ extension MaterialLibrary.Stage {
         presets = unsafe Dictionary(
             uniqueKeysWithValues: UnsafeBufferPointer(start: record.presets, count: record.presetCount).map { preset in
                 let entries = unsafe UnsafeBufferPointer(start: preset.entries, count: preset.entryCount).map { entry in unsafe (String(cString: entry.place), String(cString: entry.name)) }
-                return unsafe (String(cString: preset.name), MaterialLibrary.Preset(record: Data(bytes: preset.record, count: record.size), entries: Dictionary(uniqueKeysWithValues: entries)))
+                return unsafe (
+                    String(cString: preset.name),
+                    MaterialLibrary.Preset(
+                        record: Data(bytes: preset.record, count: record.size), entries: Dictionary(uniqueKeysWithValues: entries), source: preset.source.map { unsafe String(cString: $0) })
+                )
             })
         parameters = unsafe Dictionary(
             uniqueKeysWithValues: UnsafeBufferPointer(start: record.parameters, count: record.parameterCount).map { control in
@@ -176,115 +199,44 @@ extension MaterialLibrary.Channel {
     deinit { unsafe held.forEach { buffer in unsafe buffer.deallocate() } }
 }
 
-@safe final class Runtime: Sendable {
-    private let handle: UInt
-    private let message: @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>
-    private let place: @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>
-    private let release: @convention(c) (OpaquePointer?) -> Void
-    let open:
-        @convention(c) (UInt64, UnsafeMutableRawPointer, UnsafePointer<MaterialShaders>, Int, UnsafePointer<CChar>?, UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>?) ->
-            MaterialStatus
-    let stages: @convention(c) (OpaquePointer?, UnsafeMutablePointer<UnsafePointer<MaterialStage>?>) -> Int
-    let parts: @convention(c) (OpaquePointer?, UnsafeMutablePointer<UnsafePointer<MaterialStage>?>) -> Int
-    let channels: @convention(c) (OpaquePointer?, UnsafeMutablePointer<UnsafePointer<MaterialChannel>?>) -> Int
-    let usage: @convention(c) (OpaquePointer?) -> MaterialUsage
-    let close: @convention(c) (OpaquePointer?) -> Void
+@safe struct MaterialHandle: Sendable {
+    private let address: UInt
 
-    let read: @convention(c) (OpaquePointer?, UnsafePointer<CChar>, Int, UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
-    let design:
-        @convention(c) (OpaquePointer?, UnsafePointer<MaterialGraph>, UnsafePointer<MaterialImage>?, Int, UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
-    let edit: @convention(c) (OpaquePointer?, UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
-    let graph: @convention(c) (OpaquePointer?) -> UnsafePointer<MaterialGraph>
-    let text: @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>
-    let node: @convention(c) (OpaquePointer?, Int) -> UnsafePointer<CChar>
-    let images: @convention(c) (OpaquePointer?, UnsafeMutablePointer<UnsafePointer<MaterialImage>?>) -> Int
-    let picture: @convention(c) (OpaquePointer?, Int, UnsafeMutableRawPointer?) -> Void
-    let drop: @convention(c) (OpaquePointer?) -> Void
+    @unsafe init(_ pointer: OpaquePointer) { address = UInt(bitPattern: pointer) }
 
-    let create: @convention(c) (OpaquePointer?, UnsafePointer<MaterialGraph>, UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
-    let bake: @convention(c) (OpaquePointer?, UnsafePointer<MaterialBake>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
-    let encode: @convention(c) (OpaquePointer?, UnsafeMutableRawPointer, UnsafePointer<MaterialBake>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
-    let sample: @convention(c) (OpaquePointer?, UnsafePointer<PackedFloat3>, Int, Float, MaterialProperty, UnsafeMutablePointer<SIMD4<Float>>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
-    let discard: @convention(c) (OpaquePointer?) -> Void
+    @unsafe var raw: OpaquePointer? { unsafe OpaquePointer(bitPattern: address) }
 
-    let furnish: @convention(c) (OpaquePointer?, UnsafePointer<MaterialLighting>?, UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
-    let clear: @convention(c) (OpaquePointer?) -> Void
-    let raise: @convention(c) (OpaquePointer?, UnsafePointer<MaterialBody>, UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
-    let light: @convention(c) (OpaquePointer?, OpaquePointer?, UnsafePointer<MaterialShot>, UnsafePointer<MaterialPicture>, scheduling_pace, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
-    let shows: @convention(c) (UnsafeMutableRawPointer) -> Bool
-    let show: @convention(c) (OpaquePointer?, OpaquePointer?, UnsafePointer<MaterialShot>, UnsafeMutableRawPointer, Float, scheduling_pace, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
-    let spread:
-        @convention(c) (OpaquePointer?, UnsafePointer<MaterialMaps>, OpaquePointer?, UnsafePointer<MaterialShot>, UnsafeMutableRawPointer, scheduling_pace, UnsafeMutablePointer<OpaquePointer?>?) ->
-            MaterialStatus
-    let lower: @convention(c) (OpaquePointer?) -> Void
-    let aim: @convention(c) (PackedFloat3, PackedFloat3, Float, Float, Float) -> MaterialCamera
-    let preview:
-        @convention(c) (UnsafePointer<MaterialSheetLayer>, Int, UnsafePointer<MaterialSheet>?, OpaquePointer?, UnsafeMutableRawPointer, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
-
-    init(_ library: URL) throws(RenderingError) {
-        func found(_ address: UnsafeMutableRawPointer?, or failure: @autoclosure () -> RenderingError) throws(RenderingError) -> UnsafeMutableRawPointer {
-            switch unsafe address {
-            case let address?: unsafe address
-            case nil: throw failure()
+    @unsafe var pointer: OpaquePointer {
+        get throws(RenderingError) {
+            switch unsafe raw {
+            case let handle?: unsafe handle
+            case nil: throw .unavailable(.materials)
             }
         }
-        let opened = try unsafe found(dlopen(library.path(percentEncoded: false), RTLD_NOW | RTLD_LOCAL | RTLD_FIRST), or: .unavailable(.materials))
-        func symbol<Function>(_ name: String) throws(RenderingError) -> Function { try unsafe unsafeBitCast(found(dlsym(opened, name), or: .functionNotFound([name])), to: Function.self) }
-        self.handle = UInt(bitPattern: opened)
-        unsafe self.message = try symbol("material_error_message_read")
-        unsafe self.place = try symbol("material_error_place_read")
-        unsafe self.release = try symbol("material_error_destroy")
-        unsafe self.open = try symbol("material_library_open")
-        unsafe self.stages = try symbol("material_library_stages_read")
-        unsafe self.parts = try symbol("material_library_parts_read")
-        unsafe self.channels = try symbol("material_library_channels_read")
-        unsafe self.usage = try symbol("material_library_usage_read")
-        unsafe self.close = try symbol("material_library_destroy")
-        unsafe self.read = try symbol("material_design_read")
-        unsafe self.design = try symbol("material_design_create")
-        unsafe self.edit = try symbol("material_design_edit")
-        unsafe self.graph = try symbol("material_design_graph_read")
-        unsafe self.text = try symbol("material_design_text_read")
-        unsafe self.node = try symbol("material_design_place_read")
-        unsafe self.images = try symbol("material_design_images_read")
-        unsafe self.picture = try symbol("material_design_image_set")
-        unsafe self.drop = try symbol("material_design_destroy")
-        unsafe self.create = try symbol("material_program_create")
-        unsafe self.bake = try symbol("material_program_bake")
-        unsafe self.encode = try symbol("material_program_encode")
-        unsafe self.sample = try symbol("material_program_sample")
-        unsafe self.discard = try symbol("material_program_destroy")
-        unsafe self.furnish = try symbol("material_studio_create")
-        unsafe self.clear = try symbol("material_studio_destroy")
-        unsafe self.raise = try symbol("material_scene_create")
-        unsafe self.light = try symbol("material_scene_light")
-        unsafe self.shows = try symbol("material_scene_show_supports")
-        unsafe self.show = try symbol("material_scene_show")
-        unsafe self.spread = try symbol("material_maps_show")
-        unsafe self.lower = try symbol("material_scene_destroy")
-        self.aim = try symbol("material_camera_aim")
-        unsafe self.preview = try symbol("material_sheet_preview")
     }
+}
 
-    deinit { _ = unsafe dlclose(UnsafeMutableRawPointer(bitPattern: handle)) }
-
-    @unsafe func settled(_ call: (UnsafeMutablePointer<OpaquePointer?>) -> MaterialStatus) throws(RenderingError) {
+extension MaterialInterface {
+    @unsafe func settled(_ call: (UnsafeMutablePointer<OpaquePointer?>) throws(RenderingError) -> MaterialStatus) throws(RenderingError) {
         var error: OpaquePointer?
-        let status = unsafe call(&error)
-        defer { unsafe release(error) }
+        defer { unsafe errorDestroy(error) }
+        let status = try unsafe call(&error)
         switch status {
         case .done: ()
         default:
-            let (text, spot) = unsafe (String(cString: message(error)), String(cString: place(error)))
+            let (text, spot) = unsafe (String(cString: errorMessageRead(error)), String(cString: errorPlaceRead(error)))
             let details = [NSLocalizedDescriptionKey: text].merging(spot.isEmpty ? [:] : [NSLocalizedFailureReasonErrorKey: spot]) { stated, _ in stated }
             throw .renderFailed(NSError(domain: "Materials", code: Int(status.rawValue), userInfo: details))
         }
     }
 
-    @unsafe func made(_ call: (UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>) -> MaterialStatus) throws(RenderingError) -> UInt {
+    @unsafe func made(_ call: (UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>) throws(RenderingError) -> MaterialStatus) throws(RenderingError) -> OpaquePointer {
         var value: OpaquePointer?
-        try unsafe settled { error in unsafe call(&value, error) }
-        return UInt(bitPattern: value)
+        try unsafe settled { error throws(RenderingError) in try unsafe call(&value, error) }
+        return switch unsafe value {
+        case let handle?: unsafe handle
+        case nil: throw .unavailable(.materials)
+        }
     }
 }
 

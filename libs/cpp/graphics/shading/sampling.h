@@ -256,7 +256,7 @@ struct Sampling_kernel {
     };
 
     explicit Sampling_kernel(const int reach)
-        : radius(Kernel == metal_sampling_code_lanczos ? metal::clamp(reach, 1, int(metal_sampling_limit_reach)) : int(Kernel)) {}
+        : radius(Kernel == metal_sampling_code_lanczos ? metal::min(metal::max(reach, 1), int(metal_sampling_limit_reach)) : int(Kernel)) {}
 
     auto weights(const float share, const int4 offset) const -> float4 {
 #pragma METAL fp math_mode(safe)

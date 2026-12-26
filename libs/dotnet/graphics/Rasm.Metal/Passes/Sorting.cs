@@ -137,7 +137,7 @@ internal static class Sorting {
             IO<Unit> Rows(MPSImage keys, Option<(int Index, bool Descending)> channel = default)
                 => storage <= device.MaxThreadgroupMemoryLength
                     ? scope.Dispatch(Parameters.Of(channel.Map(static key => key.Descending ? -1 - key.Index : 1 + key.Index).IfNone(0)).Called("sort_rows") with {
-                        GroupLimit = Some(new MTLSize(count / 2, 1, 1)),
+                        Collective = Some(ThreadgroupShape.AtMost(count / 2)),
                         Block = (extent.Width, 1),
                         ThreadgroupMemory = Some(storage),
                         WorkUnits = (long)count * levels * (levels + 1) / 4,

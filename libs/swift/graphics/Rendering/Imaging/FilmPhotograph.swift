@@ -7,6 +7,16 @@ public import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct FilmPhotograph: Sendable {
+    public enum Exposure: Sendable {
+        case photograph(leak: (any MTLTexture)? = nil)
+        case layers
+    }
+
+    public enum Scale: Sendable {
+        case frameWidth(micrometers: Float)
+        case pixelPitch(micrometers: Float)
+    }
+
     @MemberwiseInit(.public) public struct Stage: Sendable {
         public var grain: SIMD3<Float> = .zero
         public var seed: SeedParameters = .init()
@@ -17,37 +27,53 @@ public import ShadingLayout
     private static let longestTexel: Float = 60
 
     public let table: any MTLTexture
-    public let frameWidth: Float
+    public let scale: Scale
     public var camera: Stage = .init()
     public var print: Stage? = .init()
     public var flicker: Float = 0
     public var origin: GridOrigin = .init()
+    public var exposure: Exposure = .photograph()
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([source], target)
-        try ImageGPU.requireDisjoint([table], from: target)
+        let pixel = switch scale {
+        case .frameWidth(let width): width / Float(target.width)
+        case .pixelPitch(let pitch): pitch
+        }
+        try ImageGPU.match([source], target, sampling: [table])
         try FilmStock.requireTable(table)
-        try RenderingError.require(frameWidth.isFinite && frameWidth > 0 && flicker.isFinite, .parameters)
-        let light = try ImageGPU.surface(target, format: flicker == 0 ? .rgba16Float : .rgba32Float)
-        let exposed: (passes: [Pass], texture: any MTLTexture) = ([run("film_exposure", into: light, reading: [source], buffers: [.value(FilmExposure(flicker: flicker))])], light)
-        let negative = try stage(camera, .camera, after: exposed, in: target)
+        try RenderingError.require(pixel.isFinite && pixel > 0 && flicker.isFinite, .parameters)
+        let light = try ImageGPU.surface(target, format: .rgba32Float)
+        let record: Pass.Argument = .value(FilmExposure(flicker: flicker))
+        let exposed =
+            switch exposure {
+            case .photograph(nil): run("film_exposure", into: light, reading: [source], buffers: [record])
+            case .layers: run("film_layer_exposure", into: light, reading: [source], buffers: [record])
+            case .photograph(let leak?): try exposurePass(source: source, leak: leak, into: light, record: record)
+            }
+        let negative = try stage(camera, FilmFormat(pixel: pixel, stage: .camera), after: ([exposed], light))
         let shown = try print.map { positive throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) in
             let paper = try ImageGPU.surface(target, format: .rgba16Float)
-            return try stage(positive, .print, after: (negative.passes + [run("film_printing", into: paper, reading: [negative.texture])], paper), in: target)
+            return try stage(positive, FilmFormat(pixel: pixel, stage: .print), after: (negative.passes + [run("film_printing", into: paper, reading: [negative.texture])], paper))
         }
         let last = shown ?? negative
-        let format = format(shown == nil ? .camera : .print, in: target)
+        let format = FilmFormat(pixel: pixel, stage: shown == nil ? .camera : .print)
         let screen = try ImageGPU.surface(target, format: .rgba16Float)
+        let focused = try ImageGPU.surface(screen, format: .rgba16Float)
         let projected = run("film_projection", into: screen, reading: [last.texture], buffers: [.value(format)])
-        return last.passes + [projected] + (try spread(screen, into: target, by: .lens, format))
+        let covered = ImageGPU.kernel("film_coverage", into: target, reading: [focused, source])
+        return last.passes + [projected] + (try spread(screen, into: focused, by: .lens, format)) + [covered]
     }
 
     // --- [STAGES]
 
+    private func exposurePass(source: any MTLTexture, leak: any MTLTexture, into light: any MTLTexture, record: Pass.Argument) throws(RenderingError) -> Pass {
+        try ImageGPU.match([leak], light)
+        return run("film_exposure_with_leak", into: light, reading: [source, leak], buffers: [record])
+    }
+
     private func stage(
-        _ settings: Stage, _ kind: FilmStage, after light: (passes: [Pass], texture: any MTLTexture), in target: any MTLTexture
+        _ settings: Stage, _ format: FilmFormat, after light: (passes: [Pass], texture: any MTLTexture)
     ) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
-        let format = format(kind, in: target)
         let developed = try developed(light, format)
         let grained = try settings.grain == .zero ? developed : grained(developed, settings, format)
         switch settings.damage {
@@ -56,7 +82,7 @@ public import ShadingLayout
             var record = damage
             (record.format, record.origin, record.populations) = (format, origin, UInt32(settings.marks.count))
             try record.requireDrawable(settings.marks)
-            let worn = try ImageGPU.surface(target, format: .rgba16Float)
+            let worn = try ImageGPU.surface(grained.texture, format: .rgba16Float)
             let head: [UInt8] = withUnsafeBytes(of: record) { unsafe Array($0) }
             let marks: [UInt8] = settings.marks.withUnsafeBytes { unsafe Array($0) }
             return (grained.passes + [run("film_damage", into: worn, reading: [grained.texture], buffers: [.bytes(head + marks)])], worn)
@@ -102,7 +128,7 @@ public import ShadingLayout
     }
 
     private func halo(_ light: any MTLTexture, _ format: FilmFormat) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
-        let halvings = min(max(0, Int((Self.longestTexel / format.pixel).exponent)), Int.bitWidth - 1 - max(light.width, light.height).leadingZeroBitCount)
+        let halvings = min(max(0, Int((Self.longestTexel / format.pixel).exponent)), Int.bitWidth - 1 - min(light.width, light.height).leadingZeroBitCount)
         let levels = try (0..<halvings).map { $0 + 1 }.map { level throws(RenderingError) in
             try ImageGPU.surface(light, width: max(1, light.width >> level), height: max(1, light.height >> level), format: light.pixelFormat)
         }
@@ -114,8 +140,6 @@ public import ShadingLayout
     }
 
     // --- [KERNELS]
-
-    private func format(_ stage: FilmStage, in target: any MTLTexture) -> FilmFormat { FilmFormat(pixel: frameWidth / Float(target.width), stage: stage) }
 
     private func run(_ function: String, into target: any MTLTexture, alsoWriting outputs: [any MTLTexture] = [], reading inputs: [any MTLTexture], buffers: [Pass.Argument?] = []) -> Pass {
         ImageGPU.kernel(function, into: target, alsoWriting: outputs, reading: inputs + [table], buffers: buffers)

@@ -48,42 +48,47 @@ template <typename Table>
     const uint field = seeded(cloud.seed);
     const metal::float3x2 frame = transform(cloud.frame);
     const float2 local = frame * float3(pixel, 1.0F);
-    const auto wound = [&](const float2 place) {
-        const auto vortex = [&] {
-            const float radius = metal::length(place);
-            const float angle = radius > 0.0F ? period_product(metal::precise::atan2(place.y, place.x), float(cloud.vortex_arms) / math_tau) : 0.0F;
-            const float turn = 2.0F * (angle + period_product(cloud.vortex_twist, 1.0F - radius / cloud.vortex_radius) + cloud.vortex_turns);
-            return float4(metal::min(radius, cloud.vortex_radius) * float3(metal::cospi(turn), metal::sinpi(turn), cloud.vortex_tunnel), 0.0F);
-        };
-        return cloud.vortex_radius > 0.0F ? vortex() : float4(place, 0.0F, 0.0F);
-    };
-    const metal::float3x4 still(wound(local), wound(local + frame[0]), wound(local + frame[1]));
-    const auto spanned = [](const metal::float3x4 places) { return noise_footprint(metal::float2x4(places[1] - places[0], places[2] - places[0])); };
-    const auto bent = [&] {
-        const float span = spanned(still);
-        const auto moved = [&](const float4 place) {
-            const auto draw = [&](const uint lane) { return 2.0F * noise_sample(cloud.bend, place, branch(field, lane), span).value - 1.0F; };
-            return place + float4(cloud.bend_reach * float2(draw(1U), draw(2U)), 0.0F, 0.0F);
-        };
-        return metal::float3x4(moved(still[0]), moved(still[1]), moved(still[2]));
-    };
-    const metal::float3x4 places = cloud.bend_reach != 0.0F ? bent() : still;
-    const float span = spanned(places);
-    const auto density_at = [&](const float2 offset) { return noise_sample(cloud.noise, places[0] + float4(offset, 0.0F, 0.0F), branch(field, 0U), span).value; };
-    const float density = density_at(float2(0.0F));
-    const float inside = metal::saturate(1.0F - metal::length(local * float2(cloud.envelope)));
     const float covered = varied(cloud.cover, transform(cloud.within) * float3(local, 1.0F));
     const float thinned = covered * (cloud.bank > 0.0F ? 1.0F - metal::smoothstep(0.0F, cloud.bank, local.y) : 1.0F);
-    const float4 ink = ramp_sample(colors, 0U, colors.get_width(), 0.0F, metal::fma(density - 0.5F, cloud.contrast, 0.5F) - (1.0F - inside * inside));
-    const auto lit = [&] {
-        const float3 light = table_missing(glow) ? ink.rgb : ramp_sample(glow, 0U, glow.get_width(), 0.0F, ink.a).rgb;
-        const float shaded = cloud.shadow != 0.0F ? metal::exp2(cloud.shadow * (density - density_at(float2(cloud.toward_light)))) : 1.0F;
-        const float3 depth(cloud.extinction);
-        const float3 opacity = metal::select(1.0F - metal::exp(-depth * thinned * ink.a), float3(thinned * ink.a), depth < 0.0F);
-        const float3 passed = 1.0F - cloud.absorbed * opacity;
-        return float4(color.rgb * passed + light * shaded * opacity, 1.0F - (1.0F - color.a) * metal::dot(passed, float3(1.0F / 3.0F)));
+    const auto painted = [&]() __attribute__((always_inline)) {
+        const auto wound = [&](const float2 place) {
+            const auto vortex = [&] {
+                const float radius = metal::length(place);
+                const float angle = radius > 0.0F ? period_product(metal::precise::atan2(place.y, place.x), float(cloud.vortex_arms) / math_tau) : 0.0F;
+                const float turn = 2.0F * (angle + period_product(cloud.vortex_twist, 1.0F - radius / cloud.vortex_radius) + cloud.vortex_turns);
+                return float4(metal::min(radius, cloud.vortex_radius) * float3(metal::cospi(turn), metal::sinpi(turn), cloud.vortex_tunnel), 0.0F);
+            };
+            return cloud.vortex_radius > 0.0F ? vortex() : float4(place, 0.0F, 0.0F);
+        };
+        const metal::float3x4 still(wound(local), wound(local + frame[0]), wound(local + frame[1]));
+        const auto spanned = [](const metal::float3x4 places) { return noise_footprint(metal::float2x4(places[1] - places[0], places[2] - places[0])); };
+        const auto bent = [&] {
+            const float span = spanned(still);
+            const uint2 streams(branch(field, 1U), branch(field, 2U));
+            const auto moved = [&](const float4 place) {
+                const float2 offset = 2.0F * noise_pair(cloud.bend, place, streams, span) - 1.0F;
+                return place + float4(cloud.bend_reach * offset, 0.0F, 0.0F);
+            };
+            return metal::float3x4(moved(still[0]), moved(still[1]), moved(still[2]));
+        };
+        const metal::float3x4 places = cloud.bend_reach != 0.0F ? bent() : still;
+        const float span = spanned(places);
+        const auto density_at = [&](const float2 offset) { return noise_sample(cloud.noise, places[0] + float4(offset, 0.0F, 0.0F), branch(field, 0U), span).value; };
+        const float density = density_at(float2(0.0F));
+        const float inside = metal::saturate(1.0F - metal::length(local * float2(cloud.envelope)));
+        const float4 ink = ramp_sample(colors, 0U, colors.get_width(), 0.0F, metal::fma(density - 0.5F, cloud.contrast, 0.5F) - (1.0F - inside * inside));
+        const auto lit = [&] {
+            const float3 light = table_missing(glow) ? ink.rgb : ramp_sample(glow, 0U, glow.get_width(), 0.0F, ink.a).rgb;
+            const float2 toward(cloud.toward_light);
+            const float shaded = cloud.shadow != 0.0F && metal::any(toward != 0.0F) ? metal::exp2(cloud.shadow * (density - density_at(toward))) : 1.0F;
+            const float3 depth(cloud.extinction);
+            const float3 opacity = metal::select(shading::removed_share(metal::max(depth, 0.0F) * (thinned * ink.a)), float3(thinned * ink.a), depth < 0.0F);
+            const float3 passed = 1.0F - cloud.absorbed * opacity;
+            return float4(color.rgb * passed + light * shaded * opacity, 1.0F - (1.0F - color.a) * metal::dot(passed, float3(1.0F / 3.0F)));
+        };
+        return ink.a > 0.0F ? lit() : color;
     };
-    return ink.a > 0.0F && thinned > 0.0F ? lit() : color;
+    return thinned > 0.0F ? painted() : color;
 }
 
 inline auto cloud_picture_applied(const float4 color, const float2 pixel, const Cloud_picture cloud) -> float4 { return cloud_picture_from(color, pixel, cloud, cloud.colors, cloud.glow); }

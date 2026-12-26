@@ -1,33 +1,38 @@
 """Drawing: each patch a kit lacks is one job for a Linux sandbox, sent and fetched through `boatparty` and kept by the content that forms it."""
 
 from collections.abc import Generator, Iterator, Mapping, Sequence
-from contextlib import contextmanager
-from functools import cached_property, partial
+from contextlib import contextmanager, suppress
+from functools import cache, cached_property, partial
 import io
-from itertools import starmap
+from itertools import batched, chain, groupby, starmap
+from operator import itemgetter
 import os
 from pathlib import Path
 import re
 import subprocess
 import tarfile
 import tempfile
-from typing import Final
+from typing import BinaryIO, Final
 
 import anyio
 from anyio import to_thread
 from expression import Error, Ok
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 
-from rasm.mahak.kits import CACHE, digest
-from rasm.mahak.patches import Job, Patch, Relief
+from rasm.mahak.evidence import digest, Provenance, Route
+from rasm.mahak.kits import CACHE, read, written
+from rasm.mahak.patches import Frame, Job, Patch, Relief
 from rasm.mahak.subjects import Design, Maps
 from rasm.mahak.tasks import gathered
 from rasm.rasters.analysis.texture import relief
-from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
+from rasm.records.stores import no_clobber_move
+from rasm.textures.materials.channels import MapKind
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -51,10 +56,14 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.folder / SHADERS / "graphics/materials"
 
     @cached_property
+    def units(self) -> Mapping[Path, frozenset[str]]:
+        """Source files containing the pointwise stages of this snapshot."""
+        return {file: frozenset(re.findall(r"MATERIAL_\w*(?:STAGE|JOIN)\((\w+)\)", file.read_text())) for file in sorted(self.materials.rglob("*.metal"))}
+
+    @cached_property
     def channels(self) -> Outcome[bytes]:
         """Listing of the properties a texel holds."""
-        listing = self.folder / "channels.json"
-        return self.run("bash", self.materials / "listing.sh", listing, SHADERS, self.materials / "program.h").map(lambda _: listing.read_bytes())
+        return self.run("bash", self.materials / "listing.sh", "/dev/stdout", SHADERS, self.materials / "program.h")
 
     def run(self, *command: str | Path) -> Outcome[bytes]:
         """Runs one tool on the source and returns what it printed, or the last lines of what it refused."""
@@ -63,16 +72,37 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 class Drawing(msgspec.Struct, frozen=True, kw_only=True):
-    """What draws the patches of one surface: the name of its content, and the files a sandbox reads for all of them or for each."""
+    """The source, physical extent and sampling density of a prepared surface."""
 
     name: str
+    provenance: Provenance
     shared: Mapping[str, bytes] = {}
     maps: Maps | None = None
+    bounds: tuple[float, float] | None = None
+    native: tuple[int, int] | None = None
+    relief: Relief | None = None
 
-    def folder(self, patch: Patch, /) -> Path:
-        """Folder the frames of a patch are kept in."""
-        return CACHE / "views" / digest(self.name, msgspec.json.encode(patch), *(HERE / name for name in ("scene.py", "draw.sh", "grading.py")))
+    @property
+    def texel(self) -> float:
+        """Largest native spacing in meters, zero for a procedural surface."""
+        return max((meters / pixels for meters, pixels in zip(self.bounds or (), self.native or (), strict=True)), default=0.0)
 
+    def sampled(self, patch: Patch, frame: Frame, /) -> Frame:
+        """Carries the rounded source window and its effective resolution into the image."""
+        match self.bounds, self.native:
+            case (dx, dy), (columns, rows):
+                left, top, wide, high = patch.window((columns, rows), (dx, dy))
+                resolution = min(frame.columns, round(min(wide, high) * (frame.width or patch.across) / patch.across))
+                match frame.origin:
+                    case None:
+                        return msgspec.structs.replace(frame, resolution=resolution)
+                    case _:
+                        return msgspec.structs.replace(
+                            frame, resolution=resolution, source_size=self.native, bounds=(left, top, wide, high),
+                            origin=(left * dx / columns, top * dy / rows), width=wide * dx / columns,
+                        )
+            case _:
+                return frame
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -85,7 +115,7 @@ def shaders(root: Path, commit: str, /) -> Generator[Shaders]:
     with tempfile.TemporaryDirectory(dir=CACHE) as scratch:
 
         def git(*words: str) -> bytes:
-            return subprocess.run(("git", *words), cwd=root, stdout=subprocess.PIPE, check=True, env={**os.environ, "GIT_INDEX_FILE": f"{scratch}.index"}).stdout
+            return subprocess.run(("git", *words), cwd=root, stdout=subprocess.PIPE, check=True, env={**os.environ, "GIT_INDEX_FILE": str(Path(scratch, ".index"))}).stdout
 
         def standing() -> str:
             git("read-tree", "HEAD")
@@ -95,18 +125,24 @@ def shaders(root: Path, commit: str, /) -> Generator[Shaders]:
         tree = commit or standing()
         with tarfile.open(fileobj=io.BytesIO(git("archive", tree, "--", *map(str, SNAPSHOT)))) as archive:
             archive.extractall(scratch, filter="data")
-        Path(f"{scratch}.index").unlink(missing_ok=True)
-        yield Shaders(commit=git("rev-parse", commit or "HEAD").decode().strip(), folder=Path(scratch))
+        yield Shaders(commit=git("rev-parse", tree).decode().strip(), folder=Path(scratch))
 
 
-def designed(design: Design, source: Shaders, /) -> Outcome[Drawing]:
+def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawing]:
     """Resolves a design by the grammar of the material library into the records and the chain a sandbox builds, named by the whole text its compiler reads."""
-    listed = {unit: frozenset(re.findall(r"MATERIAL_\w*(?:STAGE|JOIN)\((\w+)\)", unit.read_text())) for unit in source.materials.glob("**/*.metal")}
-    records, text = chained(design.stages)
-    units = tuple(unit for unit, held in listed.items() if held & records.keys())
+    listed = source.units
+    try:
+        records, text = chained(design.stages)
+    except (KeyError, ValueError, msgspec.ValidationError) as error:
+        return Error(Fault.of(Reason.INVALID, "pointwise material design", error))
     strangers = records.keys() - frozenset[str]().union(*listed.values())
-    if strangers:
-        return Error(Fault.of(Reason.ABSENT, "material library", member=f"stage {', '.join(sorted(name.removeprefix('material_') for name in strangers))}"))
+    match records:
+        case {"material_weathering": _}:
+            return Error(Fault.of(Reason.OUTSIDE, "neighborhood weathering", member="a native Metal capture"))
+        case _ if strangers:
+            return Error(Fault.of(Reason.ABSENT, "material library", member=f"stage {', '.join(sorted(name.removeprefix('material_') for name in strangers))}"))
+        case _:
+            units = tuple(unit for unit, held in listed.items() if held & records.keys())
     with tempfile.TemporaryDirectory(dir=source.folder) as scratch:
         own, listing = Path(scratch), source.materials / "listing.sh"
         own.joinpath("chain.h").write_text(text)
@@ -124,8 +160,10 @@ def designed(design: Design, source: Shaders, /) -> Outcome[Drawing]:
             headers = {os.path.normpath(header): (source.folder / header).read_bytes() for header in reached if not header.is_absolute()}
             files = {name: own.joinpath(name).read_bytes() for name in ("chain.h", "presets.h")}
             lowering = f"{SNAPSHOT[1]}/lower.sed"
+            name = digest(whole, channels, source.folder / lowering)
             return Drawing(
-                name=digest(whole), shared={**headers, **files, "channels.json": channels, "plate.cpp": (HERE / "plate.cpp").read_bytes(), lowering: (source.folder / lowering).read_bytes()}
+                name=name, provenance=Provenance(route=Route.CPU, producer="plate.cpp", revision=name, specimen=subject, input=msgspec.json.encode(design).decode()),
+                shared={**headers, **files, "channels.json": channels, "plate.cpp": (HERE / "plate.cpp").read_bytes(), lowering: (source.folder / lowering).read_bytes()}
             )
 
         return source.run("bash", listing, own / "presets.h", SHADERS, *units, own / "design.h").bind(kept).bind(lambda whole: source.channels.map(partial(packed, whole)))
@@ -134,126 +172,226 @@ def designed(design: Design, source: Shaders, /) -> Outcome[Drawing]:
 def chained(stages: Sequence[Mapping[str, object]], /) -> tuple[Mapping[str, Mapping[str, object]], str]:
     """Writes a chain of stages by the grammar of preset documents.
 
-    A stage stands on the one before it or the one it names in `on`. One that joins two surfaces takes
-    the chain of the second, or the name of a stage, in `with`.
+    Each of `on` and `with` can refer to an earlier result or contain its own chain.
+    Without `on`, a stage starts from the preceding result in the same chain.
 
     Returns:
         Values of each record by its name, and the function that forms a surface through them.
     """
 
     def placed(steps: Sequence[Mapping[str, object]], prefix: str, /) -> Iterator[tuple[str, str, Mapping[str, object]]]:
-        for nth, step in enumerate(steps):
-            second = step.get("with")
+        def branch(nth: int, step: Mapping[str, object], /) -> Iterator[tuple[str, str, Mapping[str, object]]]:
             own = f"{prefix}{nth}"
-            if isinstance(second, list | tuple):
-                yield from placed(msgspec.convert(second, tuple[dict[str, object], ...]), f"{own}_")
-            yield own, f"at{prefix}{nth - 1}" if nth else "held", {**step, **({"with": f"at{own}_{len(second) - 1}"} if isinstance(second, list | tuple) else {})}
+            yield from (
+                row for key in ("on", "with") if isinstance(nested := step.get(key), list | tuple)
+                for row in placed(msgspec.convert(nested, tuple[dict[str, object], ...]), f"{own}_{key}_")
+            )
+            yield own, f"at{prefix}{nth - 1}" if nth else "held", step
+
+        return chain.from_iterable(starmap(branch, enumerate(steps)))
 
     steps = tuple(placed(stages, ""))
     names = {str(step["name"]): f"at{own}" for own, _, step in steps if "name" in step}
 
     def line(own: str, before: str, step: Mapping[str, object], /) -> str:
-        record, start, second = f"{prefixed(step)}_drawn{own}", names.get(str(step.get("on")), before), str(step.get("with"))
-        joined = f"{record}({start}, {names.get(second, second)}, Dual<2>({record}.share))" if "with" in step else f"{start} >> {record}"
+        def surface(key: str, default: str, /) -> str:
+            match step.get(key):
+                case [_, *_] as nested:
+                    return f"at{own}_{key}_{len(nested) - 1}"
+                case []:
+                    return "held" if key == "on" else ""
+                case str(name):
+                    return names[name]
+                case None:
+                    return default
+                case _:
+                    raise ValueError(f"{key} takes a named stage or a chain of stages")
+
+        record = f"{prefixed(step)}_drawn{own}"
+        start, other = surface("on", before), surface("with", "")
+        joined = f"{record}({start}, {other}, Dual<2>({record}.share))" if other else f"{start} >> {record}"
         return f"    const Surface_state at{own} = {joined};\n"
 
     def prefixed(step: Mapping[str, object], /) -> str:
         return f"material_{str(step['stage']).removeprefix('material_')}"
 
-    values = tuple((prefixed(step), f"drawn{own}", {key: value for key, value in step.items() if key not in {"stage", "name", "on", "with"}}) for own, _, step in steps)
-    records = {record: {name: node for held, name, node in values if held == record} for record, _, _ in values}
-    return records, f"static auto formed(const Surface_state held) -> Surface_state {{\n{''.join(starmap(line, steps))}    return at{len(stages) - 1};\n}}\n"
+    values = ((prefixed(step), f"drawn{own}", {key: value for key, value in step.items() if key not in {"stage", "name", "on", "with"}}) for own, _, step in steps)
+    records = {record: {name: node for _, name, node in group} for record, group in groupby(sorted(values, key=itemgetter(0)), key=itemgetter(0))}
+    result = f"at{len(stages) - 1}" if stages else "held"
+    return records, f"static auto formed(const Surface_state held) -> Surface_state {{\n{''.join(starmap(line, steps))}    return {result};\n}}\n"
 
 
-def measured(maps: Maps, /) -> tuple[int, Relief]:
-    """Reads how many texels a set of maps holds along its shorter side, and the relief its height map stands for: as stated or as its normal map implies, none where both disagree."""
-
-    def plane(file: Path, /) -> NDArray[numpy.float32]:
-        image = OpenImageIO.ImageBuf(str(file))
-        spec = image.spec()
-        side = min(spec.width, spec.height, 2048)
-        return numpy.asarray(image.get_pixels(OpenImageIO.FLOAT, OpenImageIO.ROI(0, side, 0, side)), numpy.float32)
-
-    widest = OpenImageIO.ImageBuf(str(maps.named("color", "albedo", "diffuse") or maps.files[0])).spec()
-    texels, height, normal = min(widest.width, widest.height), maps.named("height", "displacement"), maps.named("normal")
-    if height is None:
-        return texels, Relief()
-    level = plane(height)[..., 0]
-    meters, agreement = relief(level, plane(normal), (maps.width or 1.0) * len(level) / texels) if normal is not None else (maps.relief or 0.0, 1.0)
-    return texels, Relief(meters=(maps.relief or meters) if agreement > TRUSTED else 0.0, datum=float(numpy.percentile(level, 99.8)))
+def sampled(image: OpenImageIO.ImageBuf, patch: Patch, bounds: tuple[float, float], /) -> OpenImageIO.ImageBuf:
+    """Samples one physical window at no more than its available native density."""
+    spec = image.spec()
+    x, y, width, height = patch.window((spec.width, spec.height), bounds)
+    left, top = spec.x + x, spec.y + y
+    part = OpenImageIO.ImageBufAlgo.cut(image, OpenImageIO.ROI(left, left + width, top, top + height))
+    side = min(width, height, patch.texels)
+    return part if width == height == side else OpenImageIO.ImageBufAlgo.resize(part, roi=OpenImageIO.ROI(0, side, 0, side))
 
 
-def mapped(maps: Maps) -> Drawing:
-    """Names a set of maps by its files as they stand on disk."""
-    return Drawing(name=digest(str(maps.width), str(maps.relief), *(f"{file.name} {file.stat().st_size} {file.stat().st_mtime_ns}" for file in maps.files)), maps=maps)
+def mapped(maps: Maps, /) -> Outcome[Drawing]:
+    """Measures a finite map set using its least detailed supporting raster."""
+    try:
+        match maps.files:
+            case ():
+                return Error(Fault.of(Reason.ABSENT, maps.folder, member="material maps"))
+            case files:
+                channels = maps.channels
+                color = channels.get(MapKind.BASE_COLOR, files[0])
+        height = channels.get(MapKind.DISPLACEMENT)
+        normal = channels.get(MapKind.NORMAL) or channels.get(MapKind.NORMAL_DX)
+        images = {path: OpenImageIO.ImageBuf(str(path)) for path in dict.fromkeys((color, *channels.values()))}
+        sizes = {path: (image.spec().width, image.spec().height) for path, image in images.items()}
+        match next((path for path, size in sizes.items() if min(size) < 1), None):
+            case None:
+                columns, rows = sizes[color]
+            case invalid:
+                return Error(Fault.of(Reason.UNREADABLE, invalid, images[invalid].geterror()))
+        span = maps.width or 1.0
+        bounds = maps.size or (span * columns / min(columns, rows), span * rows / min(columns, rows))
+        native = min(size[0] for size in sizes.values()), min(size[1] for size in sizes.values())
+        texel = max(bounds[0] / native[0], bounds[1] / native[1])
+        across = min(*bounds, 2048 * texel)
+        side = max(1, round(across / texel))
+        sample = Patch(across=across, texels=side, origin=(0.0, 0.0), frames=())
+
+        def plane(file: Path, /) -> NDArray[numpy.float32]:
+            return numpy.asarray(sampled(images[file], sample, bounds).get_pixels(OpenImageIO.FLOAT), numpy.float32)
+
+        match height:
+            case None:
+                depth = Relief()
+            case _:
+                level = plane(height)[..., 0]
+                match normal:
+                    case Path() if side > 1:
+                        facing = plane(normal)[..., :2]
+                        slopes = numpy.stack((facing[..., 0], 1.0 - facing[..., 1]), -1) if normal == channels.get(MapKind.NORMAL_DX) else facing
+                        meters, agreement = relief(level, slopes, across)
+                    case _:
+                        meters, agreement = 0.0, 1.0
+                scale = maps.relief if maps.relief is not None else meters
+                depth = Relief(meters=scale if agreement > TRUSTED else 0.0, datum=float(numpy.percentile(level, 99.8)))
+        provenance = maps.provenance or Provenance(route=Route.MAPS, input=str(maps.folder))
+        name = digest(msgspec.json.encode((bounds, depth)), *(part for file in files for part in (file.name, file)))
+        return Ok(Drawing(name=name, maps=maps, bounds=bounds, native=native, relief=depth, provenance=provenance))
+    except (OSError, IndexError, ValueError) as error:
+        return Error(Fault.of(Reason.UNREADABLE, maps.folder, error))
 
 
-def cut(maps: Maps, patches: Sequence[Patch], /) -> Outcome[tuple[Mapping[str, bytes], ...]]:
+def cut(maps: Maps, bounds: tuple[float, float], patches: Sequence[Patch], scratch: Path, /) -> Outcome[tuple[Mapping[str, Path], ...]]:
     """Cuts the square each patch covers out of every map of a set, each map read once and no square enlarged."""
-    span = maps.width or 1.0
-
-    def squares(file: Path, scratch: Path, /) -> Iterator[Outcome[Path]]:
+    def squares(file: Path, /) -> Iterator[Outcome[Path]]:
         image = OpenImageIO.ImageBuf(str(file))
-        wide, high = image.spec().width, image.spec().height
-        for at, patch in enumerate(patches):
-            side = max(8, min(wide, high, round(wide * patch.across / span)))
-            left, top = (min(max(round(share / span * wide), 0), extent - side) for share, extent in zip(patch.origin, (wide, high), strict=True))
-            part = OpenImageIO.ImageBufAlgo.cut(image, OpenImageIO.ROI(left, left + side, top, top + side))
-            sized = OpenImageIO.ImageBufAlgo.resize(part, roi=OpenImageIO.ROI(0, patch.texels, 0, patch.texels)) if side > patch.texels else part
+
+        def cutout(at: int, patch: Patch, /) -> Outcome[Path]:
+            sized = sampled(image, patch, bounds)
             target = scratch / f"{at}" / f"{file.stem}.tif"
             target.parent.mkdir(exist_ok=True)
-            yield Ok(target) if sized.write(str(target)) else Error(Fault.of(Reason.UNREADABLE, file, sized.geterror() or image.geterror()))
+            return Ok(target) if sized.write(str(target)) else Error(Fault.of(Reason.UNREADABLE, file, sized.geterror() or image.geterror()))
 
-    with tempfile.TemporaryDirectory(dir=CACHE) as scratch:
-        written = completed(outcome for file in maps.files for outcome in squares(file, Path(scratch)))
-        return written.map(lambda _: tuple({f"maps/{held.name}": held.read_bytes() for held in Path(scratch, f"{at}").iterdir()} for at in range(len(patches))))
+        return starmap(cutout, enumerate(patches))
+
+    return completed(outcome for file in maps.files for outcome in squares(file)).map(
+        lambda files: tuple({f"maps/{held.name}": held for held in files[at::len(patches)]} for at in range(len(patches)))
+    )
 
 
 # --- [SANDBOXES]
 
 
-async def sent(root: Path, job: Job, files: Mapping[str, bytes], target: Path, limiter: anyio.CapacityLimiter, /) -> Outcome[Path]:
-    """Sends one job to a sandbox and keeps the pictures it returns in `target`, whole or not at all."""
-
+async def sent(
+    root: Path, jobs: tuple[tuple[Job, Mapping[str, Path], Path], ...], shared: Mapping[str, bytes], limiter: anyio.CapacityLimiter, /
+) -> Outcome[None]:
+    """Draws a group sharing one compiler output, and publishes every completed patch."""
     def packed() -> bytes:
         held = io.BytesIO()
         with tarfile.open(fileobj=held, mode="w:gz", compresslevel=1) as archive:
-            for name, content in {"job.json": msgspec.json.encode(job), "draw.sh": (HERE / "draw.sh").read_bytes(), **files}.items():
-                entry = tarfile.TarInfo(name)
-                entry.size = len(content)
-                archive.addfile(entry, io.BytesIO(content))
+            records = {f"jobs/{at}/job.json": msgspec.json.encode(job) for at, (job, _, _) in enumerate(jobs)}
+            files = {f"jobs/{at}/{name}": file for at, (_, inputs, _) in enumerate(jobs) for name, file in inputs.items()}
+
+            def add(item: tuple[str, bytes | Path], /) -> None:
+                name, content = item
+                match content:
+                    case bytes():
+                        entry = tarfile.TarInfo(name)
+                        entry.size = len(content)
+                        archive.addfile(entry, io.BytesIO(content))
+                    case Path():
+                        archive.add(content, arcname=name)
+
+            seq.iter(add)(chain(shared.items(), records.items(), files.items()))
         return held.getvalue()
 
-    def unpacked(pictures: bytes, /) -> Path:
-        """Moves the pictures of a sandbox in place at once."""
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=CACHE) as scratch, tarfile.open(fileobj=io.BytesIO(pictures)) as archive:
-            archive.extractall(f"{scratch}/out", filter="data")
-            Path(scratch, "out").replace(target)
-        return target
+    def unpacked(pictures: BinaryIO, /) -> Outcome[None]:
+        pictures.seek(0)
+        with tempfile.TemporaryDirectory(dir=CACHE) as scratch, tarfile.open(fileobj=pictures) as archive:
+            archive.extractall(scratch, filter="data")
+            folders = tuple((Path(scratch, str(at)), target) for at, (_, _, target) in enumerate(jobs))
 
-    line = "set -e; job=$(mktemp -d); trap 'rm -rf $job' EXIT; tar -xz -C $job; flakenv exec -- bash $job/draw.sh $job 1>&2; tar -c -C $job/out ."
-    load = await to_thread.run_sync(packed)
-    async with limiter:
-        run = await anyio.run_process(("boatparty", "run", "--sh", line), input=load, cwd=root, check=False, stderr=subprocess.PIPE)
-    if run.returncode:
-        return Error(Fault.of(Reason.FAILED, job.patch.renders[0].frame.file, run.stderr.decode(errors="replace")[-1200:]))
-    return await to_thread.run_sync(lambda: catch(unpacked, exception=OSError)(run.stdout).map_error(partial(Fault.of, Reason.UNWRITABLE, target)))
+            def publish(item: tuple[Path, Path], /) -> None:
+                source, target = item
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with suppress(FileExistsError):
+                    no_clobber_move(source, target)
+
+            return completed(read(file).bind(partial(written, file)) for source, _ in folders for file in source.glob("*.png")).map(lambda _: seq.iter(publish)(folders))
+
+    line = '''set -e; job=$(mktemp -d); trap 'rm -rf "$job"' EXIT; tar -xz -C "$job"; flakenv exec -- bash "$job/draw.sh" "$job" 1>&2; tar -c -C "$job/out" .'''
+    try:
+        async with limiter:
+            with tempfile.TemporaryFile(dir=CACHE) as pictures:
+                load = await to_thread.run_sync(packed)
+                await anyio.run_process(("boatparty", "run", "--sh", line), input=load, cwd=root, stdout=pictures, stderr=subprocess.PIPE)
+                return await to_thread.run_sync(unpacked, pictures)
+    except subprocess.CalledProcessError as error:
+        return Error(Fault.of(Reason.FAILED, jobs[0][0].patch.frames[0].file, error.stderr.decode(errors="replace")[-1200:]))
+    except (OSError, tarfile.TarError) as error:
+        return Error(Fault.of(Reason.FAILED, "Cycles rendering", error))
 
 
-async def drawn(root: Path, drawing: Drawing, patches: Sequence[Patch], relief_of: Relief | None, limiter: anyio.CapacityLimiter, /) -> Outcome[tuple[Path, ...]]:
-    """Draws the patches the cache lacks, each in a sandbox, and returns the folder of every one."""
-    jobs = tuple(job for patch in patches for job in patch.jobs)
-    lacking = tuple(job for job in jobs if not drawing.folder(job).exists())
-    files = await to_thread.run_sync(cut, drawing.maps, lacking) if drawing.maps is not None and lacking else Ok((drawing.shared,) * len(lacking))
-    match files:
-        case Ok(held):
-            sending = (sent(root, Job(patch=patch, relief=relief_of), own, drawing.folder(patch), limiter) for patch, own in zip(lacking, held, strict=True))
-            return completed(await gathered(*sending)).map(lambda _: tuple(map(drawing.folder, jobs)))
-        case Error() as refused:
-            return refused
+@cache
+def renderer(root: Path, /) -> tuple[str, Mapping[str, bytes]]:
+    """Ships and identifies the scene and its local library sources together."""
+    namespace, package, _ = __name__.split(".")
+    sources = (
+        path for path in sorted((root / ".config/python").glob(f"*/{namespace}/*"))
+        if path.resolve().is_relative_to(root / "libs/python/blender") or path.name == "records"
+    )
+    files = {
+        "draw.sh": (HERE / "draw.sh").read_bytes(),
+        **{f"python/{namespace}/{package}/{name}": (HERE / name).read_bytes() for name in ("__init__.py", "scene.py", "patches.py", "grading.py", "evidence.py")},
+        **{f"python/{namespace}/{module.name}/{file.relative_to(module)}": file.read_bytes() for module in sources for file in sorted(module.rglob("*.py"))},
+    }
+    return digest(*files, *files.values(), root / "flake.lock", root / "libs/python/blender/uv.lock", Path(__file__)), files
 
+
+async def drawn(root: Path, drawing: Drawing, patches: Sequence[Patch], limiter: anyio.CapacityLimiter, /) -> Outcome[tuple[Path, ...]]:
+    """Reuses produced views, source preparation and compilation across compatible jobs."""
+    runner, package = renderer(root)
+    requested = tuple(Job(patch=patch, relief=drawing.relief) for patch in patches)
+    folders = tuple(CACHE / "views" / digest(drawing.name, msgspec.json.encode(job), runner) for job in requested)
+    lacking = tuple({folder: job for folder, job in zip(folders, requested, strict=True) if not folder.is_dir()}.items())
+    match lacking:
+        case ():
+            return Ok(folders)
+        case _:
+            shared = {**drawing.shared, **package}
+    with tempfile.TemporaryDirectory(dir=CACHE) as scratch:
+        files: Outcome[tuple[Mapping[str, Path], ...]] = (
+            await to_thread.run_sync(cut, drawing.maps, drawing.bounds, tuple(job.patch for _, job in lacking), Path(scratch))
+            if drawing.maps is not None and drawing.bounds is not None else Ok(({},) * len(lacking))
+        )
+        match files:
+            case Ok(held):
+                jobs = tuple((job, inputs, folder) for (folder, job), inputs in zip(lacking, held, strict=True))
+                sending = (sent(root, batch, shared, limiter) for batch in batched(jobs, 6))
+                return accumulated(await gathered(*sending)).map(lambda _: folders)
+            case Error() as refused:
+                return refused
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Drawing", "Shaders", "designed", "drawn", "mapped", "measured", "shaders"]
+__all__ = ()

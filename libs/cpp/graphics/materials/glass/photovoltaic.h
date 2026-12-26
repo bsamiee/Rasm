@@ -6,15 +6,19 @@
 #include "../stage.h"
 #include "../structure/solids.h"
 
+#ifdef __METAL_VERSION__
+#include "sheet.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum material_photovoltaic_constituent : uint32_t {
     material_photovoltaic_constituent_cell,
     material_photovoltaic_constituent_metal,
     material_photovoltaic_constituent_backing
 } material_photovoltaic_constituent;
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_electrode {
     packed_float3 color REFLECTANCE("Reflectance of the metal head-on, linear Rec.709");
@@ -49,9 +53,9 @@ typedef struct ROLE(substance, 1.0F) material_photovoltaic {
 
 #ifdef __METAL_VERSION__
 
-#include "sheet.h"
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ELECTRODES]
 
 inline auto material_electrode::line(const Dual<2> place, const float extent) const -> Dual<2> {
     const auto drawn_in = [&] {
@@ -62,25 +66,27 @@ inline auto material_electrode::line(const Dual<2> place, const float extent) co
     return count > 0U && width > 0.0F ? drawn_in() : Dual<2>(0.0F);
 }
 
+// --- [CELL_ASSEMBLY]
+
 inline auto material_photovoltaic::operator()(const Surface_state held) const -> Surface_state {
     const Laid_unit cell = cells.laid(held);
-    const Surface_state tray = cell.state;
-    const Surface_location at = tray.stock;
-    const auto axis = [&](const int lane) { return Dual<2>(cell.local[lane] + cell.half_extent[lane], float2(at.dx[lane], at.dy[lane])); };
-    const float4 draw = normal_quantile(unit_draws(pcg(uint4(tray.element, seed, 1U, 0U))));
+    const Surface_state cell_surface = cell.state;
+    const Surface_location at = cell.within;
+    const auto axis = [&](const int lane) { return Dual<2>(at.point[lane] + cell.half_extent[lane], float2(at.dx[lane], at.dy[lane])); };
+    const float4 draw = normal_quantile(unit_draws(pcg(uint4(cell_surface.element, seed, 1U, 0U))));
     const float side = 2.0F * metal::max(cell.half_extent.x, cell.half_extent.y);
-    const float drift = film_drift > 0.0F ? wander<2U>(at.point, side, brownian, 1.0F, at.footprint(), branch(seed ^ tray.element, 2U)).standard().x : 0.0F;
-    const float grown = film * metal::max(1.0F + film_spread * draw.x + film_drift * drift, 0.0F);
+    const float drift = film_drift > 0.0F ? wander<2U>(at.point, side, brownian, 1.0F, at.footprint(), branch(seed ^ cell_surface.element, 2U)).standard().x : 0.0F;
+    const float coating_thickness = film * metal::max(1.0F + film_spread * draw.x + film_drift * drift, 0.0F);
     const auto wafer = with<&metal_surface_properties::ior, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
-        dielectric_surface(float3(silicon), roughness), ior, float(film > 0.0F), grown, film_ior);
-    const Dual<2> on_cell = coverage(tray.edge);
-    const auto soldered = [&](const Surface_state before, const material_electrode contact, const Dual<2> cover) {
+        dielectric_surface(float3(silicon), roughness), ior, float(film > 0.0F), coating_thickness, film_ior);
+    const Dual<2> on_cell = coverage(cell_surface.edge);
+    const auto deposit_electrode = [&](const Surface_state before, const material_electrode contact, const Dual<2> cover) {
         return before.replaced(metallic_beneath(before.surface, float3(contact.color), contact.roughness, 0.0F), cover, material_photovoltaic_constituent_metal).raised(cover * contact.rise);
     };
-    const Surface_state gathered =
-        soldered(tray.with<&Surface_state::surface, &Surface_state::constituent>(wafer, uint(material_photovoltaic_constituent_cell)), fingers, fingers.line(axis(1), 2.0F * cell.half_extent.y));
-    const Surface_state strung = soldered(gathered, busbars, busbars.line(axis(0), 2.0F * cell.half_extent.x));
-    const Surface_state laid = strung.replaced(dielectric_surface(float3(backing), backing_roughness), 1.0F - on_cell, material_photovoltaic_constituent_backing);
+    const Surface_state silicon_cell = cell_surface.with<&Surface_state::surface, &Surface_state::constituent>(wafer, uint(material_photovoltaic_constituent_cell));
+    const Surface_state with_fingers = deposit_electrode(silicon_cell, fingers, fingers.line(axis(1), 2.0F * cell.half_extent.y));
+    const Surface_state with_busbars = deposit_electrode(with_fingers, busbars, busbars.line(axis(0), 2.0F * cell.half_extent.x));
+    const Surface_state laid = with_busbars.replaced(dielectric_surface(float3(backing), backing_roughness), 1.0F - on_cell, material_photovoltaic_constituent_backing);
     const auto glazed = [&] {
         const Figure_relief relief = face(held.site, face.seed);
         const auto cover = overlaid(laid.surface, absorbed(glass, 2.0F * thickness).rgb, glass.ior, roughened(matte(laid.surface, face.roughness), relief.spread, held.site).roughness, thickness);

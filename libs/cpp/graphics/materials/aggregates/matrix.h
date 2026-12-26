@@ -14,6 +14,7 @@ typedef struct ROLE(finish, 0.05F) material_spots {
     packed_float3 dark COLOR("Color of the darkest spot, linear Rec.709");
     float metalness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a spot that reflects as metal in the color of the palest");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground a spot hides, 0 leaving its relief alone");
+    float opening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the solid ground a spot opens to liquids");
     float size PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Diameter of the largest spot across the way it ran") USUAL(0.0003F, 0.006F);
     float share PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Area all of them take") USUAL(0.0F, 0.6F);
     float relief PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Rise of a spot over its radius, a pit below 0") USUAL(-0.6F, 0.6F);
@@ -57,6 +58,19 @@ typedef struct ROLE(substance, 0.1F) material_matrix {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+template <uint Count, typename Weight>
+static inline auto weighted_index(const Steps<Count> choices, const float rank, const float total, const Weight weight) -> uint {
+    struct Cumulative_weight {
+        float total_weight;
+        uint index;
+    };
+    const float target = metal::min(rank, 1.0F - FLT_EPSILON) * total;
+    return fold(choices, Cumulative_weight{}, [&](const uint index, const Cumulative_weight held) {
+        const float share = weight(index);
+        return Cumulative_weight{held.total_weight + share, share > 0.0F ? index : held.index};
+    }, [&](const Cumulative_weight held) { return held.total_weight <= target; }).index;
+}
+
 static inline auto uneven(const Dual<2> field) -> Unevenness { return {field.value, metal::saturate(1.0F - field.variance)}; }
 
 static inline auto exceeding(const Dual<2> field, const float threshold, const float blend = 0.0F) -> Dual<2> {
@@ -72,12 +86,14 @@ static inline auto tinted(const float3 color, const float3 tint) -> float3 {
     return deep_reflectance(absorption_ratio(held) * metal::powr(tint, (held + 1.0F) / (held - 1.0F)), float3(1.0F));
 }
 
+// --- [SPOTS]
+
 inline auto material_spots::settled(const Surface_state held, const float kept) const -> Surface_state {
     constexpr float least = 0.5F;
     constexpr float outline = 0.6F;
     constexpr float widest = 2.0F;
 
-    struct Gathered {
+    struct Spot_sample {
         float cover = 0.0F;
         float tone = 0.0F;
         Dual<2> rise;
@@ -90,45 +106,45 @@ inline auto material_spots::settled(const Surface_state held, const float kept) 
     const auto scattered = [&] {
         const float stray = metal::min(widest * raggedness, 1.0F - 0.5F * grading);
         const Dual<2> ragged = raggedness > 0.0F ? max(ruggedness(at, size, outline, branch(seed, 1U)) * raggedness, -stray) : Dual<2>();
-        const auto painted = [&](const Gathered before, const Strewn<2> spot) {
+        const auto painted = [&](const Spot_sample before, const Strewn<2> spot) {
             const Dual<2> distance = length(spot.local) + ragged;
             const float cover = coverage((distance - 1.0F) * spot.radius, grading * spot.radius).value;
             const Dual<2> crown = max(1.0F - squared(distance), 0.0F) * (relief * spot.radius);
             const bool higher = metal::abs(crown.value) > metal::abs(before.rise.value);
-            return Gathered{metal::max(before.cover, cover), cover > before.cover ? cover * spot.draw.y : before.tone, higher ? crown : before.rise};
+            return Spot_sample{metal::max(before.cover, cover), cover > before.cover ? cover * spot.draw.y : before.tone, higher ? crown : before.rise};
         };
-        const auto joined = [&](const Gathered before, const Gathered drawn, const Strewn_level level) {
+        const auto joined = [&](const Spot_sample before, const Spot_sample drawn, const Strewn_level level) {
             const float lost = level.covered().value;
             const float open = 1.0F - before.cover;
-            return Gathered{
+            return Spot_sample{
                 before.cover + open * (lost + level.seen * drawn.cover), before.tone + open * (0.5F * lost + level.seen * drawn.tone), before.rise + drawn.rise * level.seen + level.bowls(relief)
             };
         };
         const Strewing law{.share = share, .size = size, .least = least, .levels = metal::min(halvings, uint(material_spot_sizes)) + 1U, .stray = stray + 0.5F * grading};
-        return strewn<2>(law, at, seed, Gathered{}, painted, joined);
+        return strewn<2>(law, at, seed, Spot_sample{}, painted, joined);
     };
     const auto spotted = [&] {
-        const Gathered found = scattered();
-        const float hidden = found.cover * opacity * formed * kept;
-        auto spot = held.surface;
-        spot.base = float4(metal::mix(float3(dark), float3(color), safe_div(found.tone, found.cover)), 1.0F);
-        spot.conductor = float4(spot.base.rgb, metalness);
-        spot.edge = float3(1.0F);
-        spot.roughness = roughness;
-        return held.with<&Surface_state::surface>(hidden > 0.0F ? phase_mixed(held.surface, spot, hidden) : held.surface).raised(found.rise * (formed * kept));
+        const Spot_sample found = scattered();
+        const float area = found.cover * formed * kept;
+        const float hidden = area * opacity;
+        const float3 tint = metal::mix(float3(dark), float3(color), safe_div(found.tone, found.cover));
+        const auto spot = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(
+            held.surface, float4(tint, 1.0F), float4(tint, metalness), float3(1.0F), roughness);
+        return held.with<&Surface_state::surface, &Surface_state::pores>(hidden > 0.0F ? phase_mixed(held.surface, spot, hidden) : held.surface, metal::mix(held.pores, 1.0F, area * opening))
+            .raised(found.rise * (formed * kept));
     };
-    return share > 0.0F && formed * kept > 0.0F ? spotted() : held;
+    return share * size * formed * kept > 0.0F ? spotted() : held;
 }
 
 inline auto material_spots::operator()(const Surface_state held) const -> Surface_state { return settled(held, 1.0F); }
 
+// --- [MATRIX]
+
 inline auto material_matrix::operator()(const Surface_state held) const -> Surface_state {
     const Dual<2> rough = ruggedness(held.stock, pitch, persistence, branch(seed, 1U)) * (relief * (1.0F - skin * (1.0F - held.wear)));
     const Dual<2> mixed = ruggedness(held.stock, patch, marbling, branch(seed, 2U));
-    auto surface = dielectric_surface();
-    surface.base = float4(tinted(float3(color), float3(uneven(mixed)(mottle))), 1.0F);
-    surface.diffuse_roughness = roughness;
-    surface.roughness = roughness;
+    const auto surface = with<&metal_surface_properties::base, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::roughness>(
+        dielectric_surface(), float4(tinted(float3(color), float3(uneven(mixed)(mottle))), 1.0F), roughness, roughness);
     return held.with<&Surface_state::surface, &Surface_state::pores>(surface, porosity).raised(rough) >> sand >> grit;
 }
 

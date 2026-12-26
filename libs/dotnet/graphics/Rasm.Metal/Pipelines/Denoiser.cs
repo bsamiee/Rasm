@@ -114,10 +114,11 @@ internal static unsafe class Denoiser {
     private static Fin<Unit> Status(metal_status status, metal_error* error, object subject)
         => status switch {
             metal_status.done => unit,
-            metal_status.unsupported => Fault.Of(MetalReason.Missing, subject, inner: Cause(error)),
+            metal_status.unsupported => Fault.Of(MetalReason.Unsupported, subject, inner: Cause(error)),
             metal_status.failed => Fault.Of(MetalReason.DenoiserFailed, subject, inner: Cause(error)),
             metal_status.out_of_memory => Fault.Of(MetalReason.OutOfMemory, subject, inner: Cause(error)),
-            metal_status.invalid => Fault.Of(MetalReason.Refused, (status, subject), inner: Cause(error)),
+            metal_status.endless => Fault.Of(MetalReason.Stalled, subject, inner: Cause(error)),
+            metal_status.invalid => Fault.Of(MetalReason.Invalid, subject, inner: Cause(error)),
         };
 
     private static Option<Error> Cause(metal_error* error)

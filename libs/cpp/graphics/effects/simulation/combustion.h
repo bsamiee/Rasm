@@ -74,14 +74,15 @@ static inline auto burned(const combustion_step step, const Burning_gas gas) -> 
     const float before = step.ambient_temperature + gas.excess;
     const float lit = metal::min(1.0F, metal::exp(fuel.activation * (1.0F / fuel.ignition - 1.0F / before))) * step.interval;
     const float oxygen = gas.oxygen(step);
-    const float spent = metal::min(gas.fuel, oxygen / metal::max(fuel.oxygen, FLT_MIN)) * (1.0F - metal::exp(-fuel.rate * lit));
+    const float spent = metal::min(gas.fuel, safe_div(oxygen, fuel.oxygen, gas.fuel)) * shading::removed_share(fuel.rate * lit);
     const float hot = before + fuel.heat / fuel.heat_capacity * spent;
     const float density = step.ambient_density * step.ambient_temperature / hot;
     const float opacity = metal::fma(gas.soot, soot_reference_absorption * metal::max(1.0F + soot_absorption_rise * (hot - soot_reference_temperature), 0.0F), fuel.gas_absorption);
     const float cooled = radiated(hot, slab_radiation * stefan_boltzmann * opacity * step.interval / (density * fuel.heat_capacity), step.ambient_temperature);
     const float remaining = gas.fuel - spent;
-    const float left = gas.soot * before / cooled * metal::exp(-fuel.soot_burning * lit * safe_div(oxygen - fuel.oxygen * spent, step.ambient_oxygen));
-    const float grown = metal::max(density * fuel.soot_yield * remaining - left, 0.0F) * (1.0F - metal::exp(-fuel.soot_growth * lit));
+    const float excess = metal::max(metal::fma(-fuel.oxygen, spent, oxygen), 0.0F);
+    const float left = gas.soot * before / cooled * metal::exp(-fuel.soot_burning * lit * safe_div(excess, step.ambient_oxygen));
+    const float grown = metal::max(density * fuel.soot_yield * remaining - left, 0.0F) * shading::removed_share(fuel.soot_growth * lit);
     return {{cooled - step.ambient_temperature, remaining, left + grown, gas.burned + spent}, (cooled - before) / (before * step.interval), density * spent / step.interval};
 }
 

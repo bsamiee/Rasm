@@ -99,7 +99,7 @@ extension GammaTransferParameters { public static let standard = Self(transfer: 
 
 extension PQTransferParameters { public static let standard = Self(transfer: .init(inverted: 0), range: .standard) }
 
-extension HLGTransferParameters { public static let standard = Self(transfer: .init(inverted: 0), range: .standard, luminance: .init(Gamut.rec2020.luminanceWeights)) }
+extension HLGTransferParameters { public static let standard = Self(transfer: .init(inverted: 0), range: .standard, luminance: .init(Gamut.rec2020.luminanceWeights), black: 0) }
 
 extension LogTransferParameters {
     public static let standard = Self(transfer: .init(inverted: 0), curve: .acescct, hasLowerSegment: 0, lower: .logarithmic, joint: 0, below: .acescct, scale: 1, shift: 0, exponent: 1)
@@ -218,7 +218,9 @@ extension LensFocus {
 }
 
 extension DefocusRadius {
-    public init(focus: LensFocus, scale: Float = 1, least: Float = 0, limit: Float) { self.init(scale: .init(coverage: .init(), value: scale, least: least), focus: focus, limit: limit) }
+    public init(focus: LensFocus, scale: Float = 1, least: Float = 0, limit: Float, projection: ProjectionParameters = .init(), normal: SIMD3<Float> = .zero) {
+        self.init(scale: .init(coverage: .init(), value: scale, least: least), focus: focus, limit: limit, projection: projection, normal: PackedFloat3(normal))
+    }
 }
 
 extension WorldPositionParameters { public init(camera: CameraParameters) { self.init(camera: camera, axes: .identity) } }

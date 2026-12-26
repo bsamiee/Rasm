@@ -221,13 +221,16 @@ public static unsafe partial class DocumentEvents {
         HostEvent.Of<UndoRedoEventArgs>(static h => Command.UndoRedo += h, static h => Command.UndoRedo -= h)
             .Documented(static args => Conversions.Present(args.DocumentSerialNumber));
 
-    public static IO<Unit> Each(Func<RhinoDoc, IO<Unit>> follow, HeadlessSources headless = HeadlessSources.Application)
+    public static IO<Unit> Each(Func<RhinoDoc, IO<Unit>> follow, HeadlessSources headless = HeadlessSources.Application, bool coalesce = true)
         => when(IO.lift(() => headless.HasFlag(HeadlessSources.Application) || !RhinoApp.IsRunningHeadless), Scopes.Attached(
             from scope in IO.env
             from follows in IO.lift(static () => Ref(HashMap<uint, Owned<Unit>>()))
             let followed = fun((uint serial) => Scopes.Replace(follows, serial,
                 IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial)).Bind(follow)).Scoped(scope))
-            from post in MainLoop.Mailbox<uint, IO<Unit>>(static changes => Calls.Each(toSeq(changes.Values)).Map(unit))
+            from post in coalesce switch {
+                true => MainLoop.Mailbox<uint, IO<Unit>>(static changes => Calls.Each(toSeq(changes.Values)).Map(unit)),
+                false => IO.pure(fun(static (uint _, IO<Unit> work) => work)),
+            }
             from arrived in (Created.WithHeadless(headless).Marks()
                     + Opened.WithHeadless(headless).Choose(static args => !args.Merge && !args.Reference ? DocumentSerial(args) : None))
                 .Within(serial => post(serial, followed(serial)))

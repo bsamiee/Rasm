@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
-#include "../shading/dual.h"
-#include "../shading/geometry.h"
-#include "../shading/grid.h"
+#include "graphics/shading/dual.h"
+#include "graphics/shading/geometry.h"
+#include "graphics/shading/grid.h"
 #include "lighting.h"
 
 namespace {
@@ -59,7 +59,7 @@ auto cube(const material_relief relief, const uint2 face, const float2 local, co
                        : turned(rounded(x) * -sense, outer * sense, rounded(y));
 }
 
-auto given(const material_relief relief, const metal::texture2d<float, metal::access::read> positions, const float2 place) -> Chart {
+auto position_chart(const material_relief relief, const metal::texture2d<float, metal::access::read> positions, const float2 place) -> Chart {
     const float2 texel = float2(relief.size) / float2(texture_extent(positions));
     const uint2 at = metal::min(uint2(place / texel), texture_extent(positions) - 1U);
     const float4 point = positions.read(at);
@@ -73,7 +73,7 @@ auto given(const material_relief relief, const metal::texture2d<float, metal::ac
     };
 }
 
-auto charted(const material_relief relief, const metal::texture2d<float, metal::access::read> positions, const uint2 node, const uint2 grid, const uint2 face, const uint2 cells) -> Chart {
+auto sample_chart(const material_relief relief, const metal::texture2d<float, metal::access::read> positions, const uint2 node, const uint2 grid, const uint2 face, const uint2 cells) -> Chart {
     const float width = metal::min(relief.size.x / 3.0F, 0.5F * relief.size.y);
     const float2 place = float2(node) / float2(grid - 1U) * float2(relief.size);
     const float2 centered = place - 0.5F * float2(relief.size);
@@ -87,7 +87,7 @@ auto charted(const material_relief relief, const metal::texture2d<float, metal::
     case material_form_cube:
         return cube(relief, face, float2(metal::min(node - face * cells, cells - 1U)) / float2(cells - 1U) * width, width);
     case material_form_positions:
-        return given(relief, positions, place);
+        return position_chart(relief, positions, place);
     }
 }
 
@@ -108,10 +108,10 @@ auto charted(const material_relief relief, const metal::texture2d<float, metal::
     const uint2 cells = relief.form == material_form_cube ? grid / faces : grid;
     const auto face_of = [&](const uint2 at) { return metal::min(at / cells, faces - 1U); };
     const uint2 inner = uint2(metal::clamp(int2(node) - 1, 0, int2(grid) - 1));
-    const Chart chart = charted(relief, positions, inner, grid, face_of(inner), cells);
+    const Chart chart = sample_chart(relief, positions, inner, grid, face_of(inner), cells);
     const bool wall = metal::any(inner + 1U != node);
-    const bool held = relief.height_slice < rows.get_array_size();
-    const float height = held ? rows.sample(tiled, chart.place / float2(relief.extent), relief.height_slice, metal::level(0.0F)).x : relief.height;
+    const bool has_height_map = !metal::is_null_texture(rows) && relief.height_slice < rows.get_array_size();
+    const float height = has_height_map ? rows.sample(tiled, chart.place / float2(relief.extent), relief.height_slice, metal::level(0.0F)).x : relief.height;
     const float3 outward = safe_normalize(metal::cross(chart.down, chart.across));
     const float raised = wall && !chart.full ? -relief.thickness : height * chart.relief;
     const uint at = node.y * whole.x + node.x;

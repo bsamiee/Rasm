@@ -40,9 +40,11 @@ image_observe(image* handle, image_changed changed, image_context_released relea
 #endif
 ```
 
-`image_create` transfers a reference through `out_image` on success. `image_retain` adds a reference and `image_release` ends one. `image_observe` adopts a non-null `context` on success and calls `released` once after all `changed` calls using that context finish. A null context needs no release, and the caller keeps its context when registration fails.
+`image_create` borrows `count` bytes for the call and accepts a null address for zero bytes. Success writes one owned reference to `out_image`. Failure leaves it unchanged. Keep a live reference for each call. `image_retain` adds one and `image_release` consumes one.
 
-- Invoke accepted one-shot completions exactly once, including cancellation. The completion ends ownership of its context
+`image_observe` writes a token and adopts a non-null `context` on success. It calls `released` exactly once after the last delivery using that context. A null context needs no release. On failure the caller keeps the context and the token slot stays unchanged.
+
+- When a one-shot completion ends context ownership, invoke it exactly once for every accepted request, including cancellation
 - Return detailed errors through an optional out parameter with a documented release operation. Thread-local diagnostics belong to the calling thread
 - For interior pointers, specify both the lifetime of the owner and the operations that invalidate the pointed-to storage
 - Use typed constants (`static const uint32_t`) to preserve integral width through importers
@@ -87,42 +89,47 @@ extern "C" auto image_release(image* handle) noexcept -> void { intrusive_ptr_re
 
 `image_create` constructs `boost::intrusive_ptr<image>{new image}` to add the first reference. Detach it into the output as the final successful step.
 
-Registration adopts the caller's context after insertion succeeds; removal extracts the node under the lock and destroys it after. Tokens cannot wrap onto a live registration:
+Insert the observer before adopting the context. Issue each token at most once per handle. Removal is idempotent and drops the extracted node after unlocking.
 
 ```cpp
+template <std::invocable Work>
+auto image_boundary(Work&& work) noexcept -> image_status try {
+    return std::invoke(std::forward<Work>(work)).error_or(image_status_success);
+} catch (const std::bad_alloc&) {
+    return image_status_out_of_memory;
+} catch (...) {
+    return image_status_failed;
+}
+
 extern "C" auto image_observe(image* handle, image_changed changed, image_context_released released, void* context, std::uint64_t* token) noexcept
     -> image_status {
-    return boundary([&] {
-        return require(handle != nullptr && changed != nullptr && released != nullptr && token != nullptr, image_status_invalid_argument)
-            .and_then([&] {
-                auto observer = std::make_shared<Observer>(changed, std::unique_ptr<void, image_context_released>{nullptr, released});
-                const std::scoped_lock lock{handle->guard};
-                return require(handle->last_token < std::numeric_limits<std::uint64_t>::max(), image_status_failed)
-                    .transform([&] {
-                        const auto slot = handle->observers.try_emplace(handle->last_token + 1U, std::move(observer)).first;
-                        slot->second->context.reset(context);
-                        *token = ++handle->last_token;
-                    });
+    return image_boundary([&] {
+        auto observer = std::make_shared<Observer>(changed, std::unique_ptr<void, image_context_released>{nullptr, released});
+        const std::scoped_lock lock{handle->guard};
+        return require(handle->last_token < std::numeric_limits<std::uint64_t>::max(), image_status_failed)
+            .transform([&] {
+                const auto slot = handle->observers.try_emplace(handle->last_token + 1U, std::move(observer)).first;
+                slot->second->context.reset(context);
+                *token = ++handle->last_token;
             });
     });
 }
 
 extern "C" auto image_unobserve(image* handle, std::uint64_t token) noexcept -> image_status {
-    return boundary([&] {
-        return require(handle != nullptr, image_status_invalid_argument).transform([&] {
-            const auto removed = [&] {
-                const std::scoped_lock lock{handle->guard};
-                return handle->observers.extract(token);
-            }();
-        });
+    return image_boundary([&] -> std::expected<void, image_status> {
+        std::unique_lock lock{handle->guard};
+        const auto removed = handle->observers.extract(token);
+        lock.unlock();
+        return {};
     });
 }
 ```
 
-- Copy observer references under the lock and invoke them unlocked. Callbacks can remove themselves and must contain exceptions before returning
+- The header requires a live handle, both callback functions and writable token storage. Neither callback may unwind through C
+- Copy observer references under the lock and invoke them unlocked. Callbacks can remove themselves
 - Concurrent emitters can deliver before `image_observe` returns, so callers initialize the context before registering
 - Concurrent emitters can call the same observer. A prior snapshot can deliver after `image_unobserve` succeeds, even for self-removal
-- Callers free context only through `released`, which runs on the thread dropping the final observer reference
+- `released` runs on the thread dropping the final observer reference, including during handle destruction
 - Retain the handle across delivery, since a callback can release the last external reference. Releasing a context supplies no borrow of the handle
 - Keep worker storage alive until completion and join from an owner outside the worker. Reserve any storage required by teardown at creation
 - Validate caller enum values against supported cases before converting them into domain types

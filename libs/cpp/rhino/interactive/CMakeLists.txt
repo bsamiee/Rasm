@@ -8,9 +8,10 @@ include("${CMAKE_SOURCE_DIR}/.config/cmake/metallib.cmake")
 
 add_rhino_subsystem(
     rasm-rhino-interactive
+    PUBLIC
+    rasm-rhino-viewport
     PRIVATE
     rasm-rhino-document
-    rasm-rhino-viewport
     rasm-effects-layouts
     rasm-shading
     rasm-vector-shaders

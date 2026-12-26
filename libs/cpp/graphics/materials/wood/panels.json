@@ -8,7 +8,10 @@
             "distance": 40.0,
             "shade": 0.35,
             "resin": [0.26, 0.14, 0.06],
-            "resin_roughness": 0.7
+            "resin_roughness": 0.7,
+            "ply": 0.0014,
+            "core_grading": 0.8,
+            "crossing": 1.5708
         },
         "chipboard": {
             "chips": { "length": 0.035, "length_spread": 1.2, "width": 0.008, "width_spread": 1.5, "depth": 5e-5, "depth_spread": 0.8, "curvature_spread": 3.0, "orientation_spread": 3.1416, "density": 6.0, "taper": 0.3, "effaced": 0.8, "seed": 32 },
@@ -17,8 +20,27 @@
             "distance": 40.0,
             "shade": 0.25,
             "resin": [0.42, 0.25, 0.11],
-            "resin_roughness": 0.7
+            "resin_roughness": 0.7,
+            "ply": 0.0011,
+            "core_grading": 1.7
         }
+    },
+    "material_plywood": {
+        "birch": {
+            "wood": { "wood": "birch", "stem": "pole", "grain": "straight", "trees": 1 },
+            "veneer": { "base": "plain", "distance": 0.12, "pith_scatter": 0.018, "stem_scatter": 1.2 },
+            "face": 0.0012,
+            "core": 0.00142,
+            "plies": 13,
+            "adhesive": 0.00008,
+            "glue": [0.22, 0.11, 0.055],
+            "turn": 1.5708,
+            "gap": 0.00025,
+            "separation": 0.035,
+            "voids": 0.04,
+            "seed": 15
+        },
+        "veneered_core": { "base": "birch", "wood": { "wood": "oak" }, "veneer": { "base": "quarter" }, "face": 0.00065, "core": 0.0016, "plies": 9, "voids": 0.08 }
     },
     "material_particle_kind": {
         "cork": {

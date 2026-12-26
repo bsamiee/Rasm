@@ -1,88 +1,52 @@
 ---
 name: rebuild
-description: "Use when building, rebuilding, or restructuring files of code or configuration in any language, covering reading, owner derivation, removal, logic shape, and commits"
+description: "Use when implementing or restructuring code or configuration across declarations and consumers, covering ownership, public contracts, removal, and logic shape"
 ---
 
 # [CODE_REBUILD]
 
-Rebuilds replace a file's approach, never its spelling: a job the goal does not need goes, each remaining job written by hand moves to the member performing it, each declaration stating no fact of its own goes, each remaining member states each decision once at one level, and every consumer follows in one change. Code, configuration, build, rule, and checker files take the same steps.
+Rebuild an operation from its purpose, public contract, and callers. Give each decision to the declaration that owns its inputs and carry the change through publication, bindings, and consumers. Apply the same principles to code, configuration, builds, and rules.
 
 [REFERENCES]:
-- [01]-[OWNERS](references/owners.md): Read order and commands listing each language's owners and ranking them by a job's words
-
-Agents loading the skill are the adversary of every line they read, earlier turns and passes included, and run every step themselves from base to closing. A pass behind another takes the work it left (structure, then depth, then capability) in place of repeating it. Modes decide the base a pass reads against:
-
-| [INDEX] | [MODE]          | [BASE]                                                   | [EDITS]                                              |
-| :-----: | :-------------- | :------------------------------------------------------- | :--------------------------------------------------- |
-|  [01]   | Build           | Tree at session start, plan naming consumers             | New files, each consumer the new capability replaces |
-|  [02]   | Behind a writer | Base a brief names, else parent of writer's first commit | Added files whole, modified hunks and lines they hit |
-|  [03]   | File or folder  | `HEAD` with uncommitted edits                            | Each file whole, owner files before their consumers  |
-
-- Build -> each job of a new file maps to its owner before any line is written, and hand code removed across the tree is its measure
-- Behind a writer -> `git diff --name-status <base> -- <paths>` splits added from modified files, `git log --follow` finds the first commit
-- Added files -> wrong whole, rebuilt from purpose, consumers, and behaviors callers receive, never from their own shape or mechanism
-- File sets -> each file read before the first edit, a form repeated across files rebuilt once at the module owning its concept, then files in turn
-- Shared wires -> a wire read in more than one language changes on every side in one change
-- Sources -> a job existing files or studied projects perform starts from a copy of the strongest, rebuilt to this skill with the others' capability
+- [01]-[OWNERS](references/owners.md): Finding a capability in a dependency, generated interface, or host SDK
 
 ## [01]-[BASE]
 
-Base facts come before the first read of code:
-1. Skills: package skills its manifest imports, `writing:names`, and the host skill of the runtime its consumers run it in
-2. Memory: index lines naming the work (rebuild, schema, naming, nesting, a package, a host) open their bodies, each banned form joining the read
-3. Tree: `git status --short`, uncommitted edits belonging to the base
-4. Decisions: a brief's or memory's recorded decision binds, and a pass reverses one only with a new fact it names
+Use the current brief and the work handed over, including uncommitted changes. On a fresh pass, use the diff to locate affected operations and reconsider their design against the source. Preserve concurrent work.
+
+- Use the language, package, and host skills for the forms each target supports
+- Use `code:reduce` for repeated decisions or work
 
 ## [02]-[READING]
 
-Reading precedes the first edit, as a change made from memory of an API, a summary, or an outline restates what an owner holds and misses a consumer's shape:
-1. Files: each file of the unit from line 1 to its end, sibling modules it imports included, an outline choosing files alone
-2. Package: `ast-grep outline <package> --view expanded` over the unit's package, as an owner sits in a sibling module the file never imports
-3. Consumers: every reader of each member a pass changes, found by `ast-grep run` and `rg -F`, read to its use
-4. Jobs: each block doing a job by hand (parse, encode, retry, schedule, diff, spawn, format, intercept, correlate, connect), named by verb and object
-5. Owners: step 2 members first, then candidates read per `references/owners.md`
-6. History: `git log --follow --format='%h %s' -- <path>` for `fix:` subjects, `git log -S '<literal>'` for a form code and readers leave unexplained
-
-Reading ends in statements editing starts from:
-- Purpose: what each file is for, who calls it, how it runs, each input class it serves, and each declaration's fact
-- Behaviors: each case, refusal, fix, output, error, and listed row a caller, user, or host receives from an edited or replaced file, with its line
-- Mechanism: each lock, shared state, correlation, and failure a hand copy needs only to run, going with that copy and named in the commit body
-- Hand copies: each job of step 4 with its owner member, the job with the most readers first
+Read the affected operation in full. Follow each changed declaration to the places that establish its meaning or depend on it.
+- Inputs and outcomes: identify the accepted cases, refusals, defaults, effects, and failure behavior that callers and hosts rely on
+- Consumers: combine symbol references with literal uses in manifests, bindings, registrations, and docs. Follow shared formats across languages
+- Owners: for work done by hand, read the relevant declarations, including capabilities outside current imports
+- History: consult the change that introduced an unexplained case when current code and callers leave its purpose unclear
 
 ## [03]-[EDITING]
 
-Large removals come from deleting jobs the goal does not need and hand copies of what an owner performs, and small edits around either leave it standing:
-1. Purpose: each job the goal does not need (a gate, a copy of a stated value, a second manager) deleted with its consumers, never moved
-2. Owners: each hand copy replaced by its owner member, largest first, as one member call deletes declarations later steps rebuild
-3. Removal: each declaration meeting its `[05]` criterion deleted, every consumer rebuilt, a file whose deletions reshape it written whole
-4. Findings: each defect a removed guard or fold reveals fixed at its site in the same change, wherever the site sits
-5. Logic: each member a pass writes or keeps taken through `[06]` steps 2 to 4 at any depth, members past the limit or ragged through all five
-6. Names: each wrong name renamed in the same change, verbs for functions and nouns for values
-
-Each edit takes its rebuild over its bad form:
+Replace duplicated work at its owner and adapt every affected consumer in the same change. Remove supporting state, synchronization, and error handling only when their entire purpose disappears. Fix defects exposed by the change at their source.
 
 | [INDEX] | [FOUND]                                                            | [REBUILD]                                                     |
 | :-----: | :----------------------------------------------------------------- | :------------------------------------------------------------ |
-|  [01]   | Lines trimmed around a hand-written decoder, parser, or codec      | Copy deleted with its tests, owner member called              |
+|  [01]   | Lines trimmed around a hand-written decoder, parser, or codec      | Copy replaced with the owner's operation                     |
 |  [02]   | Hand copy kept as faster or more convenient than its owner         | Owner called, a copy staying for a measured requirement       |
-|  [03]   | Hand copy differing from its owner on some input                   | Owner's behavior, kept difference naming source and input     |
-|  [04]   | Grammar, schema, protocol list, or enumeration beside its owner's  | Owner member generating it, custom files and steps deleted    |
-|  [05]   | `sd` or a script reshaping code a pass rebuilds                    | Write of a reshaped file, Edit per hunk                       |
-|  [06]   | `sd -F` over sites no read covered                                 | `sd -F` for one literal after each site was read              |
-|  [07]   | Form a compiler or host validator refused, base restored           | Language skill's form for it, else next form it accepts       |
-|  [08]   | Operation missing from a package's public contract                 | Implement the capability and expose it directly               |
-|  [09]   | Another entry duplicating a variant of the same operation          | One operation that preserves the full range of choices        |
-|  [10]   | Shared member changed for every consumer, consumers named after    | Every consumer read and rebuilt in the diff, or change scoped |
-|  [11]   | Probe file in a tracked folder                                     | Probe in scratch                                              |
-|  [12]   | Hook patching a host call the code itself made with short input    | Call made once with the full input its member takes           |
-|  [13]   | Lock, shared reference, or text match tying a call to its own hook | Result read from the call, the state deleted                  |
-|  [14]   | Private symbol or key bound where read (`@_silgen_name`, literal)  | One declaration in the module stating private host API        |
-|  [15]   | Connection, watch, or handle opened beside a sibling owning one    | Sibling's member extended and called                          |
-|  [16]   | Consumer working around a value its producer could state           | Producer states the value, the workaround deleted             |
+|  [03]   | Hand copy differs from the package on an accepted input             | Preserve the required behavior for that input                |
+|  [04]   | Grammar, schema, protocol list, or enumeration beside its owner's   | Derive it from the owner                                     |
+|  [05]   | Compiler or host rejects the new form                              | Resolve the violated constraint in the design                |
+|  [06]   | Operation missing from a package's public contract                 | Implement the capability and expose it directly               |
+|  [07]   | Another entry duplicating a variant of the same operation          | One operation that preserves the full range of choices        |
+|  [08]   | Hook patching a host call the code itself made with short input    | Call made once with the full input its member takes           |
+|  [09]   | Lock, shared reference, or text match tying a call to its own hook | Result read from the call, the state deleted                  |
+|  [10]   | Private symbol or key bound where read (`@_silgen_name`, literal)  | One declaration in the module stating private host API        |
+|  [11]   | Connection, watch, or handle duplicating a sibling's lifetime      | Share the owner's resource for that lifetime                  |
+|  [12]   | Consumer working around a value its producer could state           | Producer states the value, the workaround deleted             |
 
 ## [04]-[OWNERS]
 
-Facts and behavior go to the highest owner stating them, and a hand copy of an owner's member is wrong whatever its quality:
+Use the declaration that supplies the required fact or behavior.
 
 | [INDEX] | [OWNER]                          | [STATES]                                                           |
 | :-----: | :------------------------------- | :----------------------------------------------------------------- |
@@ -93,19 +57,19 @@ Facts and behavior go to the highest owner stating them, and a hand copy of an o
 |  [05]   | Repository library               | Capability another library or product reads, extended in place     |
 |  [06]   | Target declaration               | Fact no owner above states                                         |
 
-Package depth counts as much as deletion:
+Look for the capability in the package's public API and selectable features.
 
 | [INDEX] | [FOUND]                                                   | [REBUILD]                                                               |
 | :-----: | :-------------------------------------------------------- | :---------------------------------------------------------------------- |
 |  [01]   | Feature, extra, or companion capability written by hand   | Feature, extra, or companion enabled in its owning manifest row         |
 |  [02]   | Input class worked around beside a dependency handling it | Dependency's member or option for that class                            |
-|  [03]   | Repository library porting another language's library     | Each language's own ecosystem package for that job                      |
+|  [03]   | Port of behavior available in the target language         | Native package providing the same contract                              |
 |  [04]   | Weaker version of a capability a repository library holds | Repository library extended in general form, each copy's reader rebuilt |
-|  [05]   | Private module reached by a hand path                     | Public inference path reaching it                                       |
+|  [05]   | Private module reached by a hardcoded path                | Public API exposing the needed operation or type                        |
 
-Kept hand-written jobs name the owner groups read and why none fits, and a job naming neither goes back to `[03]` step 2.
+When an owner covers only part of the contract, compose its operation with the missing domain behavior.
 
-Hosts (applications, runtimes, build systems, checkers, generators) perform behavior and state values, and code calls a host member for each behavior and reads host state or a host declaration for each value:
+Read host state and use host operations for behavior the host owns.
 
 | [INDEX] | [FOUND]                                                          | [REBUILD]                                                    |
 | :-----: | :--------------------------------------------------------------- | :----------------------------------------------------------- |
@@ -114,59 +78,48 @@ Hosts (applications, runtimes, build systems, checkers, generators) perform beha
 |  [03]   | List of applications per property (single instance, own dialogs) | Property read from installation or running process           |
 |  [04]   | Version-keyed branch, path, or file kind                         | One path on newest release and betas                         |
 |  [05]   | Panel, dialog, prompt, or theme drawn from primitives            | Host kind built by host members, diagnostics to logger       |
-|  [06]   | Pass hiding, killing, relaunching, or duplicating a host         | Documents opened in running instance behind user windows     |
-|  [07]   | Dialog hidden, dismissed by a timer, or waited out; event polled | Dialog read and answered through its host, event awaited     |
+|  [06]   | Extra host instance opened to avoid managing document state      | Use the host's document and window APIs                      |
+|  [07]   | Timer substitutes for a host event or dialog response            | Await the event or answer through the host                   |
 |  [08]   | Row, output, or case deleted with its naming literal             | Derivation listing that row, or value moved to caller data   |
-|  [09]   | One declaration file of a host read                              | Every declaration file a host writes, augmentations included |
+|  [09]   | Partial view of a host API                                       | Include augmentations and generated declarations in use      |
 
 Host facts come from host-owned sources, in order:
 - State: registries, receipts, databases, and property lists a host writes (`Info.plist`, LaunchServices, plug-in registries), read at run time
 - Declarations: installed typings, scripting dictionaries, object models, and decompiled assemblies at the installed build
 - Reference: the newest release's reference for a member installed declarations lack
 
-Library code names no product, field library code names no vendor or host, and a removed name keeps everything it served:
-- Absent value: a value no host source states enters as caller data at a boundary, stated once
-- Checker: a host validator or compiler deciding structure is read from its source, its accepted forms deciding every later site of that form
-- Library values: library code holds no product name, style name, palette, sheet size, margin, path, or tuned value
-- Absent behavior: a behavior no host member performs composes host kinds and package members over caller data, never a copy of a host member
+Keep product decisions in the caller. Pass styles, paths, dimensions, and other choices into reusable operations as typed values. Where the host lacks an operation, compose its available capabilities with the domain rule.
 
 ## [05]-[REMOVING]
 
-Each kind goes on its criterion and takes its replacement:
+Remove a declaration when its replacement preserves the behavior and access its consumers need.
 
 | [INDEX] | [KIND]                 | [GOES_WHEN]                                                     | [REPLACED_BY]                                |
 | :-----: | :--------------------- | :-------------------------------------------------------------- | :------------------------------------------- |
 |  [01]   | Struct, record, class  | Repeats fields without adding a contract or behavior            | Owner's type or inference                    |
 |  [02]   | Enum, union            | Repeats the same cases, fields, and invariants                  | Owner's type or inference                    |
 |  [03]   | Alias                  | Renames a type, instantiation, or function type                 | Type at its use, or a declared record        |
-|  [04]   | Constant, string row   | Owner states the value, or one site reads it                    | Read from the owner, inline value            |
+|  [04]   | Constant, string row   | Restates an owner or merely renames a private single-use value  | Read from the owner or inline the value      |
 |  [05]   | Bool pair, flag        | Selects among cases, or holds a fact the target derives         | One enum, derivation from target             |
 |  [06]   | Wrapper, adapter       | Forwards a call unchanged, or converts as a package member does | Direct call, package's conversion            |
-|  [07]   | Helper                 | Any reader count, its need a consumer or upstream               | Callers and upstream rebuilt, helper deleted |
+|  [07]   | Helper                 | Forwards inputs or repeats a decision its owner can make        | Direct call or decision at its owner         |
 |  [08]   | Interface              | One implementation and no seam a caller fills                   | Concrete type                                |
 |  [09]   | Parameter              | Private and passed alike or never, or target derives it         | Folded into owner, derivation                |
 |  [10]   | Re-export              | Mirrors a module or crate, or forwards an unrelated dependency  | Direct import, selected items alone          |
 |  [11]   | Error variant          | Repeats the same failure contract and behavior                  | Owner's error                                |
-|  [12]   | Guard, fallback, retry | Proves own state, no reader reaches it, or hides a cause        | Construction refusing it, cause fixed        |
-|  [13]   | File                   | Alone in or named for its folder, or one helper                 | Sibling file, fact at its owner              |
+|  [12]   | Guard, fallback, retry | Duplicates a guarantee or hides a defect                       | Rely on the guarantee or fix the defect      |
+|  [13]   | File                   | Splits one concept without a distinct role or language need     | Declaration with its owner                   |
 |  [14]   | Generator              | Output equals input                                             | Source read directly                         |
-|  [15]   | Dependency row         | No code imports it and no capability of the pass wants it       | Nothing, catalog row stays                   |
-|  [16]   | CLI flag, subcommand   | Tool derives the value from its target or state                 | Derivation, one name per operation           |
+|  [15]   | Dependency row         | No source, build, generator, runtime, or package uses it        | Remove at the scope of its last use          |
+|  [16]   | CLI flag, subcommand   | Duplicates a derived value and offers no independent choice     | Derive it from the target or state           |
 
 Criteria deciding a row:
 - Public API: exports, capabilities a plan names, setting rows, suite exports, and host entry points stay without readers, in their owner's shape
-- Tuples: values owning no invariant, case, or operation pass as a tuple with named elements, signatures included, and a type stays where it owns one
-- Entry: a guard, flag, arm, or default goes once its readers and history show no input reaching it, a named input keeping it
-- Refusal: a guard goes once the call behind it refuses the same input itself, as a fallback there accepts what the guard alone refused
-- Self-validation: a check proving a program's own code or configuration goes (a re-parse its type guarantees, a cap on recursion over its own data)
-- Divergence: behavior kept apart from its source names source, behavior, and a repository input triggering it, and no input means it goes
-- Cause: a guard, fallback, retry, clamp, lock, or wait names its cause from source at the installed release, fixed at its owner in the same change
-- External checks: checks over external input, host responses, and caller-supplied code stay, an iteration over caller functions keeping its bound
-- Limits: a split respecting a limit a source states stays
-- Restart rows: a supervisor's restart row is host configuration and no retry
-- Capability: an input class a removal stops handling fails the pass, and one named input restores its code
-
-Forms below recur in agent-written code of every language, and each is found by behavior and rebuilt from the owner a read named.
+- Tuples: group related values by name. Keep a declared type when it owns an invariant, operation, identity, or public contract
+- Entry: remove unreachable cases only when the contract and construction exclude them. A missing local caller proves little about external inputs
+- Refusal: delegate a guard to a callee when both reject the same inputs with the same errors, timing, and effects
+- Recovery: preserve responses to external failures, progress bounds, and lifecycle policies. Fix the cause of retries that mask local defects
+- Limits: preserve all accepted input across calls. Split work only when the results compose and the split preserves order and state
 
 ### [05.1]-[HAND_CODE]
 
@@ -195,7 +148,7 @@ Derive each form from the declaration owning its facts. Keep independent contrac
 |  [02]   | Record copying fields out of value it can hold whole                    | Value held whole, readers deriving each field           |
 |  [03]   | Tables keyed by one key held apart (allowed set, refusal map, labels)   | One table keyed once, row holding every fact of its key |
 |  [04]   | Record per error or fault kind holding like fields                      | One error type with case per kind callers branch on     |
-|  [05]   | Field, case data, or decoded key no reader reads                        | Read fields decoded alone, unread data deleted          |
+|  [05]   | Field serving no consumer, invariant, wire format, or round trip       | Decode only the required data                          |
 |  [06]   | Annotation, description, or schema no host, model, or reader receives   | Deleted                                                 |
 |  [07]   | Constant family sharing prefix (`MAX_`, `MIN_`, `DEFAULT_`)             | One value holding relation (`{ min, max }`)             |
 |  [08]   | Literal per item in table (header per application)                      | Value derived where items are enumerated                |
@@ -208,7 +161,7 @@ Members route a step through a copy, a parameter, or a second pass:
 | [INDEX] | [FOUND]                                                                  | [REBUILD]                                                 |
 | :-----: | :----------------------------------------------------------------------- | :-------------------------------------------------------- |
 |  [01]   | Copy of general member fixed to one argument (combinator per condition)  | General member taking argument, each copy deleted         |
-|  [02]   | Input parsed or walked again (check then split, pass per rule or output) | One read yielding parts, row per item serving each output |
+|  [02]   | Repeated walks with compatible order, effects, and stopping conditions   | One traversal producing the required results              |
 |  [03]   | Value fixed at construction converted or built again on each call        | Converted once where it is constructed                    |
 
 ### [05.4]-[CHECKER_FORCED]
@@ -217,7 +170,7 @@ Checker rules force forms that outlive their cause:
 
 | [INDEX] | [FOUND]                                                                        | [REBUILD]                                             |
 | :-----: | :----------------------------------------------------------------------------- | :---------------------------------------------------- |
-|  [01]   | Discard, cast, or declaration per site quieting one rule, kept after rule went | Rule rebuilt or off in its row, each forced form gone |
+|  [01]   | Discard, cast, or declaration inserted solely to quiet a rule                 | Fix the defect or the rule's false positive           |
 |  [02]   | Fold hiding use from checker (names moved into loop)                           | Form checker reads, every use visible                 |
 
 ### [05.5]-[VALUES]
@@ -233,32 +186,17 @@ Values and messages lose the type or case they come from:
 
 ## [06]-[LOGIC]
 
-Trace repeated decisions to the code that owns the inputs. Preserve distinct algorithms, recovery decisions and resource lifetimes.
+Keep domain decisions pure and expression-oriented. Bind dependent steps and combine independent results. Preserve distinct algorithms, recovery decisions, and resource lifetimes.
 
-Rewrites keep every behavior of the base and change its shape:
-- Behavior list -> each row of `[02]` takes a site in the rebuilt form, never base code
-- Compiler limit (type-check timeout, crash on a packed expression) -> the language skill's form for that construct, never the base shape by default
-- Checker limit (callback count, generator count) on a flat chain -> chain kept, and the limit's rule rebuilt to count nesting alone in its own pass
+Resolve compiler limits at the expression or type that triggers them. When a checker mistakes a flat chain for nested logic, correct the rule while retaining its coverage.
 
-Nesting counts levels of logic, each a scope a reader holds open through the next:
-- Levels: each nested callback, branch, arm body, and loop scope, read from syntax at any print width
-- Data: value literals, schema and table declarations, markup, test group bodies, and API builder chains count none, their callbacks counted
-- Scope: keep a named algorithm or resource lifetime with one caller. Remove a helper that merely forwards its inputs
-- Order: combine steps that share a traversal, keeping each decision where its inputs become available
-- Binds: bind operators (`?`, `yield*`, `try`) chain and stay
+Judge nesting by decisions and lifetimes a reader must keep in mind together. Data literals, schema declarations, and builder chains add no decision by themselves. Follow the callbacks they contain. Combine traversals only when their order, effects, and stopping conditions agree.
 
-Members rebuild deepest first, each step taking the earliest form that holds:
-1. Name each level by its step's verb (decode, look up, choose), a level taking more verbs holding more steps
-2. Remove each step changing nothing a later step reads: a conversion the next step undoes, a wrapper built to unwrap, a check its type guarantees
-3. Replace code performing a step with a host or package member performing it
-4. Chain dependent steps with the same stopping rule. Keep separate scopes for work with different lifetimes
-5. Rebuild an operation's signature where callers handle its result alike (same match arms, a value it knows passed in), with every consumer
+Remove conversions the next step undoes and checks the type already guarantees. Chain dependent expressions with the same stopping rule. When callers repeat a decision the operation can make, rebuild its signature and callers together.
 
-Fixes that keep shape and add a name, or change what a member returns or raises, are no rebuild:
-
-| [INDEX] | [FORBIDDEN]                                                           | [REBUILD]                                               |
+| [INDEX] | [FOUND]                                                               | [REBUILD]                                               |
 | :-----: | :-------------------------------------------------------------------- | :------------------------------------------------------ |
-|  [01]   | Lines joined, packed body or chain, tuple binding, print width raised | Level removed from logic, one step and binding per line |
+|  [01]   | Packed expressions or a fold mutating an outer accumulator            | Simplify the decision and derive each state as a value  |
 |  [02]   | Value lifted into a wrapper to skip a map                             | Plain value read in the map                             |
 |  [03]   | Closure forwarding its arguments unchanged                            | Pass the operation directly                             |
 |  [04]   | Type born of the pass naming an inner value                           | Value inferred at its reader                            |
@@ -282,15 +220,15 @@ Each shape replaces one repeated or nested form:
 |  [11]   | One failure channel                       | Failure handler around each step                                                     |
 |  [12]   | Accumulating collect                      | Loop with a mutable error list                                                       |
 |  [13]   | Combinator choosing a value               | Decision inside a default-supplying closure                                          |
-|  [14]   | Builder fold                              | Sequence of mutations on one object                                                  |
+|  [14]   | Fold deriving each state from the last     | Loop carrying a value between steps                                                  |
 |  [15]   | One parameterized member                  | Members differing by a value, flag, or case                                          |
 |  [16]   | Tagged union, fields per case             | Kind field or flag beside optional fields, type per variant, flag read after a match |
 
-Algebraic forms hold where a relation is real and are never forced:
-- Relation: quantities a caller computes from each other are one derivation solvable for any of them, a member or file per quantity fails
-- Deliberate: an enum, struct, or nesting stays when a caller branches per variant or it names a real relation, a type naming neither goes
+Model the relationships the domain supports.
+- Related quantities: state the relation once and expose the directions callers can solve from their available inputs
+- Distinct states: keep a type or branch when it captures a real distinction, invariant, or operation
 - Catalog: a standard set callers extend is the generated enumeration beside one validated custom case, never a hand list beside a constructor
-- Named function kept: a recursion or a signature its host calls, genericity and call count keeping none
+- Named operations: retain independent algorithms, recursive definitions, resource scopes, and host callbacks regardless of caller count
 
 Strings hold text a reader receives or a host's or wire's fixed token:
 - Logic reading text shape, order, or spelling (a message pattern, a split index, a prefix test) -> the typed source or package predicate
@@ -298,46 +236,26 @@ Strings hold text a reader receives or a host's or wire's fixed token:
 - Host or wire string -> decoded once at its boundary into the host's type, consumers never seeing the string
 - Code kept short by an erased error, an untyped read, a discarded message, a dropped case, or a loose decode -> its typed form
 
-Members get faster through fewer passes, allocations, and parses over one input, and speed from a lock, a wait, a narrowed class, a serialized stage, or a dropped case is a regression:
-- Capability: every input class handled before is handled after, and a narrowed grammar, class, or skipped case is a regression
-- Level: each change names its level (grammar, regex class, rule shape, util, file walk, cache key, checker option), as another level hides the cause
+Reduce passes, allocations, and parsing while preserving accepted inputs, concurrency, and results.
 
 ## [07]-[CLOSING]
 
-Passes close in order:
-1. Format: the repository's formatter and autofixes over `<paths>`
-2. Commit with `git commit -- <paths>` to avoid taking unrelated staged work. Stop after formatting when the brief calls for uncommitted edits
-3. Name in the commit body each option, default, key, limit, and behavior it removes, as readers cannot tell an unnamed one from an oversight
-4. Search each removed name with `git grep -nw` after a rebase, as a clean one joins a removal with another commit's new use of the name
+Each writer leaves the assigned behavior ready for integration. The owner of the combined change reconciles overlapping edits and handles project execution and delivery.
 
-Rows no edit table holds:
+Common failures across consumers:
 
 | [INDEX] | [KIND]            | [SIGN]                                                            | [REBUILD]                               |
 | :-----: | :---------------- | :---------------------------------------------------------------- | :-------------------------------------- |
 |  [01]   | Lost nesting      | Capture or restore at top level, nested levels overwritten        | Capture at every level written          |
 |  [02]   | Nearest for exact | Lookup returning a neighbor's entry on a miss                     | Exact match tested, nothing on a miss   |
-|  [03]   | Narrowed input    | Predicate, level, class, or grammar narrowed, rows lost           | Same inputs, or narrowing per consumer  |
+|  [03]   | Narrowed input    | Predicate, level, class, or grammar narrowed, rows lost           | Restore the full accepted input domain  |
 |  [04]   | Changed identity  | Resource name, cache key, stored key, or label renamed            | Identity kept, or outside state moved   |
 |  [05]   | Host compiler     | Newer language form in a file a host's own compiler builds        | Form host's compiler accepts            |
 |  [06]   | Weakened check    | Lint lowered, rule narrowed, suppression, exclusion, extraction   | Finding fixed at its cause              |
 |  [07]   | Hidden cause      | Lock, wait, retry, guard, hidden launch, kill, or flag over cause | Cause fixed at its owner                |
-|  [08]   | Snapshot gate     | Check comparing output with a pre-change copy                     | Gate deleted                            |
-|  [09]   | False safety      | Test that cannot fail on its machine, guard over excluded state   | Test deleted, guard cut                 |
+|  [08]   | Snapshot gate     | Check comparing output with a pre-change copy                     | Independent expectation, where specified |
+|  [09]   | False safety      | Test that cannot reach its subject, guard over excluded state     | Fixture reaches its subject, guard cut  |
 |  [10]   | Naive fix         | Fix another checker refuses, or one that fails to build           | Form every checker and compiler accepts |
 |  [11]   | Stale read        | Edit made from a read taken before another write to the file      | File read again, edit made on it        |
 
-Findings take one form each:
-- Findings: each checker finding in an edited or consumer project is fixed at its cause, whoever wrote the line
-- Diagnostics: a fix keeps the rebuilt form, and a type a compiler asks for is stated on the value that lost it
-- Tests: a test the rebuild breaks takes the new shape or goes
-
-Reports and commits take their rebuild over their bad form:
-
-| [INDEX] | [FOUND]                                                                 | [REBUILD]                                          |
-| :-----: | :---------------------------------------------------------------------- | :------------------------------------------------- |
-|  [01]   | List of follow-ups for someone else in a report                         | Each item fixed in the pass                        |
-|  [02]   | "A consumer needed it", "left as is", "kept for the lint", "to be safe" | Fact and source naming why it stays, or removed    |
-|  [03]   | Commit body narrating forms or reasons the diff lacks                   | Removals, owners, behavior changes with consumers  |
-|  [04]   | Input class the new code misses reported as unverified                  | Handled in the pass, or a refusal the commit names |
-
-Commit type and scope follow `writing:prose` commit lines.
+Fix findings at their cause across affected projects. Carry independent expectations through the new public call. Change an expectation when its source changes and retire it when the behavior is retired.

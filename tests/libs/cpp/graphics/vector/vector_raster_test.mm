@@ -254,7 +254,12 @@ auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scen
         placing(),
         Step{Dispatch{
             .entry = "vector_tiles",
-            .buffers = {{.index = 2U, .buffer = scene.placements}, {.index = 3U, .buffer = scene.tiles}, {.index = 4U, .buffer = totals}, {.index = 5U, .buffer = dense}},
+            .buffers =
+                {{.index = 2U, .buffer = scene.placements},
+                    {.index = 3U, .buffer = scene.tiles},
+                    {.index = 4U, .buffer = totals},
+                    {.index = 5U, .buffer = dense},
+                    {.index = 6U, .buffer = checked(harness.upload(std::views::single(storage.tiles + 1U)))}},
             .threadgroups = MTLSizeMake(drawing.shapes.size(), 1, 1)
         }}
     };
@@ -263,7 +268,9 @@ auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scen
     view.segment_capacity = found.segments + 1U;
     scene.view = checked(harness.upload(std::views::single(view)));
     scene.segments = uploaded(harness, std::vector<vector_segment>(view.segment_capacity));
-    scene.areas = uploaded(harness, std::vector<float>(std::size_t{view.tile_size} * view.tile_size * found.dense));
+    const std::size_t texels = std::size_t{view.tile_size} * view.tile_size;
+    scene.areas = uploaded(harness, std::vector<std::uint32_t>(texels * found.coverage));
+    const auto checkpoints = checked(harness.buffer(std::max(texels * vector_sample_rows * vector_sample_columns * found.checkpoints, 1UZ) * sizeof(std::int32_t)));
     scene.steps = counting;
     scene.steps.emplace_back(Dispatch{
         .entry = "vector_paint_colors",
@@ -279,11 +286,14 @@ auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scen
         }
     });
     scene.steps.push_back(placing());
-    std::ranges::for_each(std::views::indices(std::min(found.dense, 1U)), [&](std::uint32_t) {
+    std::ranges::for_each(std::views::indices(vector_dense_rounds(found)), [&](std::uint32_t round) {
+        const auto request = vector_dense_at(found, storage.tiles + 1U, round);
+        const auto work = vector_dense_grid(view, found, request);
         scene.steps.emplace_back(Dispatch{
             .entry = "vector_dense_areas",
-            .grid = MTLSizeMake(std::size_t{view.tile_size} * view.tile_size, found.dense, 1),
-            .buffers = numbered(std::array{scene.view, scene.shapes, scene.placements, scene.tiles, scene.segments, dense, scene.areas, checked(harness.upload(std::views::single(std::uint32_t{0})))})
+            .grid = MTLSizeMake(work.x, work.y, work.z),
+            .buffers =
+                numbered(std::array{scene.view, scene.shapes, scene.placements, scene.tiles, scene.segments, dense, scene.areas, checkpoints, checked(harness.upload(std::views::single(request)))})
         });
     });
     const auto rows = uploaded(harness, std::vector<vector_tile_row>(grid.y));
@@ -789,7 +799,7 @@ TEST_CASE("Distance fields ignore outline parts buried in an overlap", "[gpu][ve
         scene.steps.push_back(summed(0U));
         scene.steps.push_back(summed(1U));
         scene.steps.emplace_back(
-            Dispatch{.entry = "vector_exposures", .grid = MTLSizeMake(scene.segments.length / sizeof(vector_segment), 1, 1), .buffers = with({{.index = 6U, .buffer = exposures}})});
+            Dispatch{.entry = "vector_exposures", .grid = MTLSizeMake(scene.segments.length / sizeof(vector_segment), 1, 1), .buffers = with({{.index = 6U, .buffer = exposures}, {.index = 7U, .buffer = occupied}})});
         const auto field = rgba32f_pass(harness,
             Dispatch{
                 .entry = "vector_distance",

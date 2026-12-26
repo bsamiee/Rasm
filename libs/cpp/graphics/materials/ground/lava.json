@@ -57,9 +57,11 @@
             "core": 1380.0,
             "skin": 480.0,
             "cooling": 0.006,
+            "thickness": 0.014,
+            "chilling": 0.3,
             "seed": 24
         },
-        "crusting": { "base": "ropy", "folds": { "wavelength": 0.05, "index": 7.0, "run": 12.0, "spread": 0.06, "wind": 1.5708 }, "drag": 0.035, "lobe": 0.4, "skin": 700.0, "core": 1250.0, "stretching": 0.5, "seed": 34, "crust": { "pitch": 0.02 } },
-        "molten": { "base": "crusting", "skin": 1000.0, "core": 1400.0, "stretching": 0.75, "seed": 35 }
+        "crusting": { "base": "ropy", "folds": { "wavelength": 0.05, "index": 7.0, "run": 12.0, "spread": 0.06, "wind": 1.5708 }, "drag": 0.035, "lobe": 0.4, "skin": 700.0, "core": 1250.0, "stretching": 0.5, "thickness": 0.006, "cooling": 0.003, "chilling": 0.25, "seed": 34, "crust": { "pitch": 0.02 } },
+        "molten": { "base": "crusting", "skin": 1000.0, "core": 1400.0, "stretching": 0.75, "thickness": 0.0025, "seed": 35 }
     }
 }

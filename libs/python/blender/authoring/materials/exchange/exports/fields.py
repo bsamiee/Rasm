@@ -223,13 +223,22 @@ def normalized(vector: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
 FIELD_OPERATIONS: Final[Mapping[str, Callable[[*tuple[Field, ...]], Field]]] = MappingProxyType({
     **{operation.__name__: partial(componentwise, operation) for operation in (numpy.add, numpy.subtract, numpy.multiply, numpy.divide)},
     **{name: partial(expression, partial(chosen, compare)) for name, compare in (("ifgreater", numpy.greater), ("ifgreatereq", numpy.greater_equal), ("ifequal", numpy.equal))},
-    **{
-        name: partial(expression, operation)
-        for name, operation in (("min", numpy.minimum), ("max", numpy.maximum), ("power", numpy.power), ("sqrt", numpy.sqrt), ("absval", numpy.abs), ("sign", numpy.sign))
-    },
+    **{operation.__name__: partial(expression, operation) for operation in (numpy.power, numpy.sqrt, numpy.sign, numpy.sin, numpy.cos, numpy.tan, numpy.exp, numpy.floor, numpy.ceil, numpy.trunc)},
     **dict.fromkeys(("combine2", "combine3", "combine4"), combined),
+    "min": partial(expression, numpy.minimum),
+    "max": partial(expression, numpy.maximum),
+    "absval": partial(expression, numpy.abs),
+    "atan2": partial(expression, numpy.arctan2),
+    "asin": partial(expression, numpy.arcsin),
+    "acos": partial(expression, numpy.arccos),
+    "ln": partial(expression, numpy.log),
+    "modulo": partial(expression, numpy.remainder),
+    "round": partial(expression, numpy.round),
     "clamp": partial(expression, numpy.clip),
     "dotproduct": partial(expression, dot),
+    "crossproduct": partial(expression, numpy.cross),
+    "magnitude": partial(expression, partial(numpy.linalg.norm, axis=-1, keepdims=True)),
+    "distance": partial(expression, lambda first, second: numpy.linalg.norm(first - second, axis=-1, keepdims=True)),
     "mix": partial(expression, mix),
 })
 

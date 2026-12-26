@@ -32,9 +32,9 @@
     const float pitch = (weather.farthest - weather.nearest) / float(weather.layers);
     const int first = int(metal::floor(camera.z / pitch)) + 1;
     const int plane = first + int(index);
-    const uint key = branch(seeded(weather.scatter.elements.seed), as_type<uint>(plane));
+    const uint key = branch(seeded(weather.elements.seed), as_type<uint>(plane));
     const float rate = weather.gust_rate >= 0.0F ? weather.gust_rate : metal::fast::length(wind) / pitch;
-    const float now = weather.scatter.elements.time;
+    const float now = weather.elements.time;
     const float phase = 2.0F * metal::fract(metal::fract(now * rate) + unit_draws(int4(plane, 0, 0, 0), key).x);
     const float span = rate * weather.shutter;
     const float excursion = weather.sway + weather.gusts * pitch / math_tau;
@@ -43,7 +43,7 @@
     const float2 travel = wind * now - camera.xy + float2(gust.x + gust.y, 0.0F);
     planes[index] = {packed_float2(trail), packed_float2(travel), key};
     each(Steps<1U>(uint(index == 0U)), [&](const uint) {
-        const Scatter_population drops(weather.scatter.elements);
+        const Scatter_population drops(weather.elements);
         const float cells = fold(Steps<metal_scatter_strata>(scatter_strata(drops.scatter)), 0.0F, [&](const uint stratum, const float held) {
             const Scatter_lattice lattice = scatter_lattice(drops.scatter, scatter_start(drops.scatter) + int(stratum));
             const float width = metal::max(scatter_attribute_bound(drops, lattice).x, 0.65F * angle * weather.farthest) / lattice.cell;
@@ -77,8 +77,9 @@
             constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
             return source.read(edge, int2(position));
         };
-        const Scatter_population shape(weather.scatter.elements);
-        const uint strata = scatter_strata(weather.scatter.elements);
+        const Scatter_population shape(weather.elements);
+        const uint strata = scatter_strata(weather.elements);
+        const shader_scatter fields{weather.density, weather.size, {}, {}, weather.elements};
 
         struct Sheet {
             Scatter_band plan;
@@ -94,7 +95,7 @@
             auto pixel() const -> float { return 0.65F * footprint; }
         };
 
-        struct Shed {
+        struct Transmission {
             float passed;
             float covered;
             float edge;
@@ -111,8 +112,8 @@
             const float depth = float(plane) * frame.pitch - frame.depth;
             const auto fallen = [&]() __attribute__((always_inline)) {
                 const shader_weather_plane moved = planes[slot];
-                const metal_seed_parameters seed = with<&metal_seed_parameters::stream>(weather.scatter.elements.seed, moved.key);
-                const metal_scatter_parameters scatter = with<&metal_scatter_parameters::seed, &metal_scatter_parameters::travel>(weather.scatter.elements, seed, moved.travel);
+                const metal_seed_parameters seed = with<&metal_seed_parameters::stream>(weather.elements.seed, moved.key);
+                const metal_scatter_parameters scatter = with<&metal_scatter_parameters::seed, &metal_scatter_parameters::travel>(weather.elements, seed, moved.travel);
                 const Scatter_lattice lattice = scatter_lattice(scatter, scatter_start(scatter) + int(group % strata));
                 const float footprint = depth * frame.angle;
                 const float2 point = heading.xy * (depth / heading.z);
@@ -126,10 +127,9 @@
             };
             return slot < frame.planes && depth > visible.x && depth < visible.y ? fallen() : Sheet{{}, float2(0.0F), float2(0.0F), 0.0F, 0.0F, 0.0F, 0U, index, 0U};
         };
-        const auto visited = [&](const Sheet sheet, const uint index, const Shed held) __attribute__((always_inline)) {
-            const Shed shed = held.sheet == sheet.index ? held : Shed{held.closed(weather.tint.a), 0.0F, sheet.edge, sheet.index};
-            const auto read =
-                scatter_reader(weather.scatter, {float4(0.0F, 0.0F, extent), float2(at) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}}, color, 0.5F * extent, float2(1.0F / sheet.footprint));
+        const auto visited = [&](const Sheet sheet, const uint index, const Transmission held) __attribute__((always_inline)) {
+            const bool same = held.sheet == sheet.index;
+            const auto read = scatter_reader(fields, {float4(0.0F, 0.0F, extent), float2(at) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}}, color, 0.5F * extent, float2(1.0F / sheet.footprint));
             const auto opacity = [&](const float covered, const Scattered drop, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
                 const float streak_len = trail(sheet.length, lattice);
                 const float width = metal::max(sheet.pixel(), drop.size);
@@ -148,10 +148,11 @@
                 const float2 delta = site - sheet.point;
                 return metal::abs(wedge(delta, sheet.heading)) <= plan.reach && metal::abs(metal::dot(delta, sheet.heading)) <= trail(sheet.length, plan.lattice) + plan.reach;
             };
-            return with<&Shed::covered>(shed, scatter_visited(with<&Scatter_population::field>(shape, sheet.field), sheet.plan, index, sheet.point, 0.0F, read, shed.covered, opacity, near));
+            const float cover = scatter_visited(with<&Scatter_population::field>(shape, sheet.field), sheet.plan, index, sheet.point, 0.0F, read, same ? held.covered : 0.0F, opacity, near);
+            return Transmission{same ? held.passed : held.closed(weather.tint.a), cover, sheet.edge, sheet.index};
         };
         const uint sheets = weather.tint.a > 0.0F ? Steps<shader_weather_maximum_layers>(frame.layers).count * strata : 0U;
-        return fold_groups(Steps<shader_weather_most_visits>(), sheets, Shed{metal::fast::exp(-weather.haze * far), 0.0F, 0.0F, 0U}, opened, visited).closed(weather.tint.a);
+        return fold_groups(Steps<shader_weather_most_visits>(), sheets, Transmission{metal::fast::exp(-weather.haze * far), 0.0F, 0.0F, 0U}, opened, visited).closed(weather.tint.a);
     };
     const float held = heading.z > 0.0F && far > 0.0F ? transmission() : 1.0F;
     output.write(blend_normal_premul(source.read(at), float4(weather.tint.rgb, 1.0F) * (1.0F - held)), at);

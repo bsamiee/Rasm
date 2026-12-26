@@ -618,13 +618,52 @@ auto local_tone_workload(const Compute_harness& harness, const benchmark::State&
 auto warped_workload(const Compute_harness& harness, const benchmark::State& state, Warp_kind kind) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const auto samples = static_cast<std::uint32_t>(state.range(2));
-    const auto sampled = std::views::indices(samples) | std::views::transform([&](std::uint32_t at) {
-        return record_bytes(Warp_sample_parameters{.gains = {1.0F, 1.0F, 1.0F, 1.0F}}, warp_maps_of(kind, extent, 1.0F + 0.25F * static_cast<float>(at)));
-    }) | std::ranges::to<std::vector>();
-    const auto record = record_bytes(Warped_parameters{.share = uniform_varying(1.0F), .samples = samples, .reserved = 0U}, concat_records(sampled));
-    return harness.upload(std::span{record}.subspan(sizeof(metal_step_header))).and_then([&](id<MTLBuffer> maps) {
-        return filter_of(harness, extent, {.entry = "warped", .buffers = {{.index = 0, .buffer = maps}}}, {.alpha = metal_pixel_alpha_premultiplied});
-    });
+    const float weight = static_cast<float>(samples);
+    const auto maps = [&](std::uint32_t at) { return warp_maps_of(kind, extent, 1.0F + 0.25F * static_cast<float>(at)); };
+    const auto upload = [&](const auto& record, const auto& steps) {
+        const auto bytes = record_bytes(record, steps);
+        return harness.upload(std::span{bytes}.subspan(sizeof(metal_step_header)));
+    };
+    const auto sampled = [](const auto& chain) { return record_bytes(Warp_sample_parameters{.gains = {1.0F, 1.0F, 1.0F, 1.0F}}, chain); };
+    const auto settings = [&](std::uint32_t count) { return Warped_parameters{.share = uniform_varying(1.0F), .weight = {weight, weight, weight, weight}, .samples = count}; };
+    const auto grouped = [&] {
+        const auto records = std::views::indices(samples) | std::views::transform(maps) | std::views::transform(sampled) | std::ranges::to<std::vector>();
+        return upload(settings(samples), concat_records(records)).and_then([&](id<MTLBuffer> buffer) {
+            return filter_of(harness, extent, {.entry = samples > 1U ? "warped_group" : "warped", .buffers = {{.index = 0, .buffer = buffer}}}, {.alpha = metal_pixel_alpha_premultiplied});
+        });
+    };
+    constexpr std::array offsets{packed_float2{}, packed_float2{-0.5F, 0.0F}, packed_float2{0.5F, 0.0F}, packed_float2{0.0F, -0.5F}, packed_float2{0.0F, 0.5F}};
+    const auto placed = [&] {
+        const auto coordinates = [&](std::size_t index) {
+            const auto section = record_bytes(std::span<const std::byte>{}, maps(static_cast<std::uint32_t>(index / offsets.size())));
+            return upload(St_map_parameters{.open = 1U, .raw = 1U, .offset = offsets[index % offsets.size()]}, section);
+        };
+        const auto planes = [&](std::size_t count) {
+            return test::metal::collected(std::views::indices(count) | std::views::transform([&](std::size_t) { return plane_of(harness, extent, MTLPixelFormatRGBA32Float); }));
+        };
+        return lift(
+            [&](const std::vector<id<MTLTexture>>& points, const std::vector<id<MTLTexture>>& sums, const std::vector<id<MTLBuffer>>& fields) {
+                const auto record = record_bytes(Placed_map_parameters{.map = map_of(coordinate_map_code_placed),
+                    .center = table_handle(points[0]), .left = table_handle(points[1]), .right = table_handle(points[2]), .top = table_handle(points[3]), .bottom = table_handle(points[4])});
+                return upload(settings(1U), sampled(record)).and_then([&](id<MTLBuffer> buffer) {
+                    return sampled_workload(harness, extent, sums[(samples - 1U) % sums.size()], {.alpha = metal_pixel_alpha_premultiplied}, [&](id<MTLTexture> source) {
+                        const auto dispatch = [&](std::size_t index) -> Step {
+                            const std::size_t sample = index / (points.size() + 1U);
+                            const std::size_t site = index % (points.size() + 1U);
+                            const auto draw = [&] {
+                                const Dispatch pass{.entry = "warped", .indirect_resources = std::vector<id<MTLAllocation>>(points.begin(), points.end())};
+                                const auto target = sums[sample % sums.size()];
+                                return sample == 0U ? kernel(pass, extent, target, {source}, {buffer}) : kernel(pass, extent, target, {source, sums[(sample - 1U) % sums.size()]}, {buffer});
+                            };
+                            return site == points.size() ? draw() : kernel({.entry = "st_map"}, extent, points[site], {}, {fields[sample * points.size() + site]});
+                        };
+                        return std::views::indices(samples * (points.size() + 1U)) | std::views::transform(dispatch) | std::ranges::to<std::vector>();
+                    });
+                });
+            },
+            planes(offsets.size()), planes(std::min(samples, 2U)), test::metal::collected(std::views::indices(samples * offsets.size()) | std::views::transform(coordinates)));
+    };
+    return kind == Warp_kind::turbulence ? placed() : grouped();
 }
 
 auto lens_program_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {

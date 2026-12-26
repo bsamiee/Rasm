@@ -2,9 +2,10 @@ def number: if . == null then error("a limit is missing") else tostring end;
 def reach: if .least != null and .most != null then [.least, .most]
     elif .cases != [] then [([.cases[].value] | min), ([.cases[].value] | max)]
     else {uint32: [0, 4294967295], int32: [-2147483648, 2147483647], uint16: [0, 65535], uint8: [0, 255], float32: [0, 1]}[.scalar] end;
-if $cases then .stages[].name
-    | "TEST_CASE(\"\(.) keeps every property in its range at each limit of its controls\", \"[limits]\") { expect_bounded_at_limits(subject(\"\(.)\")); }",
-      "TEST_CASE(\"\(.) returns whatever its record holds\", \"[limits]\") { expect_return_past_limits(subject(\"\(.)\")); }"
+if $cases then "#include <catch2/catch_test_macros.hpp>", "#include \"limits.hpp\"", "",
+    (.stages[].name
+    | "TEST_CASE(\"\(.) keeps every property in its range at each limit of its controls\", \"[limits]\") { limits::expect_bounded_at_limits(\"\(.)\"); }",
+      "TEST_CASE(\"\(.) returns whatever its record holds\", \"[limits]\") { limits::expect_return_past_limits(\"\(.)\"); }")
 else "namespace limits {",
     (.stages[] | .name as $stage
         | "static constexpr std::array<Control, \(.parameters | length)> \($stage)_controls{{", (.parameters[] | reach as [$least, $most] | "    {\(.path | tojson), __builtin_offsetof(\($stage), \(.path)), Scalar::\(.scalar), \(.lanes)U, \($least | number), \($most | number)},"), "}};",

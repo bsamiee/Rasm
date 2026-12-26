@@ -8,6 +8,7 @@ ar, geom, gf, sdf, sdr, shade, usd = map(import_module, ("pxr.Ar", "pxr.UsdGeom"
 # --- [VALUES] ---------------------------------------------------------------------------
 
 CONTEXT: Final = "mtlx"
+THICKNESS: Final = "blender:thickness"
 TYPES: Final = sdf.ValueTypeNames
 COLORS: Final = frozenset((TYPES.Color3f, TYPES.Color4f))
 

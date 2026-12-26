@@ -59,10 +59,11 @@ typedef struct ROLE(finish, 0.3F) material_laminate {
 
 #ifdef __METAL_VERSION__
 
-#include "../glass/sheet.h"
 #include "../weathering/liquids.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [REINFORCEMENT]
 
 inline auto material_scrim::operator()(const Surface_location at) const -> Dual<2> {
     const auto woven = [&] {
@@ -83,6 +84,8 @@ inline auto material_scrim::operator()(const Surface_location at) const -> Dual<
     return relief > 0.0F && metal::min(pitch.x, pitch.y) > 0.0F ? woven() : Dual<2>(0.0F);
 }
 
+// --- [SHEETING]
+
 inline auto material_strip::edge(const Surface_location at, const uint seed) const -> Dual<2> {
     const Surface_location own{at.point - float3(float2(place), 0.0F), at.dx, at.dy};
     const Strand_guide path = straight_guide(own, direction);
@@ -102,7 +105,7 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const float face = normal_reflectance(body.ior);
         const float gap = metal::sqrt(2.0F * face / (1.0F + face));
         const auto parted = with<&metal_surface_properties::ior>(held.surface, body.ior * (1.0F + gap) / (1.0F - gap));
-        const auto freed = [&] { return paned(filled(matte(dielectric_surface(float3(1.0F)), roughness), body, thickness)); };
+        const auto freed = [&] { return with<&metal_surface_properties::thin_wall>(filled(matte(dielectric_surface(float3(1.0F)), roughness), body, thickness), 1.0F); };
         const auto stuck = [&] { return submerged(phase_mixed(held.surface, parted, lifted.value), body, roughness, thickness); };
         const Strand_sample pulled = pulls(straight_guide(at, strip.direction));
         const auto sheet = roughened(loose > 0U ? freed() : stuck(), pulled.spread, at);
@@ -121,6 +124,8 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
     };
     return thickness > 0.0F ? laid_on() : held;
 }
+
+// --- [LAMINATE]
 
 inline auto material_laminate::operator()(const Surface_state held) const -> Surface_state {
     const auto pressed = [&] {

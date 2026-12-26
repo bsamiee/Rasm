@@ -75,6 +75,8 @@ typedef struct rhino_watch_callbacks {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[[gnu::nothrow]] rhino_status rhino_main_loop_hold_add(rhino_session* session, rhino_handle* handle);
+
 [[gnu::nothrow]] rhino_status rhino_watch_register(rhino_session* session, const rhino_watch* watch, rhino_watch_callbacks callbacks, rhino_handle* handle);
 
 [[gnu::nothrow]] rhino_status rhino_watch_document_register(rhino_session* session, const rhino_watch* watch, uint32_t document, rhino_watch_callbacks callbacks, rhino_handle* handle);

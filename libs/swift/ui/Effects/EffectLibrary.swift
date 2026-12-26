@@ -52,13 +52,12 @@ public enum EffectLibrary: Sendable {
         ]
         let glyphs = GlyphRevealEffect.groupShader(phase: 0.5, radius: 2, grain: 0, vertical: false)
         let drawn = [EffectDraw.unchanged] + families.flatMap { family in draws(of: family) }
-        return [InlinePass.layer(glyphs, maxSampleOffset: .zero)] + drawn.flatMap { draw in [draw.inline, draw.limited(by: EffectLimit(), at: 0, in: bounds.size).inline] }
-            + charts.map { effect in effect.inlinePass(in: bounds.size, context: .idle, budget: .full) }
+        return [InlinePass.layer(glyphs, maxSampleOffset: .zero)] + drawn.map(\.inline) + charts.map { effect in effect.inlinePass(in: bounds.size, context: .idle, budget: .full) }
     }
 
     @concurrent internal static func prepare(_ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat) async throws(RenderingError) -> Renderer {
         let renderer = try Renderer.shared(for: device)
-        let library = try pipelines.isEmpty ? nil : pipelineLibrary(on: device)
+        let library = try pipelines.isEmpty ? nil : renderer.pipelineLibrary(bundle: bundle)
         _ = try await pipelines.concurrentMap(maxConcurrent: device.maximumConcurrentCompilationTaskCount) { pipeline async throws(RenderingError) in
             try RenderingError.checkCancellation()
             switch pipeline {
@@ -67,6 +66,7 @@ public enum EffectLibrary: Sendable {
                 _ = try await library?.pipeline(for: RenderRequest(.vertex(vertex), fragment: fragment, attachments: [.init(format, blend: blend)], geometryConstants: constants))
             }
         }
+        try await renderer.flushPipelineArchive()
         return renderer
     }
 
@@ -100,15 +100,16 @@ public enum EffectLibrary: Sendable {
 
     internal static func filter<Owner>(
         _: Owner.Type, source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph,
-        _ passes: (_ input: any MTLTexture, _ output: any MTLTexture, inout PassGraph) throws(RenderingError) -> [Pass]
+        destinationSpace: PixelColorSpace? = nil, _ passes: (_ input: any MTLTexture, _ output: any MTLTexture, inout PassGraph) throws(RenderingError) -> [Pass]
     ) throws(RenderingError) {
         try destination.requireExtent(of: [source, image].compactMap(\.self))
         let color = context.destination.stored(in: source.pixelFormat)
-        let target = context.destination.stored(in: destination.pixelFormat)
-        let (width, height, isEncoded, needsEncoding) = (source.width, source.height, color != color.linear, target != color.linear)
-        let linear = try session.resources(of: Owner.self, for: (width, height, isEncoded, needsEncoding), in: graph) { allocator throws(RenderingError) in
-            let format = PixelContract.sdr.pixelFormat(for: .intermediate)
-            return (
+        let target = (destinationSpace ?? context.destination).stored(in: destination.pixelFormat)
+        let (width, height, isEncoded) = (source.width, source.height, color != color.linear)
+        let needsEncoding = target != color.linear || !isEncoded && StorageIdentity.overlaps(source, destination)
+        let format: MTLPixelFormat = (source.pixelFormat == .rgba32Float || destination.pixelFormat == .rgba32Float) && source.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
+        let linear = try session.resources(of: Owner.self, for: (width, height, format, isEncoded, needsEncoding), in: graph) { allocator throws(RenderingError) in
+            (
                 input: isEncoded ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Light.Source") : nil,
                 output: needsEncoding ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Light.Filtered") : nil
             )

@@ -58,6 +58,8 @@ public closed class PixelPass {
 
     public sealed class Placed(PixelPass frame, CoordinateMap map) : InputPass(frame) {
         public CoordinateMap Map { get; } = map;
+        public Option<Vector2> Probe { get; init; }
+        public bool Open { get; init; } = true;
     }
 
     public sealed class Generated(PixelExtent extent, ProceduralField procedure) : PixelPass {
@@ -153,10 +155,12 @@ public closed class PixelPass {
                 PositionalOperation.Opaque => pass.Input.Content.WithAlpha(AlphaConvention.Opaque),
                 PositionalOperation.Unpremultiply => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
             },
-            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap
-                or ProceduralField.Normals or ProceduralField.Surface
+            Generated { Field: ProceduralField.Slice slice } => slice.Table.Content,
+            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Effects.Printing and not Effects.Printing.Sheet)
+                or ProceduralField.Normals or ProceduralField.Surface or ProceduralField.NoiseMask
                 or ProceduralField.FilmTable or ProceduralField.FlickerStops or Effects.Finishing.EncodeGain or Effects.Reprojection.Flow or Effects.Reprojection.Velocity ? s_values : s_colors,
             Placed => s_values,
+            Filtered { Filter: ImageFilter.Film film } => new PixelContent.Colors(AlphaConvention.Associated, Some(film.Output)),
             InputPass pass when pass is Filtered or Warped or Convolved or Upscaled => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
             InputPass pass => pass.Input.Content,
         };

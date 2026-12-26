@@ -8,24 +8,29 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr MTLResourceOptions pooled = MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeUntracked;
-constexpr auto shortest_buffer = 16UZ;
+constexpr MTLResourceOptions transient_options = MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeUntracked;
+constexpr auto minimum_buffer_length = 16UZ;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Block {
+struct Heap_block {
     std::size_t length;
     std::size_t alignment;
     Lifetime alive;
     std::function<id<MTLResource> _Nullable(id<MTLHeap>, std::size_t)> place;
     std::size_t offset{};
+
+    auto end() const -> std::size_t { return std::saturating_add(offset, length); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto described(const Shape& shape, MTLResourceOptions options) -> MTLTextureDescriptor* {
+// --- [DESCRIPTORS]
+
+auto describe_texture(const Shape& shape, MTLResourceOptions options) -> MTLTextureDescriptor* {
     MTLTextureDescriptor* const made = [MTLTextureDescriptor new];
-    made.textureType = shape.type.value_or(shape.extent.depth > 1U ? MTLTextureType3D : shape.slices > 0U ? MTLTextureType2DArray : MTLTextureType2D);
+    const auto flat = shape.slices > 0U ? MTLTextureType2DArray : MTLTextureType2D;
+    made.textureType = shape.type.value_or(shape.extent.depth > 1U ? MTLTextureType3D : flat);
     made.pixelFormat = shape.format;
     made.width = shape.extent.width;
     made.height = shape.extent.height;
@@ -37,54 +42,59 @@ auto described(const Shape& shape, MTLResourceOptions options) -> MTLTextureDesc
     return made;
 }
 
+// --- [DEVICE_MEMORY]
+
 template <typename Object>
-auto allocated(id<MTLDevice> device, std::size_t length, std::invocable auto make) -> std::expected<Object, Failure> {
-    const bool fits = device.currentAllocatedSize + length <= device.recommendedMaxWorkingSetSize;
+auto allocate_within_budget(id<MTLDevice> device, std::size_t length, std::invocable auto make) -> std::expected<Object, Failure> {
+    const bool fits = length > 0U && length <= std::saturating_sub<std::uint64_t>(device.recommendedMaxWorkingSetSize, device.currentAllocatedSize);
     return required<Object>(fits ? make() : nil, nil, std::format("{} bytes do not fit in the memory of the GPU", length), Cause::out_of_memory);
 }
 
-auto block_of(id<MTLDevice> device, const Transient& request) -> Block {
-    return request.content.visit<Block>(Overloaded{
+// --- [HEAP_PLACEMENT]
+
+auto describe_heap_block(id<MTLDevice> device, const Transient& request) -> Heap_block {
+    return request.content.visit<Heap_block>(Overloaded{
         [&](const Shape& shape) {
-            MTLTextureDescriptor* const descriptor = described(shape, pooled);
+            MTLTextureDescriptor* const descriptor = describe_texture(shape, transient_options);
             const auto [length, alignment] = [device heapTextureSizeAndAlignWithDescriptor:descriptor];
             const auto place = [=](id<MTLHeap> heap, std::size_t offset) { return [heap newTextureWithDescriptor:descriptor offset:offset]; };
-            return Block{.length = length, .alignment = alignment, .alive = request.alive, .place = place};
+            return Heap_block{.length = length, .alignment = alignment, .alive = request.alive, .place = place};
         },
         [&](std::size_t bytes) {
-            const auto wanted = std::max(bytes, shortest_buffer);
-            const auto [length, alignment] = [device heapBufferSizeAndAlignWithLength:wanted options:pooled];
-            const auto place = [wanted](id<MTLHeap> heap, std::size_t offset) { return [heap newBufferWithLength:wanted options:pooled offset:offset]; };
-            return Block{.length = length, .alignment = alignment, .alive = request.alive, .place = place};
+            const auto wanted = std::max(bytes, minimum_buffer_length);
+            const auto [length, alignment] = wanted <= device.maxBufferLength ? [device heapBufferSizeAndAlignWithLength:wanted options:transient_options] : MTLSizeAndAlign{};
+            const auto place = [wanted](id<MTLHeap> heap, std::size_t offset) { return [heap newBufferWithLength:wanted options:transient_options offset:offset]; };
+            return Heap_block{.length = length, .alignment = alignment, .alive = request.alive, .place = place};
         }
     });
 }
 
-auto pack(std::span<Block> blocks) -> void {
-    auto largest = blocks | std::views::transform([](Block& block) static { return std::ref(block); }) | std::ranges::to<std::vector>();
-    std::ranges::stable_sort(largest, std::ranges::greater{}, &Block::length);
+auto pack(std::span<Heap_block> blocks) -> void {
+    auto largest = blocks | std::views::transform([](Heap_block& block) static { return std::ref(block); }) | std::ranges::to<std::vector>();
+    std::ranges::stable_sort(largest, std::ranges::greater{}, &Heap_block::length);
     std::ranges::for_each(std::views::indices(largest.size()), [&](std::size_t rank) {
-        auto& [length, alignment, alive, _, offset] = largest[rank].get();
-        const auto rivals = largest | std::views::take(rank) | std::views::filter([&](const Block& other) {
-            return other.alive.first <= alive.last && alive.first <= other.alive.last;
+        auto& block = largest[rank].get();
+        const auto overlapping_lifetimes = largest | std::views::take(rank) | std::views::filter([&](const Heap_block& other) {
+            return other.alive.first <= block.alive.last && block.alive.first <= other.alive.last;
         }) | std::ranges::to<std::vector>();
-        const auto open = [&](std::size_t start) { return std::ranges::none_of(rivals, [&](const Block& other) { return other.offset < start + length && start < other.offset + other.length; }); };
-        const auto after = rivals | std::views::transform([&](const Block& other) { return aligned(other.offset + other.length, alignment); }) | std::ranges::to<std::vector>();
-        offset = open(0U) ? 0U : std::ranges::min(after | std::views::filter(open));
+        const auto open = [&](std::size_t start) { return std::ranges::none_of(overlapping_lifetimes, [&](const Heap_block& other) { return other.offset < std::saturating_add(start, block.length) && start < other.end(); }); };
+        const auto after = overlapping_lifetimes | std::views::transform([&](const Heap_block& other) { return aligned(other.end(), block.alignment); });
+        block.offset = open(0U) ? 0U : std::ranges::min(after | std::views::filter(open));
     });
 }
 
 }
 
-// --- [RESOURCES] -----------------------------------------------------------------------
+// --- [RESOURCE_ALLOCATION]
 
 auto texture(id<MTLDevice> device, const Shape& shape, MTLResourceOptions options) -> std::expected<id<MTLTexture>, Failure> {
-    MTLTextureDescriptor* const descriptor = described(shape, options);
-    return allocated<id<MTLTexture>>(device, [device heapTextureSizeAndAlignWithDescriptor:descriptor].size, [&] { return [device newTextureWithDescriptor:descriptor]; });
+    MTLTextureDescriptor* const descriptor = describe_texture(shape, options);
+    return allocate_within_budget<id<MTLTexture>>(device, [device heapTextureSizeAndAlignWithDescriptor:descriptor].size, [&] { return [device newTextureWithDescriptor:descriptor]; });
 }
 
 auto buffer(id<MTLDevice> device, std::size_t length, MTLResourceOptions options) -> std::expected<id<MTLBuffer>, Failure> {
-    return allocated<id<MTLBuffer>>(device, length, [&] { return length <= device.maxBufferLength ? [device newBufferWithLength:std::max(length, shortest_buffer) options:options] : nil; });
+    const auto wanted = std::max(length, minimum_buffer_length);
+    return allocate_within_budget<id<MTLBuffer>>(device, wanted, [&] { return wanted <= device.maxBufferLength ? [device newBufferWithLength:wanted options:options] : nil; });
 }
 
 auto buffer(id<MTLDevice> device, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure> {
@@ -97,16 +107,19 @@ auto buffer(id<MTLDevice> device, std::span<const std::byte> contents) -> std::e
 }
 
 auto Transients::open(id<MTLDevice> device, std::span<const Transient> requests) -> std::expected<Transients, Failure> {
-    auto blocks = requests | std::views::transform([device](const Transient& request) { return block_of(device, request); }) | std::ranges::to<std::vector>();
-    pack(blocks);
-    const auto length = std::ranges::fold_left(blocks, shortest_buffer, [](std::size_t held, const Block& block) static { return std::max(held, block.offset + block.length); });
+    auto blocks = requests | std::views::transform([device](const Transient& request) { return describe_heap_block(device, request); }) | std::ranges::to<std::vector>();
+    const auto packed = [&] {
+        pack(blocks);
+        return std::ranges::fold_left(blocks, minimum_buffer_length, [](std::size_t held, const Heap_block& block) static { return std::max(held, block.end()); });
+    };
+    const auto length = std::ranges::all_of(blocks, [](const Heap_block& block) static { return block.length > 0U && block.alignment > 0U; }) ? packed() : 0UZ;
     MTLHeapDescriptor* const descriptor = [MTLHeapDescriptor new];
     descriptor.type = MTLHeapTypePlacement;
-    descriptor.resourceOptions = pooled;
+    descriptor.resourceOptions = transient_options;
     descriptor.size = length;
-    return allocated<id<MTLHeap>>(device, length, [&] { return [device newHeapWithDescriptor:descriptor]; }).and_then([&](id<MTLHeap> heap) {
+    return allocate_within_budget<id<MTLHeap>>(device, length, [&] { return [device newHeapWithDescriptor:descriptor]; }).and_then([&](id<MTLHeap> heap) {
         Transients made{.heap = heap, .resources = {}};
-        return each(blocks, [&](const Block& block) {
+        return each(blocks, [&](const Heap_block& block) {
             return required<id<MTLResource>>(block.place(heap, block.offset), nil, "a heap holds no more resources", Cause::out_of_memory).transform([&](id<MTLResource> placed) {
                 made.resources.push_back(placed);
             });

@@ -47,11 +47,13 @@ public struct DefocusLevels: Sendable {
     fileprivate let radii: [any MTLTexture]
     fileprivate let depths: [any MTLTexture]
     fileprivate let gathered: [any MTLTexture]
+    fileprivate let near: (any MTLTexture)?
 
     fileprivate var finest: Int { colors.count - gathered.count }
 
     public init(
-        _ settings: DefocusGather, width: Int, height: Int, isUniform: Bool = false, hasDepth: Bool = false, texture: (MTLTextureDescriptor) throws(RenderingError) -> any MTLTexture
+        _ settings: DefocusGather, width: Int, height: Int, isUniform: Bool = false, hasDepth: Bool = false, signedRadii: Bool = true,
+        texture: (MTLTextureDescriptor) throws(RenderingError) -> any MTLTexture
     ) throws(RenderingError) {
         let widest = max(1, settings.reach / Self.widestGather)
         let deepest = max(0, Int.bitWidth - min(width, height).leadingZeroBitCount - 7)
@@ -66,7 +68,9 @@ public struct DefocusLevels: Sendable {
         colors = try levels.map { level throws(RenderingError) in try surface(level, .rgba16Float) }
         radii = try levels.map { level throws(RenderingError) in try surface(level, .r32Float) }
         depths = try (hasDepth ? levels : []).map { level throws(RenderingError) in try surface(level, .r32Float) }
-        gathered = try levels.suffix(isUniform ? 1 : 2).map { level throws(RenderingError) in try surface(level, .rgba16Float) }
+        let selected = levels.suffix(isUniform ? 1 : 2)
+        gathered = try selected.map { level throws(RenderingError) in try surface(level, .rgba16Float) }
+        near = try (signedRadii ? selected.first : nil).map { level throws(RenderingError) in try surface(level, .rgba16Float) }
     }
 
     fileprivate func limit(at level: Int, height: Int, settings: DefocusGather) -> Float {
@@ -111,14 +115,15 @@ public enum ImageOptics: Sendable {
             levels >= 0 && core.isFinite && core >= 0 && (0...8).contains(falloff) && outlierSuppressionLevels >= 0 && (0...1).contains(outermostWeight) && (0..<3).allSatisfy { tint[$0].isFinite },
             .parameters)
         let extents = sequence(first: (source.width, source.height)) { size in size == (1, 1) ? nil : ((size.0 + 1) / 2, (size.1 + 1) / 2) }.dropFirst().prefix(levels)
-        let pyramid = [source] + (try extents.map { size throws(RenderingError) in try ImageGPU.surface(target, width: size.0, height: size.1, format: .rgba16Float) })
+        let precision: MTLPixelFormat = source.pixelFormat == .rgba32Float || target.pixelFormat == .rgba32Float ? .rgba32Float : .rgba16Float
+        let pyramid = [source] + (try extents.map { size throws(RenderingError) in try ImageGPU.surface(target, width: size.0, height: size.1, format: precision) })
         let downsample = zip(pyramid, pyramid.dropFirst()).enumerated().map { index, level in
             ImageGPU.kernel("bloom_downsample", into: level.1, reading: [level.0], buffers: [.value(BloomDownsampleParameters(weighted: index < outlierSuppressionLevels ? 1 : 0))])
         }
         switch pyramid.count {
         case 1: return [.copy(from: source, to: target)]
         default:
-            let mergeTargets = [target] + (try pyramid.dropFirst().dropLast().map { image throws(RenderingError) in try ImageGPU.surface(image, format: .rgba16Float) }) + pyramid.suffix(1)
+            let mergeTargets = [target] + (try pyramid.dropFirst().dropLast().map { image throws(RenderingError) in try ImageGPU.surface(image, format: precision) }) + pyramid.suffix(1)
             let decay = exp2f(-falloff)
             let halos = sequence(first: decay * (levels == pyramid.count - 1 ? outermostWeight : 1)) { decay * (1 + $0) }
             let merge = zip(pyramid.indices.dropLast().reversed(), halos).map { index, halo in
@@ -157,30 +162,37 @@ public enum ImageOptics: Sendable {
                 return ([ImageGPU.kernel("defocus_limited", into: signed, reading: [radius, smoothed])], signed)
             } ?? ([], radius)
         func gather(
-            _ source: any MTLTexture, _ radius: any MTLTexture, _ depth: (any MTLTexture)?, _ settings: DefocusGather, minimum: (any MTLTexture)?, into target: any MTLTexture
+            _ source: any MTLTexture, _ radius: any MTLTexture, _ depth: (any MTLTexture)?, _ settings: DefocusGather, minimum: (any MTLTexture)?, into target: any MTLTexture,
+            near: (any MTLTexture)? = nil
         ) throws(RenderingError) -> [Pass] {
             let side = 2 * Int(min(settings.reach, Float(DefocusGather.reachLimit)).rounded(.up)) + 1
             try ImageGPU.requireWork(side * side, into: target)
-            let nearest: (passes: [Pass], texture: any MTLTexture) =
+            let nearest: (passes: [Pass], texture: (any MTLTexture)?) =
                 switch (signedRadii, minimum) {
-                case (false, _): ([], radius)
+                case (false, _): ([], nil)
                 case (true, let provided?): ([], provided)
                 case (true, nil): try nearestRadii(in: radius, reach: settings.reach)
                 }
             let reads = [source, radius, nearest.texture]
             let indirect = depth.map { [$0] } ?? []
-            try ImageGPU.requireDisjoint(reads + indirect, from: target)
+            try ImageGPU.requireDisjoint(reads.compactMap(\.self) + indirect, from: target)
             let record = ImageGPU.attach(settings, [(\.depth, depth)])
-            return nearest.passes + [ImageGPU.kernel("defocus_gather", into: target, reading: reads, buffers: [.value(record)], indirectReads: indirect)]
+            let function = near == nil ? "defocus_gather" : "defocus_layers"
+            return nearest.passes + [ImageGPU.kernel(function, into: target, alsoWriting: [near].compactMap(\.self), reading: reads, buffers: [.value(record)], indirectReads: indirect)]
         }
         let levels =
             switch provided {
             case let provided?: provided
-            case nil: try DefocusLevels(settings, width: target.width, height: target.height, hasDepth: depth != nil) { descriptor throws(RenderingError) in try target.device.texture(descriptor) }
+            case nil:
+                try DefocusLevels(settings, width: target.width, height: target.height, hasDepth: depth != nil, signedRadii: signedRadii) { descriptor throws(RenderingError) in
+                    try target.device.texture(descriptor)
+                }
             }
         try RenderingError.require(levels.depths.count == (depth == nil ? 0 : levels.colors.count), .requiredInput)
         switch (levels.gathered.first, levels.gathered.last) {
         case (let fine?, let coarse?):
+            let near = signedRadii ? levels.near : nil
+            try RenderingError.require(!signedRadii || near != nil, .requiredInput)
             let colors = [source] + levels.colors
             let radii = [adjusted.radius] + levels.radii
             let depths = depth.map { [$0] + levels.depths } ?? []
@@ -193,18 +205,19 @@ public enum ImageOptics: Sendable {
                 let level = levels.finest + index
                 var scaled = settings
                 scaled.limit = levels.limit(at: level, height: target.height, settings: settings)
-                return try gather(levels.colors[level], levels.radii[level], depth == nil ? nil : levels.depths[level], scaled, minimum: nil, into: result)
+                return try gather(levels.colors[level], levels.radii[level], depth == nil ? nil : levels.depths[level], scaled, minimum: nil, into: result, near: index == 0 ? near : nil)
             }
-            let resolved = ImageGPU.kernel("defocus_resolve", into: target, reading: [source, adjusted.radius, fine, coarse], buffers: [.value(settings.channelScale)])
+            let resolved = ImageGPU.kernel("defocus_resolve", into: target, reading: [source, adjusted.radius, fine, coarse, near], buffers: [.value(settings.channelScale)])
             return adjusted.passes + reduced + gathered.flatMap(\.self) + [resolved]
         default: return try adjusted.passes + gather(source, adjusted.radius, depth, settings, minimum: minimum, into: target)
         }
     }
 
-    private static func nearestRadii(in radii: any MTLTexture, reach: Float) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
-        let level = Int(log2(reach + 1).rounded(.up))
-        let isResolved = level < ImagePyramid.slots && radii.height >> level >= 2
-        return try isResolved ? ImagePyramid.level(level, of: radii, reduction: .minimum, format: .r32Float) : ImagePyramid.least(in: radii)
+    private static func nearestRadii(in radii: any MTLTexture, reach: Float) throws(RenderingError) -> (passes: [Pass], texture: (any MTLTexture)?) {
+        let level = Int(log2(min(reach, Float(DefocusGather.reachLimit)) + 1).rounded(.up))
+        let isResolved = level < ImagePyramid.slots && max(radii.width, radii.height) >> level >= 2
+        let nearest = try isResolved ? ImagePyramid.level(level, of: radii, reduction: .minimum, format: .r32Float) : ImagePyramid.least(in: radii)
+        return (nearest.passes, nearest.texture)
     }
 
     public static func exposure(_ meter: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -322,8 +335,6 @@ extension DiffractionSpread: ImageKernel {
     public static let function = "diffraction_spread"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
-        let limit = Int(pupil_edge_limit)
-        try RenderingError.require(Int(iris.blades) <= limit, .capacity(Int(iris.blades), limit: limit))
         try RenderingError.require(iris.isUsable && radius.isFinite && radius > 0 && (0...1).contains(dispersion) && block.width > 0 && block.height > 0, .parameters)
     }
 

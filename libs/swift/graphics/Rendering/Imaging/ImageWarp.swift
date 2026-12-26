@@ -51,6 +51,20 @@ public struct ImageWarp: Sendable {
             }
         }
 
+        fileprivate var evaluations: Double {
+            switch self {
+            case .displacement(_, .turbulence(let parameters)):
+                let source = parameters.source
+                let detail = Double(source.octaves.detail)
+                let octaves = detail.isFinite ? 1 + max(0, detail).rounded(.up) : 1
+                let bending = source.distortion == 0 ? 0 : Double(max(source.stages, 1))
+                let channels = source.basis == .perlin && source.perlin.fractal == .fbm ? 2.0 : 4.0
+                return channels * (octaves + bending)
+            case .displacement(_, .wave(let wave)): return Double(max(1, wave.count))
+            default: return 1
+            }
+        }
+
         fileprivate var needsWindow: Bool {
             switch self {
             case .reprojection(let output, let input, _, _, _): output.kind == .fitted || input.kind == .fitted
@@ -74,11 +88,35 @@ public struct ImageWarp: Sendable {
             self.reach = reach
         }
 
-        fileprivate var readsOnce: Bool {
+        private var window: Int {
+            switch sampling {
+            case .nearest: return 1
+            case .linear: return 4
+            case .cubic: return 16
+            case .lanczos:
+                let side = 2 * min(Int(reach), Int(TextureSamplingLimit.reach.rawValue))
+                return side * side
+            }
+        }
+
+        fileprivate var evaluations: Double {
             switch coordinates {
-            case .gradient(_, _, _, let light, _, let dispersion): light == nil && dispersion == 0
-            case .polar(_, let inverse, let feather): !inverse || feather <= 0
-            default: true
+            case .image: across == .periodic || down == .periodic ? 5 : 4
+            case .offsets: Double(window)
+            case .gradient(_, let offsets, _, _, _, _): Double(window) * (offsets == nil ? 1 : 2)
+            case .grid: 16
+            default: coordinates.evaluations
+            }
+        }
+
+        fileprivate var support: (images: Int, texels: Int) {
+            let read = sampling == .linear && across == down && across != .transparentBlack ? 1 : window
+            switch coordinates {
+            case .gradient(_, _, _, let light, _, let dispersion):
+                let wavelengths = dispersion == 0 ? 1 : Int(visible_light.count)
+                return light == nil ? (wavelengths, wavelengths * read) : (2 * wavelengths + 1, wavelengths * (read + window) + read)
+            case .polar(_, true, let feather) where feather > 0: return (2, 2 * read)
+            default: return (1, read)
             }
         }
 
@@ -124,11 +162,22 @@ public struct ImageWarp: Sendable {
             self.gains = gains
         }
 
-        private var axis: Int { maps.last.map { $0.sampling == .nearest ? 1 : min(2 * Int($0.reach) + 1, WarpParameters.axisLimit) } ?? 0 }
+        private var axis: Int {
+            guard let map = maps.last, map.sampling != .nearest else { return 1 }
+            let taps = WarpParameters.axisLimit * WarpParameters.axisLimit / map.support.images
+            return min(2 * Int(map.reach) + 1, Int(Double(taps).squareRoot()))
+        }
 
-        fileprivate var reads: Int { 5 * maps.count + axis * axis }
+        fileprivate func reads(resamplingCoverage: Bool) -> Double {
+            let taps = axis * axis
+            let traces = axis == 1 ? 1 : 5
+            let coverage = resamplingCoverage ? 4 * (axis == 1 ? 1 : traces + taps) : 0
+            let evaluations = maps.reduce(0.0) { cost, map in cost + map.evaluations }
+            return Double(traces) * evaluations + Double(taps * (maps.last?.support.texels ?? 0) + coverage)
+        }
 
-        fileprivate var isGrouped: Bool { maps.count <= WarpParameters.groupMaps && axis <= WarpParameters.groupAxis && maps.last?.readsOnce == true }
+        fileprivate var fields: [Int] { maps.indices.filter { maps[$0].coordinates.isTurbulent } }
+        fileprivate var isGrouped: Bool { maps.count <= WarpParameters.groupMaps && axis <= WarpParameters.groupAxis && maps.last?.support.images == 1 && fields.isEmpty }
     }
 
     public let samples: [Sample]
@@ -149,54 +198,92 @@ public struct ImageWarp: Sendable {
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try RenderingError.require(1...WarpParameters.sampleLimit ~= samples.count && share.isFinite && leastShare.isFinite, .parameters)
-        try ImageGPU.requireWork(samples.reduce(0) { reads, sample in reads + sample.reads }, into: target)
         try RenderingError.require(samples.allSatisfy { sample in 1...WarpParameters.mapLimit ~= sample.maps.count && (0..<4).allSatisfy { sample.gains[$0].isFinite } }, .parameters)
-        let steady = try samples.map { sample throws(RenderingError) in try Self.steady(sample.maps, keeping: 0, frame: target) }
+        let prepared = try samples.map { sample throws(RenderingError) in try Self.prepare(sample.maps, frame: target) }
         let weight = samples.reduce(SIMD4<Float>.zero) { sum, sample in sum + sample.gains }
         let groups = Array(samples.indices).chunked { one, next in samples[one].isGrouped && samples[next].isGrouped }.flatMap { run in Array(run).chunks(ofCount: WarpParameters.groupSamples) }
-        let sums = try groups.dropLast().map { _ throws(RenderingError) in try ImageGPU.surface(target) }
-        let drawn = try groups.enumerated().map { index, group throws(RenderingError) in
-            let encoded = group.map { ImageRecord(WarpSampleParameters(gains: samples[$0].gains), followedBy: steady[$0].records) }
+        let sums = try groups.dropLast().prefix(2).map { _ throws(RenderingError) in try ImageGPU.surface(target) }
+        let probes: [(WritableKeyPath<PlacedMapParameters, TextureTableHandle>, SIMD2<Float>)] = [
+            (\.center, .zero), (\.left, SIMD2(-0.5, 0)), (\.right, SIMD2(0.5, 0)), (\.top, SIMD2(0, -0.5)), (\.bottom, SIMD2(0, 0.5)),
+        ]
+        let depths = samples.map(\.fields)
+        let count = samples.indices.map { depths[$0].isEmpty ? 0 : samples[$0].maps.last?.sampling == .nearest ? 1 : probes.count }.max() ?? 0
+        let planes = try probes.prefix(count).map { _ throws(RenderingError) in try ImageGPU.surface(target) }
+        let scratch = try Self.surfaces(for: depths.map(\.count).max() ?? 0, on: target)
+        let placed = try samples.indices.map { index throws(RenderingError) -> (records: [ImageRecord], passes: [Pass]) in
+            let sample = samples[index]
+            let records = prepared[index].records
+            let fields = depths[index]
+            guard let last = fields.last else { return prepared[index] }
+            let end = last + 1
+            let final = end == sample.maps.count
+            let map = sample.maps[last]
+            let header = CoordinateMapParameters(kind: .placed, sampling: map.sampling, across: map.across, down: map.down, reach: map.reach)
+            let sites = zip(probes, planes).prefix(sample.maps.last?.sampling == .nearest ? 1 : probes.count)
+            let stages = try sites.map { site, plane throws(RenderingError) in
+                let parameters = STMapParameters(width: final ? UInt32(source.width) : 0, height: final ? UInt32(source.height) : 0, open: 1, raw: 1, offset: site.1, previous: .init())
+                return try Self.coordinates(Array(records[..<end]), fields: fields, record: parameters, into: plane, scratch: scratch)
+            }
+            var placement = PlacedMapParameters()
+            placement.map = header
+            let prefix = ImageRecord(placement, attaching: sites.map { ($0.0.0, $0.1) })
+            return ([prefix] + records[end...], prepared[index].passes + stages.joined())
+        }
+        let drawn = try groups.enumerated().map { index, group throws(RenderingError) -> [Pass] in
+            let encoded = group.map { ImageRecord(WarpSampleParameters(gains: samples[$0].gains), followedBy: placed[$0].records) }
             let parameters = WarpParameters(share: VaryingParameters(coverage: .init(), value: share, least: leastShare), weight: weight, samples: UInt32(group.count), reserved: 0)
             let record = ImageRecord(parameters, attaching: [(\.share.coverage, shareCoverage)], prefixed: false, followedBy: encoded)
             try ImageGPU.requireDisjoint([source] + record.reads, from: target)
             let buffer = try target.device.buffer(copying: record.bytes.span)
-            return ImageGPU.kernel(
-                group.count > 1 ? "warped_group" : "warped", into: index < sums.count ? sums[index] : target, reading: [source, index > 0 ? sums[index - 1] : nil], buffers: [.buffer(buffer)],
-                indirectReads: record.reads)
-        }
-        return steady.flatMap(\.passes) + drawn
-    }
-
-    private static func steady(_ maps: [Map], keeping kept: Int, frame: any MTLTexture) throws(RenderingError) -> (records: [ImageRecord], passes: [Pass]) {
-        let turbulent = maps.indices.filter { maps[$0].coordinates.isTurbulent }
-        switch turbulent.dropLast(kept).last {
-        case let last?:
-            let places = try ImageGPU.surface(frame)
-            let baked = try coordinates(Array(maps[...last]), record: STMapParameters(width: 0, height: 0, open: 1), into: places)
-            var read = maps[last]
-            read.coordinates = .image(places)
-            let rest = try steady([read] + maps[(last + 1)...], keeping: kept, frame: frame)
-            return (rest.records, baked + rest.passes)
-        case nil:
-            let posed = try maps.map { map throws(RenderingError) -> (record: ImageRecord, passes: [Pass]) in
-                switch map.coordinates {
-                case .shake(let time, let shake, _, _):
-                    let pose = try ImageGPU.surface(frame, width: 1, height: 1)
-                    return (try map.encode(pose: pose), [ImageGPU.kernel("shake_pose", into: pose, buffers: [.value(ShakePose(shake: shake, time: time))])])
-                default: return (try map.encode(), [])
-                }
+            let name = group.count > 1 ? "warped_group" : "warped"
+            let output = index + 1 == groups.count ? target : sums[index % sums.count]
+            let previous = index > 0 ? sums[(index - 1) % sums.count] : nil
+            let coverage = share != 0 && leastShare != 1 ? shareCoverage : nil
+            let local = coverage.map { $0.width <= target.width && $0.height <= target.height } ?? false
+            let reads = group.reduce(local ? 9.0 : 0.0) { reads, index in reads + samples[index].reads(resamplingCoverage: coverage != nil && !local) }
+            let planned = Double(ImageGPU.dispatchWorkLimit) / (Double(target.width) * reads)
+            let rows = Int(min(Double(target.height), max(1, planned)))
+            let uses = record.reads.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
+            let bindings = Pass.bindings([output, source, previous], buffers: [.buffer(buffer, accesses: uses)])
+            return group.flatMap { placed[$0].passes } + stride(from: 0, to: target.height, by: rows).map { top in
+                let extent = MTLSize(width: target.width, height: min(rows, target.height - top), depth: 1)
+                let origin = Pass.Argument.value(SIMD3<UInt32>(0, UInt32(top), 0))
+                return Pass(name, bindings: bindings.merging([.buffer(Int(grid_origin_slot)): origin]) { bound, _ in bound }, library: .rendering, grid: .threads(extent))
             }
-            return (posed.map(\.record), posed.flatMap(\.passes))
         }
+        return Array(drawn.joined())
     }
 
-    private static func coordinates(_ maps: [Map], record: STMapParameters, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let (encoded, passes) = try steady(maps, keeping: 1, frame: target)
-        let record = ImageRecord(record, prefixed: false, followedBy: [ImageRecord(followedBy: encoded)])
-        try ImageGPU.requireDisjoint(record.reads, from: target)
-        let buffer = try target.device.buffer(copying: record.bytes.span)
-        return passes + [ImageGPU.kernel("st_map", into: target, buffers: [.buffer(buffer)], indirectReads: record.reads)]
+    private static func prepare(_ maps: [Map], frame: any MTLTexture) throws(RenderingError) -> (records: [ImageRecord], passes: [Pass]) {
+        let posed = try maps.map { map throws(RenderingError) -> (record: ImageRecord, passes: [Pass]) in
+            switch map.coordinates {
+            case .shake(let time, let shake, _, _):
+                let pose = try ImageGPU.surface(frame, width: 1, height: 1)
+                return (try map.encode(pose: pose), [ImageGPU.kernel("shake_pose", into: pose, buffers: [.value(ShakePose(shake: shake, time: time))])])
+            default: return (try map.encode(), [])
+            }
+        }
+        return (posed.map(\.record), posed.flatMap(\.passes))
+    }
+
+    private static func surfaces(for fields: Int, on target: any MTLTexture) throws(RenderingError) -> [any MTLTexture] {
+        try (0..<min(2, max(fields - 1, 0))).map { _ throws(RenderingError) in try ImageGPU.surface(target) }
+    }
+
+    private static func coordinates(_ records: [ImageRecord], fields: [Int], record: STMapParameters, into target: any MTLTexture, scratch: [any MTLTexture]) throws(RenderingError) -> [Pass] {
+        let ends = fields.dropLast().map { $0 + 1 } + [records.count]
+        return try ends.indices.map { index throws(RenderingError) in
+            let first = index == 0 ? 0 : ends[index - 1]
+            let previous = index == 0 ? nil : scratch[(index - 1) % scratch.count]
+            let final = index + 1 == ends.count
+            let output = final ? target : scratch[index % scratch.count]
+            let stage = final ? record : STMapParameters(width: 0, height: 0, open: 0, raw: 1, offset: record.offset, previous: .init())
+            let maps = ImageRecord(followedBy: Array(records[first..<ends[index]]))
+            let encoded = ImageRecord(stage, attaching: [(\.previous, previous)], prefixed: false, followedBy: [maps])
+            try ImageGPU.requireDisjoint(encoded.reads, from: output)
+            let buffer = try target.device.buffer(copying: encoded.bytes.span)
+            return ImageGPU.kernel("st_map", into: output, buffers: [.buffer(buffer)], indirectReads: encoded.reads)
+        }
     }
 
     package static func chain(_ maps: [Map]) throws(RenderingError) -> [UInt8] {
@@ -214,7 +301,10 @@ public struct ImageWarp: Sendable {
 
     public static func coordinateMap(_ maps: [Map], source: SIMD2<UInt32>, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try RenderingError.require(1...WarpParameters.mapLimit ~= maps.count && source.x > 0 && source.y > 0 && (target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float), .parameters)
-        return try coordinates(maps, record: STMapParameters(width: source.x, height: source.y, open: 0), into: target)
+        let (records, passes) = try prepare(maps, frame: target)
+        let fields = Sample(maps).fields
+        let record = STMapParameters(width: source.x, height: source.y, open: 0, raw: 0, offset: .zero, previous: .init())
+        return try passes + coordinates(records, fields: fields, record: record, into: target, scratch: surfaces(for: fields.count, on: target))
     }
 
     public static func fittedEdges(of lens: ProjectionParameters, on device: any MTLDevice) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {

@@ -3,18 +3,13 @@
 from collections.abc import Iterator, Mapping
 from enum import auto, StrEnum
 import math
-from typing import Final
+from typing import Self
 
 import msgspec
 import numpy
 
+from rasm.mahak.evidence import digest
 from rasm.mahak.grading import Channel, CROP, Form, Light, Shot, STILL, View
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-READER: Final = 2000
-MOMENTS: Final = 8
-SAMPLES: Final = 64
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -36,45 +31,95 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True):
     """
 
     side: Side
+    source: str = ""
+    folder: str = ""
+    content: str = ""
     view: View | None = None
     light: Light | None = None
     channel: Channel | None = None
     crop: int = 0
     place: int = 0
     time: float | None = None
+    index: int | None = None
     columns: int = 0
+    rows: int = 0
     width: float | None = None
+    source_size: tuple[int, int] | None = None
+    bounds: tuple[float, float, float, float] | None = None
+    origin: tuple[float, float] | None = None
+    elevation: float | None = None
+    form: Form | None = None
+    setting: str = ""
+    resolution: int | None = None
+    rate: float | None = None
+
+    @property
+    def moving(self) -> bool:
+        """Whether the frame belongs to a clip, including sequences with no stated rate."""
+        return self.time is not None or self.index is not None
+
+    def region(self, x: int, y: int, size: int = CROP, /) -> tuple[int, int, int]:
+        """Largest fitting square centered as closely as possible on the requested pixel."""
+        side = min(size, self.columns, self.rows)
+        return max(0, min(x - side // 2, self.columns - side)), max(0, min(y - side // 2, self.rows - side)), side
+
+    @property
+    def pitch(self) -> float | None:
+        """Meters per pixel where the viewing plane admits a uniform scale."""
+        return self.width / self.columns if self.width is not None and self.elevation in {None, 90.0} else None
+
+    def position(self, x: float, y: float, /) -> tuple[float, float] | None:
+        """Specimen coordinates in meters from a point measured from the top-left edge."""
+        pitch = self.pitch
+        return (self.origin[0] + x * pitch, self.origin[1] + y * pitch) if pitch is not None and self.origin is not None else None
+
+    def source_pixel(self, x: int, y: int, /) -> tuple[float, float]:
+        """Center of a displayed pixel in the oriented source raster, in pixel-center coordinates."""
+        left, top, width, height = self.bounds or (0, 0, self.columns, self.rows)
+        return left + (x + 0.5) * width / self.columns - 0.5, top + (y + 0.5) * height / self.rows - 0.5
+
+    def cropped(self, number: int, x: int, y: int, size: int, /) -> Self:
+        """Keeps the original source window, native resolution and specimen origin of a square crop."""
+        left, top, width, height = self.bounds or (0, 0, self.columns, self.rows)
+        dx, dy = width / self.columns, height / self.rows
+        return msgspec.structs.replace(
+            self, crop=number, columns=size, rows=size, bounds=(left + dx * x, top + dy * y, size * dx, size * dy),
+            resolution=round(size * self.resolution / min(self.columns, self.rows)) if self.resolution is not None else None,
+            origin=self.position(x, y), width=self.width * size / self.columns if self.width is not None else None,
+        )
+
+    @property
+    def track(self) -> tuple[str, str, bool, int, str]:
+        """Keeps changes of light and place together for stills and separate for clips."""
+        return self.view or "", self.setting, self.moving, self.place if self.moving else 0, (self.light or self.channel or "") if self.moving else ""
+
+    @property
+    def description(self) -> str:
+        """Observable viewing conditions without producer identity or attribution."""
+        dimensions = (("m across", self.width), ("° elevation", self.elevation), ("s", self.time), ("fps", self.rate), ("frame", self.index))
+        return ", ".join((
+            f"{self.columns} by {self.rows} px",
+            *(item for item in (self.view, self.light, self.form, self.channel) if item is not None),
+            *(f"{amount:g} {unit}" for unit, amount in dimensions if amount is not None),
+            *(f"crop {number}" for number in (self.crop,) if number),
+        ))
+
+    @property
+    def match(self) -> str:
+        """Name shared by both sides of a view, down to the crop and presentation time."""
+        numbered = (f"{key}{number}" for key, number in (("crop", self.crop), ("place", self.place)) if number)
+        moment = (f"{self.time:.6f}s" if self.time is not None else None, f"frame{self.index}" if self.index is not None else None)
+        return "-".join(filter(None, (self.view, self.light, self.channel, *numbered, *moment, digest(self.setting) if self.setting else None)))
 
     @property
     def file(self) -> str:
         """Name of the picture inside its kit."""
-        numbered = ((name, count) for name, count in (("crop", self.crop), ("place", self.place)) if count)
-        words = (self.side, self.view, self.light, self.channel, *(f"{name}{count}" for name, count in numbered), None if self.time is None else f"{self.time:.3f}s")
-        return f"{'-'.join(filter(None, words))}.png"
-
-
-class Render(msgspec.Struct, frozen=True, kw_only=True):
-    """One frame of a patch: the meters and pixels its whole still spans and the square of that still it shows, by its left, its low edge and its side in shares."""
-
-    frame: Frame
-    across: float
-    pixels: int
-    window: tuple[float, float, float] = (0.0, 0.0, 1.0)
+        return f"{'-'.join(filter(None, (self.side, self.match)))}.png"
 
     @property
     def shot(self) -> Shot:
         """Camera and lamps of the view, straight in front where the frame stands beside a reference."""
-        return (self.frame.view or View.ARM).shot
-
-    @property
-    def reduced(self) -> bool:
-        """Whether the frame is a whole made smaller to reach a judge, which serves the first impression alone."""
-        return self.frame.view is not None and not self.frame.crop and self.shot.pixels > READER
-
-    @property
-    def samples(self) -> int:
-        """Paths traced a pixel."""
-        return SAMPLES // 2 if self.reduced else SAMPLES
+        return (self.view or View.ARM).shot
 
 
 class Patch(msgspec.Struct, frozen=True, kw_only=True):
@@ -83,15 +128,13 @@ class Patch(msgspec.Struct, frozen=True, kw_only=True):
     across: float
     texels: int
     origin: tuple[float, float]
-    renders: tuple[Render, ...]
-    form: Form = Form.PANEL
+    frames: tuple[Frame, ...]
 
-    @property
-    def jobs(self) -> tuple["Patch", ...]:
-        """The patch once for each whole still it shows, as each takes a sandbox longer than forming the patch again, or as it is."""
-        lit, maps = ([render for render in self.renders if (render.frame.light is None) is unlit] for unlit in (False, True))
-        parts = tuple(msgspec.structs.replace(self, renders=(render, *(maps if render is lit[0] else ()))) for render in lit)
-        return parts if any(render.reduced for render in lit) else (self,)
+    def window(self, shape: tuple[int, int], bounds: tuple[float, float], /) -> tuple[int, int, int, int]:
+        """Returns the source pixels occupied by this patch after rounding to native texels."""
+        wide, high = (max(1, min(count, round(count * self.across / span))) for count, span in zip(shape, bounds, strict=True))
+        left, top = (min(max(round(at / span * count), 0), count - size) for at, span, count, size in zip(self.origin, bounds, shape, (wide, high), strict=True))
+        return left, top, wide, high
 
 
 class Relief(msgspec.Struct, frozen=True):
@@ -112,74 +155,104 @@ class Facts(msgspec.Struct, frozen=True, kw_only=True):
     """What the scene found while it drew a patch: why it is void, and what moves as the camera does, in shares of the mean color and in Oklab lightness."""
 
     faults: tuple[str, ...] = ()
+    omitted: tuple[str, ...] = ()
     motion: Mapping[str, float] = {}
-
+    renderer: str = ""
+    output_transform: str = ""
+    settings: Mapping[str, str] = {}
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def moments(seconds: float, rate: int, /) -> Iterator[tuple[float, float]]:
-    """Yields times spread over a film from its first frame to its last, each with the frame after it."""
-    return ((start, start + 1.0 / rate) for start in numpy.linspace(0.0, seconds - 1.0 / rate, MOMENTS).tolist())
+def viewed(side: Side, view: View, seed: int, /, *, lights: frozenset[Light], pixels: int | None = None, bounds: tuple[float, float] | None = None) -> Iterator[Patch]:
+    """Plans full-size stills and every camera sample in physical coordinates."""
+    shot = view.shot
+    wide = pixels if pixels is not None and shot.pixels == STILL else shot.pixels
+    upright = shot.elevation >= math.pi / 2.0
+    extent = shot.across if upright else 2.0 * shot.across
+    domain = bounds or (extent + 8.0, extent + 8.0)
+    active = tuple(light for light in shot.lights if light in lights)
 
+    def origin(shares: tuple[float, float], /) -> tuple[float, float]:
+        return shares[0] * (domain[0] - extent), shares[1] * (domain[1] - extent)
 
-def viewed(side: Side, view: View, seed: int, /, *, lights: frozenset[Light], pixels: int | None = None) -> Iterator[Patch]:
-    """Yields the patches of one view, each a job of its own.
-
-    Views from the front are the whole beside crops at full size, each evaluated at its own texel size
-    at a place drawn by seed. Views along the plane and of a body show crops of one still. Films give
-    pairs of frames, `kin` one whole a place, and `arm` the maps it is lit from.
-    """
-    shot, draw = view.shot, numpy.random.default_rng([seed, tuple(View).index(view)])
-    still, upright = pixels if pixels is not None and shot.pixels == STILL else shot.pixels, shot.elevation >= math.pi / 2.0
-    whole, share, span = still if still <= READER else still // 2, CROP / still, shot.across * CROP / still
-    corners = draw.uniform(1.0, 9.0, (shot.seeds, 2)).tolist()
-
-    def lit(frame: Frame, across: float, wide: int, window: tuple[float, float, float] = (0.0, 0.0, 1.0)) -> tuple[Render, ...]:
-        return tuple(Render(frame=msgspec.structs.replace(frame, light=light), across=across, pixels=wide, window=window) for light in shot.lights if light in lights)
-
-    def tilted(origin: tuple[float, float], renders: tuple[Render, ...]) -> Patch:
-        return Patch(across=2.0 * shot.across, texels=whole, origin=origin, renders=renders, form=shot.form)
-
-    if not shot.lights:
-        return
-    if shot.seconds > 0.0:
-        closing = (shot.closes or shot.across) / shot.across
-        for times in moments(shot.seconds, shot.rate):
-            spans = {time: shot.across * closing ** (time / shot.seconds) for time in times}
-            frames = (render for time, wide in spans.items() for render in lit(Frame(side=side, view=view, time=time, columns=still, width=wide), wide, still))
-            yield Patch(across=spans[times[0]], texels=still, origin=corners[0], renders=tuple(frames))
-        return
-    for place, corner in enumerate(corners, 1):
-        first = Frame(side=side, view=view, place=place * (shot.seeds > 1), columns=whole, width=shot.across)
-        maps = (Render(frame=msgspec.structs.replace(first, view=View.MAPS, channel=channel), across=shot.across, pixels=whole) for channel in Channel if view is View.ARM)
-        yield Patch(across=shot.across, texels=whole, origin=corner, renders=(*lit(first, shot.across, whole), *maps)) if upright else tilted(corner, lit(first, shot.across, whole))
-    for crop, (left, low) in enumerate(draw.random((4 * (still > READER), 2)).tolist(), 1):
-        frame, (x, y) = Frame(side=side, view=view, crop=crop, columns=CROP, width=span), corners[0]
-        window = (0.1 + (0.8 - share) * left, 0.35 + (0.3 - share / 2.0) * low, share)
-        yield (
-            Patch(across=span, texels=CROP, origin=(x + left * (shot.across - span), y + low * (shot.across - span)), renders=lit(frame, span, CROP))
-            if upright
-            else tilted((x, y), lit(frame, shot.across, still, window))
+    def patch(at: tuple[float, float], span: float, place: int, times: tuple[float | None, ...], /) -> Patch:
+        frame = Frame(
+            side=side,
+            view=view,
+            place=place,
+            width=span,
+            origin=at if upright else None,
+            elevation=math.degrees(shot.elevation),
+            form=shot.form,
+            rate=shot.rate if shot.seconds else None,
+            resolution=wide,
+            columns=wide,
+            rows=wide,
+            source_size=(wide, wide),
+            bounds=(0, 0, wide, wide),
         )
+        frames = (
+            (msgspec.structs.replace(frame, channel=channel) for channel in Channel)
+            if view is View.MAPS
+            else (msgspec.structs.replace(frame, light=light, time=time) for time in times for light in active)
+        )
+        across = span if upright else extent
+        return Patch(across=across, texels=round(wide * across / span), origin=at, frames=tuple(frames))
+
+    draw = numpy.random.default_rng([seed, tuple(View).index(view)])
+    places = tuple(origin((float(x), float(y))) for x, y in draw.random((shot.seeds, 2)))
+    count = round(shot.seconds * shot.rate)
+    match shot.closes:
+        case _ if extent > min(domain) or (not active and view is not View.MAPS):
+            return
+        case _ if view is View.MAPS:
+            yield patch(origin((0.5, 0.5)), extent, 0, (None,))
+        case _ if not shot.seconds:
+            yield from (patch(at, shot.across, index, (None,)) for index, at in enumerate(places, int(shot.seeds > 1)))
+        case None:
+            yield patch(places[0], shot.across, 0, tuple(index / shot.rate for index in range(count)))
+        case end:
+            def closing(index: int, /) -> Patch:
+                span = shot.across * (end / shot.across) ** (index / (count - 1))
+                shift = 0.5 * (extent - span)
+                return patch((places[0][0] + shift, places[0][1] + shift), span, 0, (index / shot.rate,))
+
+            yield from map(closing, range(count))
 
 
-def beside(side: Side, span: float, texel: float, seed: int, /, *, lights: tuple[Light, ...]) -> Iterator[Patch]:
-    """Yields what stands beside a reference of `span` meters at its own `texel` meters a pixel: the whole, then a crop for each of the `lights` at places drawn by seed."""
-    size, wide = min(span, CROP * texel), min(STILL // 2, max(CROP, round(span / texel)))
-    yield spotted(side, span, (0.5, 0.5), span, wide, 0, lights[0])
-    yield from (
-        spotted(side, span, at, size, CROP, nth, light) for nth, (light, at) in enumerate(zip(lights, numpy.random.default_rng([seed, len(View)]).random((len(lights), 2)).tolist(), strict=True), 1)
+def windows(width: int, height: int, count: int, seed: int, /) -> Iterator[tuple[int, int, int]]:
+    """Samples disjoint native squares on the grid that supports the largest crop."""
+    grids = ((columns, math.ceil(count / columns)) for columns in range(1, count + 1))
+    columns, rows = max(grids, key=lambda grid: min(width // grid[0], height // grid[1]))
+    wide, high = width // columns, height // rows
+    size = min(wide, high, CROP)
+    draw = numpy.random.default_rng(seed)
+    cells = draw.permutation(columns * rows)[:count]
+    offsets = draw.integers((wide - size + 1, high - size + 1), size=(count, 2))
+    return (
+        (int(index % columns * wide + x), int(index // columns * high + y), size)
+        for index, (x, y) in zip(cells, offsets, strict=True) if size > 0
     )
 
 
-def spotted(side: Side, span: float, at: tuple[float, float], size: float, pixels: int, crop: int, light: Light, view: View | None = None, /) -> Patch:
-    """Returns the frame of `size` meters around a spot of that whole, `at` in shares from its top left."""
-    frame, corner = Frame(side=side, view=view, light=light, crop=crop, columns=pixels, width=size), 0.0 if side is Side.REFERENCE else 4.0
-    left, top = (corner + min(max(share * span - 0.5 * size, 0.0), span - size) for share in at)
-    return Patch(across=size, texels=pixels, origin=(left, top), renders=(Render(frame=frame, across=size, pixels=pixels),))
+def beside(side: Side, span: float, texel: float, seed: int, /, *, lights: tuple[Light, ...], bounds: tuple[float, float] | None = None) -> Iterator[Patch]:
+    """Yields a whole and separated neighborhoods within the physical domain."""
+    wide = max(1, round(span / texel))
+    domain = bounds or (span, span)
+    start = ((domain[0] - span) / 2.0, (domain[1] - span) / 2.0)
 
+    def shot(crop: int, light: Light, across: float, origin: tuple[float, float], pixels: int, /) -> Patch:
+        frame = Frame(side=side, light=light, crop=crop, columns=pixels, rows=pixels, width=across, origin=origin, elevation=90.0, form=Form.PANEL, resolution=pixels)
+        return Patch(across=across, texels=pixels, origin=origin, frames=(frame,))
+
+    yield shot(0, lights[0], span, start, wide)
+    step = span / wide
+    yield from (
+        shot(nth, light, size * step, (start[0] + x * step, start[1] + y * step), size)
+        for nth, (light, (x, y, size)) in enumerate(zip(lights, windows(wide, wide, len(lights), seed), strict=False), 1)
+    )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["MOMENTS", "READER", "Facts", "Frame", "Job", "Patch", "Relief", "Render", "Side", "beside", "moments", "spotted", "viewed"]
+__all__ = ()

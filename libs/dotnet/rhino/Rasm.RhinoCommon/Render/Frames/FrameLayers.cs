@@ -10,6 +10,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
@@ -169,9 +170,6 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
             .Select(static group => (group.First().Item, toSeq(group.Select(static row => row.Top.Id).Distinct()).Strict(), Name(group.First().Top)))).Strict();
     }
 
-    internal static Seq<RenderMaterial> Materials(RhinoObject item)
-        => Seq(Optional(item.GetRenderMaterial(frontMaterial: true)), Optional(item.GetRenderMaterial(frontMaterial: false))).Somes().Distinct();
-
     private static Option<string> Name(RhinoObject item)
         => Conversions.Present(item.Attributes.Name)
             | (item is InstanceObject { InstanceDefinition.Name: var block } ? Conversions.Present(block) : None);
@@ -180,7 +178,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
         => channel switch {
             RenderWindow.StandardChannels.MaterialIds => toSeq((Conversions.Rows(doc.RenderMaterials)
                 + Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted).Choose(static layer => Optional(layer.RenderMaterial))
-                + Members(objects).Bind(static row => Materials(row.Item))).DistinctBy(static material => material.Id))
+                + Members(objects).Bind(static row => Contents.Materials(row.Item))).DistinctBy(static material => material.Id))
                 .Map<(ushort, Owner)>(static material => (Channeled(material), material)),
             RenderWindow.StandardChannels.ObjectIds => objects.Map<(ushort, Owner)>(static found => (Channeled(found.Id), found)),
             _ => [],

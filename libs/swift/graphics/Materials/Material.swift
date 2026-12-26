@@ -7,28 +7,20 @@ internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct MaterialPattern: Sendable {
-    public var kind: MaterialFieldKind
-    public var image: (any MTLTexture)?
-    public var path: String?
-    public var property: MaterialProperty
-    public var lane: UInt32
-    public var radius: Float
-    public var scale: Float
-    public var offset: SIMD3<Float>
-    public var octaves: UInt32
-    public var seed: UInt32
-    public var range: ClosedRange<Float>
-    public var curve: [MaterialKnot]
-
-    public init(
-        _ kind: MaterialFieldKind, image: (any MTLTexture)? = nil, path: String? = nil, property: MaterialProperty = .base, lane: UInt32 = 0, radius: Float = 0, scale: Float = 1,
-        offset: SIMD3<Float> = .zero, octaves: UInt32 = 1, seed: UInt32 = 0, range: ClosedRange<Float> = 0...1, curve: [MaterialKnot] = []
-    ) {
-        (self.kind, self.image, self.path, self.property, self.lane) = (kind, image, path, property, lane)
-        (self.radius, self.scale, self.offset, self.octaves, self.seed) = (radius, scale, offset, octaves, seed)
-        (self.range, self.curve) = (range, curve)
-    }
+@MemberwiseInit(.public) public struct MaterialPattern: Sendable {
+    @Init(label: "_") public var kind: MaterialFieldKind
+    public var image: (any MTLTexture)? = nil
+    public var path: String? = nil
+    public var space: MaterialFieldSpace = .automatic
+    public var property: MaterialProperty = .base
+    public var lane: UInt32 = 0
+    public var radius: Float = 0
+    public var scale: Float = 1
+    public var offset: SIMD3<Float> = .zero
+    public var octaves: UInt32 = 1
+    public var seed: UInt32 = 0
+    public var range: ClosedRange<Float> = 0...1
+    public var curve: [MaterialKnot] = []
 
     fileprivate var record: MaterialField {
         get throws(RenderingError) {
@@ -39,37 +31,28 @@ public struct MaterialPattern: Sendable {
             withUnsafeMutableBytes(of: &shape.knots) { held in curve.withUnsafeBytes { knots in unsafe held.copyMemory(from: knots) } }
             return unsafe MaterialField(
                 image: image.map { unsafe opaque($0) }, kind: kind, property: property, lane: lane, radius: radius, scale: scale, offset: PackedFloat3(x: offset.x, y: offset.y, z: offset.z),
-                octaves: octaves, seed: seed, least: range.lowerBound, most: range.upperBound, curve: shape, reserved: 0)
+                octaves: octaves, seed: seed, least: range.lowerBound, most: range.upperBound, curve: shape, space: space)
         }
     }
 }
 
 @MemberwiseInit(.public) public struct Material: Sendable {
-    public struct Control: Sendable {
-        public var parameter: String
-        public var least: SIMD4<Float>
-        public var most: SIMD4<Float>
-        public var pattern: MaterialPattern
-
-        public init(_ parameter: String, from least: SIMD4<Float>, to most: SIMD4<Float>, over pattern: MaterialPattern) {
-            (self.parameter, self.least, self.most, self.pattern) = (parameter, least, most, pattern)
-        }
+    @MemberwiseInit(.public) public struct Control: Sendable {
+        @Init(label: "_") public var parameter: String
+        @Init(label: "from") public var least: SIMD4<Float>
+        @Init(label: "to") public var most: SIMD4<Float>
+        @Init(label: "over") public var pattern: MaterialPattern
     }
 
-    public struct Node: Sendable {
-        public var stage: String
-        public var record: Data
-        public var varying: [Control]
+    @MemberwiseInit(.public) public struct Node: Sendable {
+        @Init(label: "_") public var stage: String
+        @Init(label: "_") public var record: Data
+        public var varying: [Control] = []
         public var before: Int
-        public var second: Int
-        public var base: String?
-        public var name: String?
-        public var entries: [String: String]
-
-        public init(_ stage: String, _ record: Data, varying: [Control] = [], before: Int, second: Int = 0, base: String? = nil, name: String? = nil, entries: [String: String] = [:]) {
-            (self.stage, self.record, self.varying, self.before, self.second) = (stage, record, varying, before, second)
-            (self.base, self.name, self.entries) = (base, name, entries)
-        }
+        public var second: Int = 0
+        public var base: String? = nil
+        public var name: String? = nil
+        public var entries: [String: String] = [:]
 
         public init<Record: BitwiseCopyable>(
             _ stage: String, _ record: Record, varying: [Control] = [], before: Int, second: Int = 0, base: String? = nil, name: String? = nil, entries: [String: String] = [:]
@@ -87,12 +70,12 @@ public struct MaterialPattern: Sendable {
     }
 
     public func then(_ next: Self) -> Self {
-        let moved = next.moved(by: nodes.count).map { node in
-            var joined = node
-            joined.before = node.before == 0 ? nodes.count : node.before
-            return joined
+        let root = next.nodes.indices.reversed().reduce(next.nodes.count) { surface, index in
+            let before = next.nodes[index].before
+            return surface == index + 1 && before > 0 ? before : surface
         }
-        return Self(nodes: nodes + moved, formed: formed)
+        let boundary = formed == 0 && next.formed > 0 ? nodes.count + next.formed : formed
+        return Self(nodes: nodes + next.moved(by: nodes.count, attaching: root), formed: boundary)
     }
 
     public func joined<Record: BitwiseCopyable>(with other: Self, by stage: String, _ record: Record, varying: [Control] = [], base: String? = nil, name: String? = nil) -> Self {
@@ -105,18 +88,16 @@ public struct MaterialPattern: Sendable {
         return finished.then(next)
     }
 
-    private func moved(by count: Int) -> [Node] {
-        nodes.map { node in
+    private func moved(by count: Int, attaching root: Int? = nil) -> [Node] {
+        nodes.enumerated().map { index, node in
             var next = node
-            next.before = node.before == 0 ? 0 : node.before + count
+            next.before = node.before == 0 && root != index + 1 ? 0 : node.before + count
             next.second = node.second == 0 ? 0 : node.second + count
             return next
         }
     }
 
     // --- [RECORDS]
-
-    var images: [any MTLTexture] { nodes.flatMap(\.varying).compactMap(\.pattern.image) }
 
     @unsafe func graph(in library: MaterialLibrary, arena: Arena) throws(RenderingError) -> UnsafePointer<MaterialGraph> {
         let records = try unsafe nodes.map { node throws(RenderingError) in
@@ -141,65 +122,80 @@ public struct MaterialPattern: Sendable {
 }
 
 @safe public final class MaterialDesign: Sendable {
-    public struct Image: Equatable, Sendable {
+    public struct Image: Hashable, Sendable {
         public let path: String
+        public let url: URL
+        public let isColor: Bool
         public let node: Int
         public let control: Int
     }
 
+    let handle: MaterialHandle
     let library: MaterialLibrary
-    let address: UInt
-
+    private let directory: URL?
     public let text: String
     public let images: [Image]
     public let places: [String]
 
     // --- [DOCUMENTS]
 
-    public convenience init(_ text: String, in library: MaterialLibrary, loading load: (Image) throws(RenderingError) -> (any MTLTexture)? = { _ in nil }) throws(RenderingError) {
-        let made = try unsafe library.runtime.made { design, error in unsafe library.runtime.read(OpaquePointer(bitPattern: library.address), text, text.utf8.count, design, error) }
-        try self.init(made, in: library, loading: load)
+    public convenience init(_ text: String, in library: MaterialLibrary, relativeTo directory: URL? = nil) throws(RenderingError) {
+        let made = try unsafe library.runtime.made { design, error throws(RenderingError) in try unsafe library.runtime.designRead(library.handle.pointer, text, text.utf8.count, design, error) }
+        unsafe self.init(made, in: library, relativeTo: directory)
     }
 
-    public convenience init(contentsOf url: URL, in library: MaterialLibrary, loading load: (Image) throws(RenderingError) -> (any MTLTexture)? = { _ in nil }) throws(RenderingError) {
+    public convenience init(contentsOf url: URL, in library: MaterialLibrary) throws(RenderingError) {
         let text = try RenderingError.bridging(as: { .libraryNotFound(url, $0) }, { try String(contentsOf: url, encoding: .utf8) })
-        try self.init(text, in: library, loading: load)
+        try self.init(text, in: library, relativeTo: url.deletingLastPathComponent())
     }
 
-    public convenience init(_ material: Material, in library: MaterialLibrary) throws(RenderingError) {
+    public convenience init(_ material: Material, in library: MaterialLibrary, relativeTo directory: URL? = nil) throws(RenderingError) {
         let arena = Arena()
+        defer { withExtendedLifetime((arena, material)) {} }
         let images = unsafe material.nodes.enumerated().flatMap { index, node in
             unsafe node.varying.enumerated().compactMap { varying, control in
                 unsafe control.pattern.path.map { path in unsafe MaterialImage(path: arena.copy(path.utf8CString), node: index, varying: varying) }
             }
         }
         let graph = try unsafe material.graph(in: library, arena: arena)
-        let made = try unsafe library.runtime.made { design, error in
-            unsafe library.runtime.design(OpaquePointer(bitPattern: library.address), graph, images.isEmpty ? nil : arena.copy(images), images.count, design, error)
+        let made = try unsafe library.runtime.made { design, error throws(RenderingError) in
+            try unsafe library.runtime.designCreate(library.handle.pointer, graph, images.isEmpty ? nil : arena.copy(images), images.count, design, error)
         }
-        withExtendedLifetime((arena, material)) {}
-        try self.init(made, in: library) { image throws(RenderingError) in material.nodes[image.node].varying[image.control].pattern.image }
+        unsafe self.init(made, in: library, relativeTo: directory)
     }
 
-    private init(_ address: UInt, in library: MaterialLibrary, holding held: Set<String> = [], loading load: (Image) throws(RenderingError) -> (any MTLTexture)?) throws(RenderingError) {
-        let (runtime, handle) = unsafe (library.runtime, OpaquePointer(bitPattern: address))
+    @unsafe private init(_ handle: OpaquePointer, in library: MaterialLibrary, relativeTo directory: URL?) {
+        let runtime = library.runtime
+        let graph = unsafe runtime.designGraphRead(handle).pointee
         var records: UnsafePointer<MaterialImage>?
-        let count = unsafe runtime.images(handle, &records)
+        let count = unsafe runtime.designImagesRead(handle, &records)
         self.library = library
-        self.address = address
-        text = unsafe String(cString: runtime.text(handle))
-        images = unsafe UnsafeBufferPointer(start: records, count: count).map { image in unsafe Image(path: String(cString: image.path), node: image.node, control: image.varying) }
-        places = unsafe (0..<runtime.graph(handle).pointee.count).map { node in unsafe String(cString: runtime.node(handle, node)) }
-        _ = try images.enumerated().filter { !held.contains($0.element.path) }.map { index, image throws(RenderingError) in
-            let texture = try load(image)
-            unsafe runtime.picture(handle, index, texture.map { unsafe opaque($0) })
+        self.handle = unsafe MaterialHandle(handle)
+        self.directory = directory
+        text = unsafe String(cString: runtime.designTextRead(handle))
+        images = unsafe UnsafeBufferPointer(start: records, count: count).map { image in
+            let path = unsafe String(cString: image.path)
+            let node = unsafe graph.nodes[image.node]
+            let control = unsafe UnsafeBufferPointer(start: node.varying, count: node.varyingCount)[image.varying]
+            let offset = unsafe Int(control.offset)
+            let stage = unsafe library.stages[String(cString: node.stage)]
+            let color = stage?.parameters.values.contains { $0.isColor && $0.bytes.contains(offset) } ?? false
+            return unsafe Image(path: path, url: URL(filePath: path, directoryHint: .notDirectory, relativeTo: directory).absoluteURL, isColor: color, node: image.node, control: image.varying)
         }
+        places = unsafe (0..<graph.count).map { node in unsafe String(cString: runtime.designPlaceRead(handle, node)) }
     }
 
-    deinit { unsafe library.runtime.drop(OpaquePointer(bitPattern: address)) }
+    deinit { unsafe library.runtime.designDestroy(handle.raw) }
 
-    public func edited(_ place: String, to value: String?, loading load: (Image) throws(RenderingError) -> (any MTLTexture)? = { _ in nil }) throws(RenderingError) -> MaterialDesign {
-        let made = try unsafe library.runtime.made { design, error in unsafe library.runtime.edit(OpaquePointer(bitPattern: address), place, value, design, error) }
-        return try MaterialDesign(made, in: library, holding: Set(images.map(\.path)), loading: load)
+    public func edited<Value: Encodable>(_ place: String, to value: Value) throws(RenderingError) -> MaterialDesign {
+        let json = try RenderingError.bridging(as: { .renderFailed($0) }) { try JSONEncoder().encode(value) }
+        return try edited(place, json: String(decoding: json, as: UTF8.self))
+    }
+
+    public func resetting(_ place: String) throws(RenderingError) -> MaterialDesign { try edited(place, json: nil) }
+
+    private func edited(_ place: String, json value: String?) throws(RenderingError) -> MaterialDesign {
+        let made = try unsafe library.runtime.made { design, error throws(RenderingError) in try unsafe library.runtime.designEdit(handle.pointer, place, value, design, error) }
+        return unsafe MaterialDesign(made, in: library, relativeTo: directory)
     }
 }

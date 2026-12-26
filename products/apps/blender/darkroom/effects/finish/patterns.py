@@ -1,7 +1,8 @@
 """Display structures: mosaic blocks and Voronoi cells resampling the frame, palette posterization with HSY hue retention under an ordered Bayer threshold and a luminance gradient map, then halftone screens, tone-ranked glyphs, and pixel sort streaks replacing it."""
 
 from collections.abc import Mapping
-from math import prod
+from functools import partial, reduce
+from math import prod, radians
 from types import MappingProxyType
 from typing import Annotated, Final, override
 
@@ -23,7 +24,7 @@ from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.controls.ramps import Ramp
 from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, rotated, Scalar, vector, xyz
+from rasm.nodes.expressions.terms import clamped, Expr, math, mixed, rgba, rotated, Scalar, vector, xyz
 from rasm.nodes.expressions.textures import MapRange, Noise, Voronoi, WhiteNoise
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
@@ -49,14 +50,33 @@ DOT_JITTER: Final = Socket(key="jitter", kind=StockInput(node=Voronoi.kind, inpu
 PAPER: Final = Socket(key="paper", kind=bpy.types.NodeSocketColor, description="Paper stock display color under every screen", default_value=(1.0, 1.0, 1.0, 1.0))
 INK_LIFT: Final = Socket(key="ink_lift", kind=bpy.types.NodeSocketFloatFactor, description="Share of paper color full ink coverage keeps above black", default_value=0.0)
 DOT_COLOR: Final = Socket(key="color", kind=bpy.types.NodeSocketColor, description="Ink display color at full coverage without lift", default_value=(0.0, 0.0, 0.0, 1.0))
-MONO: Final = InterfacePanel.of("mono", Interface(inputs=(DOT_COLOR,)), description="Screens luma in one ink on paper")
+DOT_GAIN: Final = Socket(key="dot_gain", kind=bpy.types.NodeSocketFloat, description="Change in effective ink coverage at half tone", min_value=-0.25, max_value=0.25)
+MONO: Final = InterfacePanel.of("mono", Interface(inputs=(DOT_COLOR, DOT_GAIN)), description="Screens luma in one ink on paper")
 OFFSET: Final = Socket(key="offset", kind=bpy.types.NodeSocketVector2D, description="Lattice shift in cells")
 SCALE: Final = Socket(key="scale", kind=bpy.types.NodeSocketFloat, description="Multiple of halftone pitch", min_value=1e-6, default_value=1.0)
+TURN: Final = Socket(key="turn", kind=bpy.types.NodeSocketFloatAngle, description="Ink screen rotation relative to the base angle")
+BLACK_GENERATION: Final = Socket(key="black_generation", kind=bpy.types.NodeSocketFloatFactor, description="Share of neutral tone carried by black ink", default_value=1.0)
 SEPARATIONS: Final = tuple(
-    InterfacePanel.of(name, Interface(inputs=(OFFSET, SCALE)).defaulted({OFFSET.key: offset}), description=f"{bpy.path.display_name(name)} screen lattice")
-    for name, offset in (("cyan", (0.772, 0.208)), ("magenta", (0.208, 0.772)), ("yellow", (0.0, 0.8)), ("key", (0.5656, 0.5656)))
+    InterfacePanel.of(
+        name,
+        Interface(inputs=(DOT_COLOR, OFFSET, TURN, SCALE, DOT_GAIN)).defaulted({DOT_COLOR.key: (*color, 1.0), OFFSET.key: offset, TURN.key: radians(turn)}),
+        description=f"{bpy.path.display_name(name)} ink and screen",
+    )
+    for name, color, offset, turn in (
+        ("cyan", (0.0, 1.0, 1.0), (0.772, 0.208), -30.0),
+        ("magenta", (1.0, 0.0, 1.0), (0.208, 0.772), 30.0),
+        ("yellow", (1.0, 1.0, 0.0), (0.0, 0.8), -45.0),
+        ("black", (0.0, 0.0, 0.0), (0.5656, 0.5656), 0.0),
+    )
 )
-PROCESS: Final = InterfacePanel.of("process", Interface(panels=SEPARATIONS), description="Prints cyan, magenta, yellow, and key screens on paper")
+TOTAL_INK: Final = Socket(
+    key="total_ink", kind=bpy.types.NodeSocketFloat, description="Combined ink coverage limit, 1.0 for one solid", min_value=0.0, max_value=len(SEPARATIONS), default_value=float(len(SEPARATIONS))
+)
+PLATE: Final = Socket(
+    key="plate", kind=bpy.types.NodeSocketMenu, description="Overprint on paper or an individual screen as black ink on white",
+    items=(MenuItem(name="Proof"), *(MenuItem(name=f"{ink.title} Plate") for ink in SEPARATIONS)),
+)
+PROCESS: Final = InterfacePanel.of("process", Interface(inputs=(BLACK_GENERATION, TOTAL_INK, PLATE), panels=SEPARATIONS), description="Prepares and proofs cyan, magenta, yellow, and black screens")
 SCREENS: Final = Socket(key="screens", kind=bpy.types.NodeSocketMenu, description="One luma screen or four process screens", default_value=MONO.title, items=(MONO.item, PROCESS.item))
 HALFTONE: Final = InterfacePanel.of(
     "halftone", Interface(inputs=(PITCH, ANGLE, DOT_JITTER, PAPER, INK_LIFT, SCREENS), panels=(MONO, PROCESS)), description="Prints tone as dots with edges antialiased over one pixel"
@@ -191,32 +211,38 @@ class Pattern(CompositorRecord, frozen=True, kw_only=True):
         """Builds halftone screens, tone-ranked glyph strip lookups, and pixel sort streaks, each with its own coverage, kept as the structure weight."""
         source, frame = shell.color, shell.space
         centered = frame.point - vector("SCALE", frame.extent, 0.5)
+        resolution = shorter(frame.scale)
 
-        def screened(tone: Expr, instance: int, offset: Scalar | tuple[float, ...] = (0.0, 0.0, 0.0), multiple: Scalar = 1.0) -> Expr:
+        def screened(tone: Expr, instance: int, gain: Scalar, *, offset: Scalar | tuple[float, ...] = (0.0, 0.0, 0.0), multiple: Scalar = 1.0, turn: Scalar = 0.0) -> Expr:
             return halftone_screen(
                 coordinate=centered,
                 offset=vector("ADD", vector("FLOOR", drawn(type(self), shell, HALFTONE, instance)), offset),
-                angle=shell.input(HALFTONE, ANGLE),
+                angle=math("ADD", shell.input(HALFTONE, ANGLE), turn),
                 pitch=math("MULTIPLY", shell.input(HALFTONE, PITCH), multiple),
+                resolution=resolution,
                 jitter=shell.input(HALFTONE, DOT_JITTER),
-                tone=tone,
+                tone=math("MULTIPLY_ADD", 4.0 * tone * (1.0 - tone), gain, tone, clamp=True),
             )
 
         paper, lift = shell.input(HALFTONE, PAPER), shell.input(HALFTONE, INK_LIFT)
-        mono = screened(1.0 - toned(source), 0)
-        peak = math("MAXIMUM", math("MAXIMUM", source["Red"], source["Green"]), source["Blue"])
-        separated = vector("DIVIDE", vector("SUBTRACT", peak, source), peak)
-        tones = (separated["X"], separated["Y"], separated["Z"], 1.0 - peak)
-        clear = tuple(
-            1.0 - screened(tone, instance, shell.input(HALFTONE, PROCESS, separation, OFFSET), shell.input(HALFTONE, PROCESS, separation, SCALE))
-            for instance, (separation, tone) in enumerate(zip(SEPARATIONS, tones))
-        )
+        mono = screened(1.0 - clamped(toned(source)), 0, shell.input(HALFTONE, MONO, DOT_GAIN))
+        process = partial(shell.input, HALFTONE, PROCESS)
+        plates = process_plates(source, process(BLACK_GENERATION), process(TOTAL_INK))
+        coverage = {
+            ink.key: screened(
+                plates.at(ink.key), instance, process(ink, DOT_GAIN), offset=process(ink, OFFSET), multiple=process(ink, SCALE), turn=process(ink, TURN)
+            ).keyed(f"{ink.key}_screen")
+            for instance, ink in enumerate(SEPARATIONS)
+        }
+        proof = reduce(lambda stock, ink: mixed(coverage[ink.key], stock, process(ink, DOT_COLOR), blend="MULTIPLY"), SEPARATIONS, paper)
+        composite = with_alpha(mixed(lift, proof, paper), 1.0 - prod(1.0 - plate for plate in coverage.values()))
+        prints = (composite, *(with_alpha(1.0 - plate, plate) for plate in coverage.values()))
         halftone = shell.menu(
             HALFTONE,
             SCREENS,
             cases={
                 MONO.item: with_alpha(mixed(mono, paper, mixed(lift, shell.input(HALFTONE, MONO, DOT_COLOR), paper)), mono),
-                PROCESS.item: with_alpha(mixed(lift, vector("MULTIPLY", paper, vector("SCALE", xyz(*clear[:3]), clear[3])), paper), 1.0 - prod(clear[1:], start=clear[0])),
+                PROCESS.item: shell.menu(HALFTONE, PROCESS, PLATE, cases=dict(zip(PLATE.items, prints, strict=True))),
             },
         )
         glyphs = self.glyphs
@@ -292,8 +318,19 @@ def toned(image: Scalar) -> Expr:
 
 
 @grouped(kind=bpy.types.CompositorNodeTree)
+def process_plates(image: Annotated[Expr, bpy.types.NodeSocketColor], black_generation: Expr, total_ink: Expr) -> Mapping[Key, Expr]:
+    """Separates display color into four independent ink coverages, retaining black under the ink limit."""
+    red, green, blue = (clamped(image[channel]) for channel in ("Red", "Green", "Blue"))
+    peak = math("MAXIMUM", math("MAXIMUM", red, green), blue)
+    key = math("MINIMUM", (1.0 - peak) * black_generation, total_ink)
+    cyan, magenta, yellow = (math("DIVIDE", 1.0 - ink - key, 1.0 - key, clamp=True) for ink in (red, green, blue))
+    scale = math("DIVIDE", total_ink - key, cyan + magenta + yellow, clamp=True)
+    return dict(zip((separation.key for separation in SEPARATIONS), (scale * cyan, scale * magenta, scale * yellow, key), strict=True))
+
+
+@grouped(kind=bpy.types.CompositorNodeTree)
 def halftone_screen(
-    coordinate: Annotated[Expr, bpy.types.NodeSocketVector], offset: Annotated[Expr, bpy.types.NodeSocketVector], angle: Expr, pitch: Expr, jitter: Expr, tone: Expr
+    coordinate: Annotated[Expr, bpy.types.NodeSocketVector], offset: Annotated[Expr, bpy.types.NodeSocketVector], angle: Expr, pitch: Expr, resolution: Expr, jitter: Expr, tone: Expr
 ) -> Mapping[Key, Expr]:
     """Unit-square dot coverage of a rotated dot lattice, antialiased over pixel derivative width.
 
@@ -302,6 +339,7 @@ def halftone_screen(
         offset: Lattice shift in cells.
         angle: Screen turn.
         pitch: Lattice spacing.
+        resolution: Sampling density of the coarser pixel axis in frame units.
         jitter: Dot displacement within its cell.
         tone: Share each cell covers.
 
@@ -320,8 +358,9 @@ def halftone_screen(
         return abs(math("SUBTRACT", uv_mapped(area, grid.at(step, grid.inverse), interpolation="Nearest", extension=("Extend", "Extend")), area))
 
     width = slope((1.0, 0.0, 0.0)) + slope((0.0, 1.0, 0.0))
-    inside = where(width > 0.0, math("ADD", tone, (tone - area) / width, clamp=True), area < tone)
-    return {"coverage": (tone > 0.0) * where(tone < 1.0, inside, 1.0)}
+    inside = where(width > 0.0, clamped(0.5 + (tone - area) / width), area < tone)
+    dots = (tone > 0.0) * where(tone < 1.0, inside, 1.0)
+    return {"coverage": mixed(clamped(pitch * resolution - 1.0), tone, dots)}
 
 
 def drawn(kind: type[CompositorRecord], shell: GraphInputs, structure: InterfacePanel, instance: int = 0) -> Expr:

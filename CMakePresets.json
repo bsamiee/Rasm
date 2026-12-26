@@ -20,6 +20,7 @@
                 "CMAKE_JOB_POOL_LINK": "link",
                 "CMAKE_JOB_POOLS": "link=4",
                 "CMAKE_LIBRARY_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}",
+                "CMAKE_MAKE_PROGRAM": "ninja",
                 "CMAKE_RUNTIME_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}",
                 "VCPKG_INSTALL_OPTIONS": "--no-print-usage;--clean-buildtrees-after-build;--clean-packages-after-build;--x-buildtrees-root=${sourceDir}/.cache/.build/vcpkg/$env{PRESET_DIRECTORY}/buildtrees;--x-packages-root=${sourceDir}/.cache/.build/vcpkg/$env{PRESET_DIRECTORY}/packages"
             }
@@ -79,7 +80,7 @@
                 "CMAKE_BUILD_TYPE": "Release",
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/unreal.cmake",
                 "VCPKG_HOST_TRIPLET": "unreal",
-                "VCPKG_MANIFEST_FEATURES": "boost-scope",
+                "VCPKG_MANIFEST_FEATURES": "boost-scope;eigen3",
                 "VCPKG_MANIFEST_NO_DEFAULT_FEATURES": true,
                 "VCPKG_TARGET_TRIPLET": "unreal"
             }

@@ -21,7 +21,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/session/display.h"
+#include "rhino/interactive/lists.h"
 #include "rhino/session/library.h"
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
@@ -29,9 +29,13 @@
 
 namespace test {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 inline auto new_uuid() -> rhino_uuid { return std::bit_cast<rhino_uuid>(ON_CreateId()); }
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+inline constexpr std::array<std::uint16_t, 3> nul_split_units{u'a', 0U, u'b'};
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Library_session {
     rhino_uuid product = new_uuid();
@@ -110,8 +114,6 @@ constexpr auto collecting_rows(std::vector<Value>& output [[clang::lifetimebound
                 static_cast<std::vector<Value>*>(context)->append_range(batch | std::views::transform(Project));
             }};
 }
-
-inline constexpr std::array<std::uint16_t, 3> nul_split_units{u'a', 0U, u'b'};
 
 consteval auto nul_split_text(std::size_t count) noexcept -> rhino_text {
     const auto prefix = std::span{nul_split_units}.first(count);

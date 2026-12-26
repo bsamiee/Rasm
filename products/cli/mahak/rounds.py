@@ -1,286 +1,229 @@
-"""Rounds: one subject drawn, told apart blind while the rest of it is drawn, searched view by view, measured and graded."""
+"""Runs captured or drawn evidence through one comparison pipeline."""
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping
 from datetime import datetime, UTC
-from fractions import Fraction
 from functools import partial
-from itertools import starmap
-import math
 from pathlib import Path
-import subprocess
 
 import anyio
 from anyio import to_thread
 from expression import Error, Ok
-from expression.extra.result import catch
 import msgspec
 import numpy
-from numpy.typing import NDArray
 import OpenImageIO
 
-from rasm.mahak.drawing import designed, Drawing, drawn, mapped, measured, Shaders
-from rasm.mahak.grading import CROP, Kind, Light, STILL, View
-from rasm.mahak.judges import Blind, blinded, Judge, Judged, searched
-from rasm.mahak.kits import BLIND, CACHE, Codes, digest, Kit, laid, read, written
-from rasm.mahak.patches import beside, Facts, Frame, MOMENTS, moments, Patch, READER, Relief, Side, spotted, viewed
-from rasm.mahak.record import decided, Grade
-from rasm.mahak.subjects import Design, Maps, Pictures, Source, Subject
-from rasm.mahak.tasks import both, gathered
+from rasm.mahak.drawing import designed, Drawing, drawn, mapped, Shaders
+from rasm.mahak.evidence import Capture, digest, Pictures, Provenance, Route
+from rasm.mahak.grading import Channel, Kind, Light, View
+from rasm.mahak.judges import consulted, Judge, Judged
+from rasm.mahak.kits import BLIND, Kit, publish, read
+from rasm.mahak.media import capture_views, neighborhoods, Views
+from rasm.mahak.patches import beside, Facts, Frame, Patch, Side, viewed
+from rasm.mahak.record import grade, Grade
+from rasm.mahak.subjects import Design, Maps, Subject
+from rasm.mahak.tasks import gathered
 from rasm.rasters.analysis.texture import multiples, Texture
-from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf, xyz_to_oklab
-from rasm.records.faults import completed, Fault, Faults, Outcome, Reason
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
+from rasm.rasters.color.colorimetry import srgb_eotf
+from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.records.stores import RecordFile
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Studio(msgspec.Struct, frozen=True, kw_only=True):
-    """What every round of a run shares: the checkout, the shaders it draws, how it draws them and who judges."""
+class Study(msgspec.Struct, frozen=True, kw_only=True):
+    """The study settings and acquisition resources shared by its comparisons."""
 
     root: Path
-    shaders: Shaders
+    shaders: Shaders | None
     views: tuple[View, ...]
     lights: frozenset[Light]
     pixels: int | None
     seed: int
     kind: Kind | None
-    judges: Mapping[Judge, anyio.CapacityLimiter]
-    strays: Mapping[Judge, float]
+    identifier: str
+    judges: Mapping[Judge, tuple[str, anyio.CapacityLimiter]]
+    history: tuple[Grade, ...]
     drawing: anyio.CapacityLimiter
 
 
+class Evidence(msgspec.Struct, frozen=True, kw_only=True):
+    """One source and the native images acquired from it."""
+
+    frames: Views
+    identity: str
+    provenance: Provenance
+    captures: tuple[Capture, ...] = ()
+    facts: tuple[Facts, ...] = ()
+    omitted: tuple[str, ...] = ()
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-
-async def rounded(studio: Studio, subject: Subject, reference: Source | None, /) -> Outcome[Grade]:
-    """Grades one subject beside the real thing."""
-    match subject.source, reference:
-        case Pictures() as made, (Pictures() | None) as real:
-            sides = {Side.OURS: made, **({Side.REFERENCE: real} if real is not None else {})}
-            cut = await gathered(*(to_thread.run_sync(pictured, side, pictures, studio.seed) for side, pictures in sides.items()))
-            kits = completed(cut).bind(lambda held: laid(kit_of(studio, subject, "pictures on disk", tuple(frame for frames in held for frame in frames)), studio.seed))
-            return await kits.abind(partial(judged, studio, subject))
-        case (Design() | Maps()) as made, (Maps() | None) as real:
-            return await (await surfaced(studio, made, real)).abind(partial(surface, studio, subject))
-        case _:
-            return Error(Fault.of(Reason.UNMET, subject.name, member="a reference of its own kind: pictures beside pictures, a set of maps beside a surface"))
+# --- [ACQUISITION]
 
 
-# --- [SURFACES]
+async def compare(plan: Study, subject: Subject, reference: Subject | None, /) -> Outcome[Grade]:
+    """Compares captured and drawn sources using the conditions each can actually supply."""
+    sources = {side: item for side, item in ((Side.OURS, subject), (Side.REFERENCE, reference)) if item is not None}
+    loose = isinstance(subject.source, Pictures) and subject.source.provenance.route is Route.PICTURE
+    kind = plan.kind if loose and plan.kind is not None else subject.kind
+
+    def prepared(item: Subject, /) -> Outcome[Pictures | Drawing]:
+        match item.source:
+            case Pictures() as source if source.kind is kind or source.provenance.route is Route.PICTURE:
+                return Ok(source)
+            case Maps() as source if kind is Kind.MATERIAL:
+                return mapped(source)
+            case Design() as source if plan.shaders is not None and kind is Kind.MATERIAL:
+                return designed(source, plan.shaders, item.name)
+            case _:
+                return Error(Fault.of(Reason.UNMET, subject.name, member=f"a comparable {kind} reference"))
+
+    async def acquire(group: tuple[Pictures | Drawing, ...], /) -> Outcome[Kit]:
+        drawings = tuple(source for source in group if isinstance(source, Drawing))
+        captures = tuple(capture for source in group if isinstance(source, Pictures) for capture in source.captures)
+        domains = tuple(source.bounds for source in drawings if source.bounds is not None)
+        bounds = (min(size[0] for size in domains), min(size[1] for size in domains)) if domains else None
+        lights = tuple(light for light in View.ARM.shot.lights if light in plan.lights)
+        paired = len(drawings) == len(Side) and bool(lights)
+
+        async def exposed(side: Side, source: Pictures | Drawing, /) -> Outcome[Evidence]:
+            match source:
+                case Pictures():
+                    return (await to_thread.run_sync(capture_views, side, source)).map(
+                        lambda held: Evidence(frames=held[1], identity=held[0], provenance=source.provenance, captures=source.captures)
+                    )
+                case Drawing():
+                    spots = (
+                        beside(side, min(bounds), max(surface.texel for surface in drawings), plan.seed, lights=(lights * BLIND)[:BLIND], bounds=bounds)
+                        if paired and bounds else ()
+                    )
+                    views = (
+                        patch for view in plan.views if not captures or any(capture.view is view for capture in captures)
+                        for patch in viewed(
+                            side, view, plan.seed, pixels=plan.pixels, bounds=bounds,
+                            lights=plan.lights.intersection(capture.light for capture in captures if capture.view is view and capture.light is not None) if captures else plan.lights,
+                        )
+                    )
+                    patches = (*spots, *views)
+                    folders = await drawn(plan.root, source, patches, plan.drawing)
+                    return folders.bind(partial(rendered, source, patches))
+
+        evidence = completed(await gathered(*(exposed(side, source) for side, source in zip(sources, group, strict=True))))
+        return await to_thread.run_sync(lambda: evidence.bind(lambda sides: assemble(plan, subject, kind, dict(zip(sources, sides, strict=True)))))
+
+    ready = completed(await gathered(*(to_thread.run_sync(prepared, source) for source in sources.values())))
+    kit = await ready.abind(acquire)
+    return await kit.abind(partial(judged, plan, subject))
 
 
-class Surface(msgspec.Struct, frozen=True, kw_only=True):
-    """A surface ready to draw, with the meters and texel size it is set beside the real thing at."""
+def rendered(source: Drawing, patches: tuple[Patch, ...], folders: tuple[Path, ...], /) -> Outcome[Evidence]:
+    """Combines the renderer's account with the actual raster sizes and native map windows."""
+    requested = tuple((patch, frame, folder / frame.file) for patch, folder in zip(patches, folders, strict=True) for frame in patch.frames)
+    present = {file for _, _, file in requested if file.is_file()}
 
-    drawing: Drawing
-    relief: Relief | None
-    span: float
-    texel: float
+    def measured(patch: Patch, frame: Frame, file: Path, /) -> Frame:
+        spec = OpenImageIO.ImageBuf(str(file)).spec()
+        sampled = source.sampled(patch, frame)
+        return msgspec.structs.replace(sampled, rows=spec.height, columns=spec.width, resolution=min(spec.width, spec.height, sampled.resolution or 0))
 
+    def produced(facts: tuple[Facts, ...], /) -> Evidence:
+        origin = source.provenance
+        metadata = {key: ", ".join(sorted({fact.settings[key] for fact in facts if key in fact.settings})) for key in dict.fromkeys(key for fact in facts for key in fact.settings)}
+        settings = {
+            **origin.settings, **metadata,
+            **({"source renderer": origin.renderer, "source transform": origin.output_transform} if origin.renderer or origin.output_transform else {}),
+            **({"physical scale": "assumed"} if source.maps is not None and source.maps.width is None else {}),
+        }
+        return Evidence(
+            frames=tuple((measured(patch, frame, file), file) for patch, frame, file in requested if file in present),
+            omitted=(*(f"missing render {frame.file}" for _, frame, file in requested if file not in present), *dict.fromkeys(item for fact in facts for item in fact.omitted)),
+            identity=source.name, facts=facts, provenance=msgspec.structs.replace(
+                origin, renderer=", ".join(dict.fromkeys(fact.renderer for fact in facts)),
+                output_transform=", ".join(dict.fromkeys(fact.output_transform for fact in facts)), settings=settings,
+            ),
+        )
 
-async def surfaced(studio: Studio, made: Design | Maps, real: Maps | None, /) -> Outcome[Mapping[Side, Surface]]:
-    """Prepares both sides: a design resolved to what its sandboxes build, a set of maps with its texels and its relief."""
-
-    def side(source: Design | Maps, /) -> Outcome[Surface]:
-        match source:
-            case Design():
-                return designed(source, studio.shaders).map(lambda held: Surface(drawing=held, relief=None, span=1.0, texel=1.0 / STILL))
-            case Maps():
-                texels, relief = measured(source)
-                span = source.width or 1.0
-                return Ok(Surface(drawing=mapped(source), relief=relief, span=span, texel=span / max(texels, CROP)))
-
-    sources = {Side.OURS: made, **({Side.REFERENCE: real} if real is not None else {})}
-    return completed(await gathered(*(to_thread.run_sync(side, source) for source in sources.values()))).map(lambda held: dict(zip(sources, held, strict=True)))
-
-
-async def surface(studio: Studio, subject: Subject, sides: Mapping[Side, Surface], /) -> Outcome[Grade]:
-    """Draws a surface and has it judged: what stands beside the real thing first, told apart blind while the views are drawn, then the spots the judges asked for."""
-    own, real = sides[Side.OURS], sides.get(Side.REFERENCE)
-    pair = tuple(light for light in View.ARM.shot.lights if light in studio.lights) or (Light.OVERCAST,)
-    lights = (pair * BLIND)[:BLIND]
-
-    async def draw(patches: Sequence[Patch], side: Side = Side.OURS) -> Outcome[tuple[tuple[Frame, Path], ...]]:
-        jobs = tuple(job for patch in patches for job in patch.jobs)
-        folders = await drawn(studio.root, sides[side].drawing, jobs, sides[side].relief, studio.drawing)
-        return folders.map(lambda held: tuple((render.frame, folder / render.frame.file) for job, folder in zip(jobs, held, strict=True) for render in job.renders))
-
-    async def paired() -> Outcome[tuple[Kit, tuple[Outcome[Blind], ...]]]:
-        shown = {side: tuple(beside(side, real.span, real.texel, studio.seed, lights=lights)) for side in sides} if real is not None else {}
-        held = completed(await gathered(*(draw(patches, side) for side, patches in shown.items())))
-        laying = held.bind(lambda frames: laid(kit_of(studio, subject, route(own), tuple(frame for side in frames for frame in side)), studio.seed))
-        return await laying.abind(blindly)
-
-    async def blindly(kit: Kit, /) -> Outcome[tuple[Kit, tuple[Outcome[Blind], ...]]]:
-        asking = {} if kit.faults or not kit.frames else studio.judges
-        return Ok((kit, await gathered(*(blinded(judge, kit, limiter) for judge, limiter in asking.items()))))
-
-    limit = own.span if own.relief is not None else math.inf
-    views = tuple(patch for view in studio.views if view.shot.across <= limit for patch in viewed(Side.OURS, view, studio.seed, lights=studio.lights, pixels=studio.pixels))
-    first, seen = await both(paired(), draw(views))
-    match first, seen:
-        case Ok((kit, blind)), Ok(frames):
-            spots = tuple(
-                spotted(Side.OURS, real.span, (look.x / whole.columns, look.y / whole.columns), min(0.25, 0.25 * real.span), CROP, 5 + nth, pair[0], View.ARM)
-                for nth, answer in enumerate(blind)
-                if real is not None and isinstance(answer, Ok)
-                for look in answer.ok.looks
-                for at, whole in enumerate((frame for frame in kit.frames if not frame.crop), 1)
-                if look.picture == f"still-{at}.png" and whole.side is Side.OURS
-            )
-            closer = await draw(spots)
-            whole = closer.bind(lambda more: laid(kit_of(studio, subject, route(own), (*((frame, kit.path(frame.file)) for frame in kit.frames), *frames, *more)), studio.seed))
-            return await whole.abind(partial(judged, studio, subject))
-        case Error() as refused, _:
-            return refused
-        case _, Error() as refused:
-            return refused
+    return completed(RecordFile(path=folder / "facts.json", decoder=msgspec.json.Decoder(Facts)).read() for folder in folders).map(produced)
 
 
-def route(own: Surface, /) -> str:
-    """States what drew the pictures of a surface."""
-    return "maps of a set, lit by Cycles" if own.relief is not None else "shader source on a Linux processor, lit by Cycles"
+def assemble(plan: Study, subject: Subject, kind: Kind, sources: Mapping[Side, Evidence], /) -> Outcome[Kit]:
+    """Collects native originals and their crops with separate evidence and study identities."""
+    origins = {side: source.provenance for side, source in sources.items()}
+    facts = tuple(fact for source in sources.values() for fact in source.facts)
+    commit = plan.shaders.commit if plan.shaders and isinstance(subject.source, Design) else origins[Side.OURS].revision
+
+    def assembled(groups: tuple[Views, ...], /) -> Outcome[Kit]:
+        frames = tuple(
+            msgspec.structs.replace(frame, source=frame.source or sources[frame.side].identity, folder=path.parent.name, content=digest(path))
+            for group in groups for frame, path in group
+        )
+        match len(frames) - len({frame.file for frame in frames}):
+            case 0:
+                return publish(Kit(
+                    subject=subject.name, kind=kind, commit=commit, study=plan.identifier, seed=plan.seed, anchor=subject.anchor, missing=subject.missing,
+                    frames=frames, origins=origins, sources={side: source.identity for side, source in sources.items()},
+                    captures={side: source.captures for side, source in sources.items() if source.captures},
+                    omitted=tuple(item for source in sources.values() for item in source.omitted),
+                    faults=tuple(dict.fromkeys(fault for fact in facts for fault in fact.faults)),
+                    motion={name: max(fact.motion.get(name, 0.0) for fact in facts) for name in dict.fromkeys(name for fact in facts for name in fact.motion)},
+                ))
+            case _:
+                return Error(Fault.of(Reason.INVALID, subject.name, "multiple captures use the same view, light, place, setting and time"))
+
+    try:
+        return completed(neighborhoods(frame, path, plan.seed) for source in sources.values() for frame, path in source.frames).bind(assembled)
+    except OSError as error:
+        return Error(Fault.of(Reason.UNREADABLE, subject.name, error))
 
 
-def kit_of(studio: Studio, subject: Subject, way: str, held: tuple[tuple[Frame, Path], ...], /) -> Kit:
-    """Joins drawn frames into one kit with what the scene found while it drew them."""
-    facts = tuple(msgspec.json.decode(file.read_bytes(), type=Facts) for folder in dict.fromkeys(path.parent for _, path in held) if (file := folder / "facts.json").exists())
-    return Kit(
-        subject=subject.name,
-        kind=studio.kind or subject.kind,
-        commit=studio.shaders.commit,
-        route=way,
-        folders={frame.file: path.parent.name for frame, path in held},
-        frames=tuple(frame for frame, _ in held),
-        faults=tuple(dict.fromkeys(fault for fact in facts for fault in fact.faults)),
-        motion={name: max(fact.motion.get(name, 0.0) for fact in facts) for name in dict.fromkeys(name for fact in facts for name in fact.motion)},
+# --- [JUDGMENT]
+
+
+async def judged(plan: Study, subject: Subject, kit: Kit, /) -> Outcome[Grade]:
+    """Releases numerical measurements only after the anonymous judgments are complete."""
+    def scored(judges: tuple[Judged, ...], /) -> Outcome[Grade]:
+        match statistics(kit):
+            case Ok(numbers):
+                measures, values = numbers
+                return grade(kit, subject.token, subject.families, judges, measures, values, plan.history, at=datetime.now(UTC))
+            case Error() as refused:
+                return refused
+
+    responses = await consulted(kit, plan.judges)
+    return await to_thread.run_sync(responses.bind, scored)
+
+
+def statistics(kit: Kit, /) -> Outcome[tuple[Mapping[str, float], Mapping[str, float]]]:
+    """Measures comparable native material crops across all represented positions."""
+    pairs = tuple(
+        (own, real) for own, real in kit.matched if kit.kind is Kind.MATERIAL and not kit.faults
+        and own.crop and own.view is None and min(own.resolution or 0, real.resolution or 0) >= 64
     )
 
-
-# --- [PICTURES]
-
-
-def pictured(side: Side, pictures: Pictures, seed: int, /) -> Outcome[tuple[tuple[Frame, Path], ...]]:
-    """Cuts a picture into its whole and crops at places drawn by seed, or a film into wholes and one place at moments over its length, each beside the frame that follows."""
-    stamps = (f"{file} {file.stat().st_size} {file.stat().st_mtime_ns}" for file in pictures.files)
-    folder, draw = CACHE / "views" / digest(side, *stamps, str(seed), str(BLIND)), numpy.random.default_rng([seed, len(View)])
-    places = draw.random((BLIND, 2)).tolist()
-
-    def cropped(codes: Codes, at: tuple[float, float], /) -> Codes:
-        size = min(CROP, *codes.shape[:2])
-        top, left = (round(share * (extent - size)) for share, extent in zip(at, codes.shape[:2], strict=True))
-        return codes[top : top + size, left : left + size]
-
-    def whole(codes: Codes, /) -> Codes:
-        step = -(-max(codes.shape[:2]) // READER)
-        height, width = (extent // step for extent in codes.shape[:2])
-        sized = OpenImageIO.ImageBufAlgo.resize(OpenImageIO.ImageBuf(numpy.ascontiguousarray(codes)), roi=OpenImageIO.ROI(0, width, 0, height))
-        return codes if step == 1 else numpy.asarray(sized.get_pixels(OpenImageIO.UINT8), numpy.uint8)
-
-    def kept(frame: Frame, codes: Codes, /) -> Outcome[tuple[Frame, Path]]:
-        named = msgspec.structs.replace(frame, columns=codes.shape[1])
-        return written(folder / named.file, codes).map(lambda path: (named, path))
-
-    def still(codes: Codes, /) -> Outcome[tuple[tuple[Frame, Path], ...]]:
-        crops = (kept(Frame(side=side, crop=nth), cropped(codes, at)) for nth, at in enumerate(places, 1))
-        return completed((kept(Frame(side=side), whole(codes)), *crops))
-
-    def moving(clip: tuple[tuple[float, float, Codes, Codes], ...], /) -> Outcome[tuple[tuple[Frame, Path], ...]]:
-        lightness = [[xyz_to_oklab(srgb_eotf(cropped(codes, places[0]) / 255.0) @ BT709_RGB_TO_XYZ.T)[..., 0] for codes in pair] for _, _, *pair in clip]
-        folder.mkdir(parents=True, exist_ok=True)
-        folder.joinpath("facts.json").write_bytes(msgspec.json.encode(Facts(motion={"change": float(numpy.mean([numpy.abs(one - other).mean() for one, other in lightness]))})))
-        frames = (
-            kept(frame, codes)
-            for nth, (time, after, *pair) in enumerate(clip, 1)
-            for frame, codes in (
-                *((Frame(side=side, time=time), whole(pair[0])) for _ in range(nth in {1, MOMENTS // 2, MOMENTS})),
-                (Frame(side=side, crop=nth, time=time), cropped(pair[0], places[0])),
-                (Frame(side=side, crop=nth, time=after), cropped(pair[1], places[0])),
-            )
-        )
-        return completed(frames)
-
-    return filmed(pictures).bind(moving) if pictures.film else read(pictures.files[0]).bind(still)
-
-
-def filmed(pictures: Pictures, /) -> Outcome[tuple[tuple[float, float, Codes, Codes], ...]]:
-    """Reads a film at moments over its length, each with the frame that follows it."""
-
-    class Stream(msgspec.Struct, frozen=True):
-        width: int
-        height: int
-        avg_frame_rate: str
-        duration: str
-
-    class Probe(msgspec.Struct, frozen=True):
-        streams: tuple[Stream, ...]
-
-    def called(*command: str) -> Outcome[bytes]:
-        done = subprocess.run(command, capture_output=True, check=False)
-        return Ok(done.stdout) if done.returncode == 0 else Error(Fault.of(Reason.UNREADABLE, pictures.files[0], done.stderr.decode(errors="replace")[-300:]))
-
-    def clip(probe: Probe, /) -> Outcome[tuple[tuple[float, float, Codes, Codes], ...]]:
-        stream = probe.streams[0]
-        shape, rate = (2, stream.height, stream.width, 3), float(Fraction(stream.avg_frame_rate))
-
-        def both(time: float, after: float, /) -> Outcome[tuple[float, float, Codes, Codes]]:
-            raw = called("ffmpeg", "-v", "error", "-ss", f"{time:.4f}", "-i", file, "-frames:v", "2", "-f", "rawvideo", "-pix_fmt", "rgb24", "-")
-            return raw.map(lambda held: numpy.frombuffer(held, numpy.uint8).reshape(shape)).map(lambda pair: (time, after, pair[0], pair[1]))
-
-        return completed(starmap(both, moments(float(stream.duration) - 2.0 / rate, round(rate))))
-
-    file = str(pictures.files[0])
-    if len(pictures.files) > 1:
-        starts = numpy.linspace(0, len(pictures.files) - 2, MOMENTS).round().astype(int).tolist()
-
-        def following(at: int, /) -> Outcome[tuple[float, float, Codes, Codes]]:
-            return completed((read(pictures.files[at]), read(pictures.files[at + 1]))).map(lambda pair: (at / 24.0, (at + 1) / 24.0, pair[0], pair[1]))
-
-        return completed(map(following, dict.fromkeys(starts)))
-    probed = called("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate,duration", "-of", "json", file)
-    return probed.bind(lambda raw: catch(msgspec.json.Decoder(Probe).decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.UNREADABLE, file))).bind(clip)
-
-
-# --- [JUDGING]
-
-
-async def judged(studio: Studio, subject: Subject, kit: Kit, /) -> Outcome[Grade]:
-    """Has a whole kit searched by every judge while it is measured, and decides the round."""
-
-    async def one(judge: Judge, limiter: anyio.CapacityLimiter, /) -> Judged:
-        blind, search = await both(blinded(judge, kit, limiter), searched(judge, kit, limiter))
-        match blind, search:
-            case Ok(told), Ok(found):
-                return Judged(judge=judge, blind=told, rows=found.rows, keep=found.keep)
-            case _:
-                faults: Iterator[Faults] = (outcome.error for outcome in (blind, search) if isinstance(outcome, Error))
-                return Judged(judge=judge, replaced="; ".join(fault.message for held in faults for fault in held))
-
-    asking = {} if kit.faults else studio.judges
-    (apart, held), judges = await both(to_thread.run_sync(statistics, kit), gathered(*starmap(one, asking.items())))
-    return Ok(decided(kit, subject.token, subject.families, judges, apart, held, studio.strays, at=datetime.now(UTC)))
-
-
-def statistics(kit: Kit, /) -> tuple[Mapping[str, float], Mapping[str, float]]:
-    """Measures the crops that stand beside each other: ours against the reference in multiples of what tells its own crops apart, and what ours holds by itself."""
-
-    def texture(frame: Frame, /) -> Texture | None:
+    def texture(frame: Frame, /) -> Outcome[Texture]:
         path = kit.path(frame.file)
-        stored = path.with_name("planes.npz")
-        planes: Mapping[str, NDArray[numpy.float32]] = dict(numpy.load(stored).items()) if stored.exists() else {}
-        color = planes.get("color")
-        lit = read(path).map(lambda codes: srgb_eotf(codes / 255.0)).default_value(None) if color is None else color
-        return None if lit is None else Texture.of(lit, roughness=planes.get("roughness"), height=planes.get("height"))
+        planes = {channel: numpy.load(file) for channel in Channel if (file := path.with_name(f"{channel}.npy")).is_file()}
+        match planes:
+            case {Channel.COLOR: color}:
+                return Ok(Texture.of(color, roughness=planes.get(Channel.ROUGHNESS), height=planes.get(Channel.HEIGHT)))
+            case _:
+                return read(path).map(lambda codes: Texture.of(srgb_eotf(codes / 255.0)))
 
-    crops = {side: [frame for frame in kit.frames if frame.side is side and frame.view is None and frame.crop and not frame.place][:4] for side in Side}
-    made, real = (tuple(filter(None, map(texture, crops[side]))) for side in Side)
-    apart = multiples(made, real) if made and real else {}
-    own = {"fine detail": [held.fine for held in made], "tone range": [held.tone for held in made], "hue spread": [held.hue for held in made]}
-    return {str(measure): value for measure, value in apart.items()}, {name: float(numpy.median(values)) for name, values in own.items() if values}
+    def measured_crops(textures: tuple[Texture, ...], /) -> tuple[Mapping[str, float], Mapping[str, float]]:
+        match textures:
+            case ():
+                return {}, {}
+            case _:
+                made, real = textures[::2], textures[1::2]
+        apart = multiples(made, real)
+        own = {"fine detail": [held.fine for held in made], "tone range": [held.tone for held in made], "hue spread": [held.hue for held in made]}
+        return {str(measure): value for measure, value in apart.items()}, {name: float(numpy.median(values)) for name, values in own.items()}
 
+    try:
+        return completed(texture(frame) for pair in pairs for frame in pair).map(measured_crops)
+    except (OSError, ValueError) as error:
+        return Error(Fault.of(Reason.UNREADABLE, kit.subject, error))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Studio", "rounded"]
+__all__ = ()

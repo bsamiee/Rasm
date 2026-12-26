@@ -1,9 +1,20 @@
+internal import CryptoKit
+internal import Encoding
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct PipelineArchives: Sendable {
+    static var sharedDirectory: URL? {
+        let environment = ProcessInfo.processInfo.environment
+        return switch (environment["MTL_SHADER_VALIDATION"], environment["METAL_PIPELINE_ARCHIVE_DIR"]) {
+        case ("1", _): nil
+        case (_, let path?) where !path.isEmpty: URL(filePath: path, directoryHint: .isDirectory)
+        default: URL.cachesDirectory.appending(component: "metal-pipeline-archives", directoryHint: .isDirectory)
+        }
+    }
+
     private let folder: URL
     private let built: Date?
 
@@ -12,13 +23,19 @@ struct PipelineArchives: Sendable {
         self.built = built
     }
 
-    init(of bundle: ShaderBundle, in folder: URL) {
+    init(of bundle: ShaderBundle, in folder: URL, device: any MTLDevice) {
         let resources = bundle.resources
-        self.init(folder: folder.appending(component: resources.bundleURL.deletingPathExtension().lastPathComponent), built: resources.url(forResource: "default", withExtension: "metallib")?.modified)
+        let family = folder.appending(component: resources.bundleURL.deletingPathExtension().lastPathComponent, directoryHint: .isDirectory)
+        let library = resources.url(forResource: "default", withExtension: "metallib")
+        let bytes = library.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+        var hash = SHA256()
+        hash.update(data: Data("\(device.name)\0\(ProcessInfo.processInfo.operatingSystemVersionString)\0".utf8))
+        hash.update(data: bytes ?? Data(resources.bundleURL.absoluteString.utf8))
+        self.init(folder: family.appending(component: hash.finalize().hexEncodedString(), directoryHint: .isDirectory), built: bytes == nil ? library?.modified : nil)
     }
 
     func load<Archive>(_ open: (URL) -> Archive?) -> [Archive] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let files = folder.entries.filter { !$0.hasDirectoryPath }
         let loaded = files.sorted { first, second in first.lastPathComponent < second.lastPathComponent }.map { file in (file: file, archive: isCurrent(file) ? open(file) : nil) }
         loaded.filter { $0.archive == nil }.forEach { try? FileManager.default.removeItem(at: $0.file) }
         return loaded.compactMap(\.archive)
@@ -30,6 +47,19 @@ struct PipelineArchives: Sendable {
         return folder.appending(component: UUID().uuidString).appendingPathExtension("metallib")
     }
 
+    func save(_ serialize: (URL) throws(RenderingError) -> Void) throws(RenderingError) {
+        let file = try next()
+        let staging = folder.appending(component: "." + file.lastPathComponent)
+        let manager = FileManager.default
+        defer { _ = try? manager.removeItem(at: staging) }
+        try serialize(staging)
+        try RenderingError.bridging(as: { .archiveSerializationFailed(file, $0) }) { try manager.moveItem(at: staging, to: file) }
+        let files = folder.entries.filter { $0.pathExtension == file.pathExtension && $0.lastPathComponent != file.lastPathComponent }
+        let variants = folder.deletingLastPathComponent().entries.filter { $0.hasDirectoryPath && $0.lastPathComponent != folder.lastPathComponent }
+        files.newestFirst.dropFirst(7).forEach { try? manager.removeItem(at: $0) }
+        variants.newestFirst.dropFirst(5).forEach { try? manager.removeItem(at: $0) }
+    }
+
     private func isCurrent(_ file: URL) -> Bool {
         switch (file.modified, built) {
         case (let written?, let built?): written >= built
@@ -37,6 +67,8 @@ struct PipelineArchives: Sendable {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTLDevice {
     func pipelineArchive(at url: URL) throws(RenderingError) -> any MTL4Archive {
@@ -50,4 +82,11 @@ extension MTLDevice {
     }
 }
 
-extension URL { fileprivate var modified: Date? { (try? resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate } }
+extension URL {
+    fileprivate var entries: [URL] { (try? FileManager.default.contentsOfDirectory(at: self, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles)) ?? [] }
+    fileprivate var modified: Date? { (try? resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }
+}
+
+extension Array where Element == URL {
+    fileprivate var newestFirst: [URL] { sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) } }
+}

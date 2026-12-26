@@ -9,12 +9,22 @@ namespace Rasm.Metal.Pipelines;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record ComputeProgram(IMTLComputePipelineState State, HashSet<(MTLBindingType Type, nuint Slot)> Writes, bool ReadsOrigin) : IDisposable {
-    internal static ComputeProgram? Of(IMTLComputePipelineState? state)
-        => state is { Reflection: { } reflection }
-            ? new(state, toHashSet(reflection.Bindings.Where(static binding => binding.Access is not MTLBindingAccess.ReadOnly).Select(static binding => (binding.Type, binding.Index))),
-                reflection.Bindings.Any(static binding => binding is { Type: MTLBindingType.Buffer, Used: true } && binding.Index == ShadingTypes.grid_origin_slot))
-            : null;
+internal sealed record ComputeProgram(IMTLComputePipelineState State, FrozenDictionary<(MTLBindingType Type, nuint Slot), MTLBindingAccess> Bindings) : IDisposable {
+    internal bool ReadsOrigin => Bindings.ContainsKey((MTLBindingType.Buffer, ShadingTypes.grid_origin_slot));
+
+    internal bool Writes(MTLBindingType type, nuint slot)
+        => Bindings.TryGetValue((type, slot), out MTLBindingAccess access) && access is not MTLBindingAccess.ReadOnly;
+
+    internal static ComputeProgram? Of(IMTLComputePipelineState? state) {
+        switch (state) {
+            case { Reflection: { } reflection }:
+                return new(state, reflection.Bindings.Where(static binding => binding.Used)
+                    .ToFrozenDictionary(static binding => (binding.Type, binding.Index), static binding => binding.Access));
+            default:
+                state?.Dispose();
+                return null;
+        }
+    }
 
     public void Dispose() => State.Dispose();
 }

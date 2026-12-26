@@ -1,11 +1,17 @@
 #pragma once
 
+#include "../../shading/filtered_fields.h"
 #include "../../shading/primitives.h"
 #include "../aggregates/matrix.h"
 #include "../layouts/joints.h"
 #include "../layouts/units.h"
 #include "../stage.h"
+#include "../structure/relief.h"
 #include "../structure/strands.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { material_firing_lots = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,9 +26,17 @@ typedef struct ROLE(finish, 0.25F) material_forming {
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure of marks, cracks and sandy patches each halving keeps") USUAL(0.4F, 0.7F);
     float cracked PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of units that cracked as they dried") USUAL(0.0F, 0.05F);
     float gape PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of a drying crack") USUAL(0.0002F, 0.001F);
+    float variation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Variation in the strength of tool marks between units");
+    float skin PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of clay worked by the tool, below which a tear exposes the body");
     uint32_t seed MEANING("Draw of the mold");
     STAGE
 } material_forming;
+
+typedef struct material_firing_lot {
+    float weight PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Relative share of pieces from this lot");
+    float heat PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Difference from the kiln's stated heat");
+    float reduction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the skin showing the oxygen-starved body color");
+} material_firing_lot;
 
 typedef struct ROLE(finish, 0.5F) material_firing {
     packed_float3 soft TINT("Tint one step of heat too low");
@@ -43,9 +57,31 @@ typedef struct ROLE(finish, 0.5F) material_firing {
     float stacked PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of units another one lay across in the kiln") USUAL(0.0F, 0.2F);
     float band PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the band it covered") USUAL(0.05F, 0.12F);
     float shelter PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Heat that band missed") USUAL(0.2F, 0.8F);
+    material_population population MEANING("How lots and hotter pieces gather in a laid surface");
+    material_firing_lot lots MEANING("Mixture of firing lots")[material_firing_lots];
+    packed_float2 shrinkage PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Setback of each edge of a fully heated piece along and across its stock");
+    packed_float2 bow PARAMETER(parameter_unit_meter, -0.02F, 0.02F, "Rise of the middle of a fully heated piece along and across its stock");
     uint32_t seed MEANING("Draw of the kiln");
+#ifdef __METAL_VERSION__
+    auto exposure(const uint element, const float2 center, const float2 period) const -> struct Kiln_exposure;
+    auto distorted(const uint element, const float2 center, const float2 period) const -> Unit_distortion;
+    auto fired(const Surface_state held, const struct Kiln_exposure kiln) const -> Surface_state;
+#endif
     STAGE
 } material_firing;
+
+typedef struct material_perforations {
+    uint32_t columns PARAMETER(parameter_unit_one, 0, 64, "Openings across a face, 0 for solid stock");
+    uint32_t rows PARAMETER(parameter_unit_one, 0, 64, "Openings up a face, 0 for solid stock");
+    packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width and height of each opening");
+    packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between opening centers");
+    float corner PARAMETER(parameter_unit_meter, 0.0F, 0.25F, "Radius at the corners of each opening");
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Depth of the opening through the piece, 0 for solid stock");
+    float bevel PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width of the transition from the face to the bore");
+#ifdef __METAL_VERSION__
+    auto opening(const Laid_unit laid) const -> Dual<2>;
+#endif
+} material_perforations;
 
 typedef struct ROLE(substance, 1.0F) material_brick {
     material_matrix clay;
@@ -53,10 +89,18 @@ typedef struct ROLE(substance, 1.0F) material_brick {
     material_firing firing;
     material_pointing pointing;
     material_units units;
+    material_perforations perforations;
     STAGE
 } material_brick;
 
 #ifdef __METAL_VERSION__
+
+struct Kiln_exposure {
+    float heat;
+    float reduction;
+    float4 face;
+    float2 setting;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -65,56 +109,138 @@ typedef struct ROLE(substance, 1.0F) material_brick {
 inline auto material_forming::operator()(const Surface_state held) const -> Surface_state {
     const float formed = 1.0F - held.wear;
     const Strand_guide face = straight_guide(held.stock, 0.0F);
-    const auto drawn = [&](const material_strands strands, const uint stream) {
-        const Dual<2> stray = ruggedness(held.stock, 2.0F * farthest_deviation * strands.length, raggedness, branch(stream, 1U)) * tear;
+    const float4 dried = unit_draws(int4(as_type<int>(held.element), 1, 0, 0), seed);
+    const float strength = metal::mix(1.0F, 2.0F * dried.z, variation) * formed;
+    const auto tooled = [&](const material_strands strands) {
+        const uint stream = branch(strands.seed, held.element);
+        const Dual<2> stray = tear > 0.0F ? ruggedness(held.stock, 2.0F * farthest_deviation * strands.length, raggedness, branch(stream, 1U)) * tear : Dual<2>();
+        const Dual<2> drag = undulation(held.stock, strands.length, branch(stream, 2U));
+        const Dual<2> pressure = exp(drag * variation);
         const Strand_sample mark = strands(face.steered(stray));
-        return Strand_sample{mark.height * exp(undulation(held.stock, strands.length, branch(stream, 2U))), mark.spread, mark.clear, mark.tangent, mark.place, mark.order, mark.element};
+        return with<&Strand_sample::height, &Strand_sample::spread>(mark, mark.height * pressure, mark.spread * (pressure.value * pressure.value));
     };
-    const float4 dried = unit_draws(int4(int(held.element), 1, 0, 0), seed);
     const auto split = [&] {
-        constexpr float bent = 0.25F;
-        const float apart = 2.0F * farthest_deviation * reach;
+        const float apart = 2.0F * farthest_deviation * metal::max(reach, finest_relief);
         const Dual<2> across = plane_axis(held.stock, bearing(math_tau * dried.y));
-        const Dual<2> distance = across - apart * metal::rint(across.value / apart) + ruggedness(held.stock, farthest_deviation * reach, raggedness, branch(seed, 4U)) * (bent * reach);
+        const Dual<2> distance = across - apart * metal::rint(across.value / apart) + ruggedness(held.stock, farthest_deviation * reach, raggedness, branch(seed, 4U)) * tear;
         return swept([width = gape](const float at) { return metal::min(farthest_deviation * (metal::abs(at) - 0.5F * width), 0.0F); }, distance);
     };
-    const bool broke = dried.x < cracked;
-    const Strand_sample tooled =
-        (marks.density * marks.length > 0.0F ? drawn(marks, marks.seed) : empty_strands()) + (creases.density * creases.length > 0.0F ? drawn(creases, creases.seed) : empty_strands());
-    const Dual<2> skin = undulation(held.stock, reach, branch(seed, 1U)) * swell + tooled.height * formed + (broke ? split() : Dual<2>());
-    const Surface_state shaped = held.with<&Surface_state::surface>(roughened(held.surface, tooled.spread * formed, held.stock)).raised(skin);
-    const float patch = formed * exceeding(ruggedness(held.stock, reach, raggedness, branch(seed, 5U)), 0.0F, 2.0F).value;
-    return sand.settled(pores.settled(shaped, patch), patch);
+    const Strand_sample struck = (marks.density * marks.length > 0.0F ? tooled(marks) : empty_strands()) + (creases.density * creases.length > 0.0F ? tooled(creases) : empty_strands());
+    const Dual<2> breakage = dried.x < cracked && gape > 0.0F ? split() : Dual<2>();
+    const Dual<2> displaced = struck.height * strength + breakage;
+    const Dual<2> swell_relief = swell > 0.0F ? ruggedness(held.stock, reach, raggedness, branch(seed, 1U)) * swell : Dual<2>();
+    const float exposed = skin > 0.0F ? unit_coverage(displaced + skin).value : 0.0F;
+    const Surface_state shaped =
+        held.with<&Surface_state::surface, &Surface_state::wear>(roughened(held.surface, struck.spread * (strength * strength), held.stock), metal::mix(held.wear, 1.0F, exposed))
+            .raised(displaced + swell_relief);
+    const auto sanded = [&] {
+        const float patch = (1.0F - shaped.wear) * exceeding(ruggedness(held.stock, reach, raggedness, branch(seed, 5U)), -0.4F, 1.5F).value;
+        return sand.settled(shaped, patch);
+    };
+    return pores.settled(sand.share > 0.0F && sand.size > 0.0F ? sanded() : shaped, formed);
 }
 
 // --- [FIRING]
 
-inline auto material_firing::operator()(const Surface_state held) const -> Surface_state {
-    const float4 draw = unit_draws(int4(int(held.element), 0, 0, 0), seed);
-    const float2 kiln = normal_quantile(draw.xy);
-    const float between = spread * kiln.x + metal::max(1.0F - safe_div(draw.z, strays, INFINITY), 0.0F);
-    const float across = drift * ruggedness(held.stock, reach, raggedness, branch(seed, 1U)).value;
-    const auto licked = [&] { return flash * exceeding(ruggedness(held.stock, reach, raggedness, branch(seed, 2U)), 0.5F * front / reach - kiln.y, front / reach).value; };
-    const auto scorched = [&] { return rim * metal::exp(metal::min(held.edge.value, 0.0F) / margin + undulation(held.stock, farthest_deviation * margin, branch(seed, 3U)).value); };
-    const auto covered = [&] {
-        const Dual<2> along = plane_axis(held.stock, float2(1.0F, 0.0F));
-        return shelter * coverage(abs(along - 2.0F * band * metal::rint(along.value / (2.0F * band))) - 0.5F * band, front).value;
+inline auto material_firing::exposure(const uint element, const float2 center, const float2 period) const -> Kiln_exposure {
+    const int unit = as_type<int>(element);
+    const float4 draw = unit_draws(int4(unit, 0, 0, 0), seed);
+    const float4 other = unit_draws(int4(unit, 2, 0, 0), seed);
+    const auto ranked = [&](const float own, const uint stream) { return population.rank(own, center, period, branch(seed, stream)); };
+    const Steps<material_firing_lots> batches;
+    const auto weight = [&](const uint index) { return lots[index].weight; };
+    const float total = fold(batches, 0.0F, [&](const uint index, const float sum) { return sum + weight(index); });
+    const material_firing_lot lot = total > 0.0F ? lots[weighted_index(batches, ranked(other.y, 6U), total, weight)] : material_firing_lot{};
+    const float stray = strays > 0.0F ? metal::max(1.0F - ranked(draw.z, 7U) / strays, 0.0F) : 0.0F;
+    const float temperature = heat + lot.heat + spread * normal_quantile(draw.x) + stray;
+    return {temperature, lot.reduction, draw, other.xz};
+}
+
+inline auto material_firing::distorted(const uint element, const float2 center, const float2 period) const -> Unit_distortion {
+    const auto heated = [&] {
+        const float closed = metal::saturate(exposure(element, center, period).heat);
+        return Unit_distortion{float2(shrinkage) * closed, float2(bow) * closed};
     };
-    const float skinned = (draw.w < flashed ? licked() : 0.0F) + (rim != 0.0F && held.edge.value > -2.0F * farthest_deviation * margin ? scorched() : 0.0F)
-                          - (band > 0.0F && unit_draws(int4(int(held.element), 2, 0, 0), seed).x < stacked ? covered() : 0.0F);
-    const float hotter = metal::clamp(heat + between + across + skinned * (1.0F - held.wear), -1.0F, 1.0F);
-    const float3 cool = metal::log(metal::max(float3(soft), FLT_MIN));
-    const float3 hot = metal::log(metal::max(float3(hard), FLT_MIN));
+    return metal::any(float2(shrinkage) > 0.0F || float2(bow) != 0.0F) ? heated() : Unit_distortion{};
+}
+
+inline auto material_firing::fired(const Surface_state held, const Kiln_exposure kiln) const -> Surface_state {
+    const float season = metal::max(reach, finest_relief);
+    const float across = drift > 0.0F ? drift * ruggedness(held.stock, season, raggedness, branch(seed, 1U)).value : 0.0F;
+    const auto licked = [&] {
+        const float from = front / season;
+        return flash * exceeding(ruggedness(held.stock, season, raggedness, branch(seed, 2U)), 0.5F * from - normal_quantile(kiln.face.y), from).value;
+    };
+    const auto scorched = [&] {
+        const float reach_in = margin * uneven(undulation(held.stock, farthest_deviation * margin, branch(seed, 3U)))(raggedness);
+        return rim * metal::exp(metal::min(held.edge.value, 0.0F) / reach_in);
+    };
+    const auto covered = [&] {
+        const Dual<2> along = plane_axis(held.stock, bearing(math_tau * kiln.setting.y)) / (2.0F * band);
+        const float transition = front / (2.0F * band);
+        const Blur blur = Blur::of(along.slope, along.variance + transition * transition / 12.0F);
+        return shelter * wave_form(0.0F, 0.5F, 0.0F).averaged(along.value - metal::rint(along.value) + 0.25F, blur).level;
+    };
+    const float skinned = (kiln.face.w < flashed && flash != 0.0F ? licked() : 0.0F)
+                          + (rim != 0.0F && margin > 0.0F ? scorched() : 0.0F)
+                          - (band > 0.0F && kiln.setting.x < stacked ? covered() : 0.0F);
+    const float hotter = metal::clamp(kiln.heat + across + skinned * (1.0F - held.wear), -1.0F, 1.0F);
+    const auto tint_or_neutral = [](const float3 tint) { return metal::any(tint > 0.0F) ? metal::max(tint, FLT_MIN) : float3(1.0F); };
+    const float3 cool = metal::log(tint_or_neutral(float3(soft)));
+    const float3 hot = metal::log(tint_or_neutral(float3(hard)));
     const float3 tint = metal::exp(0.5F * hotter * (hot - cool + hotter * (hot + cool)));
     const float closed = metal::max(hotter, 0.0F) * (1.0F - held.wear);
-    auto surface = held.surface;
-    surface.base.rgb = tinted(surface.base.rgb, tint * metal::mix(float3(1.0F), float3(heart), held.wear));
-    surface.roughness = metal::mix(surface.roughness, sintered, closed);
+    const float3 body = tinted(held.surface.base.rgb, tint * metal::mix(float3(1.0F), tint_or_neutral(float3(heart)), metal::mix(kiln.reduction, 1.0F, held.wear)));
+    const auto surface = with<&metal_surface_properties::base, &metal_surface_properties::roughness>(
+        held.surface, float4(body, held.surface.base.a), metal::mix(held.surface.roughness, sintered, closed));
     return held.with<&Surface_state::surface, &Surface_state::pores>(surface, held.pores * (1.0F - closed));
 }
 
-// --- [WALL]
+inline auto material_firing::operator()(const Surface_state held) const -> Surface_state {
+    const auto kiln = with<&material_firing::population>(*this, held.element > 0U ? material_population{} : population);
+    const uint piece = held.element > 0U ? held.element : held.surroundings.region;
+    return fired(held, kiln.exposure(piece, held.site.point.xy, held.period));
+}
 
-inline auto material_brick::operator()(const Surface_state held) const -> Surface_state { return held >> units >> clay >> forming >> firing >> pointing; }
+// --- [PERFORATIONS]
+
+inline auto material_perforations::opening(const Laid_unit laid) const -> Dual<2> {
+    const auto bore = [&] {
+        const float2 dimensions = float2(size);
+        const float2 repeat = metal::max(float2(pitch), dimensions);
+        const float2 limit = (float2(columns, rows) - 1.0F) * 0.5F;
+        const float2 index = metal::clamp(metal::rint(laid.within.point.xy / repeat + limit) - limit, -limit, limit);
+        const Surface_location local{laid.within.point - float3(index * repeat, 0.0F), laid.within.dx, laid.within.dy};
+        const float radius = metal::min(corner, 0.5F * metal::min(dimensions.x, dimensions.y));
+        const auto side = [&](const float2 axis) { return abs(plane_axis(local, axis)) - (0.5F * metal::dot(dimensions, axis) - radius); };
+        const Dual<2> edge = corner_distance(side(float2(1.0F, 0.0F)), side(float2(0.0F, 1.0F))) - radius;
+        const float2 span = laid.within.span().xy / repeat;
+        const float seen = noise_visibility(metal::max(span.x, span.y));
+        const auto mean = [&] {
+            const float area = dimensions.x * dimensions.y - (4.0F - M_PI_F) * radius * radius;
+            const float2 half_array = (limit + 0.5F) * repeat;
+            const auto inside = [&](const float2 axis) {
+                const Dual<2> across = plane_axis(laid.within, axis);
+                const float end = metal::dot(half_array, axis);
+                return coverage(across - end) - coverage(across + end);
+            };
+            return inside(float2(1.0F, 0.0F)) * inside(float2(0.0F, 1.0F)) * (area / (repeat.x * repeat.y));
+        };
+        const Dual<2> cavity = coverage(edge, bevel);
+        return unit_coverage(laid.state.edge) * (seen < 1.0F ? mix(mean(), cavity, seen) : cavity);
+    };
+    return columns > 0U && rows > 0U && size.x > 0.0F && size.y > 0.0F && depth > 0.0F ? bore() : Dual<2>();
+}
+
+// --- [MASONRY]
+
+inline auto material_brick::operator()(const Surface_state held) const -> Surface_state {
+    const Laid_unit laid = units.laid(held, [&](const uint key, const float2 center, const float2 period) { return firing.distorted(key, center, period); });
+    const Kiln_exposure kiln = firing.exposure(laid.state.element, laid.center, laid.period);
+    const Dual<2> hole = perforations.opening(laid);
+    const Surface_state piece = laid.state.with<&Surface_state::wear>(metal::mix(laid.state.wear, 1.0F, hole.value));
+    const Surface_state wall = firing.fired(piece >> clay >> forming, kiln) >> pointing;
+    return laid.clipped(wall.raised(-hole * perforations.depth), 1.0F - hole.value);
+}
 
 #endif

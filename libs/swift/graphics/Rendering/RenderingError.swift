@@ -35,6 +35,7 @@ public import Tagged
         case invalidRequest
         case unsupportedHardware
         case outOfMemory
+        case timedOut
         case executionFailed
     }
 

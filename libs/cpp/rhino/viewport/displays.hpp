@@ -2,7 +2,7 @@
 
 #include <array>
 #include <atomic>
-#include <bit>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -32,6 +33,8 @@ extern "C" auto CRhino2dDisplayPath_Delete(CRhino2dDisplayPath* _Nonnull path) n
 namespace rhino::viewport {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [DRAWINGS]
 
 struct Bitmap {
     std::vector<std::byte> pixels;
@@ -85,13 +88,27 @@ struct Drawing : std::variant<Bitmap, Path> {
     }
 };
 
-struct Display_registration : values::Protected_region::Retire_node {
-    std::atomic_bool live{};
+// --- [REGISTRATIONS]
 
-    static auto retire(std::shared_ptr<Display_registration> held) noexcept -> void {
-        held->live.store(false, std::memory_order_release);
-        values::Protected_region::end(std::move(held));
+struct Display_registration : values::Protected_region::Retire_node {
+    template <std::derived_from<Display_registration> Entry>
+    static auto adopt(std::shared_ptr<Entry> registration) noexcept -> std::expected<std::shared_ptr<Entry>, values::Rhino_error> {
+        return values::require(registration->callbacks.active(), values::Rhino_error::missing).transform([&registration] noexcept {
+            registration->callbacks.adopt();
+            registration->registered_.store(true, std::memory_order_release);
+            return std::move(registration);
+        });
     }
+
+    auto active(this const auto& self) noexcept -> bool { return self.registered_.load(std::memory_order_acquire) && self.callbacks.active(); }
+
+    static auto retire(std::shared_ptr<Display_registration> registration) noexcept -> void {
+        registration->registered_.store(false, std::memory_order_release);
+        values::Protected_region::end(std::move(registration));
+    }
+
+private:
+    std::atomic_bool registered_{};
 };
 
 class Realtime_engine;
@@ -109,6 +126,8 @@ struct Realtime_mode final : Display_registration {
         : callbacks{std::move(held)}, hud{shown}, fast_draw{fast}, capture_progress{captured} {}
 };
 
+// --- [STATE]
+
 struct Settings;
 
 auto restore_settings(const std::shared_ptr<Settings>& held) noexcept -> std::expected<void, values::Rhino_error>;
@@ -116,13 +135,14 @@ auto restore_settings(const std::shared_ptr<Settings>& held) noexcept -> std::ex
 struct Displays {
     static constexpr std::uint32_t pool_count{4U};
 
+    const std::stop_token closing;
     data::handles::Slot_map<std::shared_ptr<Drawing>, rhino_handle, values::Rhino_error> drawings;
     data::handles::Slot_map<std::shared_ptr<Display_registration>, rhino_handle, values::Rhino_error> registrations;
     data::handles::Slot_map<std::shared_ptr<Realtime_mode>, rhino_handle, values::Rhino_error> modes;
     data::handles::Slot_map<std::shared_ptr<Settings>, rhino_handle, values::Rhino_error> settings;
 
-    explicit Displays(std::uint32_t first_pool) noexcept
-        : drawings{first_pool}, registrations{first_pool + 1U}, modes{first_pool + 2U}, settings{first_pool + 3U} {}
+    explicit Displays(std::uint32_t first_pool, std::stop_token session = {})
+        : closing{std::move(session)}, drawings{first_pool}, registrations{first_pool + 1U}, modes{first_pool + 2U}, settings{first_pool + 3U} {}
 
     auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
         return handle.pool == drawings.serial()        ? drawings.remove(handle)
@@ -138,10 +158,6 @@ struct Displays {
 
 inline auto viewport_of(unsigned int serial) -> std::optional<CRhinoViewport&> { return values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(serial)); }
 
-inline auto viewport_of(const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error> {
-    return values::present(CRhinoViewport::FromViewportId(std::bit_cast<ON_UUID>(id)), values::Rhino_error::missing);
-}
-
 inline auto pipeline_of(const CRhinoViewport& viewport) -> std::expected<std::reference_wrapper<CRhinoDisplayPipeline>, values::Rhino_error> {
     return values::present(viewport.DisplayPipeline(), values::Rhino_error::missing);
 }
@@ -152,7 +168,7 @@ auto make_pen(const rhino_pen& pen) -> std::expected<std::unique_ptr<CRhinoDispl
 
 auto add_drawing(Displays& displays, const rhino_drawing& drawing) -> std::expected<rhino_handle, values::Rhino_error>;
 
-auto draw(Displays& displays, CRhinoDisplayPipeline& pipeline, rhino_handle drawing, const rhino_region& destination) -> std::expected<void, values::Rhino_error>;
+auto draw(const Displays& displays, CRhinoDisplayPipeline& pipeline, rhino_handle drawing, const rhino_region& destination) -> std::expected<void, values::Rhino_error>;
 
 auto draw(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_region& destination) -> std::expected<void, values::Rhino_error>;
 
@@ -166,7 +182,7 @@ auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) 
 
 auto register_mode(Displays& displays, const rhino_realtime_mode& mode, rhino_realtime_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
 
-auto set_mode_state(Displays& displays, rhino_handle mode, std::uint32_t instance, const rhino_realtime_state& stated) -> std::expected<void, values::Rhino_error>;
+auto set_mode_state(const Displays& displays, rhino_handle mode, std::uint32_t instance, const rhino_realtime_state& stated) -> std::expected<void, values::Rhino_error>;
 
 auto apply_settings(Displays& displays, const rhino_viewport_settings& settings) -> std::expected<rhino_handle, values::Rhino_error>;
 

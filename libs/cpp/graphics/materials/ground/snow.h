@@ -15,6 +15,7 @@ typedef struct ROLE(substance, 1.0F) material_snow {
     float density PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the volume that is ice as the snow lies") USUAL(0.05F, 0.5F);
     float compaction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the volume that is ice under a foot") USUAL(0.3F, 0.65F);
     float radius PARAMETER(parameter_unit_meter, 0.00001F, 0.01F, "Radius of the spheres of ice with as much surface as its grains") USUAL(0.00005F, 0.001F);
+    float sparkle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of surface grains with exposed, clear facets");
     packed_float3 dirt PARAMETER(parameter_unit_per_meter, 0.0F, 10000.0F, "Light that soot, dust and soil in it absorb per channel") USUAL(0.0F, 30.0F);
     STAGE
 } material_snow;
@@ -23,19 +24,23 @@ typedef struct ROLE(substance, 1.0F) material_snow {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_snow::operator()(const Surface_state held) const -> Surface_state {
+inline auto material_snow::operator()(const Surface_state substrate) const -> Surface_state {
     constexpr float asymmetry = 0.89F;
     constexpr float shadow = 1.5F;
-    const Surface_state fallen = held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::wear>(Dual<2>(), Dual<2>(), 0.0F) >> bed;
-    const float solid = metal::mix(density, compaction, fallen.wear);
-    const float gathered = uneven(held.stock.point, bed.patch, brownian, bed.mottle, held.stock.footprint(), branch(bed.seed, 4U));
-    const float3 absorption = float3(ice.absorption) * solid + float3(dirt) * gathered;
-    const float scattering = shadow * solid / radius * (1.0F - bed.moisture * bed.porosity);
-    const float depth = metal::max(cover.thickness + fallen.height.value, 0.0F);
-    const auto body = filled(fallen.surface, material_medium{absorption, float3(scattering), asymmetry, ice.ior, ice.dispersion}, depth);
-    const auto packed = with<&metal_surface_properties::base, &metal_surface_properties::transmission>(body, float4(body.subsurface.rgb, 1.0F), float4(body.transmission.rgb, 0.0F));
-    const auto beneath = with<&metal_surface_properties::roughness, &metal_surface_properties::ior, &metal_surface_properties::haze>(held.surface, packed.roughness, packed.ior, packed.haze);
-    return cover(held, fallen.with<&Surface_state::surface>(phase_mixed(packed, beneath, body.transmission.a)), cover.share);
+    const Surface_state deposition = substrate.with<&Surface_state::height, &Surface_state::coat, &Surface_state::wear>(Dual<2>(), Dual<2>(), 0.0F) >> bed;
+    const float ice_fraction = metal::mix(density, metal::max(density, compaction), deposition.wear);
+    const float dirt_concentration = uneven(substrate.stock.point, bed.patch, brownian, bed.mottle, substrate.stock.footprint(), branch(bed.seed, 4U));
+    const float3 absorption = float3(ice.absorption) * ice_fraction + float3(dirt) * dirt_concentration;
+    const float scattering = shadow * safe_div(ice_fraction, radius) * (1.0F - bed.moisture * bed.porosity);
+    const float depth = metal::max(cover.thickness + deposition.coat.value - substrate.coat.value * cover.leveling, 0.0F);
+    const auto body = filled(deposition.surface, material_medium{absorption, float3(scattering), asymmetry, ice.ior, ice.dispersion}, depth);
+    const auto snow = with<&metal_surface_properties::base, &metal_surface_properties::transmission>(body, float4(body.subsurface.rgb, 1.0F), float4(body.transmission.rgb, 0.0F));
+    const auto beneath = with<&metal_surface_properties::roughness, &metal_surface_properties::ior, &metal_surface_properties::haze>(substrate.surface, snow.roughness, snow.ior, snow.haze);
+    const float buried = 1.0F - metal::exp(-safe_div(depth, radius));
+    const float facet_density = safe_div(sparkle * ice_fraction * (1.0F - bed.moisture) * (1.0F - deposition.wear) * buried, M_PI_F * radius * radius);
+    const auto skin = deposition.with<&Surface_state::surface, &Surface_state::glint_density, &Surface_state::glint_roughness>(
+        phase_mixed(snow, beneath, body.transmission.a), facet_density, metal::mix(0.05F, 0.4F, bed.moisture));
+    return cover.share > 0.0F && ice_fraction > 0.0F ? cover(substrate, skin, cover.share) : substrate;
 }
 
 #endif

@@ -7,6 +7,11 @@
 #include "../structure/nap.h"
 #include "../structure/strands.h"
 
+#ifdef __METAL_VERSION__
+#include "../aggregates/matrix.h"
+#include "../structure/relief.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { material_follicle_kinds = 2, material_follicle_members = 8 };
@@ -27,7 +32,7 @@ typedef struct material_pelt {
 #ifdef __METAL_VERSION__
     auto widened(const float counted) const -> float;
 
-    auto mapped(const Surface_location at, const uint seed) const -> struct Pelted;
+    auto mapped(const Surface_location at, const uint seed) const -> struct Pelt_coordinates;
 #endif
 } material_pelt;
 
@@ -42,7 +47,7 @@ typedef struct material_rows {
 #ifdef __METAL_VERSION__
     auto laid() const -> bool { return metal::min(pitch.x, pitch.y) > 0.0F; }
 
-    auto nearest(const struct Pelted skin, const float corner, const uint seed) const -> struct Row_member;
+    auto nearest(const struct Pelt_coordinates skin, const float corner, const uint seed) const -> struct Row_element;
 #endif
 } material_rows;
 
@@ -72,7 +77,7 @@ typedef struct material_scales {
     float skin PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Half the width of the bare skin at the bottom of the fold");
     float tilt PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Standard deviation of the slope of a scale's face") USUAL(0.0F, 0.04F);
 #ifdef __METAL_VERSION__
-    auto grown(const struct Pelted at, const uint seed) const -> struct Scale_relief;
+    auto grown(const struct Pelt_coordinates coordinates, const uint seed) const -> struct Scale_relief;
 #endif
 } material_scales;
 
@@ -167,10 +172,7 @@ typedef struct ROLE(substance, 0.3F) material_reptile {
 
 #ifdef __METAL_VERSION__
 
-#include "../aggregates/matrix.h"
-#include "../structure/relief.h"
-
-struct Pelted {
+struct Pelt_coordinates {
     material_pelt body;
     Surface_location at;
     float tilt;
@@ -181,7 +183,7 @@ struct Pelted {
     auto kept() const -> float { return metal::min(width * width, 1.0F); }
 };
 
-struct Row_member {
+struct Row_element {
     Dual<2> along;
     Dual<2> across;
     Dual<2> edge;
@@ -192,14 +194,14 @@ struct Row_member {
 };
 
 struct Scale_relief {
-    Row_member member;
+    Row_element member;
     Dual<2> height;
     Dual<2> face;
     float seen;
     float bare;
 };
 
-struct Creased {
+struct Crease_relief {
     Dual<2> depth = 0.0F;
     Dual<2> edge = -FLT_MAX;
     Dual<2> most = INFINITY;
@@ -208,7 +210,7 @@ struct Creased {
     uint element = 0U;
 };
 
-struct Haired {
+struct Follicle_relief {
     Surface_location at;
     Dual<2> height = 0.0F;
     float openness = 0.0F;
@@ -217,9 +219,9 @@ struct Haired {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [SECTIONS]
+// --- [PROFILES]
 
-static inline auto folded(const Dual<2> distance, const float reach, const float fullness, const float pixel) -> Dual<2> {
+static inline auto crease_profile(const Dual<2> distance, const float reach, const float fullness, const float pixel) -> Dual<2> {
     constexpr float faded = 32.0F;
     const auto fallen = [&] { return exp(-powr(min(sqrt(squared(distance) + 0.25F * pixel * pixel) * (1.0F / reach), metal::powr(faded, 1.0F / fullness)), fullness)); };
     return metal::min(reach, fullness) > 0.0F ? fallen() : Dual<2>(0.0F);
@@ -227,19 +229,14 @@ static inline auto folded(const Dual<2> distance, const float reach, const float
 
 static inline auto unresolved(const float lost) -> Dual<2> { return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, lost}; }
 
-static inline auto dimmed(const metal_surface_properties surface, const float kept) -> metal_surface_properties {
-    const auto lit = [&](const float4 color) { return float4(color.rgb * kept, color.a); };
-    return with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::fuzz>(surface, lit(surface.base), lit(surface.subsurface), lit(surface.fuzz));
-}
-
-// --- [PELT]
+// --- [COORDINATES]
 
 inline auto material_pelt::widened(const float counted) const -> float {
     const float rate = 0.5F * flank * (2.0F + flank) / metal::max(transition, FLT_EPSILON);
     return metal::clamp(1.0F + rate * (metal::abs(counted) - breadth), 1.0F + metal::min(flank, 0.0F), 1.0F + metal::max(flank, 0.0F));
 }
 
-inline auto material_pelt::mapped(const Surface_location at, const uint seed) const -> Pelted {
+inline auto material_pelt::mapped(const Surface_location at, const uint seed) const -> Pelt_coordinates {
     constexpr uint octaves = 3U;
     const Wander lie = drift > 0.0F ? wander<octaves>(at.point, region, softness, 1.0F, at.footprint(), seed) : Wander{float4(0.0F), metal::matrix<float, 3, 4>(0.0F)};
     const float2 forward = bearing(heading);
@@ -266,9 +263,9 @@ inline auto material_pelt::mapped(const Surface_location at, const uint seed) co
     };
 }
 
-// --- [ROWS]
+// --- [CELL_PLACEMENT]
 
-inline auto material_rows::nearest(const Pelted skin, const float corner, const uint seed) const -> Row_member {
+inline auto material_rows::nearest(const Pelt_coordinates skin, const float corner, const uint seed) const -> Row_element {
     struct Candidate {
         float2 offset;
         float2 half_extent;
@@ -338,13 +335,13 @@ inline auto material_rows::nearest(const Pelted skin, const float corner, const 
 
 // --- [SCALES]
 
-inline auto material_scales::grown(const Pelted at, const uint seed) const -> Scale_relief {
-    const float pixel = at.at.footprint();
-    const Row_member member = rows.nearest(at, corner, seed);
+inline auto material_scales::grown(const Pelt_coordinates coordinates, const uint seed) const -> Scale_relief {
+    const float pixel = coordinates.at.footprint();
+    const Row_element member = rows.nearest(coordinates, corner, seed);
     const float narrow = metal::min(member.half_extent.x, member.half_extent.y);
     const float seen = noise_visibility(pixel / narrow);
     const float half_width = 0.5F * valley;
-    const Dual<2> fold = folded(max(member.edge, 0.0F), half_width * metal::exp2(-lap * member.rear) * metal::powr(M_LN2_F, -safe_div(1.0F, fullness)), fullness, pixel);
+    const Dual<2> fold = crease_profile(max(member.edge, 0.0F), half_width * metal::exp2(-lap * member.rear) * metal::powr(M_LN2_F, -safe_div(1.0F, fullness)), fullness, pixel);
     const float2 leaned = tilt * normal_quantile(member.draw.xy);
     const float2 plate = metal::saturate(1.0F - skin / member.half_extent);
     const float lost = safe_div(depth * depth, half_width * narrow) * (1.0F - noise_visibility(pixel / valley)) * pixel * pixel;
@@ -359,7 +356,7 @@ inline auto material_scales::grown(const Pelted at, const uint seed) const -> Sc
 
 // --- [CREASES]
 
-static inline auto creased(const material_creases set, const Surface_location at, const float coarseness = 1.0F) -> Creased {
+static inline auto sample_creases(const material_creases set, const Surface_location at, const float coarseness = 1.0F) -> Crease_relief {
     constexpr float2 opening_up(0.8F, 1.2F);
     constexpr uint band_octaves = 2U;
     const material_fractures lines = set.lines;
@@ -374,7 +371,7 @@ static inline auto creased(const material_creases set, const Surface_location at
     };
     const float reached = set.gathered > 0.0F ? banded() : 1.0F;
     const float least = metal::max(set.shortest * finest * coarseness * metal::exp2(set.coarsening * metal::saturate(0.5F + 0.5F * frame.gathering.standard)), FLT_EPSILON);
-    const auto met = [&](const Fracture found, const Creased held) {
+    const auto met = [&](const Fracture found, const Crease_relief held) {
         const float formed = lines.share < 1.0F ? openness(frame, found.name) : 1.0F;
         const float open = reached * formed * metal::smoothstep(opening_up.x * least, opening_up.y * least, found.length);
         const float standard = M_SQRT1_2_F * (normal_quantile(unit_draws(uint2(found.name << 16U)).x) + frame.texture);
@@ -383,19 +380,21 @@ static inline auto creased(const material_creases set, const Surface_location at
         const float reach = metal::max(metal::min(0.5F * width, found.limit), FLT_MIN);
         const Dual<2> distance = frame.measured(found.distance, found.gradient);
         const Dual<2> peak = min(open * metal::abs(set.steepness) * reach, held.most);
-        const Dual<2> section = folded(distance, reach, set.fullness, pixel);
-        return Creased{
+        const Dual<2> section = crease_profile(distance, reach, set.fullness, pixel);
+        return Crease_relief{
             max(held.depth, peak * section), open > 0.5F ? max(held.edge, -distance) : held.edge, min(held.most, peak + distance * set.ending), metal::max(held.openness, open * section.value)
         };
     };
-    const Divided<Creased> grown = lines.divisions > 0U ? network(lines, frame, Creased{}, met) : Divided<Creased>{Piece{}, Creased{}};
-    const Creased whole = fold(Steps<material_fracture_sheets>(lines.sheets), grown.state, [&](const uint generation, const Creased held) {
-        return sheets(lines, frame, generation, Creased{held.depth, held.edge, INFINITY, held.openness}, met);
+    const Divided<Crease_relief> grown = lines.divisions > 0U ? network(lines, frame, Crease_relief{}, met) : Divided<Crease_relief>{Piece{}, Crease_relief{}};
+    const Crease_relief whole = fold(Steps<material_fracture_sheets>(lines.sheets), grown.state, [&](const uint generation, const Crease_relief held) {
+        return sheets(lines, frame, generation, Crease_relief{held.depth, held.edge, INFINITY, held.openness}, met);
     });
     const float youngest = lines.aperture * metal::powr(metal::exp2(-0.5F * float(lines.divisions)), lines.scaling);
     const float lost = reached * lines.share * set.steepness * set.steepness * metal::min(youngest / finest, 1.0F) * (1.0F - noise_visibility(pixel / metal::max(youngest, FLT_MIN))) * pixel * pixel;
     return {whole.depth * metal::copysign(1.0F, set.steepness) + unresolved(lost), whole.edge, whole.most, whole.openness, noise_visibility(pixel / finest), grown.piece.identity};
 }
+
+// --- [EMBOSSING]
 
 inline auto material_emboss::operator()(const Surface_state held) const -> Surface_state {
     const float kept = 1.0F - flattening;
@@ -409,7 +408,7 @@ inline auto material_emboss::operator()(const Surface_state held) const -> Surfa
     };
     const Surface_state pressed = scales.valley * scales.fullness > 0.0F && scales.rows.laid() ? scaled() : ironed;
     const auto wrinkled = [&] {
-        const Creased found = creased(creases, held.stock);
+        const Crease_relief found = sample_creases(creases, held.stock);
         return engraved(pressed, -found.depth, found.edge, found.openness);
     };
     return creases.formed() ? wrinkled() : pressed;
@@ -417,16 +416,16 @@ inline auto material_emboss::operator()(const Surface_state held) const -> Surfa
 
 // --- [FOLLICLES]
 
-static inline auto haired(const material_follicles set, const Pelted skin, const Haired before, const uint seed) -> Haired {
+static inline auto sample_follicles(const material_follicles set, const Pelt_coordinates skin, const Follicle_relief before, const uint seed) -> Follicle_relief {
     const float pixel = skin.at.footprint();
     const float widest = metal::max(set.nodule, set.radius * (1.0F + set.slant));
     const float seen = noise_visibility(0.5F * pixel / widest);
     const float count = float(set.members);
     const auto stood = [&] {
-        const Row_member group = set.groups.nearest(skin, 0.0F, seed);
+        const Row_element group = set.groups.nearest(skin, 0.0F, seed);
         const float living = set.bald > 0.0F ? metal::smoothstep(0.0F, metal::max(set.thinning, FLT_EPSILON), skin.region - normal_quantile(set.bald)) : 1.0F;
         const uint4 words = pcg(uint4(group.element, seed, 0U, 0U));
-        return fold(Steps<material_follicle_members>(set.members), before, [&](const uint member, const Haired held) {
+        return fold(Steps<material_follicle_members>(set.members), before, [&](const uint member, const Follicle_relief held) {
             const float4 own = unit_draws(pcg(words + member));
             const float rank = float(member) - 0.5F * (count - 1.0F);
             const float2 lined(-set.arch * metal::abs(rank), rank);
@@ -445,7 +444,7 @@ static inline auto haired(const material_follicles set, const Pelted skin, const
                 const float2 mouth(radius * (1.0F + set.slant), radius);
                 const Dual<2> from = x + set.lean * swelling;
                 const Dual<2> hole = mound(from, mouth) * (set.lid > 0.0F ? 1.0F - mound(from - 2.0F * (1.0F - set.lid) * mouth.x, mouth) : Dual<2>(1.0F));
-                const Haired open{held.at, held.height - hole * (set.depth * radius * seen), metal::max(held.openness, hole.value * seen), held.raised};
+                const Follicle_relief open{held.at, held.height - hole * (set.depth * radius * seen), metal::max(held.openness, hole.value * seen), held.raised};
                 const auto swollen = [&] {
                     const float close = 1.0F / (swelling * swelling);
                     const Dual<2> within = 1.0F - exp(-squared(group.edge) * (4.0F * close));
@@ -453,7 +452,7 @@ static inline auto haired(const material_follicles set, const Pelted skin, const
                     const Dual<2> spared = -(exp(-(squared(x) + squared(y)) * close) * within);
                     const Dual<2> along = x * spared;
                     const Dual<2> across = y * spared;
-                    return Haired{
+                    return Follicle_relief{
                         {held.at.point + float3(along.value, across.value, 0.0F), held.at.dx + float3(along.slope.x, across.slope.x, 0.0F), held.at.dy + float3(along.slope.y, across.slope.y, 0.0F)},
                         open.height + mounded * (set.rise * swelling),
                         open.openness,
@@ -465,10 +464,10 @@ static inline auto haired(const material_follicles set, const Pelted skin, const
             return own.w >= set.closed && size * set.radius > 0.0F ? grown() : held;
         });
     };
-    const Haired found = seen > 0.0F ? stood() : before;
+    const Follicle_relief found = seen > 0.0F ? stood() : before;
     const float crowd = count * (1.0F - set.closed) * M_PI_F / (set.groups.pitch[0] * set.groups.pitch[1] * skin.width);
     const float2 covered = metal::min(crowd * float2(set.radius * set.radius * (1.0F + set.slant), set.nodule * set.nodule * (1.0F + set.oval)), 1.0F);
-    return with<&Haired::height>(found, found.height + skin.at.hidden(metal::dot(covered, float2(set.depth * set.depth, set.rise * set.rise)), seen));
+    return with<&Follicle_relief::height>(found, found.height + skin.at.hidden(metal::dot(covered, float2(set.depth * set.depth, set.rise * set.rise)), seen));
 }
 
 // --- [HIDE]
@@ -477,30 +476,30 @@ inline auto material_sueding::operator()(const Surface_state held) const -> Surf
     const Surface_state napped = nap(held);
     const auto raised = [&] {
         const Strand_guide lie = straight_guide(held.stock, nap.direction);
-        const Strand_sample found = fibers(matting > 0.0F ? lie.steered(undulation(held.stock, float3(nap.clump), branch(nap.seed, 3U)) * matting) : lie);
-        const float lit = 1.0F - gap * (1.0F - found.coverage() * found.order);
-        return napped.raised(found.height).with<&Surface_state::surface>(dimmed(roughened(napped.surface, found.spread, held.stock), lit));
+        const Strand_sample found = fibers(matting * nap.clump > 0.0F ? lie.steered(undulation(held.stock, float3(nap.clump), branch(nap.seed, 3U)) * matting) : lie);
+        const float lit = 1.0F - gap * (1.0F - found.coverage() * (found.order > 0.0F ? found.order : 0.5F));
+        return napped.raised(found.height).with<&Surface_state::surface, &Surface_state::local_visibility>(roughened(napped.surface, found.spread, held.stock), napped.local_visibility * lit);
     };
     return fibers.density > 0.0F ? raised() : napped;
 }
 
 inline auto material_hide::operator()(const Surface_state held) const -> Surface_state {
-    const Pelted skin = anatomy.mapped(held.stock, branch(seed, 0U));
-    const Haired hairs = fold(Steps<material_follicle_kinds>(), Haired{skin.at}, [&](const uint kind, const Haired before) {
-        return follicles[kind].members > 0U && follicles[kind].groups.laid() ? haired(follicles[kind], skin, before, branch(seed, 1U + kind)) : before;
+    const Pelt_coordinates skin = anatomy.mapped(held.stock, branch(seed, 0U));
+    const Follicle_relief hairs = fold(Steps<material_follicle_kinds>(), Follicle_relief{skin.at}, [&](const uint kind, const Follicle_relief before) {
+        return follicles[kind].members > 0U && follicles[kind].groups.laid() ? sample_follicles(follicles[kind], skin, before, branch(seed, 1U + kind)) : before;
     });
-    const Creased bent = folds.formed() ? creased(folds, hairs.at) : Creased{};
-    const Creased cells = grain.formed() ? creased(grain, hairs.at, skin.width) : Creased{};
-    const Strand_sample healed = scars.density > 0.0F ? scars(straight_guide(skin.at, 0.0F)) : empty_strands();
+    const Crease_relief bent = folds.formed() ? sample_creases(folds, hairs.at) : Crease_relief{};
+    const Crease_relief cells = grain.formed() ? sample_creases(grain, hairs.at, skin.width) : Crease_relief{};
+    const Strand_sample healed = scars(straight_guide(skin.at, 0.0F));
     const float left = healed.clear * (1.0F - sueding.sanding);
     const float open = metal::max3(bent.openness, cells.openness, hairs.openness) * left;
     const auto surface =
         with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(surfaced(body, held.surface), metal::mix(body.roughness, 1.0F, matting * open), diffuse_roughness);
     return held.raised((hairs.height - (bent.depth + cells.depth) * (1.0F - hairs.raised)) * left + healed.height)
-               .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::wear, &Surface_state::edge>(dimmed(surface, 1.0F - hairs.raised * left),
+               .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::wear, &Surface_state::edge, &Surface_state::local_visibility>(roughened(surface, healed.spread, held.stock),
                    metal::mix(1.0F - uptake, 1.0F, metal::max(open, sueding.sanding)),
                    metal::max(folds.strain * bent.openness, grain.strain * cells.openness) * left,
-                   max(cells.edge, bent.edge))
+                   max(cells.edge, bent.edge), held.local_visibility * (1.0F - hairs.raised * left))
            >> sueding;
 }
 
@@ -509,9 +508,9 @@ inline auto material_hide::operator()(const Surface_state held) const -> Surface
 inline auto material_reptile::operator()(const Surface_state held) const -> Surface_state {
     const auto scaled = [&] {
         const float pixel = held.stock.footprint();
-        const Pelted skin = anatomy.mapped(held.stock, branch(seed, 0U));
+        const Pelt_coordinates skin = anatomy.mapped(held.stock, branch(seed, 0U));
         const Scale_relief scale = scales.grown(skin, branch(seed, 1U));
-        const Row_member member = scale.member;
+        const Row_element member = scale.member;
         const auto sensed = [&] {
             const float2 center = member.half_extent * float2(organ_place) * float2(1.0F, 2.0F * member.draw.y - 1.0F);
             return mound<2>(length(member.along - center.x, member.across - center.y), organ, pixel) * -organ;
@@ -520,11 +519,11 @@ inline auto material_reptile::operator()(const Surface_state held) const -> Surf
         const Dual<2> ridge = keel > 0.0F ? mound(member.across, keel_width, pixel) * (keel * skin.kept()) : Dual<2>();
         const Dual<2> sense = member.draw.z < organ_share * float(organ > 0.0F) ? sensed() : Dual<2>();
         const Surface_location own{float3(member.along.value + member.draw.x, member.across.value + member.draw.y, 0.0F), skin.at.dx, skin.at.dy};
-        const Creased lined = wrinkles.formed() ? creased(wrinkles, own) : Creased{};
+        const Crease_relief lined = wrinkles.formed() ? sample_creases(wrinkles, own) : Crease_relief{};
 
         const auto marked = [&](const float3 bare) {
             const Surface_location middle{skin.at.point - float3(member.along.value, member.across.value, 0.0F), skin.at.dx, skin.at.dy};
-            const float distance = marking.scatter * normal_quantile(member.draw.x) - creased(marking.figure, middle).edge.value - 0.5F * marking.band;
+            const float distance = marking.scatter * normal_quantile(member.draw.x) - sample_creases(marking.figure, middle).edge.value - 0.5F * marking.band;
             const float beside = float(distance >= 0.0F && distance < marking.rim_width);
             return metal::mix(metal::mix(bare, float3(marking.rim), beside * marking.rim_strength), float3(marking.color), float(distance < 0.0F) * marking.strength);
         };

@@ -66,7 +66,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
             var scale => ColorTransform.Of([Decode, new ColorTransform.Affine(LinearTo(target, scale)), target.Encode]),
         };
 
-    internal Func<Vector4, Vector4> Transform(ColorEncoding target) {
+    public Func<Vector4, Vector4> Transform(ColorEncoding target) {
         (Func<Vector3, Vector3> light, _) = Transfer.Response(Gamut);
         (_, Func<Vector3, Vector3> signal) = target.Transfer.Response(target.Gamut);
         Matrix4x4 linear = LinearTo(target, RelativeWhite(target));

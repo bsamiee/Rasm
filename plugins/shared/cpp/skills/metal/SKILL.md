@@ -10,7 +10,7 @@ description: "Use when writing, reviewing, profiling, or debugging Metal shaders
 - [02]-[PIPELINES](references/pipelines.md): Pipeline states, archives, reflection, and forward progress
 - [03]-[TENSORS](references/tensors.md): Tensor kernels and machine learning passes
 - [04]-[FRAMEWORKS](references/frameworks.md): MPS, MPSGraph, MetalFX, Core Image, and SwiftUI shaders
-- [05]-[SHADING](references/shading.md): GPU families, composition, exact slopes, numeric modes, stencils, and exchange between threadgroups
+- [05]-[SHADING](references/shading.md): GPU families, composition, local slopes, numeric modes, stencils, and exchange between threadgroups
 - [06]-[APPEARANCE](references/appearance.md): Effect controls, distributions, materials, filter support, lighting, color, and motion
 
 Use `cpp:interoperability` for host language bindings and `cpp:testing` for GPU test oracles.
@@ -64,7 +64,7 @@ static_assert(__builtin_offsetof(Record, image) == 88 && __builtin_offsetof(Reco
 - Aligned vector fields take a type holding its own alignment, as a binding generator can drop `alignas` on a field and shift every later offset
 - For direct encoding with Tier 2 argument buffers, assign `buffer.gpuAddress` to `weights` and copy the bytes of `texture.gpuResourceID` to `image`
 - Make both referenced resources resident
-- Assertions hold on each side apart, so a library loaded beside its host carries a digest of its headers, compared before the first pipeline
+- Build the library and host from the same declarations. For separate deployments, pair host and shader by a digest of the shared headers
 
 Metal scalar and vector layouts map to these host types:
 
@@ -83,82 +83,59 @@ Metal scalar and vector layouts map to these host types:
 
 ## [03]-[SHADING_LANGUAGE]
 
-Shading code is functional and expression-oriented, with transforms in value-returning functions and entry points performing resource reads, collectives, and writes. Write each effect in this order:
-1. State the result as a function of place and pixel footprint, with no resource in its signature
+Write transforms as value-returning functions and give entry points resource reads, collectives, and writes.
+
+1. State the result as a function of position and pixel footprint. Supply samples through values or callables
 2. Name what varies and how often: compile time, pipeline, dispatch, element, or pixel. Bind each value at its own rate
 3. Return everything a consumer derives (value, slope, coverage, identity) from the one evaluation that knows it
-4. Choose the program's form by who orders its steps: a template for the library, a stitched graph for a user, a function table while it compiles
-5. Split passes where a step reads neighbors another step writes, and fuse every step between those points
-6. Count bytes per pass before arithmetic, as memory traffic outweighs most shading. Take the narrowest format its consumer accepts
-7. Draw the result at its smallest, usual, and largest size and at each control's limits, and rebuild what breaks
+4. Choose templates for fixed operations, stitching for a graph fixed at link time, and a function table for a callee selected in the shader
+5. Fuse pointwise work where saved transfers justify extra live state. Preserve observable conversions and dependencies between threadgroups
+6. Budget bytes, repeated evaluations, and live storage per pass. Choose formats that preserve range and precision
 
-Settle a language question with a short probe compiled under the project's flags, and read library declarations where the toolchain keeps them:
+Resolve language availability from the selected toolchain's declarations and flags.
 
 ```bash
 rg -n "$member" "$(xcrun metal -print-resource-dir)/include/metal"
 ```
 
-- Trust the probe over C++ knowledge. MSL takes C++17 with gaps, and accepts some calls whose arguments the device leaves undefined
 - Use `[[stitchable]]` for functions a stitching graph composes and `[[visible]]` for functions called through a `visible_function_table<Signature>`
-- Choose half precision where its range and rounding meet the error budget, then measure register pressure and occupancy
+- Choose half precision where its range and rounding meet the error budget. Check register pressure and occupancy when investigating throughput
 - Keep a function constant and the binding layout it changes together when constructing the pipeline
 
-Loops stand in one fold over a step type, which holds the most steps it takes whatever a buffer says, as a command that never ends keeps every window of the Mac from drawing:
+Bound each dispatch in the shader using the available input extent and the work limit. Saturating controls stop at their declared maximum. Complete operations carry the remaining range and state between dispatches and consume all accepted input.
 
-```metal
-template <uint Most>
-struct Steps {
-    uint count = Most;
+- Use `metal::subsat(end, first)` for an unsigned remaining count. Form a last index only for a nonempty range
+- Count nested visits across the grid, including setup, transitions and final updates. Applying the last winner can take another traversal
+- Give state-driven loops an integer bound. Under nearest-even rounding, `t += 1` stops moving a `half` at 2¹¹ and a `float` at 2²⁴
 
-    constexpr Steps() = default;
-    explicit constexpr Steps(const uint wanted) : count(wanted < Most ? wanted : Most) {}
-};
-
-template <uint Most, typename State, typename Step>
-static inline auto fold(const Steps<Most> steps, const State start, const Step step) -> State {
-    State state = start;
-    for (uint index = 0U; index < steps.count; ++index) { state = step(index, state); }
-    return state;
-}
-
-static inline auto coverage(const device float* const samples, const uint count) -> float {
-    return fold(Steps<256U>(count), 0.0F, [&](const uint index, const float sum) { return sum + samples[index]; });
-}
-```
-
-- Counts from a buffer, texture, or function constant enter through `Steps<Most>(count)`, as a record at a wrong offset holds billions
-- `subsat(end, first)` stops at 0, where `end - first` and `count - 1U` wrap near 2³² for an empty or reversed range
-- Limits of nested loops multiply with each other and the thread count, so their product decides each one
-- Loops ending on a state (`while (t < far)`) take a limit as well, as `t += 1` stops moving a `half` at 2¹¹ and a `float` at 2²⁴
-- Endless loops are undefined in MSL, so the compiler can delete one and the bounds checks around it
-
-Partitions reserve a contiguous range per SIMD-group at each end of the output, so every thread writes once. Initialize both counters to zero, size the output to the exact 1D grid, and synchronize before consuming the result. The order of SIMD-group reservations is unspecified.
+This partition reserves space at both ends of a disjoint output. Initialize both counters to zero, dispatch an exact 1D grid over the input and order consumers after the writes. SIMD groups reserve in unspecified order. Use a global prefix scan when order must survive.
 
 ```metal
 [[kernel]] void partition_live(const device float4* items [[buffer(0)]],
                                device float4* partitioned [[buffer(1)]],
-                               device atomic_uint* ends [[buffer(2)]],
+                               device metal::atomic_uint* ends [[buffer(2)]],
                                uint index [[thread_position_in_grid]],
                                uint count [[threads_per_grid]]) {
     const float4 item = items[index];
     const bool kept = item.w > 0.0F;
     const uint2 sides = uint2(uint(kept), uint(!kept));
-    const uint2 totals = simd_sum(sides);
-    const uint2 ranks = simd_prefix_exclusive_sum(sides);
-    const uint2 starts = simd_broadcast_first(simd_is_first() ? uint2(atomic_fetch_add_explicit(&ends[0], totals.x, memory_order_relaxed),
-                                                                      atomic_fetch_add_explicit(&ends[1], totals.y, memory_order_relaxed))
-                                                              : uint2(0U));
+    const uint2 totals = metal::simd_sum(sides);
+    const uint2 ranks = metal::simd_prefix_exclusive_sum(sides);
+    const auto reserve = [&](const uint side) { return metal::atomic_fetch_add_explicit(&ends[side], totals[side], metal::memory_order_relaxed); };
+    const uint2 starts = metal::simd_broadcast_first(metal::simd_is_first() ? uint2(reserve(0U), reserve(1U)) : uint2(0U));
     partitioned[kept ? starts.x + ranks.x : count - 1U - (starts.y + ranks.y)] = item;
 }
 ```
 
-- Whole-group collectives run before divergent branches. A reduction inside a branch includes only active lanes
+- A SIMD reduction includes only participating lanes. Compute whole-group results before divergent branches or after reconvergence
 - Mask `simd_ballot` to `[[threads_per_simdgroup]]` before counting votes or selecting broadcast lanes. Bits above the group width are undefined
-- Kernels sizing arrays by their group state `[[required_threads_per_threadgroup(X, Y, Z)]]`, as a maximum lets a smaller group compute wrong values
+- Declare `[[required_threads_per_threadgroup(X, Y, Z)]]` when the algorithm requires that shape. A maximum allows smaller groups
 - Preserve a pipeline's nonzero `requiredThreadsPerThreadgroup` in every dimension, including indirect dispatches
-- Size flexible groups from the pipeline's `threadExecutionWidth`, `maxTotalThreadsPerThreadgroup`, and scratch requirements
+- Size flexible groups from execution width, pipeline and device limits, scratch and work per lane
+- For one group visiting N items at most K per lane, require at least `ceil(N/K)` lanes or change the traversal. Two groups elect two winners
+- To elect one global winner across groups, reduce their candidates with the same tie break before the next dependent step
 - Dispatch independent elements with `dispatchThreads:threadsPerThreadgroup:` where the device supports nonuniform groups
-- Dispatch whole groups for fixed tiles and scans. Give inactive lanes the reduction identity and suppress their output writes
+- Dispatch whole groups for fixed tiles and scans. Give padding threads the reduction identity and suppress their invalid loads and stores
 - For cooperative tile loads, stride by the actual `threads_per_threadgroup` at grid edges and keep every thread reaching each `threadgroup_barrier`
 - Lanes waiting on a lock can stall its holder. Prefer separate dispatches with barriers over cross-group spinning
 
@@ -196,51 +173,39 @@ xcrun metal-objdump -h -s --section=__compute "$kernel.gpu"
 |  [01]   | Own compute and render passes, tensors, machine learning passes | `MTL4CommandQueue` |
 |  [02]   | Core Image and framework encoders taking `MTLCommandBuffer`     | `MTLCommandQueue`  |
 
-- Order cross-queue dependencies with an `MTLSharedEvent`. On `MTL4CommandQueue`, place `signalEvent:value:` and `waitForEvent:value:` between commits
+- Use `MTLEvent` between queues on one device and `MTLSharedEvent` for CPU, cross-device or cross-process synchronization
+- On `MTL4CommandQueue`, place `signalEvent:value:` and `waitForEvent:value:` between commits
 - Retain resources and keep their allocations resident until `MTL4CommandQueue` work completes
 - Encode barriers or fences for conflicting accesses within an `MTL4CommandQueue`
 
 ## [06]-[LONG_WORK_AND_FAULTS]
 
-Every app and the window server share one GPU, so the display waits behind a long command buffer. Metal cancels no committed buffer, macOS can let an endless kernel run on, and killing its process can leave it running until a restart, so limits act before the commit:
-- Split long work over command buffers shorter than a display refresh, as dispatches within one buffer share its time limit
-- Submit the smallest unit first, then size each buffer from the GPU interval in the last feedback, under a fixed limit
-- Cut one heavy dispatch into tiles spread over buffers, as a dispatch longer than the display waits fails in a buffer of its own
-- Clamp settings that multiply work (samples, iterations, substeps) where the host builds their record as well as in the shader
-- Copy indirect dispatch counts through a kernel that writes 0 for a grid past its limit, as the GPU runs whatever their buffer holds
-- Bound each CPU wait (`waitUntilSignaledValue:timeoutMS:`) and return an error its caller sees
-- Time the oldest unfinished commit on a dispatch timer and give the device up after 3 seconds, as the window server waits 5
-- Start that time once a commit becomes the oldest, as a queue of short buffers outlasts 3 seconds while each one runs well
-- Wait for an event on the host and commit after it, as a buffer waiting on one counts as running
+Long commands delay competing GPU work, including display rendering. Bound work before committing, as committed buffers can outlive their CPU waiter.
 
-`MTL4CommitFeedback.error` reads `MTL4CommandQueueErrorTimeout` for every fault, so walk `underlyingErrors` to the code of domain `IOGPUCommandQueueErrorDomain`:
+- Size commits from the execution budget and observed GPU intervals. A commit interval can span many overlapping dispatches
+- For unfamiliar divisible work, estimate cost from a small legal partition. Keep indivisible operations whole
+- Split independent regions with their origins and input margins. Preserve order and collective scope wherever partial results must compose
+- Reject work the operation cannot represent before submission. Derive indirect launch counts from the bounded work they describe
+- Keep the caller's deadline across waits. A separate no-progress timer can start when a commit becomes the oldest outstanding one
+- A timeout ends the wait. Keep submitted allocations, allocator storage and callback state alive until their last use
+- When an external dependency can exceed a queue wait's limit, submit after that dependency signals
 
-| [INDEX] | [CODE]            | [FAULT]                                                        | [ANSWER]                                      |
-| :-----: | :---------------- | :------------------------------------------------------------- | :-------------------------------------------- |
-|  [01]   | 2, 3, 14          | Timeout, hang, display kept waiting                            | Smaller work, or none until its input changes |
-|  [02]   | 4                 | Submissions refused after repeated faults                      | GPU work of the process ends                  |
-|  [03]   | 5                 | Discarded beside a fault of other work                         | Same work submitted again                     |
-|  [04]   | 8                 | Out of memory                                                  | Caches freed, then one smaller attempt        |
-|  [05]   | 9, 10, 11, 16, 17 | Invalid resource or input, address, protection, or stack fault | Shader withdrawn and logged as a defect       |
-
-- One commit can hold a hang and buffers discarded behind it, so its work is blameless only where every leaf reads 5
-- Failed and refused work can leave its events unsignaled, so its feedback stores the error, then the CPU signals each event a waiter needs
+Read `MTL4CommitFeedback.error` and its underlying errors for faults from any buffer in the commit. Return failures to CPU waiters through feedback, since GPU events can remain unsignaled. Choose recovery from the documented error and the operation's state.
 
 ## [07]-[VALIDATION]
 
-Run shader tests under both validation layers, then without them:
+API Validation diagnoses host encoding faults such as invalid bindings and launch dimensions. Shader Validation instruments shader execution to diagnose faults such as out-of-bounds accesses and nonresident resources. Instrumentation changes shader work and can change the failure. Ordering mistakes, partial-group errors, and NaN propagation can survive both layers.
+
+For a failure investigation that needs both layers and a stop at the first reported shader fault, launch the affected program with these options.
 
 ```bash
 MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 \
     MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 "$program"
 ```
 
-- API Validation checks host encoding, including invalid bindings and launch dimensions
-- Shader Validation instruments out-of-bounds accesses and use of nonresident resources
 - With `MTL_SHADER_VALIDATION_DEFAULT_STATE=none`, opt pipelines in through `MTL4PipelineOptions.shaderValidation`
 - `MTL_SHADER_VALIDATION_ENABLE_PIPELINES` selects labels or UIDs. Read `shaderValidation` on the compiled state for the effective setting
 - Line tables map Shader Validation reports to source. Shader Validation zero-fills invalid reads and drops writes by default
-- Ordering errors, partial-group mistakes, and NaN propagation can survive both validation layers
 - `MTL_HUD_ENABLED=1` displays runtime GPU metrics during interactive profiling
 
 ## [08]-[CAPTURES_AND_LOGGING]

@@ -10,7 +10,6 @@
 #include "rhino/headless_document.hpp"
 #include "rhino/library_session.hpp"
 #include "rhino/render/contents.h"
-#include "rhino/session/display.h"
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/events.h"

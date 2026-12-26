@@ -324,46 +324,50 @@ struct Stamps {
     auto painted(const float4 under, const Sprite sprite, const Tint tint, const float4 ink) const -> float4 {
         struct Tap {
             float2 local;
+            float size;
             uint place;
             uint tap;
             uint count;
         };
 
         const uint steps = metal::max(sprite.drawn.program.count, 1U);
+        const bool programmed = sprite.drawn.program.count > 0U;
         metal::array<Field_sample, most> fields;
         metal::array<float2, most> slopes;
         metal::array<float2, most> covers;
-        metal::array<Stamp, most> placed;
+        metal::array<float2, most> offsets;
         each(Steps<most>(count()), [&](const uint rank) {
-            placed[place(rank)] = sprite.carried(latest[place(rank)]);
-            fields[place(rank)] = field_empty();
-            slopes[place(rank)] = float2(0.0F);
+            const uint at = place(rank);
+            offsets[at] = sprite.carried(latest[at]).offset;
+            fields[at] = field_empty();
+            slopes[at] = float2(0.0F);
         });
         const auto opened = [&](const uint group) {
             constexpr metal::array<float2, taps> beside{{float2(0.0F), float2(0.5F, 0.0F), float2(-0.5F, 0.0F), float2(0.0F, 0.5F), float2(0.0F, -0.5F)}};
             const uint at = place(count() - 1U - group / taps);
             const uint tap = group % taps;
-            const Facing facing(placed[at].attitude, sprite.drawn.thinness);
-            return Tap{facing.local(placed[at].offset + sprite.pixel * beside[tap]), at, tap, tap == 0U || !facing.upright() ? steps : 0U};
+            const Facing facing(latest[at].attitude, sprite.drawn.thinness);
+            const float size = sprite.outer_size(latest[at].element);
+            const float2 local = facing.local(offsets[at] + sprite.pixel * beside[tap]);
+            return Tap{programmed ? local * sprite.drawn.radius / size : local, size, at, tap, tap == 0U || !facing.upright() ? steps : 0U};
         };
         fold_groups(Steps<most_steps>(), count() * taps, Field_stack<>{sprite.outline}, opened, [&](const Tap tap, const uint step, const Field_stack<> held) {
-            const float size = sprite.outer_size(placed[tap.place].element);
-            const bool programmed = sprite.drawn.program.count > 0U;
             const Field_stack<> begun = step == 0U ? Field_stack<>{sprite.outline} : held;
-            const Field_stack<> stack = programmed ? begun.stepped(tap.local * sprite.drawn.radius / size) : begun;
+            const Field_stack<> stack = programmed ? begun.stepped(tap.local) : begun;
             const auto closed = [&] {
-                const Field_sample field = programmed ? stack.samples[0] : sprite.disc(tap.local, size);
+                const Field_sample field = programmed ? stack.samples[0] : sprite.disc(tap.local, tap.size);
                 const float side = (tap.tap & 1U) != 0U ? field.distance : -field.distance;
                 const float2 slope = tap.tap < 3U ? float2(side, 0.0F) : float2(0.0F, side);
                 fields[tap.place] = tap.tap == 0U ? field : fields[tap.place];
-                slopes[tap.place] += tap.tap == 0U ? float2(0.0F) : (programmed ? size / sprite.drawn.radius : 1.0F) * slope;
+                slopes[tap.place] += tap.tap == 0U ? float2(0.0F) : (programmed ? tap.size / sprite.drawn.radius : 1.0F) * slope;
                 return stack;
             };
             return step + 1U == steps ? closed() : stack;
         });
         const auto shape = [&](const uint at) {
-            const bool upright = Facing(placed[at].attitude, sprite.drawn.thinness).upright();
-            return sprite.shaped(placed[at], fields[at], upright ? 1.0F : metal::max(metal::length(slopes[at]) / sprite.pixel, 1.0F));
+            const Stamp placed = with<&Stamp::offset>(latest[at], offsets[at]);
+            const bool upright = Facing(placed.attitude, sprite.drawn.thinness).upright();
+            return sprite.shaped(placed, fields[at], upright ? 1.0F : metal::max(metal::length(slopes[at]) / sprite.pixel, 1.0F));
         };
         const uint2 rough = fold(Steps<most>(count()), uint2(~0U), [&](const uint rank, const uint2 held) {
             const uint at = place(rank);
@@ -374,7 +378,7 @@ struct Stamps {
         each(Steps<most_rough>(), [&](const uint index) { rough[index] < most ? void(covers[rough[index]] = shape(rough[index]).rough()) : void(); });
         return fold(Steps<most>(count()), under, [&](const uint rank, const float4 held) {
             const uint at = place(rank);
-            const Scattered element = placed[at].element;
+            const Scattered element = latest[at].element;
             return sprite.laid(held, sprite.stamped(element, covers[at], tint(element.draw.x), ink));
         });
     }

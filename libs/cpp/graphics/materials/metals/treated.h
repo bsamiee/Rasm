@@ -55,12 +55,11 @@ inline auto material_glow::operator()(const Surface_state held) const -> Surface
 }
 
 inline auto material_treated_metal::operator()(const Surface_state held) const -> Surface_state {
-    const auto ground = [&](const Surface_state at) { return at >> metal; };
-    const Leveled_ground under = leveled(held, coating.film.leveling, ground(held), ground);
-    const Surface_state coated = coating.film.thickness > 0.0F ? coating.over(under.bare, under.broad, under.bare) : under.bare;
+    const Surface_state bare = held >> metal;
+    const Surface_state coated = bare >> coating;
     const auto scored = [&] {
         const Strand_sample cut = scores(straight_guide(coated.stock, 0.0F));
-        return coated.replaced(under.bare.surface, cut.coverage(), held.constituent).raised(cut.height);
+        return coated.replaced(bare.surface, cut.coverage(), held.constituent).raised(cut.height);
     };
     return (scores.density > 0.0F ? scored() : coated) >> glow;
 }

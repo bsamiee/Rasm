@@ -13,27 +13,58 @@
         "name": "corrugated-rust",
         "title": "Rusted Corrugated Metal_11651_Poliigon",
         "width": 2.5,
-        "missing": "The rust stands where the profile bends, so a surface without its measured relief cannot place it",
         "formed": [
             { "stage": "spangle", "base": "regular" },
-            { "stage": "profile", "base": "trapezoidal", "pitch": 0.25, "fasteners": { "radius": 0.01 } },
-            { "stage": "corrosion", "base": "pitted_rust", "age": 2, "system": { "attack": { "preference": { "pit": 6, "reach": 0.04 }, "sites": { "delay": 40 } } } }
+            { "stage": "profile", "base": "trapezoidal", "pitch": 0.25, "fasteners": { "radius": 0.01 } }
+        ],
+        "weathered": [
+            { "stage": "weathering", "base": "wall_rain", "weather": { "drift": [0.18, 1.0] }, "run": 0.0 },
+            { "stage": "corrosion", "base": "pitted_rust", "age": 2, "system": { "attack": { "preference": { "pit": 4.0, "runoff": 3.0, "moisture": 2.0, "reach": 0.025 }, "sites": { "delay": 18 } } } },
+            { "stage": "weathering", "base": "wall_rain", "weather": { "drift": [0.18, 1.0] }, "run": 0.23 },
+            { "stage": "leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 2.0 }
         ]
     },
     {
         "name": "peeling-paint-rust",
         "title": "Peeling Paint Rusted Metal_11280_Poliigon",
         "width": 2.5,
-        "missing": "Two older coats, blue and yellow, showing at the edges of the white one: `material_paint` holds a primer and one color",
         "formed": [
+            { "stage": "alloy", "base": "carbon_steel" },
+            { "stage": "finish", "base": "rolled" },
+            { "stage": "corrosion", "base": "pitted_rust", "age": 4.0, "name": "old_steel" },
+            { "stage": "coating", "base": "enamel", "film": { "colorants": [{ "pigment": "pigment_yellow_ochre", "share": 0.25 }], "roughness": 0.63 }, "loss": { "dose": 6.0 } },
             {
-                "stage": "painted_metal",
-                "base": "peeling_steel",
-                "paint": { "color": { "film": { "colorants": [{ "name": "phthalo_green", "pigment": "pigment_titanium_white", "share": 0.15 }, { "name": "iron_oxide_yellow", "pigment": "pigment_yellow_ochre", "share": 0.02 }, { "share": 0.0015 }], "roughness": 0.6 } } },
-                "failure": { "sites": { "spacing": 0.3, "delay": 14, "speed": 0.012, "raggedness": 1.0 }, "preference": { "clustering": 1.4, "cluster": 0.6 } },
-                "leaks": { "thickness": 0 },
-                "age": 22
+                "stage": "coating",
+                "base": "enamel",
+                "name": "blue_enamel",
+                "film": {
+                    "colorants": [
+                        { "pigment": "pigment_phthalo_blue", "share": 0.15 },
+                        { "pigment": "pigment_titanium_white", "share": 0.05 }
+                    ],
+                    "roughness": 0.57
+                },
+                "loss": { "dose": 3.5, "fronts": { "seed": 65 } }
             }
+        ],
+        "weathered": [
+            { "stage": "weathering", "base": "wall_rain", "run": 0.0 },
+            {
+                "stage": "coating",
+                "base": "enamel",
+                "film": {
+                    "colorants": [
+                        { "pigment": "pigment_titanium_white", "share": 0.15 },
+                        { "pigment": "pigment_yellow_ochre", "share": 0.008 }
+                    ],
+                    "roughness": 0.6
+                },
+                "loss": { "dose": 2.0, "fronts": { "preference": { "shade": -1.2, "runoff": 1.2 }, "seed": 71 }, "rolling": 0.00025 }
+            },
+            { "stage": "stripping", "with": "blue_enamel", "depth": 0.00027, "share": { "least": 0.0, "most": 1.0, "field": { "kind": "noise", "scale": 0.16, "octaves": 4, "seed": 78, "least": 0.08, "most": 0.36 } }, "polish": 0.16 },
+            { "stage": "stripping", "with": "old_steel", "depth": 0.00042, "share": { "least": 0.0, "most": 1.0, "field": { "kind": "noise", "scale": 0.041, "octaves": 4, "seed": 79, "least": 0.23, "most": 0.43 } }, "polish": 0.13 },
+            { "stage": "weathering", "base": "wall_rain" },
+            { "stage": "leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 2.0 }
         ]
     },
     {
@@ -89,13 +120,37 @@
         "width": 2.7,
         "formed": [
             {
-                "stage": "painted_metal",
-                "base": "peeling_steel",
-                "paint": { "color": { "film": { "colorants": [{ "name": "phthalo_green", "pigment": "pigment_titanium_white", "share": 0.15 }, { "name": "iron_oxide_yellow", "pigment": "pigment_yellow_ochre", "share": 0.06 }, { "share": 0.004 }], "roughness": 0.6 } } },
-                "failure": { "sites": { "spacing": 0.05, "delay": 70, "speed": 0.0015, "generations": 4 }, "preference": { "clustering": 1.6, "cluster": 0.6 } },
-                "leaks": { "run": { "length": 0.05, "spreading": 0.08, "width": 0.005 } },
-                "age": 9
+                "stage": "profile",
+                "base": "lapped_plates",
+                "sheet_width": 1.65,
+                "sheet_length": 2.55,
+                "pitch": 1.65,
+                "gauge": 0.0018,
+                "side_lap": 0.03,
+                "end_lap": 0.045,
+                "fasteners": { "base": "pan_screws", "place": 0.01, "radius": 0.011, "spacing": 0.45, "wander": 0.001 }
             }
+        ],
+        "weathered": [
+            { "stage": "weathering", "base": "wall_rain", "run": 0.0 },
+            {
+                "stage": "painted_metal",
+                "base": "scored_enamel",
+                "paint": {
+                    "color": {
+                        "film": {
+                            "colorants": [
+                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.14 },
+                                { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.052 },
+                                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.029 }
+                            ]
+                        }
+                    }
+                },
+                "age": 9
+            },
+            { "stage": "weathering", "base": "wall_rain", "run": 0.23, "reach": 0.065, "weather": { "mobility": 0.0 } },
+            { "stage": "leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 6.0, "thickness": 9e-6 }
         ]
     },
     {

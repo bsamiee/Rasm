@@ -309,8 +309,9 @@ auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selec
                     state, list, evaluation, evaluation.view, frame.at, pipeline, indices_of(parts_of(list, selection)), selection, values::borrowed(interactive || output ? &list : nullptr));
                 const auto result = departed ? painted : departed;
                 with_depth(pipeline, Occlusion::front, [&] { draw_labels(list, evaluation, pipeline, selection, frame.at); });
-                const auto shown = interactive ? result.transform([&] { publish(list, evaluation); }) : result;
-                const auto animation = interactive ? next_redraw(state, list, evaluation, pipeline) : std::nullopt;
+                const bool current = interactive && list.registration.active();
+                const auto shown = current ? result.transform([&] { publish(list, evaluation); }) : result;
+                const auto animation = current ? next_redraw(state, list, evaluation, pipeline) : std::nullopt;
                 std::ranges::for_each(animation, [&state](const Redraw& next) {
                     state.animated = next.request;
                     next.window.get().Redraw(next.request.hint);
@@ -329,7 +330,7 @@ auto List_access::draw(CRhinoDisplayPipeline& pipeline, const Selection& selecti
 }
 
 auto draw_list(Scene& state, rhino_handle handle, CRhinoDisplayPipeline& target, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
-    return state.lists.find(handle).and_then([&](const std::shared_ptr<List>& held_list) { return draw(*held_list, state, target, Selection{}, now); });
+    return state.lists.copy(handle).and_then([&](const std::shared_ptr<List>& held_list) { return draw(*held_list, state, target, Selection{}, now); });
 }
 
 }

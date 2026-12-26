@@ -13,17 +13,14 @@
 #include <limits>
 #include <numbers>
 #include <ranges>
-#include <span>
 #include <string>
 #include <tuple>
 #include <utility>
-#include <vector>
 
 #include "catch2/tolerance.hpp"
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/imaging/color/luts.h"
 #include "graphics/imaging/color/transfers.h"
 }
 
@@ -67,6 +64,8 @@ auto gray_transfer(std::string function, const auto& parameters, const auto& lev
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [PQ]
+
 TEST_CASE("ST 2084 maps absolute luminance to the same PQ signal at every reference white", "[gpu][color]") {
     const auto white = GENERATE(100.0F, 203.0F);
     const auto inverted = GENERATE(0U, 1U);
@@ -92,6 +91,8 @@ TEST_CASE("ST 2084 holds light and signal past its range at the 10000-nit peak",
         Catch::Matchers::RangeEquals(std::views::repeat(gray(inverted == 0 ? 1.0 : pq_peak / double(white)), beyond.size()) | std::views::join, test::Tolerance{.absolute = 1e-9, .relative = 2e-4}));
 }
 
+// --- [HLG]
+
 TEST_CASE("The BT.2100 HLG display gain follows scene luminance with black adjustment in signal space", "[gpu][color]") {
     const auto peak = GENERATE(500.0F, 1000.0F, 2000.0F);
     const auto black = GENERATE(0.0, 0.005);
@@ -111,38 +112,24 @@ TEST_CASE("The BT.2100 HLG display gain follows scene luminance with black adjus
         const double gain = luminance > 0.0 ? std::pow(luminance, gamma - 1.0) * double(peak) / double(white) : 0.0;
         return std::array{float(red * gain), float(green * gain), float(blue * gain), signal[3]};
     };
-    const auto affine = [](double gain, double offset) static {
-        const auto scale = static_cast<float>(gain);
-        const auto bias = static_cast<float>(offset);
-        return Instruction<Affine_parameters>{.parameters = {.matrix = {.rows = {{scale, 0, 0, 0}, {0, scale, 0, 0}, {0, 0, scale, 0}, {bias, bias, bias, 1}}}}};
-    };
-
-    const struct {
-        Instruction<Affine_parameters> before;
-        Instruction<Transfer_hlg_parameters> transfer;
-        Instruction<Affine_parameters> after;
-    } steps{
-        .before = inverted != 0U ? affine(span, lift) : affine(1.0, 0.0),
-        .transfer = {.parameters = {.transfer = {.inverted = inverted}, .range = {.white = white, .peak = peak}, .luminance = luma}},
-        .after = inverted != 0U ? affine(1.0, 0.0) : affine(1.0 / span, -lift / span)
-    };
-
+    const Transfer_hlg_parameters settings{.transfer = {.inverted = inverted}, .range = {.white = white, .peak = peak}, .luminance = luma, .black = static_cast<float>(black)};
     const auto display = std::apply([&](const auto&... signal) { return std::array{displayed(signal)...}; }, signals);
     const auto& input = inverted == 0U ? display : signals;
-    const auto actual =
-        with_image(input.size(), 1U, [&](const Image& image) { return image.color_program(std::vector<std::string>{"affine", "transfer_hlg", "affine"}, image.uniform(steps), std::span{input}); });
+    const auto actual = transform_row("transfer_hlg", settings, input);
     CAPTURE(peak, black, inverted);
     const auto& expected = inverted == 0U ? signals : display;
     CHECK_THAT(actual | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{.absolute = 2e-6, .relative = 2e-5}));
 }
 
 TEST_CASE("HLG decodes negative signal channels to black", "[gpu][color]") {
-    const Transfer_hlg_parameters settings{.transfer = {.inverted = 1}, .range = {.white = 200, .peak = 1000}, .luminance = {.x = 0.2627F, .y = 0.6780F, .z = 0.0593F}};
+    const Transfer_hlg_parameters settings{.transfer = {.inverted = 1}, .range = {.white = 200, .peak = 1000}, .luminance = {.x = 0.2627F, .y = 0.6780F, .z = 0.0593F}, .black = 0.0F};
     const auto actual = transform_row("transfer_hlg", settings, std::views::single(std::array{-0.25F, 0.5F, 0.5F, 1.0F})).front();
     const double scene = hlg_scene(0.5);
     const double level = scene * std::pow((0.6780 + 0.0593) * scene, 0.2) * 1000 / 200;
     CHECK_THAT(actual, Catch::Matchers::RangeEquals(std::array{0.0, level, level, 1.0}, test::Tolerance{.absolute = 2e-6, .relative = 2e-5}));
 }
+
+// --- [ACES]
 
 TEST_CASE("ACEScc joins the linear toe to the exposure scale and caps decoded light at half precision", "[gpu][color]") {
     const auto inverted = GENERATE(0U, 1U);
@@ -170,6 +157,8 @@ TEST_CASE("An absent ACEScc channel stays absent without poisoning the other cha
     CHECK_THAT((std::array{actual[0], actual[2]}), Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 1e-7, .relative = 2e-5}));
 }
 
+// --- [CAMERA_LOG]
+
 TEST_CASE("Camera log joins the linear segment at the declared slope and exposure", "[gpu][color]") {
     const auto inverted = GENERATE(0U, 1U);
     constexpr std::array lights{-0.5, 0.0, 0.4999, 0.5, 0.5001, 1.5};
@@ -189,6 +178,8 @@ TEST_CASE("Camera log joins the linear segment at the declared slope and exposur
     const auto sample = [&](double value) { return inverted == 0 ? std::pair{value, signal(value)} : std::pair{signal(value), value}; };
     gray_transfer("log", settings, lights, sample, {.absolute = 2e-6, .relative = 2e-5});
 }
+
+// --- [POWER_CURVES]
 
 TEST_CASE("The quadratic exponent extends negative light by clamping, reflection or pass through and joins its tangent toe", "[gpu][color]") {
     const auto [mirror, pass] = GENERATE(table<std::uint32_t, std::uint32_t>({{0, 0}, {1, 0}, {0, 1}}));

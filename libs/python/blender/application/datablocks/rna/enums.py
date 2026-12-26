@@ -1,16 +1,17 @@
 """Static and dynamic Blender enum items derived from RNA, typed enums, and tagged union cases."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 import enum
-from functools import reduce
+from functools import cache, reduce
 import inspect
-from typing import get_args, overload, TypeAliasType
+from types import MappingProxyType
+from typing import get_args, get_origin, overload, TypeAliasType
 import zlib
 
 import bpy
 import numpy
 
-from rasm.records.fields import label
+from rasm.records.fields import Case, label
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -90,9 +91,15 @@ def titled(kind: type, /) -> str:
     return label(kind.__name__)
 
 
+@cache
+def case_types(union: TypeAliasType, /) -> Mapping[str, type[Case]]:
+    """Tagged record classes by enum identifier, in declaration order."""
+    return MappingProxyType({str(case.__struct_config__.tag): case for kind in get_args(union.__value__) for case in (get_origin(kind) or kind,)})
+
+
 def case_choices(union: TypeAliasType) -> tuple[EnumItem, ...]:
     """Returns `choices` over a tagged union alias's cases: tag text as identifier, class name in `titled` words as name, docstring as description."""
-    return choices((str(case.__struct_config__.tag), titled(case), inspect.getdoc(case) or "") for case in get_args(union.__value__))
+    return choices((tag, titled(case), inspect.getdoc(case) or "") for tag, case in case_types(union).items())
 
 
 def enum_choices(kind: type[enum.Enum], /) -> tuple[EnumItem, ...]:
@@ -106,4 +113,4 @@ def enum_choices(kind: type[enum.Enum], /) -> tuple[EnumItem, ...]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["EnumItem", "EnumRow", "IconedItem", "case_choices", "choices", "enum_choices", "flagged", "offered", "titled"]
+__all__ = ["EnumItem", "EnumRow", "IconedItem", "case_choices", "case_types", "choices", "enum_choices", "flagged", "offered", "titled"]

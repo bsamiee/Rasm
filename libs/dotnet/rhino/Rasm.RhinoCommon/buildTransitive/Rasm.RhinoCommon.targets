@@ -86,15 +86,12 @@
     <ItemGroup Label="Rhino Icons">
         <_IconTone Include="$(_IconDir)light.css" Color="$(RhinoIconColor)" Condition="'@(RhinoIcon)' != ''" />
         <_IconTone Include="$(_IconDir)dark.css" Color="$(RhinoIconDarkColor)" Condition="'@(RhinoIcon)' != ''" />
-        <RhinoIcon Update="@(RhinoIcon)" Master="%(FullPath)" />
-        <_ThemedIcon Include="@(RhinoIcon->'$(_IconDir)%(Filename)%(Extension)')" Stylesheet="$(_IconDir)light.css" />
-        <_ThemedIcon Include="@(RhinoIcon->'$(_IconDir)%(Filename)_darkmode%(Extension)')" Stylesheet="$(_IconDir)dark.css" />
-        <_ResourceIcon Include="@(RhinoIcon->'$(_IconDir)icons/%(Filename)%(Extension)')" Stylesheet="$(_IconDir)light.css" />
-        <_ResourceIcon Include="@(RhinoIcon->'$(_IconDir)icons/%(Filename).dark%(Extension)')" Stylesheet="$(_IconDir)dark.css" />
-        <_ThemedIcon Include="@(_ResourceIcon)" />
-        <EmbeddedResource Include="@(_ThemedIcon)" Exclude="@(_ResourceIcon)" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
-        <EmbeddedResource Include="@(_ResourceIcon)" LogicalName="icons/%(Filename)%(Extension)" WithCulture="false" />
-        <FileWrites Include="@(_ThemedIcon);@(_IconTone)" />
+        <_ThemedIcon Include="@(RhinoIcon)" Stylesheet="$(_IconDir)light.css" Painted="$(_IconDir)%(Filename)%(Extension)" ResourcePath="$(_IconDir)icons/%(Filename)%(Extension)" />
+        <_ThemedIcon Include="@(RhinoIcon)" Stylesheet="$(_IconDir)dark.css" Painted="$(_IconDir)%(Filename)_darkmode%(Extension)" ResourcePath="$(_IconDir)icons/%(Filename).dark%(Extension)" />
+        <_PaintedIcon Include="@(_ThemedIcon->'%(Painted)')" />
+        <EmbeddedResource Include="@(_PaintedIcon)" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
+        <EmbeddedResource Include="@(_PaintedIcon->'%(ResourcePath)')" LogicalName="icons/%(Filename)%(Extension)" WithCulture="false" />
+        <FileWrites Include="@(_PaintedIcon);@(_PaintedIcon->'%(ResourcePath)');@(_IconTone)" />
         <NxRuntimeInput Include="usvg --version" Condition="'@(_ThemedIcon)' != ''" />
     </ItemGroup>
 
@@ -115,8 +112,13 @@
         <WriteLinesToFile File="%(_IconTone.FullPath)" Lines="svg { color: %(_IconTone.Color) } $(_IconParts)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
-    <Target Name="PaintIcons" BeforeTargets="CoreCompile" DependsOnTargets="WriteIconTones" Condition="'@(_ThemedIcon)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="%(_ThemedIcon.Master);%(_ThemedIcon.Stylesheet)" Outputs="%(_ThemedIcon.FullPath)">
-        <Exec Command="usvg --stylesheet &quot;%(_ThemedIcon.Stylesheet)&quot; &quot;%(_ThemedIcon.Master)&quot; &quot;%(_ThemedIcon.FullPath)&quot;" LogStandardErrorAsError="true" />
+    <Target Name="_PaintIconTones" DependsOnTargets="WriteIconTones" Inputs="@(_ThemedIcon);%(_ThemedIcon.Stylesheet)" Outputs="@(_ThemedIcon->'%(Painted)')">
+        <Exec Condition="$([MSBuild]::IsOSUnixLike())" Command="printf '%s\0' @(_ThemedIcon->'&quot;%(FullPath)&quot; &quot;%(Painted)&quot;', ' ') | xargs -0 -n 2 usvg --stylesheet &quot;%(_ThemedIcon.Stylesheet)&quot;" LogStandardErrorAsError="true" />
+        <Exec Condition="!$([MSBuild]::IsOSUnixLike())" Command="usvg --stylesheet &quot;%(_ThemedIcon.Stylesheet)&quot; &quot;%(_ThemedIcon.FullPath)&quot; &quot;%(_ThemedIcon.Painted)&quot;" LogStandardErrorAsError="true" />
+    </Target>
+
+    <Target Name="PaintIcons" BeforeTargets="CoreCompile" DependsOnTargets="_PaintIconTones" Condition="'@(_PaintedIcon)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(_PaintedIcon)" Outputs="@(_PaintedIcon->'%(ResourcePath)')">
+        <Copy SourceFiles="@(_PaintedIcon)" DestinationFiles="@(_PaintedIcon->'%(ResourcePath)')" />
     </Target>
 
     <Target Name="EmbedPlugInMessages" BeforeTargets="AssignTargetPaths" Condition="'$(_IsRhinoPlugInOutput)' == 'true'">
@@ -341,8 +343,10 @@
             <_YakKeywordCandidate Include="guid:$(PlugInId.ToLowerInvariant())" Condition="'$(PlugInId)' != ''" />
             <_YakKeywordCandidate Include="@(YakKeyword)" Condition="'@(YakKeyword)' != ''" />
             <_YakKeywordCandidate Include="@(_YakKeywordFileLine)" Condition="'@(_YakKeywordFileLine)' != ''" />
+            <_YakKeyword Include="@(_YakKeywordCandidate->Trim()->DistinctWithCase())" />
+            <_YakSortedKeyword Include="@(_YakKeyword)" Condition="'@(_YakKeyword->Count())' == '1'" />
         </ItemGroup>
-        <SortYakKeywords Keywords="@(_YakKeywordCandidate)" Condition="'@(_YakKeywordCandidate)' != ''">
+        <SortYakKeywords Keywords="@(_YakKeyword)" Condition="'@(_YakKeyword->Count())' &gt; '1'">
             <Output TaskParameter="Sorted" ItemName="_YakSortedKeyword" />
         </SortYakKeywords>
         <ItemGroup>
@@ -429,6 +433,7 @@
             References="@(ReferencePath);%(PlugInShell.References)"
             Resources="%(PlugInShell.Resources)"
             RuntimeMetadataVersion="$(RuntimeMetadataVersion)"
+            SharedCompilationId="$(SharedCompilationId)"
             SkipAnalyzers="$(_SkipAnalyzers)"
             Sources="%(PlugInShell.Sources);$(TargetFrameworkMonikerAssemblyAttributesPath)"
             SubsystemVersion="$(SubsystemVersion)"

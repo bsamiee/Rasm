@@ -11,12 +11,10 @@
                 "joint": "fin",
                 "fin": { "color": [0.5, 0.49, 0.47], "roughness": 0.9, "ior": 1.52 },
                 "fin_share": 0.5,
-                "ring": 0.005,
                 "batch": 0.02,
                 "leakage": 0.008,
                 "leak": -0.08,
-                "release": 0.05,
-                "knot": 0.022
+                "release": 0.05
             },
             "dressing": { "air": { "base": "air", "volume": 0.004, "seed": 8 }, "pitch": 0.025, "persistence": 0.6, "patch": 0.12 }
         },
@@ -28,19 +26,21 @@
                 "joint": "fin",
                 "fin": { "color": [0.36, 0.06, 0.027], "roughness": 0.9, "ior": 1.52 },
                 "fin_share": 0.6,
-                "ring": 0.012,
+                "sawing": "crown_slip",
+                "lumber": { "wood": "birch", "stem": "broadleaf", "grain": "straight", "trees": 4, "seed": 7 },
+                "tooling": "sanded",
+                "transfer": 0.08,
                 "thirst": 0.03,
                 "batch": 0.05,
                 "leakage": 0.012,
                 "leak": -0.15,
-                "release": 0.18,
-                "knot": 0.022
+                "release": 0.18
             },
             "ties": { "breaks": { "share": 0.2, "size": 0.006, "slope": 0.3, "jag": 0.2, "raggedness": 0.6, "halvings": 1 }, "spacing": [0.45, 0.6], "origin": [0.225, 0.3], "radius": 0.0125, "taper": 0.8, "depth": 0.012, "halo": 0.012, "tone": -0.2, "tolerance": 0.001, "sleeve": 0.65, "sleeve_depth": 0.02, "seed": 7 },
             "dressing": { "air": { "base": "air", "volume": 0.002, "seed": 8 }, "pitch": 0.025, "persistence": 0.6, "patch": 0.12 }
         },
         "board_marked": {
-            "paste": { "cement": { "color": [0.212, 0.203, 0.186], "roughness": 0.86, "ior": 1.52 }, "shade": [0.142, 0.13, 0.118], "shaded": 0.32, "cloud": 0.4, "stretch": 0.55, "contrast": 0.3, "flour": 0.04, "grain": 0.0006, "relief": 2e-5, "laitance": 0.12, "seed": 9 },
+            "paste": { "cement": { "color": [0.212, 0.203, 0.186], "roughness": 0.86, "ior": 1.52 }, "shade": [0.142, 0.13, 0.118], "shaded": 0.32, "cloud": 0.4, "stretch": 0.55, "contrast": 0.3, "flour": 0.11, "grain": 0.0009, "relief": 0.00013, "laitance": 0.12, "seed": 9 },
             "lifts": { "height": 0.5, "variation": 0.4, "slump": 0.03, "reach": 0.8, "tone": 0.04, "bleed": -0.08, "depth": 0.04, "seed": 10 },
             "form": {
                 "panels": {
@@ -57,18 +57,99 @@
                 "joint": "fin",
                 "fin": { "color": [0.17, 0.16, 0.145], "roughness": 0.95, "ior": 1.52 },
                 "fin_share": 0.6,
-                "grain": 0.0004,
-                "ring": 0.006,
-                "knot_spacing": 1.6,
-                "knot": 0.022,
-                "saw": 6e-5,
-                "saw_spacing": 0.0036,
-                "thirst": -0.07,
+                "sawing": "plain",
+                "lumber": { "wood": "pine", "stem": { "base": "conifer", "branches": { "spacing": 1.1, "count": 2 } }, "grain": "straight", "trees": 12, "seed": 9 },
+                "tooling": { "base": "bandsawn", "feed": { "depth": 7e-5 }, "erosion": 0.00017 },
+                "transfer": 0.53,
+                "thirst": -0.045,
                 "batch": 0.07,
                 "leakage": 0.012,
                 "leak": -0.16
             },
-            "dressing": { "aggregate": "concrete", "exposure": { "recess": 0.0008, "fillet": 0.0002 }, "air": { "base": "air", "volume": 0.007, "seed": 8 }, "depth": 0.003, "relief": 0.003, "pitch": 0.025, "persistence": 0.6, "share": 0.05, "patch": 0.12, "fray": 0.3, "roughness": 0.8, "seed": 25 }
+            "dressing": {
+                "aggregate": "concrete",
+                "exposure": { "recess": 0.0008, "fillet": 0.0002 },
+                "air": { "base": "air", "volume": 0.007, "seed": 8 },
+                "depth": 0.003,
+                "relief": 0.003,
+                "pitch": 0.025,
+                "persistence": 0.6,
+                "share": 0.05,
+                "patch": 0.12,
+                "fray": 0.55,
+                "roughness": 0.8,
+                "tearing": 0.8,
+                "draw": 0.55,
+                "seed": 25
+            }
+        },
+        "spalled": {
+            "base": "board_marked",
+            "paste": { "cement": { "roughness": 0.82 }, "shaded": 0.16, "cloud": 0.16, "stretch": 0.84, "contrast": 0.24, "flour": 0.105, "grain": 0.0014, "relief": 0.00012, "laitance": 0.045 },
+            "lifts": { "height": 0.73, "slump": 0.065, "reach": 0.56, "tone": 0.012, "bleed": -0.03 },
+            "form": {
+                "panels": {
+                    "cell": "stack",
+                    "size": [3.597, 0.175],
+                    "joint": [0.003, 0.003],
+                    "scatter": [0.0, 0.16],
+                    "tolerance": { "thickness": 0.00072, "wander": 0.00048, "reach": 0.035, "raggedness": 0.48 },
+                    "edge": { "breaks": { "share": 0.36, "size": 0.024, "slope": 0.24, "jag": 0.38, "raggedness": 0.52 } },
+                    "crown": { "rise": [0.0, -0.00062], "fullness": 2.0, "share": 1.0, "rolls": 1 }
+                },
+                "joint": { "recess": -0.00145, "feather": 1.2 },
+                "fin": { "roughness": 0.83 },
+                "fin_share": 0.68,
+                "lumber": { "wood": { "ring": 0.0058, "latewood": 0.24 }, "grain": { "fibers": { "bundle": 0.0014, "length": 0.063, "persistence": 0.45, "fray": 0.00025 } } },
+                "tooling": {
+                    "feed": { "length": 0.23, "width": 0.004, "depth": 0.00012 },
+                    "scratches": { "length": 0.115, "length_spread": 1.1, "width": 0.0055, "width_spread": 0.85, "depth": -0.00045, "depth_spread": 0.8, "curvature_spread": 0.65, "orientation_spread": 0.035, "density": 0.32, "density_spread": 1.2, "taper": 0.9, "displaced": 0.26, "seed": 23 },
+                    "erosion": 0.00062
+                },
+                "folds": {
+                    "length": 0.14,
+                    "length_spread": 1.2,
+                    "width": 0.032,
+                    "width_spread": 1.1,
+                    "depth": -0.0023,
+                    "depth_spread": 0.85,
+                    "curvature_spread": 4.0,
+                    "orientation": 0.96,
+                    "orientation_spread": 0.7,
+                    "density": 0.34,
+                    "density_spread": 2.7,
+                    "taper": 0.88,
+                    "displaced": 0.7,
+                    "asymmetry": 0.64,
+                    "effaced": 0.55,
+                    "seed": 24
+                },
+                "transfer": 0.78,
+                "thirst": -0.125,
+                "batch": 0.03,
+                "leakage": 0.003,
+                "leak": -0.17
+            },
+            "dressing": {
+                "aggregate": {
+                    "packing": { "shape": "crushed", "volume": 0.32, "patch": 0.13, "segregation": 0.45 },
+                    "parts": [{ "name": "limestone", "kind": "limestone", "share": 0.52 }, { "name": "quartz", "share": 0.22 }, { "name": "sandstone", "share": 0.17 }, { "name": "granite", "share": 0.09 }]
+                },
+                "exposure": { "recess": 0.00016, "fillet": 0.00012, "hold": 0.06, "hold_spread": 0.045 },
+                "air": { "volume": 0.006, "patch": 0.14 },
+                "depth": 0.00145,
+                "relief": 0.001,
+                "pitch": 0.022,
+                "persistence": 0.43,
+                "bruise": 0.065,
+                "share": 0.255,
+                "patch": 0.165,
+                "fray": 0.59,
+                "roughness": 0.81,
+                "tearing": 0.52,
+                "direction": 0.93,
+                "draw": 0.055
+            }
         },
         "trowelled": {
             "paste": { "cement": { "color": [0.097, 0.1, 0.094], "roughness": 0.86, "ior": 1.52 }, "shade": [0.075, 0.077, 0.069], "shaded": 0.4, "cloud": 0.8, "stretch": 1.0, "contrast": 0.2, "flour": 0.04, "grain": 0.0006, "relief": 2e-5, "laitance": 0.05, "seed": 11 },

@@ -131,7 +131,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const fs = yield* FileSystem.FileSystem;
             const folder = presets.binaryDir(preset);
             const vcpkg = yield* presets.vcpkg(preset);
-            const settings = presets.settingsHash(preset, vcpkg.toolchains);
+            const settings = presets.settingsHash(preset, vcpkg.toolchains, args);
             const owned = join('.cmake', CLIENT);
             const markers = join(owned, hashObject([cwd]));
             const queries = join(folder, '.cmake/api/v1/query', CLIENT);
@@ -534,9 +534,9 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
                     }),
             ),
         caches: (name: string) => VCPKG_CACHES.map((key) => effective.get(name)?.env(key) ?? '').filter(String.isNonEmpty),
-        settingsHash: (name: string, files: readonly string[]) => {
+        settingsHash: (name: string, files: readonly string[], args: readonly string[]) => {
             const { cache, env, environment, install } = effective.get(name) ?? {};
-            return hashObject([sourceDir, name, (['generator', 'architecture', 'toolset'] as const).map((key) => presetField('configure', name, key)), cache, environment, install, [...IDENTITY, ...INITIAL].map((key) => env?.(key)), files.map((file) => hashFile(join(workspaceRoot, file)))]);
+            return hashObject([sourceDir, name, ...args, (['generator', 'architecture', 'toolset'] as const).map((key) => presetField('configure', name, key)), cache, environment, install, [...IDENTITY, ...INITIAL].map((key) => env?.(key)), files.map((file) => hashFile(join(workspaceRoot, file)))]);
         },
         buildJobs: (name = '') => Array.fromNullishOr(presetField('build', name, 'jobs')).find((jobs) => jobs > 0),
         testJobs: (name: string) => {

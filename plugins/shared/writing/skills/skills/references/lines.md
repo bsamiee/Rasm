@@ -24,18 +24,12 @@ BEFORE is a line found in a skill, AFTER its rebuild, and WRONG a rebuild that l
 
 ## [04]-[OVERLOADED]
 
-BEFORE, one sentence holding every case:
-
-```text
-Targets naming a cloud drive send your next call to Read `references/<cloud>.md`, and targets naming a remote machine, a container engine, or a cache store to Read `references/<machines>.md` before any `ssh` call, its steps replacing [STEPS]; Read each again after a compaction.
-```
-
-- AFTER (one case per item):
-  - ``Cloud drive target -> read `references/<cloud>.md` before the first call``
-  - ``Remote machine, container engine, or cache store target -> read `references/<machines>.md` before any `ssh` call``
-  - ``Machine target -> steps of `references/<machines>.md` replace [STEPS]``
-  - `Compaction -> each loaded reference read again`
-- WRONG: same sentence cut at its semicolon into 2 items (conditions still chained, tool name `Read` still leading)
+- BEFORE: `On a cache hit return the item unless it expired, then fetch it, and fetch missing items too, but fail offline unless the item is fresh`
+- AFTER:
+  - `Fresh entry -> return the cached item`
+  - `Missing or expired entry while online -> fetch the item`
+  - `Missing or expired entry while offline -> report the failure`
+- WRONG: `Return cached items and fetch missing ones` (expiry and offline behavior lost)
 
 ## [05]-[PROHIBITIVE]
 
@@ -57,26 +51,26 @@ Targets naming a cloud drive send your next call to Read `references/<cloud>.md`
 
 ## [08]-[COUPLING]
 
-- BEFORE: `Volume reads run as Claude Code loads this skill, and a Read of this file sends each line as its own parallel call first`
-- AFTER: `Run each command below as its own parallel call before the first measurement` (harness and tool names became an action any host takes)
-- WRONG: `Run each command below in parallel, as Claude Code allows, before the first measurement` (host name kept as a reason)
+- BEFORE: `As the host loads the skill, run each volume read in parallel before writes change the available space`
+- AFTER: `Measure available space on each affected volume before the first write`
+- WRONG: `Run all reads in parallel before the first write` (keeps the schedule and loses what to measure)
 
 ## [09]-[CEREMONY]
 
-- BEFORE: `6. Verify: rerun the build and confirm zero warnings before reporting`
-- AFTER: `` 3. Build: `<tool> build`, which exits non-zero on any warning under project settings `` (tool fact moved to the step running it)
-- WRONG: (step deleted whole) (warnings failing the build went with it)
+- BEFORE: `Verify the build again before reporting. The compiler treats warnings as errors in this project`
+- AFTER: `Project settings promote compiler warnings to errors` (kept with project build guidance)
+- WRONG: `Always rerun the build` (workflow repeated, compiler setting lost)
 
 ## [10]-[SNAPSHOT]
 
 - BEFORE: `` `Option.map`, `Option.flatMap`, and `Option.filter` keep absence ``
-- AFTER: `Option combinators carry absence through every step`
+- AFTER: `Operations that transform only present values preserve absence`
 - WRONG: `` `Option.map`, `Option.flatMap`, `Option.filter`, and `Option.zip` keep absence `` (list grew, principle still unstated)
 
 ## [11]-[ALLOWANCE]
 
 - BEFORE: `Bodies use expressions over statements, though a loop is fine when it reads clearer`
-- AFTER: `Bodies are expressions, collections passing through folds and pipelines`
+- AFTER: `Use expressions for domain decisions. Fold a sequence by deriving each state from the previous state and the next item`
 - WRONG: `Bodies use expressions, loops only where needed` (allowance kept, and agents widen it)
 
 ## [12]-[DESCRIPTIONS]
@@ -87,5 +81,5 @@ BEFORE, 38 words listing members:
 Use when the owner asks to refine guidance (a doc, skill, or memory) from code rebuilt against it, for a language, a principle, or a package, covering guidance sets, focus, files, base commits, concurrent rounds, outside edits, and results
 ```
 
-- AFTER: `Use when refining guidance against code rebuilt to it, covering rounds, focus, and results`
+- AFTER: `Use when revising guidance after implementation changes, covering ownership, applicability, and examples`
 - WRONG: `Use when refining docs, skills, or memory for a language, principle, or package` (enumeration moved into situation)

@@ -1,6 +1,6 @@
 """Install planned MaterialX terminals in editable Blender materials."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import ExitStack
 from itertools import starmap
 from pathlib import Path
@@ -15,7 +15,7 @@ from msgspec import Struct
 from rasm.datablocks.errors import attempt
 from rasm.datablocks.ids.blocks import kept_block, retained
 from rasm.datablocks.rna.values import converted_value
-from rasm.materials.exchange.imports.definitions import Definitions
+from rasm.materials.exchange.imports.definitions import Definitions, Instance
 from rasm.materials.exchange.imports.operations import PortValue
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.nodes.controls.images import Loaded
@@ -25,7 +25,6 @@ from rasm.nodes.trees.layout import arrange_tree
 from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import materialx_document
-from rasm.textures.materialx.graph import graph_values
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -36,6 +35,7 @@ class MaterialPlan(Struct, frozen=True):
     surface: Expr | None = None
     displacement: Expr | None = None
     volume: Expr | None = None
+    thickness: Expr | None = None
     method: Literal["BUMP", "DISPLACEMENT", "BOTH"] | None = None
     faults: Faults | None = None
 
@@ -44,7 +44,7 @@ class MaterialPlan(Struct, frozen=True):
 
 
 def material_plan(path: str, read: Callable[[str], PortValue | None], /, *, method: object = None) -> Outcome[MaterialPlan]:
-    """Collect usable surface, displacement and volume terminals with faults for the remaining terminals."""
+    """Collect each usable Blender material output and the faults of the remaining terminals."""
 
     def terminal(name: str, socket: type[bpy.types.NodeSocket], /) -> Outcome[Expr | None]:
         try:
@@ -59,13 +59,14 @@ def material_plan(path: str, read: Callable[[str], PortValue | None], /, *, meth
         except (LookupError, RuntimeError, TypeError, ValueError) as cause:
             return Error(Fault.of(Reason.OUTSIDE, path, cause, member=name))
 
-    results = tuple(starmap(terminal, (("surface", bpy.types.NodeSocketShader), ("displacement", bpy.types.NodeSocketVector), ("volume", bpy.types.NodeSocketShader))))
-    surface, displacement, volume = (result.ok if isinstance(result, Ok) else None for result in results)
+    slots = (("surface", bpy.types.NodeSocketShader), ("displacement", bpy.types.NodeSocketVector), ("volume", bpy.types.NodeSocketShader), ("thickness", bpy.types.NodeSocketFloat))
+    results = tuple(starmap(terminal, slots))
+    surface, displacement, volume, thickness = (result.ok if isinstance(result, Ok) else None for result in results)
     faults = accumulated(results).swap().to_option().to_optional()
-    if surface is displacement is volume is None:
+    if surface is displacement is volume is thickness is None:
         return Error(faults or Fault.of(Reason.ABSENT, path, member="MaterialX terminal"))
     held = converted_value(method, Literal["BUMP", "DISPLACEMENT", "BOTH"], path).default_value("DISPLACEMENT") if displacement is not None else None
-    return Ok(MaterialPlan(surface, displacement, volume, held, faults))
+    return Ok(MaterialPlan(surface, displacement, volume, thickness, held, faults))
 
 
 def install_material(material: bpy.types.Material, plan: MaterialPlan, namespace: str, /) -> Outcome[bpy.types.Material]:
@@ -77,19 +78,26 @@ def install_material(material: bpy.types.Material, plan: MaterialPlan, namespace
             return Error(Fault.of(Reason.OUTSIDE, material, "a connected material output", member="an unbound material output"))
         with ExitStack() as changes:
             changes.callback(lambda: seq.iter(tree.nodes.remove)(tuple(node for node in tree.nodes if node not in before)))
-            result = install_surface(material, plan.surface, namespace, displacement=plan.displacement, volume=plan.volume, method=plan.method, scope=Some(changes))
+            result = install_surface(material, plan.surface, namespace, displacement=plan.displacement, volume=plan.volume, thickness=plan.thickness, method=plan.method, scope=Some(changes))
             return retained(result.bind(lambda held: Ok(held) if before else arrange_tree(tree, namespace).map(lambda _: held)), changes)
 
     return tree_of(material).bind(install)
 
 
-def import_material(path: Path, namespace: str, /, *, material_path: str | None = None) -> Outcome[bpy.types.Material]:
-    """Create an editable Blender material from the selected MaterialX definition."""
+def import_material(path: Path, namespace: str, /, *, material_path: str | None = None, uv_maps: Iterable[str] = ()) -> Outcome[bpy.types.Material]:
+    """Create an editable MaterialX surface, using the receiving mesh's UV layers for named coordinates."""
 
     def planned(material: Node, /) -> Outcome[MaterialPlan]:
         definitions = Definitions.of(bpy.context.scene, lambda file, tag: Loaded(path=file, tag=tag))
-        resolve = graph_values(material.getDocument(), definitions.translate, definitions.port_value)
-        return material_plan(material.getNamePath(), lambda name: resolve(port) if (port := material.getActiveInput(f"{name}shader")) is not None else None)
+        charts = frozenset(uv_maps)
+        instance = Instance(meters_per_unit=definitions.scene_scale, charts=lambda: charts)
+        resolve = definitions.reader(material.getDocument(), instance)
+
+        def terminal(name: str, /) -> PortValue | None:
+            port = material.getActiveInput(f"{name}shader")
+            return resolve(port) if port is not None else None
+
+        return material_plan(material.getNamePath(), terminal)
 
     def install(material: Node, plan: MaterialPlan, /) -> Outcome[bpy.types.Material]:
         if plan.faults:

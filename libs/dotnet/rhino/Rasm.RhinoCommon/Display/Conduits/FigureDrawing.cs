@@ -1,7 +1,7 @@
 using System.Drawing;
-using Rasm.RhinoCommon.Display.Analysis;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Engines;
 using Rasm.Traversals;
 using Rhino.Display;
 using Rhino.Runtime;
@@ -196,27 +196,26 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
 
     // --- [ANALYSIS]
 
-    private static IO<Seq<Mesh>> Meshes(GeometryBase piece, Option<MeshingParameters> meshing)
-        => piece is Mesh mesh ? IO.pure(Seq(mesh))
-            : Scopes.Acquired(IO.lift(() => AnalysisMesh.Tessellate(piece, meshing).Map(static parts => toSeq(parts))));
+    private static IO<Func<DisplayPipeline, Fin<Unit>>> Analyze(Figure.Analyzed analyzed) {
+        IO<Func<DisplayPipeline, Fin<Unit>>> Meshes(GeometryBase piece, Action<DisplayPipeline, Mesh> draw)
+            => piece is Mesh mesh ? Paint(pipeline => draw(pipeline, mesh))
+                : Scopes.Acquired(IO.lift(() => MeshRequest.Tessellate(piece, MeshType.Analysis, analyzed.Meshing).Map(static parts => toSeq(parts))))
+                    .Bind(meshes => Paint(pipeline => {
+                        foreach (Mesh part in meshes.AsSpan())
+                            draw(pipeline, part);
+                    }));
 
-    private static IO<Func<DisplayPipeline, Fin<Unit>>> Analyze(Figure.Analyzed analyzed)
-        => analyzed.Analysis.Preview(
+        return analyzed.Analysis.Preview(
             environment: settings => Batch(analyzed.Geometry, piece => piece is Brep brep && analyzed.Meshing.IsNone
                 ? Paint(pipeline => pipeline.DrawEmapPreview(brep, analyzed.Color, settings))
-                : Meshes(piece, analyzed.Meshing).Bind(meshes => Paint(pipeline => {
-                    foreach (Mesh mesh in meshes.AsSpan())
-                        pipeline.DrawEmapPreview(mesh, analyzed.Color, settings);
-                }))),
+                : Meshes(piece, (pipeline, mesh) => pipeline.DrawEmapPreview(mesh, analyzed.Color, settings))),
             contours: effect => Batch(analyzed.Geometry, piece =>
-                Meshes(piece, analyzed.Meshing).Bind(meshes => Paint(pipeline => {
-                    foreach (Mesh mesh in meshes.AsSpan())
-                        pipeline.DrawMeshShaded(mesh, analyzed.Color, effect);
-                }))),
+                Meshes(piece, (pipeline, mesh) => pipeline.DrawMeshShaded(mesh, analyzed.Color, effect))),
             native: row => {
                 Option<rhino_mesh_parameters> parameters = analyzed.Meshing.Map(Native.Meshing);
                 return Batch(analyzed.Geometry, piece => Preview(Some(piece), parameters, default, analyzed.Color, row));
             });
+    }
 
     private static unsafe IO<Func<DisplayPipeline, Fin<Unit>>> Preview(Option<GeometryBase> geometry, Option<rhino_mesh_parameters> meshing,
         rhino_object owner, Color color, (rhino_preview_kind Kind, rhino_preview_data Data) row)

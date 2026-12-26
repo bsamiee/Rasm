@@ -325,7 +325,9 @@ internal static class ProceduralKernels {
         return from line in PixelExtent.Validated(extent.Width, 1)
                from lanes in PixelExtent.Validated((int)MediaTypes.video_phase_lanes, 1)
                from copies in Fault.Unless(video.Copies >= 0, ImagingReason.Range, video.Copies).Map(_ => path.tape.deviation > 0f ? video.Copies : 0)
-               let copied = toSeq(Range(0, copies)).Fold(Staged(path, video.Picture, extent, ("video_scan", 4L)), (signal, copy) =>
+               let scanned = video.Following.Map<PixelPass>(following => new PixelPass.Kernel(Media(path, "video_scan_fields", 4L), [video.Picture, following], extent))
+                   .IfNone(() => Staged(path, video.Picture, extent, ("video_scan", 4L)))
+               let copied = toSeq(Range(0, copies)).Fold(scanned, (signal, copy) =>
                    Staged(path with { generation = path.generation + (uint)copy }, signal, extent, ("tape_record", 32L), ("tape_play", 160L)))
                let modulated = path is { standard.carrier.system: Video_color_system.secam, wiring: not Video_wiring.component }
                    ? new PixelPass.Kernel(Media(path, "video_phase", extent.Width) with { Block = Some(line), Group = Some(lanes) }, [copied], extent)

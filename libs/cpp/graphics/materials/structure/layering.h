@@ -3,9 +3,21 @@
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "../../shading/dual.h"
+#include "../../shading/noise.h"
+#include "../../shading/surface_location.h"
+#include "../stage.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { material_fold_generations = 3, material_fold_octaves = 12, material_rhythm_doublings = 16 };
+
+#ifdef __METAL_VERSION__
+constexpr constant float2 laguerre_nodes = 2.0F + float2(-M_SQRT2_F, M_SQRT2_F);
+constexpr constant float2 laguerre_weights = 0.25F * float2(2.0F + M_SQRT2_F, 2.0F - M_SQRT2_F);
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,27 +64,20 @@ typedef struct material_layering {
     float wander PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Spread of the dip direction between beds");
     uint32_t seed MEANING("Draw of the block");
 #ifdef __METAL_VERSION__
-    auto bed(const struct Strata_point at, const struct Gradings graded) const -> struct Layer;
-    auto operator()(const struct Strata_point at, const struct Gradings bedded, const struct Gradings laminated) const -> struct Layered;
+    auto bed(const struct Strata_point at, const struct Layer_grading graded) const -> struct Layer;
+    auto operator()(const struct Strata_point at, const struct Layer_grading bedded, const struct Layer_grading laminated) const -> struct Stratigraphy_sample;
 #endif
 } material_layering;
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/dual.h"
-#include "../../shading/noise.h"
-#include "../../shading/surface_location.h"
-
-constexpr constant float2 laguerre_nodes = 2.0F + float2(-M_SQRT2_F, M_SQRT2_F);
-constexpr constant float2 laguerre_weights = 0.25F * float2(2.0F + M_SQRT2_F, 2.0F - M_SQRT2_F);
-
-struct Gradings {
+struct Layer_grading {
     float4 contrast;
     float4 coherence;
 
     static auto of(
         const material_variation first = {0.0F, 0.0F}, const material_variation second = {0.0F, 0.0F}, const material_variation third = {0.0F, 0.0F}, const material_variation fourth = {0.0F, 0.0F})
-        -> Gradings {
+        -> Layer_grading {
         return {float4(first.contrast, second.contrast, third.contrast, fourth.contrast), float4(first.coherence, second.coherence, third.coherence, fourth.coherence)};
     }
 };
@@ -138,12 +143,50 @@ struct Layer {
     uint key;
 };
 
-struct Layered {
+struct Stratigraphy_sample {
     Strata_point point;
     Layer bed;
     Layer lamina;
     float4 grade;
     float4 unseen;
+};
+
+struct Ply_section {
+    uint index = 0U;
+    uint neighbor = 0U;
+    Dual<2> contact = INFINITY;
+
+    static auto at(const Dual<2> depth, const float face, const float ply, const uint count) -> Ply_section {
+        const uint inside = count > 2U ? count - 2U : 0U;
+        const float bottom = face + float(inside) * ply;
+        const uint index = depth.value < face ? 0U : depth.value >= bottom ? inside + 1U : 1U + uint((depth.value - face) / ply);
+        const Dual<2> upper = index > 0U ? depth - (face + float(index - 1U) * ply) : Dual<2>(INFINITY);
+        const Dual<2> lower = index <= inside ? face + float(index) * ply - depth : Dual<2>(INFINITY);
+        const bool above = upper.value < lower.value;
+        return count > 1U ? Ply_section{index, above ? index - 1U : index + 1U, above ? upper : lower} : Ply_section{};
+    }
+
+    template <typename Ply, typename Binder>
+    auto joined(const float thickness, const Ply ply, const Binder binder) const -> Surface_state {
+        const Surface_state face = ply(index);
+        const Dual<2> reach = coverage(contact - 0.5F * thickness);
+        const auto bonded = [&] {
+            const Dual<2> beyond = coverage(contact + 0.5F * thickness);
+            const Dual<2> bond = reach - beyond;
+            const Surface_state other = beyond.value > 0.0F ? ply(neighbor) : face;
+            const Surface_state seam = bond.value > 0.0F ? binder(metal::min(index, neighbor)) : face;
+            const auto section = [&](const auto a, const auto b, const auto glue) {
+                return a + (b - a) * beyond + (glue - a) * bond;
+            };
+            const Surface_state sides = face.replaced(other.surface, safe_div(beyond.value, 1.0F - bond.value), other.constituent);
+            return sides.replaced(seam.surface, bond, seam.constituent)
+                .with<&Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::local_visibility, &Surface_state::element>(
+                    section(face.height, other.height, seam.height), section(face.coat, other.coat, seam.coat),
+                    section(face.pores, other.pores, seam.pores).value, section(face.local_visibility, other.local_visibility, seam.local_visibility).value,
+                    bond.value > 0.5F ? seam.element : face.element);
+        };
+        return reach.value > 0.0F ? bonded() : face;
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -207,7 +250,7 @@ static inline auto log_variance(const T variation) -> T {
     return metal::log(1.0F + variation * variation);
 }
 
-static inline auto grouped(const material_rhythm sequence, const Gradings gradings, const Strata_point at, const float depth, const uint field) -> Layer_group {
+static inline auto sample_layer_group(const material_rhythm sequence, const Layer_grading gradings, const Strata_point at, const float depth, const uint field) -> Layer_group {
     const Steps<material_rhythm_doublings> steps(sequence.doublings);
     const auto portioned = [&](const auto left, const auto share, const uint step) { return left * metal::mix(share, decltype(share)(1.0F), float(step == steps.count)); };
     const auto deviation = [](const auto variance) { return metal::sqrt(metal::exp(variance) - 1.0F); };
@@ -269,8 +312,8 @@ static inline auto grouped(const material_rhythm sequence, const Gradings gradin
     return fold(steps, group, halved, [](const Layer_group held) { return held.resolved > 0.0F; });
 }
 
-static inline auto layer(const material_rhythm sequence, const Gradings gradings, const Strata_point at, const uint field) -> Layer {
-    const Layer_group own = grouped(sequence, gradings, at, at.depth.value, field);
+static inline auto layer(const material_rhythm sequence, const Layer_grading gradings, const Strata_point at, const uint field) -> Layer {
+    const Layer_group own = sample_layer_group(sequence, gradings, at, at.depth.value, field);
     const Dual<3> above = at.depth - own.base;
     const Dual<3> below = own.roof - at.depth;
     const Dual<3> thickness = own.roof - own.base;
@@ -278,7 +321,7 @@ static inline auto layer(const material_rhythm sequence, const Gradings gradings
     const Dual<3> margin = select(above, below, upper);
     const float unit = safe_div(1.0F, metal::length(margin.slope), 1.0F);
     const float inside = metal::saturate(0.5F + margin.value / at.blur(margin));
-    const auto beyond = [&] { return grouped(sequence, gradings, at, at.depth.value + (upper ? 2.0F : -2.0F) * margin.value, field).grade; };
+    const auto beyond = [&] { return sample_layer_group(sequence, gradings, at, at.depth.value + (upper ? 2.0F : -2.0F) * margin.value, field).grade; };
     return {
         .height = above,
         .place = above / max(thickness, FLT_EPSILON),
@@ -302,9 +345,9 @@ static inline auto dipping(const material_layering layers, const Strata_point at
     return {run.along * dip.x + rise * dip.y, rise * dip.x - run.along * dip.y, run.strike, run.bulge, run.pixel};
 }
 
-inline auto material_layering::bed(const Strata_point at, const Gradings graded) const -> Layer { return layer(beds, graded, at, branch(seed, beds.seed)); }
+inline auto material_layering::bed(const Strata_point at, const Layer_grading graded) const -> Layer { return layer(beds, graded, at, branch(seed, beds.seed)); }
 
-inline auto material_layering::operator()(const Strata_point at, const Gradings bedded, const Gradings laminated) const -> Layered {
+inline auto material_layering::operator()(const Strata_point at, const Layer_grading bedded, const Layer_grading laminated) const -> Stratigraphy_sample {
     const Layer bed = this->bed(at, bedded);
     const bool dipped = foreset > 0.0F && beds.thickness > 0.0F;
     const Layer lamina = layer(laminae, laminated, dipped ? dipping(*this, at, bed) : at, branch(dipped ? bed.key : branch(seed, beds.seed), laminae.seed));

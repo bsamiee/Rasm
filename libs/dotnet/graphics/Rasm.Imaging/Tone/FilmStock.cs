@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Skia.Editing.Properties;
@@ -35,8 +36,34 @@ public sealed record FilmDevelopment(
     [property: Description("Silver left beside the dye when the bleach is skipped")][property: Range(0d, 1d)] float RetainedSilver = 0f,
     [property: Description("Separation of colors by inhibitors between layers against the published stock")][property: Range(0d, 3d)] float Inhibition = 1f);
 
+public sealed record FilmLabStage {
+    public NodaTime.Duration Exposure { get; init; }
+    public NodaTime.Duration ReferenceExposure { get; init; }
+    public Vector3 Reciprocity { get; init; }
+    public NodaTime.Duration Development { get; init; }
+    public NodaTime.Duration ReferenceDevelopment { get; init; }
+    public UnitsNet.Temperature Temperature { get; init; } = UnitsNet.Temperature.FromKelvins(293.15d);
+    public UnitsNet.Temperature ReferenceTemperature { get; init; } = UnitsNet.Temperature.FromKelvins(293.15d);
+    public float ActivationOverGasConstant { get; init; }
+    public float Agitation { get; init; } = 1f;
+}
+
+public sealed record FilmLaboratory {
+    public Seq<float> SceneSpectrum { get; init; }
+    public Seq<float> PrinterSpectrum { get; init; }
+    public Seq<float> ProjectorSpectrum { get; init; }
+    public FilmLabStage Camera { get; init; } = new();
+    public FilmLabStage Print { get; init; } = new();
+}
+
+public closed record FilmExposureSource {
+    public sealed record Scene : FilmExposureSource;
+    public sealed record SceneWithLeak(PixelPass IntegratedLayerLeak) : FilmExposureSource;
+    public sealed record IntegratedLayers : FilmExposureSource;
+}
+
 public sealed record FilmProcess([property: Description("Stock in the camera")] FilmStock Camera) : IDomains<FilmProcess> {
-    private static readonly PixelExtent s_table = PixelExtent.Validated(1024, 100).ThrowIfFail();
+    private static readonly PixelExtent s_table = PixelExtent.Validated((int)MediaTypes.film_table_width, (int)MediaTypes.film_table_height).ThrowIfFail();
 
     public static Seq<DomainRule<FilmProcess>> Domains { get; } = [
         DomainRule.Of(static (FilmProcess state) => state.Exposure, static _ => Scale.Free.Within(-8d, 8d) with { Usual = Some((-2d, 4d)) }),
@@ -72,20 +99,28 @@ public sealed record FilmProcess([property: Description("Stock in the camera")] 
     [Description("Stops of light over the one that shows clear film as white")][Range(-4d, 4d)] public float Projection { get; init; }
     [Description("Stray light on the screen as a share of white")][Range(0d, 0.1d)] public float Flare { get; init; } = 0.002f;
     [Description("Deviation of the core of the spot the projector or scanner lens draws on the film")][Range(0d, 1e-4d)] public UnitsNet.Length Lens { get; init; } = FromMicrometers(3.7d);
+    public Option<FilmLaboratory> Laboratory { get; init; }
 
     public Fin<ViewTransform> Developed()
         => Table(Gamut.StandardRgb).Map(static table => new ViewTransform(ColorMetadata.LinearSrgb.Encoding, [new ColorTransform.Film(table)], ColorMetadata.LinearSrgb.Encoding));
 
-    public Fin<PixelPass> Developed(PixelPass photograph, PixelExtent extent, Option<FilmFrame> frame = default, Option<Gamut> working = default, Point origin = default)
+    public Fin<PixelPass> Developed(PixelPass photograph, PixelExtent extent, Option<FilmFrame> frame = default, Option<Gamut> working = default, Point origin = default,
+        Option<FilmExposureSource> exposure = default)
         => from held in frame.IfNone(FilmFrame.Cinema35).Admitted()
-           from table in Table(working.IfNone(Gamut.StandardRgb))
-           let film = new PixelPass.Filtered(photograph.Straight, new ImageFilter.Film(table, held.InStage(), extent) { Printed = Print.IsSome, Origin = origin })
-           select photograph.Recolored(held.Shown(film, held.Wear.Choose(static wear => wear.InGate()), Print.IfNone(Camera), extent, origin));
+           let gamut = working.IfNone(Gamut.StandardRgb)
+           from table in Table(gamut)
+           let film = new PixelPass.Filtered(photograph, new ImageFilter.Film(table, held.InStage(), extent) {
+               Printed = Print.IsSome, Origin = origin, Exposure = exposure.IfNone(static () => new FilmExposureSource.Scene()), Output = ColorEncoding.Linear(gamut),
+           })
+           select held.Shown(film, held.Wear.Choose(static wear => wear.InGate()), Print.IfNone(Camera), extent, origin);
 
-    private Fin<PixelPass> Table(Gamut working)
+    public Fin<FilmProcess> Admitted()
         => from process in FilmLimits.Admitted(this)
            from scene in Fault.Unless(Illuminant.ForAll(static light => (double)light.Kelvins is >= 1000d and <= 25_000d), ImagingReason.Range, Illuminant)
-           select (PixelPass)new PixelPass.Generated(s_table, new ProceduralField.FilmTable(process, working));
+           select process;
+
+    private Fin<PixelPass> Table(Gamut working)
+        => Admitted().Map<PixelPass>(process => new PixelPass.Generated(s_table, new ProceduralField.FilmTable(process, working)));
 }
 
 // --- [FRAMES]

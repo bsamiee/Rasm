@@ -594,6 +594,8 @@ auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation&
 
 auto output_pass(const CRhinoDisplayPipeline& pipeline) -> bool;
 
+auto screen_pipeline_of(const CRhinoViewport& viewport [[clang::lifetimebound]]) -> std::optional<CRhinoDisplayPipeline&>;
+
 auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> std::optional<Evaluation&>;
 
 auto prepare_bounds(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> std::optional<Evaluation&>;

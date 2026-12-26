@@ -40,6 +40,7 @@ Tags:
     - { Name: metal_seed_parameters, SwiftName: SeedParameters }
     - { Name: metal_wrap_mode_code, SwiftName: TextureWrapMode, EnumKind: CFClosedEnum }
     - { Name: metal_sampling_code, SwiftName: TextureSampling, EnumKind: CFClosedEnum }
+    - { Name: metal_sampling_limit, SwiftName: TextureSamplingLimit, EnumKind: CFClosedEnum }
 
     # --- [SCATTERING]
 

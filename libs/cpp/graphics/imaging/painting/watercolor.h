@@ -22,6 +22,8 @@ typedef struct Watercolor {
     float paper_repeat MEANING("Times the paper repeats across the picture");
     float paper_angle MEANING("Turn of the paper in radians");
     uint32_t seed;
+    packed_float3 paper_white MEANING("Linear reflectance of dry unpainted paper");
+    float scattering PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Scattering of the pigment at unit absorption density");
 } Watercolor;
 
-static_assert(sizeof(Watercolor) == 64U && alignof(Watercolor) == 4U);
+static_assert(sizeof(Watercolor) == 80U && alignof(Watercolor) == 4U);

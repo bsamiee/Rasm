@@ -17,6 +17,11 @@ typedef struct particle {
     uint32_t reserved;
 } particle;
 
+typedef struct particle_path {
+    packed_float3 period MEANING("Length of the repeating domain on each axis, zero at a wall or open boundary");
+    float interval PARAMETER("s", 0.0F, __FLT_MAX__, "Time between the two recorded positions");
+} particle_path;
+
 typedef struct particle_material {
     float density PARAMETER("kg/m3", 0.0F, 20000.0F, "Mass of the grain per volume") USUAL(20.0F, 8000.0F);
     float heat_capacity PARAMETER("J/(kg.K)", 1.0F, 10000.0F, "Heat that warms one kilogram by one kelvin") USUAL(400.0F, 2000.0F);
@@ -52,5 +57,6 @@ typedef struct particle_step {
 } particle_step;
 
 static_assert(sizeof(particle) == 48U && alignof(particle) == 4U && __builtin_offsetof(particle, diameter) == 32U);
+static_assert(sizeof(particle_path) == 16U && alignof(particle_path) == 4U);
 static_assert(sizeof(particle_material) == 20U && sizeof(particle_birth) == 24U);
 static_assert(sizeof(particle_step) == 140U && alignof(particle_step) == 4U && __builtin_offsetof(particle_step, gravity) == 80U);

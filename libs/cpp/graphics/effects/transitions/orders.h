@@ -229,19 +229,21 @@ struct Order_field {
         return order.cell <= 0.0F ? Piece{.center = point} : order.hexagonal != 0U || order.jitter <= 0.0F ? regular() : scattered();
     }
 
+    auto guided(const float shape, const float2 uv) const -> float {
+        const float level = metal::saturate(order.influence > 0.0F ? metal::mix(shape, pictures.coverage(order.coverage, metal::saturate(uv)), order.influence) : shape);
+        const auto repeated = [&] {
+            const float last = metal::ceil(order.repeats) - 1.0F;
+            const float course = level * order.repeats;
+            const float place = metal::min(metal::floor(course), last);
+            return metal::mix(course - place, place / last, order.stagger);
+        };
+        return order.repeats > 1.0F ? repeated() : level;
+    }
+
     auto operator()(const Transition_location at) const -> float {
         const Piece held = piece(at.point());
         const float2 point = held.center - origin;
-        const auto run = [&](const float shape) {
-            const float guided = metal::saturate(order.influence > 0.0F ? metal::mix(shape, pictures.coverage(order.coverage, metal::saturate(at.frame_uv(held.center))), order.influence) : shape);
-            const auto repeated = [&] {
-                const float last = metal::ceil(order.repeats) - 1.0F;
-                const float course = guided * order.repeats;
-                const float place = metal::min(metal::floor(course), last);
-                return metal::mix(course - place, place / last, order.stagger);
-            };
-            return order.repeats > 1.0F ? repeated() : guided;
-        };
+        const auto run = [&](const float shape) { return guided(shape, at.frame_uv(held.center)); };
         const auto roughened = [&] {
             const float plain = run(metal::any(order.modes > 0.0F) ? standing(aligned * point) : outlined(point));
             const float2 grained = aligned * held.center / float2(metal::max(order.stretch, 1.0F), 1.0F);

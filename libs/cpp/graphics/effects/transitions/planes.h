@@ -19,7 +19,8 @@ struct Solid_hit {
     auto cut(const shading::Ray_segment ray, const float3 plane, const float distance, const uint id) const -> Solid_hit {
         const float rate = metal::dot(plane, ray.direction);
         const float gap = distance - metal::dot(plane, ray.origin);
-        const float at = gap / rate;
+        const float inverse = rate != 0.0F ? 1.0F / rate : 0.0F;
+        const float at = gap * inverse;
         const bool entered = rate < 0.0F && at > near;
         const bool left = rate > 0.0F && at < far;
         const bool missed = rate == 0.0F && gap < 0.0F;
@@ -27,13 +28,28 @@ struct Solid_hit {
             metal::select(normal, plane, bool3(entered)),
             metal::select(near, at, entered),
             metal::select(metal::select(far, at, left), -INFINITY, missed),
-            metal::select(slant, float2(metal::abs(1.0F / rate)), bool2(entered, left)),
+            metal::select(slant, float2(metal::abs(inverse)), bool2(entered, left)),
             metal::select(face, id, entered)
         };
     }
 
     auto between(const shading::Ray_segment ray, const float3 plane, const float2 distances, const uint2 faces) const -> Solid_hit {
-        return cut(ray, plane, distances.x, faces.x).cut(ray, -plane, distances.y, faces.y);
+        const float rate = metal::dot(plane, ray.direction);
+        const float2 interval = float2(-distances.y, distances.x) - metal::dot(plane, ray.origin);
+        const auto crossed = [&] {
+            const float inverse = 1.0F / rate;
+            const bool forward = rate > 0.0F;
+            const float2 ends = (forward ? interval : interval.yx) * inverse;
+            const bool closer = ends.x > near;
+            return Solid_hit{
+                closer ? (forward ? -plane : plane) : normal,
+                metal::max(near, ends.x),
+                metal::min(far, ends.y),
+                metal::select(slant, float2(metal::abs(inverse)), bool2(closer, ends.y < far)),
+                closer ? (forward ? faces.y : faces.x) : face
+            };
+        };
+        return rate != 0.0F ? crossed() : interval.x > 0.0F || interval.y < 0.0F ? with<&Solid_hit::far>(*this, -INFINITY) : *this;
     }
 
     auto met() const -> bool { return far > near && near > 0.0F; }
@@ -117,50 +133,51 @@ struct Lamp {
     auto shaded(const float margin, const float distance, const float footprint) const -> float { return depth * metal::smoothstep(-1.0F, 1.0F, margin / blur(distance, footprint)); }
 };
 
+template <uint Columns_per_boundary>
 struct Cell_path {
-    enum : uint { most_slices = 16U, most_cells = 72U };
-
     float2 start;
-    float2 travel;
-    float2 reach;
-    float2 last;
-    float first;
-    float sense;
-    float slices;
-    bool upright;
+    float2 finish;
+    float2 count;
+    float overhang;
 
-    static auto between(const float2 from, const float2 to, const float2 widening, const float2 count) -> Cell_path {
-        constexpr float farthest = 2.0F;
-        const float2 span = to - from;
-        const bool upright = metal::abs(span.y) > metal::abs(span.x);
-        const auto along = [&](const float2 value) { return upright ? value.yx : value; };
-        const float2 start = along(from);
-        const float2 travel = along(span);
-        const float2 reach = along(metal::min(widening, farthest));
-        const float2 last = along(count) - 1.0F;
-        const float sense = metal::copysign(1.0F, travel.x);
-        const float2 ends = metal::clamp(metal::floor(start.x + float2(-sense * reach.x, travel.x + sense * reach.x)), 0.0F, last.x);
-        return {start, travel, reach, last, ends.x, sense, metal::abs(ends.y - ends.x) + 1.0F, upright};
-    }
+    template <typename Held, typename Step, typename Continue>
+    auto operator()(const Held initial, const Step step, const Continue continuing) const -> Held {
+        constexpr uint side = shader_transition_limit_prisms;
+        constexpr uint most = side + Columns_per_boundary * (side - 1U);
+        const float2 travel = finish - start;
+        const float2 sense = metal::copysign(float2(1.0F), travel);
+        const float2 rows = metal::clamp(metal::floor(float2(start.y, finish.y)), 0.0F, count.y - 1.0F);
+        const float2 across = float2(metal::min(start.x, finish.x) - overhang, metal::max(start.x, finish.x) + overhang);
+        const float2 columns = metal::clamp(metal::floor(across), 0.0F, count.x - 1.0F);
+        const bool inside = across.y >= 0.0F && across.x <= count.x && metal::max(start.y, finish.y) >= 0.0F && metal::min(start.y, finish.y) <= count.y;
+        const float visits = columns.y - columns.x + 1.0F + (1.0F + metal::ceil(2.0F * overhang)) * metal::abs(rows.y - rows.x);
+        const float2 boundary = metal::select(float2(0.0F), float2(1.0F), sense < 0.0F) - float2(sense.x * overhang, 0.0F);
+        const float2 inverse = safe_div(float2(1.0F), travel);
 
-    template <typename Held, typename Step>
-    auto operator()(const Held initial, const Step step) const -> Held {
-        struct Slice {
-            float2 cell;
-            uint count;
+        struct Cursor {
+            float row;
+            float at;
+            float last;
+            Held value;
         };
 
-        const auto opened = [&](const uint slice) {
-            const float column = first + sense * float(slice);
-            const float2 moments = metal::saturate(safe_div(float2(column - reach.x, column + 1.0F + reach.x) - start.x, float2(travel.x)));
-            const float2 crossed = start.y + travel.y * moments;
-            const float2 rows = metal::clamp(metal::floor(float2(metal::min(crossed.x, crossed.y) - reach.y, metal::max(crossed.x, crossed.y) + reach.y)), 0.0F, last.y);
-            return Slice{float2(column, rows.x), uint(rows.y - rows.x) + 1U};
+        const auto opened = [&](const float row, const Held held) {
+            const float2 times = travel.y != 0.0F ? metal::saturate((row + float2(0.0F, 1.0F) - start.y) * inverse.y) : float2(0.0F, 1.0F);
+            const float2 x = start.x + travel.x * times;
+            const float2 ends = metal::clamp(metal::floor(float2(metal::min(x.x, x.y) - overhang, metal::max(x.x, x.y) + overhang)), columns.x, columns.y);
+            return sense.x > 0.0F ? Cursor{row, ends.x, ends.y, held} : Cursor{row, ends.y, ends.x, held};
         };
-        return fold_groups(Steps<most_cells>(), Steps<most_slices>(slices).count, initial, opened, [&](const Slice slice, const uint row, const Held held) {
-            const float2 cell(slice.cell.x, slice.cell.y + float(row));
-            return step(upright ? cell.yx : cell, held);
-        });
+        const auto advanced = [&](const uint, const Cursor prior) {
+            const Held held = step(float2(prior.at, prior.row), prior.value);
+            return prior.at != prior.last ? Cursor{prior.row, prior.at + sense.x, prior.last, held}
+                : prior.row != rows.y ? opened(prior.row + sense.y, held)
+                                      : Cursor{-1.0F, 0.0F, 0.0F, held};
+        };
+        const auto pending = [&](const Cursor held) {
+            const float2 entry = (float2(held.at, held.row) + boundary - start) * inverse;
+            return held.row >= 0.0F && continuing(held.value, metal::max3(entry.x, entry.y, 0.0F));
+        };
+        return fold(Steps<most>(inside ? visits : 0.0F), opened(rows.x, initial), advanced, pending).value;
     }
 };
 
@@ -221,35 +238,52 @@ struct Prism_form {
     float2 half_turn;
     float apothem;
     float swing;
-    float overhang;
-    float lowest;
+    float corner;
 
     static auto of(const shader_prism_transition& settings, const Transition_location at) -> Prism_form {
         const float2 heading = bearing(settings.angle);
-        const float2 count = metal::max(metal::floor(metal::abs(heading.y) > metal::abs(heading.x) ? settings.count.yx : settings.count), 1.0F);
+        const float2 count = metal::clamp(metal::floor(metal::abs(heading.y) > metal::abs(heading.x) ? settings.count.yx : settings.count), 1.0F, float(shader_transition_limit_prisms));
         const float2 half_size = extent_along(heading, at.half_size()) / count;
         const float half_angle = 0.5F * settings.turn;
         const float2 half_turn = bearing(half_angle);
-        const float thickness = metal::max(metal::min(settings.thickness, 2.0F * half_size.x), at.step().y);
+        const float thickness = metal::min(metal::max(settings.thickness, at.step().y), 2.0F * half_size.x);
         const float apothem = metal::max(half_size.x * half_turn.x / half_turn.y, 0.5F * thickness);
         const float swing = metal::length(float2(half_size.x, apothem));
-        const float farthest = settings.turn + half_angle;
-        return {
-            heading,
-            count,
-            half_size,
-            bearing(settings.turn),
-            half_turn,
-            apothem,
-            swing,
-            swing * metal::sin(metal::min(farthest, 0.5F * M_PI_F)) - half_size.x,
-            swing * metal::cos(metal::min(farthest, M_PI_F))
-        };
+        return {heading, count, half_size, bearing(settings.turn), half_turn, apothem, swing, metal::precise::atan2(half_size.x, apothem)};
     }
 
     auto across() const -> float2 { return float2(-heading.y, heading.x); }
 
     auto upright(const float2 facing) const -> float3 { return float3(heading * facing.y, facing.x); }
+
+    auto indices(const uint2 cell) const -> uint2 { return metal::abs(heading.y) > metal::abs(heading.x) ? cell.yx : cell; }
+
+    auto home(const float2 cell) const -> float2 { return rotation(heading) * ((2.0F * cell + 1.0F - count) * half_size); }
+
+    auto cell(const float2 point) const -> float2 { return 0.5F * (point * rotation(heading) / half_size + count); }
+
+    auto swept(const float2 angles, const float arc) const -> float3 {
+        const auto ends = [&](const float angle) {
+            const float2 front = bearing(angle);
+            const float2 back = front * rotation(turn);
+            const float2 sine = metal::abs(float2(front.y, back.y));
+            const float2 cosine(front.x, back.x);
+            const float2 width = apothem * sine + half_size.x * metal::abs(cosine);
+            const float2 low = apothem * cosine - half_size.x * sine;
+            const float2 high = apothem * cosine + half_size.x * sine;
+            return float3(metal::max(width.x, width.y), metal::min(low.x, low.y), metal::max(high.x, high.y));
+        };
+        const float3 first = ends(angles.x);
+        const auto through = [&] {
+            const float3 last = ends(angles.y);
+            const float4 corners(corner, -corner, corner - arc, -corner - arc);
+            const auto crossed = [&](const float axis) { return metal::any(corners + angles.x <= axis && corners + angles.y >= axis); };
+            const float width = crossed(0.5F * M_PI_F) || crossed(-0.5F * M_PI_F) ? swing : metal::max(first.x, last.x);
+            const float low = crossed(M_PI_F) || crossed(-M_PI_F) ? -swing : metal::min(first.y, last.y);
+            return float3(width, low, crossed(0.0F) ? swing : metal::max(first.z, last.z));
+        };
+        return angles.x == angles.y ? first : through();
+    }
 };
 
 struct Prism {
@@ -259,16 +293,31 @@ struct Prism {
 
     auto bounds() const -> Solid_bounds { return {center, metal::length(float2(form->swing, form->half_size.y))}; }
 
-    auto breadth(const float3) const -> float { return 2.0F * form->apothem; }
-
     auto cut(const shading::Ray_segment ray) const -> Solid_hit {
-        const shading::Ray_segment local{ray.origin - center, ray.direction};
-        const float2 depths = form->half_size.x * form->half_turn.y + float2(1.0F, -1.0F) * form->apothem * form->half_turn.x;
-        return Solid_hit{}
-            .cut(local, form->upright(facing), form->apothem, 0U)
-            .cut(local, form->upright(facing * rotation(form->turn)), form->apothem, 1U)
-            .between(local, form->upright(facing * rotation(form->half_turn)), depths, uint2(2U))
-            .between(local, float3(form->across(), 0.0F), float2(form->half_size.y), uint2(2U));
+        const float2 back = facing * rotation(form->turn);
+        const float2 middle = facing * rotation(form->half_turn);
+        const auto project = [&](const float3 point) {
+            const float3 along = metal::dot(form->heading, point.xy) * float3(facing.y, back.y, middle.y);
+            return float4(along + point.z * float3(facing.x, back.x, middle.x), metal::dot(form->across(), point.xy));
+        };
+        const float4 origin = project(ray.origin - center);
+        const float4 rates = project(ray.direction);
+        const float height = form->apothem * form->half_turn.x;
+        const float radius = form->half_size.x * form->half_turn.y;
+        const float4 upper = float4(form->apothem, form->apothem, height + radius, form->half_size.y) - origin;
+        const float2 lower = float2(height - radius, -form->half_size.y) - origin.zw;
+        const bool4 parallel = rates == 0.0F;
+        const bool outside = metal::any(parallel && upper < 0.0F) || metal::any(parallel.zw && lower > 0.0F);
+        const float4 inverse = 1.0F / metal::select(rates, float4(1.0F), parallel);
+        const float4 high = upper * inverse;
+        const float2 low = lower * inverse.zw;
+        const float4 entered = metal::select(metal::select(float4(-INFINITY, -INFINITY, low), high, rates < 0.0F), float4(-INFINITY), parallel);
+        const float4 left = metal::select(metal::select(float4(INFINITY, INFINITY, low), high, rates > 0.0F), float4(INFINITY), parallel);
+        const float near = metal::max(metal::max3(entered.x, entered.y, entered.z), entered.w);
+        const float far = metal::min(metal::min3(left.x, left.y, left.z), left.w);
+        const uint face = near == entered.x ? 0U : near == entered.y ? 1U : 2U;
+        const float3 normal = near == entered.w && near != entered.z && face == 2U ? float3(form->across(), 0.0F) : form->upright(face == 0U ? facing : face == 1U ? back : middle);
+        return {.normal = metal::dot(normal, ray.direction) > 0.0F ? -normal : normal, .near = near, .far = outside ? -INFINITY : far, .face = face};
     }
 
     auto source(const float3 point, const uint face) const -> float2 {
@@ -278,160 +327,107 @@ struct Prism {
     }
 };
 
-struct Prism_flight {
-    const shader_prism_transition& settings;
-    Prism_form form;
-    float2 progress;
-
-    auto turned(const float moment, const float wait) const -> float { return metal::saturate((moment - wait) / (1.0F - settings.stagger)); }
-
-    auto rise(const float time) const -> float { return 4.0F * settings.lift * time * (1.0F - time); }
-
-    auto away() const -> float2 {
-        const auto retreated = [&](const float moment) { return 4.0F * settings.recede * moment * (1.0F - moment); };
-        return float2(metal::min(retreated(progress.x), retreated(progress.y)), retreated(metal::clamp(0.5F, progress.x, progress.y)));
-    }
-
-    auto heights() const -> float2 {
-        const float latest = turned(progress.x, settings.stagger);
-        const float earliest = turned(progress.y, 0.0F);
-        const float2 risen(metal::min(rise(latest), rise(earliest)) + form.lowest, rise(metal::clamp(0.5F, latest, earliest)) + form.swing);
-        return risen - away().yx - form.apothem;
-    }
-
-    auto wall() const -> float { return -away().y - form.apothem - form.swing; }
-
-    auto sight(const Transition_location at) const -> Eye_ray {
-        const float walked = 2.0F * float(Cell_path::most_slices / 2U) * metal::min(form.half_size.x, form.half_size.y);
-        const float steepest = walked / (metal::length(at.half_size()) * (settings.lift + 2.0F * form.swing));
-        return Eye_ray::through(at, metal::min(Eye_ray::clear_of(settings.lift + form.swing - form.apothem, settings.perspective), steepest), at.jitter);
-    }
-
-    auto floored(const Eye_ray eye, const float bottom) const -> bool { return settings.mirror > 0.0F && eye.perspective > 0.0F && eye.at(wall()).y > bottom; }
-
-    auto cell(const float2 place) const -> float2 { return 0.5F * (place * rotation(form.heading) / form.half_size + form.count); }
-
-    auto reach(const float widening) const -> float2 { return 0.5F * (float2(form.overhang, 0.0F) + widening) / form.half_size; }
-};
-
-struct Prism_waits {
-    enum : uint { side = Cell_path::most_slices };
-
-    metal::array<float, side * side> waits;
-    float2 first;
-    float2 span;
-
-    template <typename Pictures>
-    Prism_waits(const Prism_flight flight, const Transition_location at, const Pictures& pictures) {
-        const Prism_form form = flight.form;
-        const shader_prism_transition& settings = flight.settings;
-        const Lamp lamp = Lamp::of(settings.light);
-        const Eye_ray eye = flight.sight(at);
-        const float2 heights = flight.heights();
-        const float wall = flight.wall();
-        const float bottom = at.half_size().y;
-        const float margin = 4.0F * at.step().y;
-        const float2 top = eye.at(heights.y).xy;
-        const float2 low = eye.at(heights.x).xy;
-        const float2 behind = eye.at(wall).xy;
-        const float2 mirrored = flight.floored(eye, bottom) ? float2(low.x, metal::min(low.y, 2.0F * bottom - low.y)) : low;
-        const auto bounds = [&](const float widening, const metal::float2x2 held, const float2 a, const float2 b, const float2 c) {
-            const metal::float3x2 cells(flight.cell(a), flight.cell(b), flight.cell(c));
-            const float2 reached = metal::min(flight.reach(widening), 2.0F);
-            const float2 least = metal::floor(metal::min3(cells[0], cells[1], cells[2]) - reached);
-            const float2 most = metal::floor(metal::max3(cells[0], cells[1], cells[2]) + reached);
-            return metal::float2x2(metal::min(held[0], metal::clamp(least, 0.0F, form.count - 1.0F)), metal::max(held[1], metal::clamp(most, 0.0F, form.count - 1.0F)));
-        };
-        const metal::float2x2 seen = bounds(margin, metal::float2x2(form.count, float2(0.0F)), top, low, mirrored);
-        const metal::float2x2 lit = bounds(
-            margin + lamp.travel(heights.y - wall) * lamp.radius, seen, behind + lamp.slide(heights.x - wall), behind + lamp.slide(heights.y - wall), mirrored + lamp.slide(heights.y - heights.x));
-        const metal::float2x2 whole = lamp.depth > 0.0F ? lit : seen;
-        first = metal::max(metal::min(metal::max(whole[0], seen[1] - float(side - 1U)), seen[0]), 0.0F);
-        span = metal::min(whole[1] - first + 1.0F, float(side));
-        const auto field = Order_field<Pictures>::of(settings.order, settings.frame.seed, at, pictures);
-        const metal::float2x2 lattice = rotation(form.heading);
-        each(Steps<side * side>(settings.stagger > 0.0F ? span.x * span.y : 0.0F), [&](const uint index) {
-            const uint2 local(index % uint(span.x), index / uint(span.x));
-            const float2 home = lattice * ((2.0F * (first + float2(local)) + 1.0F - form.count) * form.half_size);
-            waits[local.y * side + local.x] = settings.stagger * field(Transition_location{at.frame_uv(home), at.extent, at.pixel});
-        });
-    }
-
-    auto held(const float2 cell) const -> bool { return metal::all(cell >= first) && metal::all(cell < first + span); }
-
-    auto operator()(const float2 cell) const -> float {
-        const uint2 local = uint2(cell - first);
-        return waits[local.y * side + local.x];
-    }
-};
-
 template <typename Pictures>
-static inline auto prisms_drawn(const Prism_flight flight, const Prism_waits& waits, const Transition_location at, const Pictures& pictures) -> float4 {
-    const shader_prism_transition& settings = flight.settings;
+static inline auto prism_delay(const shader_prism_transition& settings, const Transition_location at, const uint2 index, const Pictures& pictures) -> float {
+    const Prism_form form = Prism_form::of(settings, at);
+    const auto field = Order_field<Pictures>::of(settings.order, settings.frame.seed, at, pictures);
+    const float2 home = form.home(float2(form.indices(index)));
+    return field(with<&Transition_location::uv>(at, at.frame_uv(home)));
+}
+
+template <uint Columns_per_boundary = 3U, typename Pictures, typename Wait>
+static inline auto prisms_drawn(const shader_prism_transition& settings, const Prism_form& form, const Transition_location at, const Pictures& pictures, const Wait wait) -> float4 {
     const shader_transition_light& light = settings.light;
-    const Prism_form form = flight.form;
     const float bottom = at.half_size().y;
-    const metal::float2x2 lattice = rotation(form.heading);
-    const Lamp lamp = Lamp::of(light);
-    const float away = flight.away().y;
+    const float away = at.excursion() * settings.recede;
     const float rest = -away - form.apothem;
-    const float wall = flight.wall();
-    const float2 heights = flight.heights();
+    const float wall = rest - form.swing;
+    const auto turned = [&](const float delay) { return metal::saturate((at.progress - delay) / (1.0F - settings.stagger)); };
+    const auto rise = [&](const float time) { return 4.0F * settings.lift * time * (1.0F - time); };
+    const float2 times(turned(settings.stagger), turned(0.0F));
+    const float3 swept = form.swept(times * settings.turn, settings.turn);
+    const float overhang = 0.5F * metal::max(swept.x / form.half_size.x - 1.0F, 0.0F);
+    const float2 heights = rest + swept.yz + float2(metal::min(rise(times.x), rise(times.y)), rise(metal::clamp(0.5F, times.x, times.y)));
     const auto placed = [&](const float2 cell) -> Prism {
-        const float2 home = lattice * ((2.0F * cell + 1.0F - form.count) * form.half_size);
-        const float time = flight.turned(at.progress, settings.stagger > 0.0F ? waits(cell) : 0.0F);
-        return {&form, float3(home, flight.rise(time) + rest), bearing(time * settings.turn)};
+        const float2 home = form.home(cell);
+        const float time = turned(settings.stagger > 0.0F ? settings.stagger * wait(cell, home) : 0.0F);
+        return {&form, float3(home, rise(time) + rest), bearing(time * settings.turn)};
     };
-    const auto along = [&](const shading::Ray_segment ray, const float2 ends, const float widening) {
-        const Cell_path path = Cell_path::between(flight.cell(place_at(ray, ends.x)), flight.cell(place_at(ray, ends.y)), flight.reach(widening), form.count);
-        return [&, path](const auto initial, const auto step) {
-            return path(initial, [&](const float2 cell, const auto held) { return settings.stagger <= 0.0F || waits.held(cell) ? step(placed(cell), held) : held; });
+    const auto along = [&](const shading::Ray_segment ray, const float2 ends) {
+        return Cell_path<Columns_per_boundary>{form.cell(place_at(ray, ends.x)), form.cell(place_at(ray, ends.y)), form.count, overhang};
+    };
+    const auto visible = [&](const shading::Ray_segment ray, const float2 ends) {
+        const auto path = along(ray, ends);
+        const auto walk = [&](const auto initial, const auto step) {
+            const auto closer = [&](const auto held, const float entry) { return ray.origin.z - metal::mix(ends.x, ends.y, entry) < held.hit.near; };
+            return path(initial, [&](const float2 cell, const auto held) { return step(placed(cell), held); }, closer);
         };
+        return nearest<Prism>(walk, ray);
     };
-    const auto occluded = [&](const float3 point, const float3 normal) {
-        const float3 start = point + normal * at.step().y;
-        const float widening = lamp.travel(metal::max(heights.y - start.z, 0.0F)) * lamp.radius + at.step().y;
-        return shaded(along({start, lamp.direction}, metal::max(start.z, heights), widening), lamp, start, at.step().y);
+    const Lamp lamp = Lamp::of(light);
+    const auto sunlight = [&] {
+        const float sine = metal::sin(0.5F * lamp.radius);
+        return shading::basis(lamp.direction) * Sample_point{at.lens}.cap(2.0F * sine * sine);
     };
-    const auto shown = [&](const Traced<Prism> found, const float3 view, const float shade, const auto print) {
+    const float3 direction = lamp.radius > 0.0F ? sunlight() : lamp.direction;
+    const auto occluded = [&](const float3 point, const float2 origin) {
+        const shading::Ray_segment ray{point, direction};
+        const auto blocked = [&] {
+            const auto cast = [&](const float2 cell, const bool) {
+                const Prism solid = placed(cell);
+                const auto crossed = [&] {
+                    const Solid_hit hit = solid.cut(ray);
+                    return hit.far > metal::max(hit.near, 0.0F);
+                };
+                return metal::any(solid.center.xy != origin) && solid.bounds().passed(ray).margin >= 0.0F && crossed();
+            };
+            return along(ray, metal::max(point.z, heights))(false, cast, [](const bool held, const float) { return !held; });
+        };
+        return lamp.depth > 0.0F && direction.z > 0.0F && point.z < heights.y && blocked() ? lamp.depth : 0.0F;
+    };
+    const auto shown = [&](const Traced<Prism> found, const float3 view, const auto print) {
         const auto picture = [&](const float2 uv, const metal::float2x2 steps) { return found.hit.face == 1U ? pictures.second(uv, steps) : pictures.first(uv, steps); };
         const float crowd = metal::any(form.count > 1.0F) ? metal::saturate((-away - found.point.z) / (-away - wall)) : 0.0F;
+        const float shade = occluded(found.point, found.solid.center.xy);
         return lit(light, found.hit.face == 2U ? settings.side : print(picture), found.hit.normal, view, 1.0F - shade, 1.0F - light.shadow * crowd);
     };
-    const Eye_ray sight = flight.sight(at);
+    const float perspective = Eye_ray::clear_of(settings.lift + form.swing - form.apothem, settings.perspective);
+    const Eye_ray sight = Eye_ray::through(at, perspective, at.jitter);
+    const bool floored = settings.mirror > 0.0F && perspective > 0.0F && sight.at(wall).y > bottom;
+    const float receiver = floored ? (1.0F - bottom / sight.point.y) / perspective : wall;
     const shading::Ray_segment falling = sight.falling(1.0F + heights.y + away);
-    const Traced<Prism> found = nearest<Prism>(along(falling, heights.yx, at.step().y), falling);
-    const bool met = found.hit.met();
-    const bool floored = flight.floored(sight, bottom);
-    const float3 beyond = sight.at(floored ? (1.0F - bottom / sight.point.y) / sight.perspective : wall);
-    const float shade = occluded(met ? found.point : beyond, met ? found.hit.normal : floored ? float3(0.0F, -1.0F, 0.0F) : float3(0.0F, 0.0F, 1.0F));
+    const Traced<Prism> found = visible(falling, float2(heights.y, metal::clamp(receiver, heights.x, heights.y)));
     const auto background = [&] {
+        const float3 beyond = sight.at(receiver);
         const float4 ground = settings.ground;
         const float4 behind = blend_normal_premul(ground.a < 1.0F ? metal::mix(pictures.first(at.uv), pictures.second(at.uv), at.progress) : float4(0.0F), premultiply(ground));
-        const float4 stood = dimmed(behind, shade);
+        const float4 stood = dimmed(behind, occluded(beyond, float2(INFINITY)));
         const auto reflected = [&] {
-            const shading::Ray_segment bounced{beyond, sight.rising() * float3(-1.0F, 1.0F, -1.0F)};
-            const Traced<Prism> image = nearest<Prism>(along(bounced, float2(metal::max(beyond.z, heights.x), heights.x), at.step().y), bounced);
-            const auto print = [&](const auto picture) { return picture(at.frame_uv(image.solid.source(image.point, image.hit.face)), metal::float2x2(0.0F)); };
-            const auto seen = [&] { return shown(image, -metal::normalize(bounced.direction), occluded(image.point, image.hit.normal), print); };
+            const float3 flip(1.0F, -1.0F, 1.0F);
+            const auto reflected_point = [&](const float3 point) { return float3(point.x, 2.0F * bottom - point.y, point.z); };
+            const shading::Ray_segment bounced{beyond, -sight.rising() * flip};
+            const Traced<Prism> image = visible(bounced, float2(metal::clamp(beyond.z, heights.x, heights.y), heights.x));
+            const auto print = [&](const auto picture) {
+                const auto source = [&](const Eye_ray eye) {
+                    const float3 point = eye.met(image.hit.normal * flip, reflected_point(image.point));
+                    return image.solid.source(reflected_point(point), image.hit.face);
+                };
+                return printed(at, perspective, source, picture);
+            };
+            const auto seen = [&] { return shown(image, -metal::normalize(bounced.direction), print); };
             return image.hit.met() ? blend_normal_premul(stood, seen() * fresnel_schlick(metal::saturate(-sight.toward().y), settings.mirror)) : stood;
         };
-        return floored ? reflected() : stood;
+        return floored && beyond.z > heights.x ? reflected() : stood;
     };
-    return met ? shown(found, sight.toward(), shade, [&](const auto picture) { return printed(at, sight.perspective, found, picture); }) : background();
+    const bool met = found.hit.met() && found.point.z >= receiver;
+    return met ? shown(found, sight.toward(), [&](const auto picture) { return printed(at, perspective, found, picture); }) : background();
 }
 
 template <typename Pictures>
 inline auto shader_prism_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
-    const Prism_flight flight{*this, Prism_form::of(*this, at), float2(at.progress)};
-    return prisms_drawn(flight, Prism_waits(flight, at, pictures), at, pictures);
-}
-
-template <typename Shots, typename Pictures>
-inline auto shader_prism_transition::exposed(const Shots shots, const Pictures pictures) const -> metal::float2x4 {
-    const Prism_flight flight{*this, Prism_form::of(*this, shots.at), shots.span()};
-    const Prism_waits waits(flight, shots.at, pictures);
-    return shots.gathered([&](const Transition_location at) { return prisms_drawn(with<&Prism_flight::progress>(flight, float2(at.progress)), waits, at, pictures); });
+    const Prism_form form = Prism_form::of(*this, at);
+    const auto field = Order_field<Pictures>::of(order, frame.seed, at, pictures);
+    return prisms_drawn(*this, form, at, pictures, [&](const float2, const float2 home) { return field(Transition_location{at.frame_uv(home), at.extent, at.pixel}); });
 }
 
 // --- [PANELS]

@@ -1,6 +1,6 @@
 # [BOUNDARIES]
 
-Test doubles are unverified claims about a real thing. Preference runs real dependency, fake, stub, spy, mock, by how much real behavior stays inside a test.
+Keep the behavior under study real. Substitute a dependency where the test needs control over time, responses, or failure conditions. Tie the substitute's behavior to the real contract.
 
 ## [01]-[REAL_DEPENDENCIES]
 
@@ -15,7 +15,7 @@ Queries, transactions, serialization, timeouts, and error mapping against a data
 |  [03]   | Recorded traffic  | Replay of real responses, real service at record time alone         |
 
 [METHOD]:
-- Drop leftovers before creating resources, and keep a failed test's state or attach it to its report before deletion
+- Isolate resources by fixture and clean up only what it owns. Preserve failure details before teardown
 
 [FORMS]:
 
@@ -28,7 +28,7 @@ Queries, transactions, serialization, timeouts, and error mapping against a data
 |  [05]   | Rolled-back transaction isolates code that opens none                  | Test passing alone and failing in its suite              |
 |  [06]   | Dependency version pinned, each end of a supported range tested        | `latest` tag, red build from an upstream release         |
 |  [07]   | Recorded traffic scrubbed of dates, request ids, and credentials       | Replay that stops matching                               |
-|  [08]   | Recorded traffic has an owner and an account per backend               | Skip flag in a harness, case committed commented out     |
+|  [08]   | Replay matches the request and backend that produced the recording     | Unmatched requests silently treated as successes        |
 |  [09]   | Artifact that is the product (query text, bytes sent) pinned and run   | Golden text as sole assertion                            |
 |  [10]   | Start awaits the engine's own health check or reported address         | Sleep, or a log line read as readiness                   |
 
@@ -65,7 +65,7 @@ Doubles replace a clock, random source, or scheduler that decides a result, and 
 
 ## [03]-[PACKAGES]
 
-Code calling a third-party package or a remote service is tested for its own decisions, along the first route that fits.
+Exercise the decisions the caller owns. Choose a dependency that exposes the behavior the claim relies on.
 
 [KINDS]:
 
@@ -75,9 +75,6 @@ Code calling a third-party package or a remote service is tested for its own dec
 |  [02]   | Owner's double       | Owner publishes a fake, test mode, emulator, or scripted server |
 |  [03]   | Owned interface      | No owner's double exists, fake held to real by shared cases     |
 |  [04]   | Generated typed mock | Own error classification under a stubbed vendor error           |
-
-[METHOD]:
-- Take routes in table order, a later route needs a reason each earlier one fails
 
 [FORMS]:
 

@@ -16,6 +16,7 @@ using Rhino.DocObjects;
 using Rhino.Input;
 using Rhino.Input.Custom;
 using Rhino.UI.Gumball;
+using Riok.Mapperly.Abstractions;
 using UnitsNet;
 
 namespace Rasm.RhinoCommon.Input.Gumballs;
@@ -87,38 +88,6 @@ public sealed record GumballAppearance {
 
     internal bool RequiresNative => Extrude.IsSome || Cut.IsSome || Extend.IsSome || PlaneVisibilityAngle.IsSome || ExtrudeBallSize.IsSome;
 
-    internal GumballAppearanceSettings Managed => !Settings.MenuEnabled ? Settings : new() {
-        RelocateEnabled = Settings.RelocateEnabled,
-        MenuEnabled = false,
-        TranslateXEnabled = Settings.TranslateXEnabled,
-        TranslateYEnabled = Settings.TranslateYEnabled,
-        TranslateZEnabled = Settings.TranslateZEnabled,
-        TranslateXYEnabled = Settings.TranslateXYEnabled,
-        TranslateYZEnabled = Settings.TranslateYZEnabled,
-        TranslateZXEnabled = Settings.TranslateZXEnabled,
-        RotateXEnabled = Settings.RotateXEnabled,
-        RotateYEnabled = Settings.RotateYEnabled,
-        RotateZEnabled = Settings.RotateZEnabled,
-        ScaleXEnabled = Settings.ScaleXEnabled,
-        ScaleYEnabled = Settings.ScaleYEnabled,
-        ScaleZEnabled = Settings.ScaleZEnabled,
-        FreeTranslate = Settings.FreeTranslate,
-        ColorX = Settings.ColorX,
-        ColorY = Settings.ColorY,
-        ColorZ = Settings.ColorZ,
-        ColorMenuButton = Settings.ColorMenuButton,
-        Radius = Settings.Radius,
-        ArrowHeadLength = Settings.ArrowHeadLength,
-        ArrowHeadWidth = Settings.ArrowHeadWidth,
-        ScaleGripSize = Settings.ScaleGripSize,
-        PlanarTranslationGripCorner = Settings.PlanarTranslationGripCorner,
-        PlanarTranslationGripSize = Settings.PlanarTranslationGripSize,
-        AxisThickness = Settings.AxisThickness,
-        ArcThickness = Settings.ArcThickness,
-        MenuDistance = Settings.MenuDistance,
-        MenuSize = Settings.MenuSize,
-    };
-
     internal rhino_gumball_appearance Lowered
         => new() {
             sizes = new() {
@@ -150,7 +119,9 @@ public sealed record GumballAppearance {
 }
 
 public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Request<GumballMove> {
-    private sealed record Press(uint View, Guid Viewport, System.Drawing.Point Window, Point3d Point, GumballMove Move);
+    private sealed record Press(ViewportIdentity Site, System.Drawing.Point Window, Point3d Point, GumballMove Move) {
+        internal bool In(RhinoViewport viewport) => ViewportIdentity.Of(viewport.ParentView, viewport.Id) == Some(Site);
+    }
 
     private sealed record PreviewContext(Canvas Canvas, nint Session);
 
@@ -313,7 +284,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
             from gumball in use(static () => new GumballObject())
             from framed in IO.lift(() => gumball.Frame = placed)
             from conduit in use(() => new GumballDisplayConduit(space))
-            from based in IO.lift(() => conduit.SetBaseGumball(gumball, Appearance.Managed))
+            from based in IO.lift(() => conduit.SetBaseGumball(gumball, Appearance.Settings.MenuEnabled ? GumballControls.WithoutMenu(Appearance) : Appearance.Settings))
             from pre in IO.lift(() => PreTransform.Iter(transform => conduit.PreTransform = transform))
             from enabled in Scopes.Changed(() => conduit.Enabled, enabled => conduit.Enabled = enabled, value: true)
             from pressed in atomIO(Option<Press>.None)
@@ -324,15 +295,16 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
         Seq<RhinoObject> objects, Seq<GumballSubject> subjects, Atom<Option<Press>> pressed) {
         IO<Unit> Begin(GetPointMouseEventArgs args)
             => from held in pressed.ValueIO
-               let parent = Optional(args.Viewport.ParentView).Map(static view => view.RuntimeSerialNumber)
-               let eligible = held.IsNone && parent.IsSome && port.ForAll(id => args.Viewport.Id == id)
-               let client = eligible ? Client(args.Viewport, args.Point, args.WindowPoint) : None
-               from picked in client.Traverse(at => Picks.Within(args.Viewport, new PickRequest(new PickRegion.At(System.Drawing.Point.Round(new((float)at.X, (float)at.Y)))),
+               let start = from site in ViewportIdentity.Of(args.Viewport.ParentView, args.Viewport.Id)
+                           where held.IsNone && site.Document == doc.RuntimeSerialNumber && port.ForAll(site.Id.Equals)
+                           from at in Client(args.Viewport, args.Point, args.WindowPoint)
+                           select (Site: site, At: System.Drawing.Point.Round(new((float)at.X, (float)at.Y)))
+               from picked in start.Traverse(press => Picks.Within(args.Viewport, new PickRequest(new PickRegion.At(press.At)),
                 context => IO.lift(() => {
                     conduit.PickResult.SetToDefault();
                     return conduit.PickGumball(context, args.Source) && conduit.PickResult.Mode is not (GumballMode.None or GumballMode.Menu)
-                        ? parent.Map(view => new Press(view, args.Viewport.Id, args.WindowPoint, args.Point, Read(conduit, args.Viewport.Id, subjects, resting: true)))
-                        : None;
+                        ? Some(new Press(press.Site, args.WindowPoint, args.Point, Read(conduit, press.Site.Id, subjects, resting: true)))
+                        : Option<Press>.None;
                 }))).As()
                let captured = picked.Bind(static value => value)
                from begun in pressed.SwapMaybeIO(current => Conversions.Present(current.IsNone && captured.IsSome, captured))
@@ -340,9 +312,8 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
 
         IO<Unit> Update(GetPointMouseEventArgs args)
             => from held in pressed.ValueIO
-               let accepted = held.Filter(sample => sample.Viewport == args.Viewport.Id && (sample.Window != args.WindowPoint || sample.Point != args.Point)).Bind(sample =>
-                Apply(conduit, args.Viewport, args.Point, args.WindowPoint, subjects).Map(move => sample with { Window = args.WindowPoint, Point = args.Point, Move = move }))
-               from updated in pressed.SwapMaybeIO(current => Conversions.Present(accepted.IsSome && current == held, accepted))
+               let accepted = held.Filter(sample => sample.In(args.Viewport)).Bind(sample => Apply(conduit, args.Viewport, args.Point, args.WindowPoint, sample))
+               from updated in pressed.SwapMaybeIO(current => Conversions.Present(accepted.IsSome && accepted != held && current == held, accepted))
                select unit;
 
         IO<T> Finished(GetPoint getter) => IO.lift(() =>
@@ -352,12 +323,12 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
             On = PickMoment.Release,
             Handlers = [PointHandler.MouseDown(Begin), PointHandler.MouseMove(Update)],
             Preview = Preview.Map<Func<PointMove, Widget>>(show => pointer => pressed.Value
-                .Filter(sample => pointer.View.Viewport is ViewportTarget.Id view && sample.Viewport == view.ViewportId)
+                .Filter(sample => pointer.View.Parent == Some(sample.Site.View) && pointer.View.Viewport is ViewportTarget.Id view && sample.Site.Id == view.ViewportId)
                 .Map(sample => show(sample.Move)).IfNone(Widget.Empty)),
         };
         return request.Asked(doc, asked,
             hovered => objects.IsEmpty ? new GetPoint() : new TransformGetter(doc, request.Guide, (viewport, _) => pressed.Value
-                .Filter(sample => sample.Viewport == viewport.Id).Map(static sample => sample.Move.Moved).IfNone(Transform.Identity), hovered),
+                .Filter(sample => sample.In(viewport)).Map(static sample => sample.Move.Moved).IfNone(Transform.Identity), hovered),
             (getter, release) => getter is TransformGetter transform
                 ? Scopes.Changed(() => transform.ObjectList.DisplayFeedbackEnabled, enabled => transform.ObjectList.DisplayFeedbackEnabled = enabled, value: true)
                     .Bind(_ => IO.lift(() => objects.Iter(transform.ObjectList.Add))).Bind(_ => IO.lift(() => transform.Get(release))).Bracket()
@@ -366,21 +337,21 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
     }
 
     private Option<GumballMove> Finish(GumballDisplayConduit conduit, GetPoint getter, Press sample) {
-        using RhinoViewport? viewport = RhinoViewport.FromId(sample.Viewport);
-        return viewport is null || getter.View() is not { } parent || parent.RuntimeSerialNumber != sample.View || parent.ActiveViewportID != sample.Viewport || getter.GotDefault()
-            ? None
-            : getter.Point2d() == sample.Window && getter.Point() == sample.Point ? Some(sample.Move) : Apply(conduit, viewport, getter.Point(), getter.Point2d(), sample.Move.Subjects);
+        using RhinoViewport? viewport = getter.View() is { } parent && ViewportIdentity.Of(parent, parent.ActiveViewportID) == Some(sample.Site) ? parent.ActiveViewport : null;
+        return viewport is null || getter.GotDefault() ? None : Apply(conduit, viewport, getter.Point(), getter.Point2d(), sample).Map(static held => held.Move);
     }
 
     private static Option<Point2d> Client(RhinoViewport viewport, Point3d point, System.Drawing.Point window)
         => window.X == RhinoMath.UnsetIntIndex || window.Y == RhinoMath.UnsetIntIndex
             ? Viewports.ScreenTransform(viewport).Bind(screen => Viewports.ClientPoint(screen, point)) : Some(new Point2d(window.X, window.Y));
 
-    private Option<GumballMove> Apply(GumballDisplayConduit conduit, RhinoViewport viewport, Point3d point, System.Drawing.Point window, Seq<GumballSubject> subjects) {
-        conduit.CheckShiftAndControlKeys();
-        return Client(viewport, point, window).Bind(at => Viewports.Sight(viewport, at))
-            .Bind(ray => conduit.UpdateGumball(point, ray) ? Some(Read(conduit, viewport.Id, subjects)) : None);
-    }
+    private Option<Press> Apply(GumballDisplayConduit conduit, RhinoViewport viewport, Point3d point, System.Drawing.Point window, Press sample)
+        => point == sample.Point && window == sample.Window ? Some(sample)
+            : Client(viewport, point, window).Bind(at => Viewports.Sight(viewport, at)).Bind(ray => {
+                conduit.CheckShiftAndControlKeys();
+                return conduit.UpdateGumball(point, ray)
+                    ? Some(new Press(sample.Site, window, point, Read(conduit, sample.Site.Id, sample.Move.Subjects))) : None;
+            });
 
     private GumballMove Read(GumballDisplayConduit conduit, Guid viewport, Seq<GumballSubject> subjects, bool resting = false) {
         bool relocating = !resting && conduit.InRelocate;
@@ -395,4 +366,13 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
             Extend = FrameExtension, Action = measured.Action, Along = GumballMove.Axis(mode, baseline.Plane), Measurement = measured.Measurement,
         };
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[Mapper(RequiredMappingStrategy = RequiredMappingStrategy.Target)]
+internal static partial class GumballControls {
+    [MapNestedProperties(nameof(GumballAppearance.Settings))]
+    [MapValue(nameof(GumballAppearanceSettings.MenuEnabled), value: false)]
+    internal static partial GumballAppearanceSettings WithoutMenu(GumballAppearance appearance);
 }

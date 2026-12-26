@@ -31,19 +31,19 @@ public sealed record ContentDefinition<TState>(string Caption, string Help, Icon
     public Option<Func<Guid, string, bool>> AcceptsChild { get; init; }
     public Option<Func<Guid, bool>> Compatible { get; init; }
     public Option<IO<bool>> Defaults { get; init; }
-    public Option<Func<TState, IO<Seq<string>>>> Embedded { get; init; }
+    public Option<Func<RenderContent, TState, IO<Seq<string>>>> Embedded { get; init; }
 }
 
 public static class ContentDefinition {
     public static StateSource<TState> Selected<TState>(RowScope scope) where TState : notnull
         => new(
-            Held<TState>(scope).Map(static held => held.Map(static defined => defined.State)),
+            Held<TState>(scope).Bind(static held => IO.lift(() => held.Traverse(static defined => defined.Read()).As()).OnMainThread),
             scope.Document.Fold<DocumentEvent<ContentEvent.Changed>>(ContentEvent.Family.Of<ContentEvent.Changed>(), static (changes, doc) => changes.In(doc))
                 .Choose(static changed => Conversions.Present(changed.Content is IDefinedContent<TState>, changed)).Signal().Feed,
-            commit => scope.DocumentIO.Bind(doc => Commits.Commit(doc, commit.Name,
-                from held in Held<TState>(scope)
-                from changed in held.IterM(defined => defined.Change(commit.Change).Map(unit))
-                select unit)).Map(static _ => unit));
+            commit => {
+                IO<Unit> edit = Held<TState>(scope).Bind(held => held.IterM(defined => defined.Change(commit.Change).Map(unit)));
+                return scope.Document.Match(Some: doc => Commits.Commit(doc, commit.Name, edit).Map(unit), None: () => edit);
+            });
 
     private static IO<Seq<ContentBinding<TState>>> Held<TState>(RowScope scope) where TState : notnull
         => scope.Mode switch {
@@ -86,7 +86,7 @@ public sealed class ContentBinding<TState>(RenderContent content, ContentDefinit
 
     internal IEnumerable<string> FilesToEmbed
         => _fields.Filter(static bound => bound.Row.File).Choose(static bound => Conversions.Present(bound.Field.GetValue<string>()))
-            + definition.Embedded.Map(files => Session.Run(files(State)).IfFail(static _ => Seq<string>())).IfNone([]);
+            + definition.Embedded.Map(files => Session.Run(files(content, State)).IfFail(static _ => Seq<string>())).IfNone([]);
 
     internal bool Icon(Size size, out Bitmap? bitmap) => (bitmap = Session.Run(Icons.Raster(definition.Icon, size)).ToOption().ValueUnsafe()) is not null;
 

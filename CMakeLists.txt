@@ -34,7 +34,8 @@ list(APPEND CMAKE_PROJECT_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/.config/cmake/pac
 
 if(CMAKE_CXX_CLANG_TIDY)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS .clang-tidy)
-    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/.clang-tidy" digest)
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/.clang-tidy" checks REGEX "^[ \t]*[^ \t#]")
+    string(SHA256 digest "${checks}")
     foreach(language IN ITEMS C CXX OBJC OBJCXX)
         list(APPEND CMAKE_${language}_CLANG_TIDY "--extra-arg=-DCLANG_TIDY_CONFIG=${digest}")
     endforeach()
@@ -58,7 +59,9 @@ endif()
 # --- [EVERY_SYSTEM] ---------------------------------------------------------------------
 
 add_subdirectory(libs/cpp/data/handles)
+add_subdirectory(libs/cpp/geometry/meshes)
 add_subdirectory(libs/cpp/graphics/shading)
+add_subdirectory(libs/cpp/graphics/pacing)
 add_subdirectory(libs/cpp/graphics/imaging)
 add_subdirectory(libs/cpp/graphics/viewport)
 

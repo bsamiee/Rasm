@@ -18,7 +18,7 @@ internal static class Skies {
         => Fault.Unless(profile.Band is > 0f and <= 1f, ImagingReason.Range, profile.Band)
             .Map<Work>(_ => new Work.Kernel(Kernel(new Sky_profile { band = profile.Band }) with {
                 Block = (extent.Width, extent.Height),
-                GroupLimit = Some(new MTLSize((nint)InternalMetalTypes.sky_profile_threads, 1, 1)),
+                Collective = Some(new ThreadgroupShape(new MTLSize((nint)InternalMetalTypes.sky_profile_threads, 1, 1))),
                 WorkUnits = InternalMetalTypes.sky_profile_threads * (4L + 2L + 4L * 5L),
             }, [profile.Input]));
 

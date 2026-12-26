@@ -13,6 +13,7 @@ namespace Rasm.Metal.Pipelines;
 
 internal static class QuantizationKernels {
     private static readonly ConditionalWeakTable<object, Fin<PixelTable>> s_tables = [];
+    private static readonly PixelPass.Retained s_blueNoise = new(ThresholdMap.BlueNoise.Default.Values);
 
     internal static KernelDispatch Uniform(QuantizationScheme.Uniform uniform)
         => Dithered("quantized", uniform.Amount is 0f ? Dither.Off : uniform.Method, uniform.Period, new Quantized {
@@ -36,9 +37,9 @@ internal static class QuantizationKernels {
                 dither = thresholds switch {
                     ThresholdMap.Rounding => default,
                     ThresholdMap.WhiteNoise => new() { period = period, source = Threshold_code.white, cell = 1f },
-                    ThresholdMap.BlueNoise => new() { period = period, source = Threshold_code.sequence, cell = 1f },
+                    ThresholdMap.BlueNoise => Masked(period, bind(s_blueNoise), ThresholdMap.BlueNoise.Default.Noise.Frames),
                     ThresholdMap.Ordered ordered => new() { period = period, source = Threshold_code.screen, thresholds = bind(Texels(ordered, ordered.Thresholds)), cell = 1f },
-                    ThresholdMap.Mask mask => new() { period = period, source = Threshold_code.masks, thresholds = bind(mask.Values), frames = (uint)mask.Noise.Frames, cell = 1f },
+                    ThresholdMap.Mask mask => Masked(period, bind(mask.Values), mask.Noise.Frames),
                 },
             }).Called(screened),
             Right: diffusion => {
@@ -50,12 +51,15 @@ internal static class QuantizationKernels {
                             ImagingReason.Range, (rows, columns)).Bind(_ => Texels(diffusion, diffusion.Weights))),
                     },
                 }).Called("diffused") with {
-                    GroupLimit = Some(new MTLSize((nint)Dither_tile.rows, 1, 1)),
+                    Collective = Some(new ThreadgroupShape(new MTLSize((nint)Dither_tile.rows, 1, 1))),
                     Block = ((int)Dither_tile.width, (int)Dither_tile.height),
                     ThreadgroupMemory = Some((nuint)(rows * (int)Dither_tile.span * Unsafe.SizeOf<Vector3>())),
                     WorkUnits = (long)Dither_tile.span * (long)Dither_tile.rows * (1L + (long)rows * columns),
                 };
             });
+
+    private static Dither_parameters Masked(uint period, metal_table_texture values, int frames)
+        => new() { period = period, source = Threshold_code.masks, thresholds = values, frames = (uint)frames, cell = 1f };
 
     private static Fin<PixelTable> Texels(object pattern, ReadOnlyMemory2D<float> samples)
         => s_tables.GetOrAdd(pattern, static (_, values) => PixelTable.Validated([.. values.ToArray().Cast<float>().Select(Vector4.CreateScalar)], values.Width), samples);

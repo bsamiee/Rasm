@@ -445,7 +445,7 @@ auto Entry::advance(Overlay& owner, Part target, Direction direction, scene::Clo
         });
     };
     const auto across = [&] {
-        const auto parts = stops_of(owner, port->ViewportId());
+        const auto parts = stops_of(owner, *port);
         const auto following = [&](auto ordered) {
             auto choices = ordered
                            | std::views::drop_while([target](Part part) { return part != target; })

@@ -118,7 +118,7 @@ static inline auto with_pattern(const shading_pattern_case pattern, const Then t
 }
 
 static inline auto combined(const shading_dual_case operation, const Dual<2> x, const Dual<2> y, const Dual<2> t) -> Dual<2> {
-    const auto lossy = [&](const auto field) { return decltype(field)(field.value, field.slope, field.curvature, t.variance, t.slope_variance); };
+    const auto lossy = [&](const auto field) { return decltype(field)(field.value, field.slope, field.curvature, t.variance, t.slope_variance()); };
     switch (operation) {
     case shading_dual_case_product:
         return x * y;
@@ -159,6 +159,8 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+// --- [DUAL_NUMBERS]
+
 [[kernel]] void dual_probe(device shading_dual* output [[buffer(0)]], const device shading_dual* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const auto read = [&](const uint input) {
         const shading_dual held = inputs[3U * index + input];
@@ -166,8 +168,10 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
         return Dual<2>{held.value, float2(held.slope), metal::float2x2(bend.xy, bend.yz), held.variance, held.slope_variance};
     };
     const Dual<2> found = combined(shading_dual_case(probe_case), read(0U), read(1U), read(2U));
-    output[index] = {found.value, packed_float2(found.slope), packed_float3(float3(found.curvature[0], found.curvature[1].y)), found.variance, found.slope_variance};
+    output[index] = {found.value, packed_float2(found.slope), packed_float3(float3(found.curvature[0], found.curvature[1].y)), found.variance, found.slope_variance()};
 }
+
+// --- [FILTERED_NOISE]
 
 [[kernel]] void pattern_probe(device shading_pattern_sample* output [[buffer(0)]],
     const device packed_float2* points [[buffer(1)]],
@@ -178,19 +182,19 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
     const float2 point = float2(points[index]);
     const metal::float2x2 frame(float4(pixel).xy, float4(pixel).zw);
     output[index] = with_pattern(shading_pattern_case(probe_case), [&](const auto pattern) {
-        const auto level = pattern(point);
-        const auto seen = pattern(point, frame);
-        const auto across = [&](const float2 axis) { return (pattern(point + step * axis).value - pattern(point - step * axis).value) / (2.0F * step); };
-        const auto tiles = pattern.tiled(int2(period, 0));
+        const auto point_sample = pattern(point);
+        const auto filtered_sample = pattern(point, frame);
+        const auto finite_difference = [&](const float2 axis) { return (pattern(point + step * axis).value - pattern(point - step * axis).value) / (2.0F * step); };
+        const auto tiled_pattern = pattern.tiled(int2(period, 0));
         return shading_pattern_sample{
-            seen.value,
-            seen.variance,
-            packed_float2(level.slope),
-            packed_float2(across(float2(1.0F, 0.0F)), across(float2(0.0F, 1.0F))),
-            packed_float2(seen.slope),
-            seen.slope_variance,
-            tiles(point).value,
-            tiles(point + float2(-2 * period, 0)).value
+            filtered_sample.value,
+            filtered_sample.variance,
+            packed_float2(point_sample.slope),
+            packed_float2(finite_difference(float2(1.0F, 0.0F)), finite_difference(float2(0.0F, 1.0F))),
+            packed_float2(filtered_sample.slope),
+            filtered_sample.slope_variance(),
+            tiled_pattern(point).value,
+            tiled_pattern(point + float2(-2 * period, 0)).value
         };
     });
 }
@@ -203,6 +207,8 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
     const float2 corner = (float2(tap % side, tap / side) + 0.5F) / float(side) - 0.5F;
     output[index] = with_pattern(shading_pattern_case(probe_case), [&](const auto pattern) { return pattern(float2(points[index / (side * side)]) + frame * corner).value; });
 }
+
+// --- [CELL_NOISE]
 
 [[kernel]] void cell_probe(
     device shading_cell_sample* output [[buffer(0)]], const device packed_float2* points [[buffer(1)]], constant int& period [[buffer(2)]], uint index [[thread_position_in_grid]]) {

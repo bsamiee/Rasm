@@ -1,5 +1,7 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Rasm.Imaging;
 using Rasm.Imaging.Materials;
 using Rasm.Imaging.Shading;
 using Rasm.Skia.Editing;
@@ -15,44 +17,85 @@ namespace Rasm.Metal.Materials;
 
 public static class MaterialForm {
     public static Group<MaterialDesign> Steps { get; } = new() {
-        Content = static (snapshot, _, _, _) => snapshot.Targets.Head.Map(static design =>
-            design.Steps.Map<Row<MaterialDesign>>(step => Step(design, step)) + Seq("formed", "weathered").Map<Row<MaterialDesign>>(place => Added(place, design.Steps.Count(step =>
-                step.Place.StartsWith(place, StringComparison.Ordinal))))).IfNone([]),
+        Content = static (snapshot, _, _, _) => snapshot.Targets.Head.Bind(design => design.Read.Map(held =>
+            Seq("formed", "weathered").Map<Row<MaterialDesign>>(place => Chain(design, held.Library, place, Titled(place)))
+                .Add(Authored("fields", "Named fields")))).IfNone([]),
     };
 
     // --- [STEPS]
 
-    private static Group<MaterialDesign> Step(MaterialDesign design, MaterialStep step)
-        => new(Presets(step.Place, step.Stage, "Preset", preset => new JsonObject { ["stage"] = Stated(step.Stage), ["base"] = preset }).ToSeq()
-            + Rows(step, "") + step.With.Map<Row<MaterialDesign>>(held => Step(design, held))) {
-            Name = Titled(step.Stage.Name), Key = new Key.Named(step.Place),
-            Actions = [.. Second(step), Row.Change<MaterialDesign>("Remove", held => held.Edit(step.Place, value: null))],
+    private static Group<MaterialDesign> Chain(MaterialDesign design, MaterialLibrary library, string place, string name)
+        => new(design.Chain(place).Map<Row<MaterialDesign>>(step => Step(design, library, step))) {
+            Key = new Key.Named(place), Name = name, Actions = [Added(library, place)],
         };
 
-    private static Seq<Command<MaterialDesign>> Second(MaterialStep step) => step.Stage.Role is material_role.join ? [Added($"{step.Place}.with", step.With.Count)] : [];
+    private static Group<MaterialDesign> Step(MaterialDesign design, MaterialLibrary library, MaterialStep step) {
+        string place = step.Place;
+        return new([
+            Edited($"{place}.name", "Name", state => state.Step(place).Bind(static current => current.Name),
+                (state, name) => state.Named(place, name), new Domain<string>.Any()),
+            .. Input(second: false),
+            .. Input(second: true),
+            .. Presets(place, $"{place}.base", step.Stage, "Preset").ToSeq(),
+            .. Rows(library, step, ""),
+        ]) {
+            Name = step.Name.Map(name => $"{Titled(step.Stage.Name)} · {name}").IfNone(() => Titled(step.Stage.Name)),
+            Key = new Key.Named(place), Actions = [Row.Change<MaterialDesign>("Remove", state => state.Edit(place, value: null))],
+        };
 
-    private static Offer<MaterialDesign, MaterialStage> Added(string place, int count)
-        => Row.Choose<MaterialDesign, MaterialStage>("Add", _ => toSeq(MaterialListing.Current.Stages).Filter(stage => stage.Role is material_role.wear || place is not "weathered"),
-            (design, stage) => design.Edit(string.Create(CultureInfo.InvariantCulture, $"{place}[{count}]"), new JsonObject { ["stage"] = Stated(stage) })) with {
+        Seq<Row<MaterialDesign>> Input(bool second) {
+            (string key, Option<MaterialStep> source) = second ? ("with", step.Second) : ("on", step.Before);
+            string label = Titled(key);
+            string at = $"{place}.{key}";
+            string prefix = second ? $"{at}[" : $"{place}.";
+            Seq<string> names = design.Steps.TakeWhile(prior => prior != step && !prior.Place.StartsWith(prefix, StringComparison.Ordinal))
+                .Choose(static prior => prior.Name).Strict();
+            Seq<Row<MaterialDesign>> inline = design.Chain(at).IsEmpty switch {
+                true => [],
+                false => [Chain(design, library, at, label)],
+            };
+            return (second, source.IsNone, names.IsEmpty) switch {
+                (true, true, _) or (_, _, true) => inline,
+                _ => inline.Add(Row.Choose<MaterialDesign, string>(source.Bind(static prior => prior.Name).Map(name => $"{label} {name}").IfNone(label),
+                    _ => names, (state, name) => state.Edit(at, JsonValue.Create(name))) with { Key = new Key.Named($"{at}.name") }),
+            };
+        }
+    }
+
+    private static Offer<MaterialDesign, (MaterialStage Stage, Option<MaterialStage> Second)> Added(MaterialLibrary library, string place)
+        => Row.Choose<MaterialDesign, (MaterialStage Stage, Option<MaterialStage> Second)>("Add",
+            _ => library.Stages.Filter(stage => place is not "weathered" || stage.Role is material_role.wear or material_role.join)
+                .Bind<(MaterialStage, Option<MaterialStage>)>(stage => stage.Surfaces switch {
+                    2 => library.Stages.Filter(static other => other.Role is material_role.substance && other.Surfaces is 1).Map(other => (stage, Some(other))),
+                    _ => [(stage, None)],
+                }),
+            (design, choice) => design.Edit(string.Create(CultureInfo.InvariantCulture, $"{place}[{design.Chain(place).Count}]"),
+                MaterialDesign.Declared(choice.Stage, choice.Second))) with {
             Key = new Key.Named($"{place}[]"),
-            Face = static (_, stage) => new Item<MaterialStage>(Titled(stage.Name)) { Section = Titled(stage.Role.ToString()) },
+            Face = static (_, choice) => new Item<(MaterialStage, Option<MaterialStage>)>(Titled(choice.Second.IfNone(choice.Stage).Name)) {
+                Section = choice.Second.Map(_ => Titled(choice.Stage.Name)).IfNone(() => Titled(choice.Stage.Role.ToString())),
+            },
         };
 
-    private static Option<Row<MaterialDesign>> Presets(string place, MaterialStage stage, string name, Func<string, JsonNode> value)
-        => Optional<Row<MaterialDesign>>(stage.Presets.IsEmpty ? null : Edited(place, name, design => design.Base(place), (design, preset) => design.Edit(place, value(preset)),
-            new Domain<string>.Offered(toSeq(stage.Presets).Map(static preset => preset.Name))) with { Face = static (_, preset) => new Item<string>(Titled(preset)) });
-
-    private static string Stated(MaterialStage stage) => stage.Name["material_".Length..];
+    private static Option<Row<MaterialDesign>> Presets(string place, string edit, MaterialStage stage, string name)
+        => stage.Presets.IsEmpty switch {
+            true => None,
+            false => Edited(edit, name, design => design.Base(place), (design, preset) => design.Edit(edit, JsonValue.Create(preset)),
+                new Domain<string>.Offered(toSeq(stage.Presets).Map(static preset => preset.Name))) with {
+                Face = (_, preset) => new Item<string>(Titled(preset)) { Section = stage.Preset(preset).Bind(static held => held.Source) },
+            },
+        };
 
     // --- [CONTROLS]
 
-    private static Seq<Row<MaterialDesign>> Rows(MaterialStep step, string within)
+    private static Seq<Row<MaterialDesign>> Rows(MaterialLibrary library, MaterialStep step, string within)
         => toSeq(step.Stage.Parameters).Filter(parameter => Directly(within, parameter.Path)).Bind(parameter => Controls(step, parameter, within.Length))
-            + toSeq(step.Stage.Parts).Filter(part => Directly(within, part.Path)).Bind(part => MaterialListing.Current.Stage(part.Part).ToSeq().Bind(inner => {
-                string name = Titled(step.Names.TryGetValue(part.Path, out string? stated) ? stated : part.Path[within.Length..]);
-                return Presets($"{step.Place}.{part.Path}", inner, name, static held => JsonValue.Create(held)).ToSeq()
-                    .Add(new Group<MaterialDesign>(Rows(step, $"{part.Path}.")) { Name = name, Key = new Key.Named($"{step.Place}.{part.Path}[]"), Folded = true });
-            }));
+            + toSeq(step.Stage.Parts).Filter(part => Directly(within, part.Path)).Bind(part => {
+                string name = Titled(step.Names.GetValueOrDefault(part.Path, part.Path[within.Length..]));
+                string place = $"{step.Place}.{part.Path}";
+                return Presets(place, $"{place}.base", library.Parts[part.Part], name).ToSeq()
+                    .Add(new Group<MaterialDesign>(Rows(library, step, $"{part.Path}.")) { Name = name, Key = new Key.Named($"{place}[]"), Folded = true });
+            });
 
     private static bool Directly(string within, string path) => path.StartsWith(within, StringComparison.Ordinal) && !path.AsSpan(within.Length).Contains('.');
 
@@ -60,39 +103,54 @@ public static class MaterialForm {
         string place = $"{step.Place}.{parameter.Path}";
         string name = Titled(parameter.Path[within..]);
         double factor = Factor(parameter.Unit);
-        return parameter switch {
-            { Color: true } => Held("", name, static lanes => new Unicolour(ColourSpace.RgbLinear, lanes[0], lanes[1], lanes[2]),
-                    static (lanes, color) => [color.RgbLinear.R, color.RgbLinear.G, color.RgbLinear.B, .. lanes.Skip(3)], new Domain<Unicolour>.Any())
+        Seq<int> indices = toSeq(Enumerable.Range(0, parameter.Lanes));
+        Seq<Field<MaterialDesign>> rows = parameter switch {
+            { Color: true } => Held("", name, MaterialParameter.ReadColor, (_, color) => parameter.ColorLanes(color), new Domain<Unicolour>.Any())
                 .Cons(toSeq(Enumerable.Range(3, parameter.Lanes - 3)).Map(lane => Number(lane, Indexed(lane), parameter.Meaning))),
             { Cases: { IsEmpty: false } cases } => [Held("", name, static lanes => (int)lanes[0], static (_, value) => [value], new Domain<int>.Offered(toSeq(cases).Map(static held => (int)held.Value))) with {
                 Face = (_, value) => toSeq(cases).Find(held => held.Value == value).Map(held => new Item<int>(Titled(parameter.Named(held)))).IfNone(() => Item.Of(value)),
             }],
             { Lanes: 1 } => [Number(0, "", name)],
-            _ => toSeq("XYZW").Take(parameter.Lanes).Map((axis, lane) => Number(lane, Indexed(lane), $"{name} {axis}")),
+            _ => indices.Map(lane => Number(lane, Indexed(lane), Title(lane))),
+        };
+        return step.IsVaried(parameter) switch {
+            true when indices.Exists(lane => !step.IsVaried(parameter, lane)) => indices.Map(Independent),
+            true => [Authored(place, name)],
+            false => rows.Map<Row<MaterialDesign>>((field, index) => index switch {
+                0 when parameter.CanVary => field with { Folded = Some(new Group<MaterialDesign>(Authored(place, "Value or field"))) },
+                _ => field,
+            }),
         };
 
-        Row<MaterialDesign> Number(int lane, string suffix, string title)
+        string Title(int lane) => $"{name} {(parameter.Color ? "RGBA" : "XYZW")[lane]}";
+
+        Row<MaterialDesign> Independent(int lane) {
+            string at = string.Concat(place, Indexed(lane));
+            return step.IsVaried(parameter, lane) ? Authored(at, Title(lane))
+                : Edited(at, Title(lane), design => Now(design).Filter(held => !held.IsVaried(parameter, lane))
+                    .Map(held => parameter.Read(held.Controls.AsSpan())[lane] * factor),
+                    (design, next) => design.Edit(at, parameter.Encode(next / factor)), new Domain<double>.Measured(Scaled(parameter)));
+        }
+
+        Field<MaterialDesign> Number(int lane, string suffix, string title)
             => Held(suffix, title, lanes => lanes[lane] * factor, (lanes, shown) => lanes.SetItem(lane, shown / factor), new Domain<double>.Measured(Scaled(parameter)));
 
         Field<MaterialDesign, T> Held<T>(string suffix, string title, Func<Arr<double>, T> read, Func<Arr<double>, T, Arr<double>> write, Domain<T> domain) where T : notnull
             => new(Edited(string.Concat(place, suffix), title, design => Now(design).Bind(held => held.Lanes(parameter)).Map(read),
-                (design, next) => design.Edit(place, Stated(parameter, write(Now(design).Bind(held => held.Lanes(parameter)).IfNone(() => design.Standard(step, parameter)), next))), domain).Member with {
+                (design, next) => parameter.Encode(write(Now(design).Bind(held => held.Lanes(parameter)).IfNone(() => design.Standard(step, parameter)), next))
+                    .Bind(value => design.Edit(place, value)), domain).Member with {
                 Default = Some<Func<MaterialDesign, Option<T>>>(design => Some(read(design.Standard(step, parameter)))),
             }) { Help = Some(parameter.Meaning) };
 
         static string Indexed(int lane) => string.Create(CultureInfo.InvariantCulture, $"[{lane}]");
 
-        Option<MaterialStep> Now(MaterialDesign design) => design.Steps.TraverseDepth().Find(held => string.Equals(held.Place, step.Place, StringComparison.Ordinal));
+        Option<MaterialStep> Now(MaterialDesign design) => design.Step(step.Place);
     }
 
-    public static JsonNode Stated(MaterialParameter parameter, Arr<double> lanes) {
-        JsonNode Lane(double lane) => parameter.Scalar is material_scalar.float32 ? (float)lane : (long)lane;
-        return (parameter.Lanes, toSeq(parameter.Cases).Find(held => held.Value == lanes[0]).Map(parameter.Named).ValueUnsafe()) switch {
-            (1, { } name) => name,
-            (1, _) => Lane(lanes[0]),
-            _ => new JsonArray([.. lanes.Map(Lane)]),
-        };
-    }
+    private static Field<MaterialDesign, string> Authored(string place, string name)
+        => Edited($"{place}.expression", name, design => design.Expression(place), (design, text) =>
+            Try.lift(() => Optional(JsonNode.Parse(text))).Run().MapFail(error => Fault.Of(ImagingReason.Malformed, place, inner: error))
+                .Bind(value => value.Match(Some: stated => design.Edit(place, stated), None: () => design.Edit(place, value: null))), new Domain<string>.Any());
 
     private static Field<MaterialDesign, T> Edited<T>(string key, string name, Func<MaterialDesign, Option<T>> read, Func<MaterialDesign, T, Fin<MaterialDesign>> write, Domain<T> domain) where T : notnull
         => Row.Of(name, read, write, _ => domain, new Key.Named(key));
@@ -105,6 +163,7 @@ public static class MaterialForm {
             parameter_unit.meter => Scale.Length,
             parameter_unit.micrometer => Scale.Of(LengthUnit.Micrometer),
             parameter_unit.per_meter => new Scale(new Notation.Spatial(-1)),
+            parameter_unit.per_square_meter => new Scale(new Notation.Spatial(-2)),
             parameter_unit.radian => Scale.Angle,
             parameter_unit.year => Scale.Of(DurationUnit.Year365),
             parameter_unit.kelvin => Scale.Of(TemperatureUnit.Kelvin),

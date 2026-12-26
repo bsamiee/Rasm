@@ -1,13 +1,13 @@
 # [CSHARP]
 
-C# targets hold `.cs` files of projects the solution lists. Placeholders: `<project>` names project folder holding `.csproj`, `<name>` its project name, `<obj>` its intermediate folder holding `project.assets.json`, `<packages>` the NuGet global packages folder, `<paths>` files each pass touches, `<dir>` session scratch folder, `<roots>` folders holding C# code, and `<build-log>` the compiler output and `<nesting rule>` the nesting diagnostic ID.
+Follow the target project's evaluated references, generated declarations, and host entry points.
 
 ## [01]-[SKILLS]
 
 | [INDEX] | [TARGET]         | [SKILLS]                                      | [CONDITION]                                      |
 | :-----: | :--------------- | :-------------------------------------------- | :----------------------------------------------- |
 |  [01]   | Any C#           | `dotnet:coding`                               | Always                                           |
-|  [02]   | Core packages    | `dotnet:languageext`, `dotnet:thinktecture`   | Always, whatever target imports                  |
+|  [02]   | Core packages    | `dotnet:languageext`, `dotnet:thinktecture`   | Operations either package owns                  |
 |  [03]   | Mapping          | `dotnet:mapperly`                             | Members copied between shapes by hand            |
 |  [04]   | Buffers, kernels | `dotnet:memory`                               | Span, buffer, or numeric loop written by hand    |
 |  [05]   | Drawn UI         | `dotnet:ui`                                   | Drawing, text layout, color, or Eto control code |
@@ -15,106 +15,26 @@ C# targets hold `.cs` files of projects the solution lists. Placeholders: `<proj
 |  [07]   | MSBuild          | `msbuild:antipatterns`, `msbuild:evaluation`  | `.csproj`, `.props`, `.targets`                  |
 |  [08]   | Packages         | `msbuild:packaging`                           | `Directory.Packages.props`, `.slnx`              |
 
-Rhino and Grasshopper code takes table rows alone. File `using` lines never decide rows, as MSBuild `Using` items can add global usings per reference (`LanguageExt.Prelude`, `Thinktecture`, aliases).
+MSBuild `Using` items can introduce global imports such as `LanguageExt.Prelude` and Thinktecture. A file's own `using` directives show only part of its dependencies.
 
 ## [02]-[SOURCES]
 
-C# targets read their compiler, BCL, LanguageExt, Thinktecture, generator output, and host SDK every session, whatever they import, then central manifest whole. Package reads, commands below in step order:
-1. Language: SDK compiler and language versions, features its docs list confirmed by one probe build at project framework
-2. Runtime: BCL reference pack at its version in project assets file, XML ids per kind into `<dir>`
-3. LanguageExt: each `LanguageExt.*` package the assets file resolves, `README.nuget.md` read whole, XML ids per kind, then `ilspycmd` namespaces
-4. Thinktecture: each `Thinktecture.Runtime.Extensions*` package through step 3's commands, its `README.md` read whole
-5. Generated: generators per project and each output file, source of `Items`, `Get`, `Switch`, `Map`, `Validate`, operators, and logger bodies
-6. Host: RhinoCommon, Eto, and Grasshopper2 XML ids for host code, `ilspycmd` types for `Rhino.UI`, runtime behavior read through `tool:inspect`
-7. Workspace: target project references, each library read at members target files restate
-8. Catalog: `Directory.Packages.props` listed whole, each package for a job target code does by hand added to its project and read through step 3
+Read the project's selected language version and target framework. Resolve reference assemblies through `project.assets.json` and follow conditional package versions through the evaluated MSBuild items.
 
-```bash
-dotnet --version && d=${ readlink -f "${ type -P dotnet;}";} && dotnet "${d%/*}/sdk/${ dotnet --version;}/Roslyn/bincore/csc.dll" -langversion:?
-jq -r '.project.frameworks[].downloadDependencies[] | select(.name == "Microsoft.NETCore.App.Ref") | .version | ltrimstr("[") | split(",")[0]' <obj>/project.assets.json
-jq -r '.libraries | keys[] | select(test("^(LanguageExt|Thinktecture)"))' <obj>/project.assets.json
-yq -p xml -oy '[.Project.ItemGroup[].PackageVersion[]? | select(."+@Include" == "<Id>") | ."+@Version"][0]' Directory.Packages.props
-fd -d 1 -i '^(agents\.md|llms.*\.txt|readme(\.nuget)?\.md|docs)$' <packages>/<id>/<version>
-fd -e xml . <packages>/<id>/<version>
-rg -o 'name="([TMPFE]):([^"(]+)' -r '$1 $2' <xml> > <dir>/<id>.members.txt && cut -d' ' -f1 <dir>/<id>.members.txt | sort | uniq -c
-ilspycmd -l cisde <dll>
-rg -n 'Label=|<PackageVersion (Include|Update)=' Directory.Packages.props
-```
-
-```bash
-ilspycmd -l cisde <dll> | rg '^\S+ <Namespace>\.'
-fd -g '*.g.cs' <obj>/generated
-fd -g '<Namespace>.<Type>.<Facet>.g.cs' <obj>/generated -X cat
-rg -o 'ProjectReference Include="[^"]+"' <project>/<name>.csproj
-```
-
-Reads hold under conditions below:
-- Version: assets row where project references its package, catalog pin through `yq` where it references none yet
-- Store: `dotnet nuget locals global-packages --list` prints `<packages>`, its folder names lowercase
-- BCL pack: `<packages>/microsoft.netcore.app.ref/<version>/ref/<tfm>`
-- Folders: packages hold one XML file per `lib/<tfm>` or `ref/<tfm>`, and newest folder at or below project framework decides
-- Host: RhinoCommon holds `RhinoCommon.xml`, `Eto.xml`, and `Rhino.UI.dll` with no XML, Grasshopper2 `Grasshopper2.xml` and `GrasshopperIO.xml`
-- Generated: output exists in compilation alone until `EmitCompilerGeneratedFiles` writes it under `<obj>/generated`
-- Facets: generated files hold one facet of one type each (`SmartEnum`, `EqualityComparisonOperators`), and type name alone returns every facet
-- Members: one type's declaration, decompiled source, and XML doc ids follow `search:code`
+- Packages: compare the BCL and relevant LanguageExt, Thinktecture, or Mapperly members with hand-written behavior
+- Generated members: inspect the partial declaration for the relevant facet, such as `Items`, `Switch`, equality, validation, or logging
+- Visibility: `EmitCompilerGeneratedFiles` exposes generator output on disk. A missing file alone says little about members in the compilation
+- Host SDKs: XML documentation can omit types and members. Use assembly metadata and the host's registration rules for those cases
 
 ## [03]-[MAPPING]
 
-Maps list what each file of the target declares at which level and who reads it, one command or call per step, each run once over `<paths>`:
-1. Visibility: declarations per file with their effective level, `public` members of non-public types counted `internal`
-2. Name families: type and nested type names differing by `I` prefix, plural, or mechanism suffix, each family read whole before judging it
-3. Constants: non-private `const` and `static readonly` fields other than smart enum items, each traced to its readers and to the source stating it
-4. Imports: global usings the project compiles with, as reader files show no `using` for them
-5. Readers: name references, callers, implementors, attribute holders, reflection reads, and members nothing references
-6. Text: sites spelling a member, key, setting name, or message a declaration holds, and mentions across docs, skills, and manifests
-7. Like work: compare the target with sibling implementations across `<roots>`
-8. Nesting: sites past the repository's nesting rule, read whole
+Use Roslyn to resolve overloads, extensions, explicit implementations, attributes, partial declarations, and generated members. Derive effective visibility from the enclosing types and the member's own access.
 
-```bash
-ast-grep outline <paths> --items structure --view expanded --json=stream > <dir>/symbols.jsonl
-jq -r '.path as $p | .items[] | select(.symbolType != "namespace") | . as $t
-    | ([$t] + [($t.members // [])[] | select(.astKind != "parameter" and .astKind != "local_function_statement")])[]
-    | ((.signature // "") | sub("^(\\[[^]]*\\]\\s*)+"; "") | sub("^extension(<[^>]*>)?\\([^)]*\\)\\s*"; "")
-        | capture("^(?<v>public|internal|protected|private|file)\\b").v // "implied") as $v
-    | [$p, .range.start.line + 1, first((select($v == "public" and ($t.isExported | not)) | "internal"), $v), .symbolType, .name] | @tsv' <dir>/symbols.jsonl > <dir>/visibility.tsv
-cut -f1,3 <dir>/visibility.tsv | sort | uniq -c
-jq -nr '[inputs | .items[] | select(.symbolType != "namespace")
-    | .name, ((.members // [])[] | select(.symbolType | test("class|struct|interface|enum")) | .name)] | unique
-    | group_by(sub("^I(?=[A-Z][a-z])"; "") | sub("(Extensions|Helpers|Utilities|Factory|Builder|Ops|s)$"; ""))[] | select(length > 1) | join(" ")' <dir>/symbols.jsonl
-jq -r '.path as $p | .items[] | select(.symbolType != "namespace") | (.name | sub("<.*"; "")) as $t
-    | (.members // [])[] | select((.signature // "") | test("^(\\[[^]]*\\]\\s*)*(public|internal)\\b[^(=]*\\b(const|static readonly)\\b"))
-    | (.name | split(".") | first(select(length > 1)[-2], $t)) as $o
-    | select(.signature | test("static readonly " + $o + "\\b") | not) | "\($p):\(.range.start.line + 1)\t\(.signature | sub("\\s*=.*"; ""))"' <dir>/symbols.jsonl
-fd -g '<name>.GlobalUsings.g.cs' <obj> -X cat
-rg -nw '<name>' .
-rg -F '<nesting rule>' <build-log>
-```
-
-```bash
-rg -nw --type cs '<Member>' <roots> <obj>/generated
-ast-grep run -l csharp -p '$RECEIVER.<Method>($$$ARGS)' <roots>
-ast-grep scan --inline-rules 'id: readers
-language: csharp
-rule:
-    any:
-        - {kind: base_list, has: {stopBy: end, regex: "^<Interface>$"}}
-        - {kind: attribute, has: {field: name, regex: "(?:^|[.])<Attribute>(?:Attribute)?$"}}
-        - {kind: typeof_expression, has: {field: type, regex: "^<Type>$"}}
-        - {kind: invocation_expression, any: [{pattern: "nameof(<Type>)"}, {pattern: "$OBJECT.GetType($$$ARGS)"}, {pattern: "GetType($$$ARGS)"}]}' --report-style short <roots>
-cut -f5 <dir>/visibility.tsv | sort -u | rg -v '^$' | rg -owF --no-filename --type cs -f - <roots> <obj>/generated | sort | uniq -c | sort -n
-```
-
-Command outputs read by their own rules:
-- Visibility: `implied` rows hold enum members, interface members, and explicit interface implementations, positional record parameters staying out
-- Families: plural pairs are collection types beside their element or operations classes beside their type, and only reading both tells them apart
-- Constants: nested enum members print as `<Enum>.<Member>`, and fields typed as their own declaring type (smart enum item, union case) stay out
-- Readers: Roslyn resolves overloads, extension members, generated code and partial types that syntax searches can miss
-- Reflection: trace the arguments of `GetType` calls to their source, including names assembled at runtime
-- Generated: matches under `<obj>/generated` are generators' own reads, such as smart enum items read by `Items` alone
+Trace reflection through the arguments of `GetType` and the origin of names assembled at runtime. A generated read can be the only visible use of an item exposed by `Items`. Compare related names by the contracts they carry, including collection types beside their elements.
 
 ## [04]-[MECHANISMS]
 
-C# states behavior on nominal types, and its compiler and source generators write members from one declaration. Most cuts replace hand-written members with a declaration form and narrow each declaration to its readers' level. `Directory.Build.props` properties decide which forms compile: `LangVersion` over the SDK compiler, each project's target framework (`netstandard2.0` for Roslyn components), and `AnalysisLevel` under warnings as errors.
+Use nominal types, compiler synthesis, and generators to state behavior once. Choose forms supported by the project's evaluated `LangVersion`, reference assemblies, and analyzer settings.
 
 [DECLARATIONS]:
 - Records: positional `record` declares constructor, `init` properties, value equality, `Deconstruct`, `ToString`, and `with` in one line
@@ -165,8 +85,7 @@ C# states behavior on nominal types, and its compiler and source generators writ
 Host rules apply where a compiler or generator refuses a form:
 - Extension blocks compile only inside a top-level, non-generic static class (CS9283), never nested in their concept's type or generic over it
 - `file` applies to types alone (CS0106), and members their own file alone reads stay `private`
-- `union` declarations need `IUnion` and `UnionAttribute` (CS0518, CS0656), held in .NET 11 reference pack and absent from .NET 10
-- Meziantou.Polyfill supplies both types for .NET 10 and `netstandard2.0`. Thinktecture `[RegularUnion]` models a hierarchy of declared cases
+- Language unions require `IUnion` and `UnionAttribute` in the target's references. Thinktecture `[RegularUnion]` models a hierarchy of declared cases
 - Types a validating factory gates keep a private constructor, as primary constructors compile `public`, `protected` on abstract types
 - Thinktecture types refuse primary constructors (TTRESG043), as their generator owns a private one
 
@@ -192,7 +111,7 @@ C# code repeats patterns below, each a candidate a map confirms before any rebui
 Rows hold under conditions below:
 - Row [01] -> generic `X<T>` takes static class `X` inferring `T`, and foreign `X` takes static extension block
 - Row [01] -> operations a host calls by name (command, component, handler registration) stay where their registration reads them
-- Row [01] -> passes cut class count and mechanism names down to one top-level static class, as extension blocks need one
+- Row [01] -> group extension blocks by concept in a top-level, non-generic static class
 - Row [02] -> records holding reference identity over mutable host graphs (`ReferenceEquals`, `RuntimeHelpers.GetHashCode`) keep their override
 - Row [03] -> rules or bounds that depend on the owning type stay in its validating factory
 - Row [04] -> host setters taking `null` read `ValueUnsafe` at their call, and host `Try*` calls convert to `Option` at their call alone
@@ -202,8 +121,3 @@ Rows hold under conditions below:
 - Row [09] -> overloads a host registers by reflected signature (Grasshopper 2 `ConversionServer` conversions) stay one per signature
 - Row [11] -> keep interfaces hosts or clients implement, static abstract constraints and interfaces that hide type arguments from consumers
 - Row [12] -> types a host loads by reflection (plug-in, command, component) keep the level their loader reads
-
-## [06]-[TOOLS]
-
-Tool behavior passes meet:
-- Build: `dotnet build <project> -warnaserror` promotes warnings to errors for the analyzers enabled in the build

@@ -8,6 +8,14 @@
 #include "../../shading/projections.h"
 #endif
 
+#ifdef __METAL_VERSION__
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr metal::sampler grid_linear(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
+
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum simulation_side : uint32_t { simulation_side_closed, simulation_side_open, simulation_side_periodic } simulation_side;
@@ -75,7 +83,7 @@ struct Grid {
 
     auto narrowest() const -> float {
         const float3 along = metal::select(float3(INFINITY), spacing, cells > 1);
-        return metal::min3(along.x, along.y, along.z);
+        return metal::any(cells > 1) ? metal::min3(along.x, along.y, along.z) : metal::min3(spacing.x, spacing.y, spacing.z);
     }
 
     auto steepness() const -> float3 { return metal::select(float3(0.0F), 1.0F / (spacing * spacing), cells > 1); }
@@ -118,10 +126,6 @@ struct Blocks {
 
     auto face(const uint axis) const -> Blocks { return {ratio, metal::select(span, uint3(1U), uint3(0U, 1U, 2U) == axis)}; }
 };
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr metal::sampler grid_linear(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

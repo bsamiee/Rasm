@@ -92,18 +92,43 @@ inline auto shader_genie_transition::operator()(const Transition_location at, co
 
 template <typename Pictures>
 inline auto shader_morph_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
-    const float2 forward = pictures.map(at.uv).xy;
-    const float2 backward = pictures.returning(at.uv).xy;
-    const auto trusted = [&] {
-        const float distance = metal::max(metal::length(forward), metal::length(backward));
-        const float2 reach = metal::max(metal::abs(forward), metal::abs(backward));
-        const float error = metal::length(forward + pictures.returning(at.uv + forward).xy) + metal::length(backward + pictures.map(at.uv + backward).xy);
-        const float agreement = metal::isfinite(error) ? 1.0F - metal::smoothstep(consistency, 2.0F * consistency, error) : 0.0F;
-        return metal::saturate(strength * pictures.trust(at.uv)) * agreement * clearance(at.uv, reach) * (1.0F - metal::smoothstep(0.5F * longest, longest, distance));
+    const auto plain = [&] { return dissolved(pictures, at.uv, at.uv, at.progress); };
+    const auto guided = [&] {
+        const auto follows = [&](const float phase, const auto velocity, const auto reverse) {
+            const auto inside = [](const float2 uv) { return metal::all(uv >= 0.0F && uv <= 1.0F); };
+            const auto shift = [&](const float2 uv) { return inside(uv) ? velocity(uv) : float2(NAN); };
+            const float2 site = fold(Steps<3U>(), at.uv, [&](const uint, const float2 uv) { return at.uv - phase * shift(uv); }, inside);
+            const float2 travel = shift(site);
+            const float2 paired = site + travel;
+            const auto accepted = [&] {
+                const float2 back = reverse(paired);
+                const float inconsistency = metal::length(travel + back);
+                const float projected = metal::distance(site + phase * travel, at.uv);
+                const float agree = 1.0F - metal::smoothstep(consistency, 2.0F * consistency, metal::max(inconsistency, projected));
+                const float held = 1.0F - metal::smoothstep(0.5F * longest, longest, metal::max(metal::length(travel), metal::length(back)));
+                const float edge = clearance(at.uv, metal::max(metal::abs(travel), metal::abs(back)));
+                return present(back) ? agree * held * edge : 0.0F;
+            };
+            return float3(site, inside(paired) && present(travel) ? accepted() : 0.0F);
+        };
+        const auto forward = [&](const float2 point) { return pictures.map(point).xy; };
+        const auto backward = [&](const float2 point) { return pictures.returning(point).xy; };
+        const float3 start = follows(at.progress, forward, backward);
+        const float3 end = follows(1.0F - at.progress, backward, forward);
+        const float2 balance = float2(1.0F - at.progress, at.progress);
+        const float2 weights = balance * float2(start.z, end.z);
+        const float mass = weights.x + weights.y;
+        const auto resolved = [&] {
+            const float trust = metal::saturate(strength * pictures.trust(at.uv)) * metal::max(start.z, end.z);
+            return shading::mixed(trust, plain, [&] {
+                const auto front = [&] { return pictures.first(start.xy); };
+                const auto back = [&] { return pictures.second(end.xy); };
+                return shading::mixed(weights.y / mass, front, back);
+            });
+        };
+        return mass > 0.0F ? resolved() : plain();
     };
-    const float trust = present(float4(forward, backward)) ? trusted() : 0.0F;
-    const float4 moved = trust > 0.0F ? dissolved(pictures, at.uv - forward * at.progress, at.uv - backward * (1.0F - at.progress), at.progress) : float4(0.0F);
-    return trust < 1.0F ? metal::mix(dissolved(pictures, at.uv, at.uv, at.progress), moved, trust) : moved;
+    return strength > 0.0F ? guided() : plain();
 }
 
 // --- [PARALLAX]

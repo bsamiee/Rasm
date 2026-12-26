@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Drawing;
 using System.Globalization;
+using System.IO.Compression;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -12,6 +13,9 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Skia.Editing.Quantities;
+using Rasm.Storage.Digests;
+using Rasm.Storage.Files;
+using Rasm.Traversals;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Bmp;
@@ -252,8 +256,7 @@ public closed record ImageFile {
         public static IO<T> Open<T>(string path, Func<ExrSource, IO<T>> read)
             => Opened(path, (stream, family) => family is ImageFamily.Exr ? ExrSource.Open(stream, read) : IO.fail<T>(Fault.Of(ImagingReason.UnknownFormat, path)));
 
-        public override IO<Unit> Write(FileMetadata metadata, Stream stream)
-            => ExrOutput.Write(this, metadata with { Fields = metadata.Fields.AddOrUpdateRange(Fields.ToSeq()) }, stream);
+        public override IO<Unit> Write(FileMetadata metadata, Stream stream) => ExrOutput.Write(this, metadata, stream);
     }
 
     public sealed record Document : ImageFile {
@@ -280,11 +283,32 @@ public closed record ImageFile {
 
     // --- [READING]
 
-    public static IO<PixelFrame> Read(string path, Option<string> layer = default)
+    public static FrozenSet<string> Extensions { get; } = Preserving.Configuration.ImageFormatsManager.ImageFormats
+        .SelectMany(static format => format.FileExtensions).Select(static extension => $".{extension}")
+        .Append(Exr.Suffix).Append(Dng.Suffix).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    public static IO<Seq<FilePath>> Extract(FilePath source, FolderPath root) {
+        return (from input in Reading(source.To())
+                from digest in ContentDigest.Compute(DigestKind.Xxh128, input)
+                from folder in IO.lift(NamePart.From(digest.Hex))
+                from paths in IO.liftAsync(env => ZipArchive.CreateAsync(input, ZipArchiveMode.Read, leaveOpen: true, entryNameEncoding: null, env.Token))
+                    .Using(archive => toSeq(archive.Entries.Index()).Filter(static row => !row.Item.Name.StartsWith("._", StringComparison.Ordinal)
+                            && !row.Item.FullName.StartsWith("__MACOSX/", StringComparison.Ordinal) && Extensions.Contains(Path.GetExtension(row.Item.Name)))
+                        .MapM(row => Saved(folder, row.Item, row.Index)))
+                select paths).Bracket();
+
+        IO<FilePath> Saved(NamePart folder, ZipArchiveEntry entry, int index)
+            => from file in IO.lift(NamePart.From(entry.Name).Bind(name => root.File([folder, NamePart.Ordinal(index), name])))
+               from stored in unless(File.Exists(file.To()), FilePublication.Write(file, output => IO.liftAsync(env => entry.OpenAsync(env.Token))
+                   .Using(stream => IO.liftAsync(env => stream.CopyToAsync(output, env.Token).ToUnit())), durability: Durability.Atomic)).As()
+               select file;
+    }
+
+    public static IO<PixelFrame> Read(string path, Option<string> layer = default, bool values = false)
         => Opened(path, (stream, family) => family switch {
-            ImageFamily.Exr => ExrSource.Open(stream, file => file.Read(layer)),
-            ImageFamily.Tiff => TiffFiles.Decoded(stream, path),
-            ImageFamily.Raster => Decoded(stream, path),
+            ImageFamily.Exr => ExrSource.Open(stream, file => file.Read(layer)).Map(frame => values ? frame.As(new PixelContent.Values()) : frame),
+            ImageFamily.Tiff => TiffFiles.Decoded(stream, path, values),
+            ImageFamily.Raster => Decoded(stream, path, values: values),
         });
 
     public static IO<Seq<ExrPlane>> ExrPlanes(string path) => Exr.Open(path, static file => IO.pure(file.Planes));
@@ -309,9 +333,11 @@ public closed record ImageFile {
 
     internal static bool Thrown(Error error) => error.IsExceptional && !error.HasException<OperationCanceledException>();
 
+    private static IO<FileStream> Reading(string path)
+        => use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16, FileOptions.Asynchronous));
+
     internal static IO<T> Opened<T>(string path, Func<FileStream, ImageFamily, IO<T>> read)
-        => use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16, FileOptions.Asynchronous))
-            .Bind(stream => IO.lift(() => {
+        => Reading(path).Bind(stream => IO.lift(() => {
                 Span<byte> header = stackalloc byte[s_tiff.HeaderSize];
                 int count = stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
                 stream.Position = 0;
@@ -342,46 +368,51 @@ public closed record ImageFile {
 
     private static DecoderOptions Decoding(ColorProfileHandling handling) => new() { MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = handling };
 
-    internal static IO<PixelFrame> Decoded(Stream stream, string path, Option<AlphaConvention> declaredAlpha = default)
+    internal static IO<PixelFrame> Decoded(Stream stream, string path, Option<AlphaConvention> declaredAlpha = default, bool values = false)
         => from rewound in IO.lift(() => stream.Seek(0, SeekOrigin.Begin))
            from info in IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Preserving, stream, environment.Token))
-           from chunked in info.Metadata is { DecodedImageFormat: PngFormat, CicpProfile: null, IccProfile: null }
+           from chunked in !values && info.Metadata is { DecodedImageFormat: PngFormat, CicpProfile: null, IccProfile: null }
                ? IO.lift(() => PngBands.Encoding(stream)) : IO.pure(Option<ColorEncoding>.None)
            let alpha = declaredAlpha.IfNone(() => info.PixelType.AlphaRepresentation is PixelAlphaRepresentation.None
                && !info.PixelType.ColorType.HasFlag(PixelColorType.Indexed)
                && (info.Metadata.DecodedImageFormat is not PngFormat || info.Metadata.GetFormatMetadata(PngFormat.Instance).TransparentColor is null)
                ? AlphaConvention.Opaque : AlphaConvention.Straight)
            from stated in info.PixelType.ComponentInfo?.GetMaximumComponentPrecision() switch {
-               1 or 2 or 4 or 8 => Preserved<Rgba32>(stream, chunked, alpha),
-               16 => Preserved<Rgba64>(stream, chunked, alpha),
-               _ => Preserved<RgbaVector>(stream, chunked, alpha),
+               1 or 2 or 4 or 8 => ReadSamples<Rgba32>(stream, values, chunked, alpha),
+               16 => ReadSamples<Rgba64>(stream, values, chunked, alpha),
+               _ => ReadSamples<RgbaVector>(stream, values, chunked, alpha),
            }
            from frame in stated.Match(Some: IO.pure, None: () => Converted(stream, path, alpha))
            select frame;
 
     internal static IO<PixelFrame> Converted(Stream stream, string path, AlphaConvention alpha)
-        => Pixels<RgbaVector>(stream, Converting, alpha, static _ => Some(ColorEncoding.Srgb))
+        => Pixels<RgbaVector>(stream, Converting, _ => Some<PixelContent>(new PixelContent.Colors(alpha, Some(ColorEncoding.Srgb))))
             .Bind(converted => IO.lift(converted.ToFin(Fault.Of(ImagingReason.Unsupported, path))));
 
-    private static IO<Option<PixelFrame>> Preserved<TPixel>(Stream stream, Option<ColorEncoding> chunked, AlphaConvention alpha) where TPixel : unmanaged, IPixel<TPixel>
-        => Pixels<TPixel>(stream, Preserving, alpha, metadata => (metadata.CicpProfile, metadata.IccProfile) switch {
-            ( { } cicp, _) => ColorEncoding.Of(cicp).Map(Some),
-            (null, { } icc) => ColorEncoding.Of(icc),
-            (null, null) => Some(chunked.IfNone(ColorEncoding.Srgb)),
-        });
+    private static IO<Option<PixelFrame>> ReadSamples<TPixel>(Stream stream, bool values, Option<ColorEncoding> chunked, AlphaConvention alpha) where TPixel : unmanaged, IPixel<TPixel>
+        => Pixels<TPixel>(stream, Preserving, metadata => values ? Some<PixelContent>(new PixelContent.Values()) : EncodingOf(metadata, chunked).Map(held => held.Map<PixelContent>(encoding =>
+            new PixelContent.Colors(alpha, Some(encoding)))));
 
-    private static IO<Option<PixelFrame>> Pixels<TPixel>(Stream stream, DecoderOptions options, AlphaConvention alpha, Func<ImageMetadata, Fin<Option<ColorEncoding>>> encoded)
+    private static IO<Option<PixelFrame>> Pixels<TPixel>(Stream stream, DecoderOptions options, Func<ImageMetadata, Fin<Option<PixelContent>>> described)
         where TPixel : unmanaged, IPixel<TPixel>
         => (from rewound in IO.lift(() => stream.Seek(0, SeekOrigin.Begin))
             from image in use(IO.liftAsync(environment => SixLabors.ImageSharp.Image.LoadAsync<TPixel>(options, stream, environment.Token)))
-            from encoding in IO.lift(encoded(image.Metadata))
-            from frame in encoding.Traverse(held => Framed(image, new PixelContent.Colors(alpha, Some(held)))).As()
+            from content in IO.lift(described(image.Metadata))
+            from frame in content.Traverse(held => Framed(image, held)).As()
             select frame).Bracket();
+
+    private static Fin<Option<ColorEncoding>> EncodingOf(ImageMetadata metadata, Option<ColorEncoding> chunked)
+        => (metadata.CicpProfile, metadata.IccProfile) switch {
+            ( { } cicp, _) => ColorEncoding.Of(cicp).Map(Some),
+            (null, { } icc) => ColorEncoding.Of(icc),
+            (null, null) => Some(chunked.IfNone(ColorEncoding.Srgb)),
+        };
 
     internal static IO<PixelFrame> Framed<TPixel>(SixLabors.ImageSharp.Image<TPixel> image, PixelContent content) where TPixel : unmanaged, IPixel<TPixel>
         => from oriented in IO.lift(() => image.Mutate(static context => context.AutoOrient()))
            from size in IO.lift(PixelExtent.Validated(image.Width, image.Height))
-           let expansion = Optional(image.Metadata.CicpProfile).Filter(static cicp => !cicp.FullRange).Map(static _ => Expanding.Of(8 * Unsafe.SizeOf<TPixel>() / 4))
+           let expansion = Optional(image.Metadata.CicpProfile).Filter(cicp => content is PixelContent.Colors && !cicp.FullRange)
+               .Map(static _ => Expanding.Of(8 * Unsafe.SizeOf<TPixel>() / 4))
            from frame in PixelFrame.Filled(size, content, canvas => IO.lift(environment => ignore(Parallel.For(0, canvas.Height,
                new ParallelOptions { CancellationToken = environment.Token }, y => {
                    Span<Vector4> line = canvas.Span.GetRowSpan(y);

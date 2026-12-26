@@ -60,14 +60,12 @@ static inline auto fresnel_schlick(const float cos_theta, const T f0) -> T {
 
 static inline auto dielectric_fresnel(const float cos_theta, const float refractive_index, const float incident_index = 1.0F) -> float {
     const float cosine = metal::saturate(cos_theta);
-    const float ratio = incident_index / refractive_index;
-    const float scaled = ratio * cosine;
-    const float transmitted_squared = metal::fma(scaled, scaled, (1.0F - ratio) * (1.0F + ratio));
-    const float transmitted = metal::sqrt(metal::max(transmitted_squared, 0.0F));
+    const float transmitted = refraction_cosine(cosine, refractive_index / incident_index);
     const float2 incident = cosine * float2(incident_index, refractive_index);
     const float2 exit = transmitted * float2(refractive_index, incident_index);
     const float2 amplitude = safe_div(incident - exit, incident + exit);
-    return refractive_index == incident_index ? 0.0F : transmitted_squared <= 0.0F ? 1.0F : 0.5F * metal::dot(amplitude, amplitude);
+    const float reflected = metal::select(0.5F * metal::dot(amplitude, amplitude), 1.0F, transmitted == 0.0F);
+    return metal::select(reflected, 0.0F, refractive_index == incident_index);
 }
 
 static inline auto mean_dielectric_fresnel(const float refractive_index) -> float {
@@ -75,23 +73,25 @@ static inline auto mean_dielectric_fresnel(const float refractive_index) -> floa
     const float n = metal::max(refractive_index, 1.0F / refractive_index);
     const float rise = n - 1.0F;
     const float span = n + 1.0F;
-    const float squared = n * n;
-    const float sum = squared + 1.0F;
-    const float difference = rise * span;
-    const float level = 0.5F + rise * (3.0F * n + 1.0F) / (6.0F * span * span) - 2.0F * n * squared * (squared + 2.0F * n - 1.0F) / (sum * sum * difference);
-    const float across = squared * difference * difference * metal::precise::log(rise / span);
-    const float along = 8.0F * squared * squared * (squared * squared + 1.0F) / (difference * difference) * metal::precise::log(n);
-    const float entering = rise > 0.0F ? metal::saturate(level + (across + along) / (sum * sum * sum)) : 0.0F;
-    return refractive_index >= 1.0F ? entering : 1.0F - refractive_index * refractive_index * (1.0F - entering);
-}
-
-static inline auto refraction_cosine(const float cosine, const float refractive_index) -> float {
-    return metal::sqrt(metal::max(1.0F - (1.0F - cosine * cosine) / (refractive_index * refractive_index), 0.0F));
-}
-
-static inline auto refracted(const float3 direction, const float3 normal, const float refractive_index) -> float3 {
-    const float cosine = metal::dot(direction, normal);
-    return metal::fma(normal, float3(metal::copysign(refraction_cosine(cosine, refractive_index), cosine) - cosine / refractive_index), direction / refractive_index);
+    const float contrast = rise / span;
+    const float logarithm = metal::precise::log(metal::max(contrast, FLT_MIN));
+    const auto near_index_match = [&] {
+        const float second = 23.0F / 6.0F + 2.0F * logarithm;
+        const float fourth = -191.0F / 15.0F - 10.0F * logarithm;
+        return contrast * (2.0F / 3.0F + contrast * (second + contrast * (-23.0F / 15.0F + contrast * fourth)));
+    };
+    const auto general_solution = [&] {
+        const float squared = n * n;
+        const float sum = squared + 1.0F;
+        const float difference = rise * span;
+        const float level = 0.5F + rise * (3.0F * n + 1.0F) / (6.0F * span * span) - 2.0F * n * squared * (squared + 2.0F * n - 1.0F) / (sum * sum * difference);
+        const float across = squared * difference * difference * logarithm;
+        const float along = 8.0F * squared * squared * (squared * squared + 1.0F) / (difference * difference) * metal::precise::log(n);
+        return level + (across + along) / (sum * sum * sum);
+    };
+    const float entering = contrast < 0x1p-5F ? near_index_match() : general_solution();
+    const float leaving = metal::fma(refractive_index * refractive_index, entering, (1.0F - refractive_index) * (1.0F + refractive_index));
+    return metal::saturate(metal::select(entering, leaving, refractive_index < 1.0F));
 }
 
 // --- [THIN_FILMS]

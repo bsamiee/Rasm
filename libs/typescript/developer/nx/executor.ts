@@ -150,7 +150,7 @@ const executor = Object.assign(
             options: S,
             body: (
                 tasks: readonly { readonly id: string; readonly target: string; readonly options: S['Type'] & RunState; readonly project: ProjectGraphProjectNode; readonly launch: Launched }[],
-                context: ExecutorContext & { readonly parallel: number },
+                context: ExecutorContext & { readonly parallel: number; readonly requested: TaskGraph['tasks'] },
             ) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], Layer.Success<typeof NxRuntime.layer>>,
             isSharded: Predicate.Predicate<S['Type']> = Function.constFalse,
         ) => {
@@ -159,20 +159,21 @@ const executor = Object.assign(
             return Object.assign(
                 (...call: readonly [raw: unknown, context: TaskContext] | readonly [graph: TaskGraph, raw: Record.ReadonlyRecord<string, unknown>, overrides: unknown, context: ExecutorContext]) => {
                     const singleTask = call.length === 2;
+                    const planned = call.length === 2 ? call[1].taskGraph : call[3].taskGraph;
                     const context: TaskContext = call.length === 2 ? call[1] : { ...call[3], taskGraph: call[0] };
                     const { projectName = '', targetName = '', configurationName } = context;
                     const references =
                         call.length === 2
                             ? [{ id: createTaskId(projectName, targetName, configurationName), name: projectName, target: targetName, configuration: configurationName, raw: call[0] }]
                             : Record.values(call[0].tasks).map(({ id, target: { project, target, configuration } }) => ({ id, name: project, target, configuration, raw: call[1][id] }));
-                    const [running, skipped] = Array.partition(references, (task) => Option.match(resultElsewhere(context, call.length === 2 ? context.taskGraph : call[3].taskGraph, task, task.raw, sharded), { onNone: () => Result.succeed(task), onSome: (result) => Result.fail({ task: task.id, result }) }));
+                    const [running, skipped] = Array.partition(references, (task) => Option.match(resultElsewhere(context, planned, task, task.raw, sharded), { onNone: () => Result.succeed(task), onSome: (result) => Result.fail({ task: task.id, result }) }));
                     return Effect.forEach(running, ({ raw, ...task }) => Effect.map(decode(raw, context, task), (decoded) => ({ ...Struct.pick(task, ['id', 'target']), ...decoded })), { concurrency: 'unbounded' })
                         .pipe(
                             Effect.map(
                                 Array.match({
                                     onEmpty: () => Stream.empty,
                                     onNonEmpty: (tasks) => {
-                                        const results = body(tasks, { ...context, parallel: NxWorkspace.parallel() }).pipe(Stream.provideService(NxWorkspace.Current, context.root));
+                                        const results = body(tasks, { ...context, parallel: NxWorkspace.parallel(), requested: planned?.tasks ?? {} }).pipe(Stream.provideService(NxWorkspace.Current, context.root));
                                         return Predicate.isTupleOf(tasks, 1) ? Stream.provideService(results, ChildProcessSpawner.ChildProcessSpawner, tasks[0].launch.spawner) : results;
                                     },
                                 }),

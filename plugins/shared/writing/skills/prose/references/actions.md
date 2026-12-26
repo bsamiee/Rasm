@@ -39,28 +39,28 @@ Each action names one operation that resolves its event:
 
 ## [03]-[PAIRS]
 
-- BEFORE: `"Browser cannot read image. Remove it and add new export"`
-- AFTER: `"Browser cannot read image, replace it with new export"`
-- WRONG: `"Browser cannot read image, remove it and add new export"` (period swapped for comma, verb pair kept)
+- BEFORE: `"Browser cannot read the image. Remove it and add a new export"`
+- AFTER: `"Replace the unreadable image with a new export"`
+- WRONG: `"Browser cannot read the image, remove it and add a new export"` (verb pair kept)
 
-- BEFORE: `"Browser cannot read file. Retry or add it again"`
-- AFTER: `"Browser cannot read file, add it again"`
-- WRONG: `"Browser cannot read file, retry or add it again"` (retry and add name one action)
+- BEFORE: `"Browser lost access to the file. Retry or add it again"` (selecting the file restores access)
+- AFTER: `"Select the file again to restore browser access"`
+- WRONG: `"Retry the upload"` (access still missing)
 
 - BEFORE: `"Account switching requires the <app> app to be closed"`
 - AFTER: `"Quit <app> to switch accounts"` (requirement became action meeting it)
 
-- BEFORE: `"Something went wrong, please try again later"`
-- AFTER: `"<service> rate limit reached, retry after <time>"` (event stated, softener gone, wait derived from response)
+- BEFORE: `"Something went wrong, please try again later"` (response names a rate limit and retry time)
+- AFTER: `"Retry after <time> when the <service> rate limit resets"`
 
 - BEFORE: `"Request failed, retry"` (server rejected an expired token)
-- AFTER: `"<service> rejected expired token, sign in again"`
-- WRONG: `"<service> rejected expired token, retry"` (persistent failure, retry repeats it)
+- AFTER: `"Sign in to <service> again to replace the expired token"`
+- WRONG: `"Retry the request with the expired token"` (persistent failure)
 
 - BEFORE: `"Please login to your <service> account to continue"`
 - AFTER: `"Sign in to <service> to continue"` (account takes `sign in`, `login` is a noun)
 - WRONG: `"Log in to <service> to continue"` (shell session verb on an account)
 
 - KEEP: `"Log in to <server> over SSH as <user>"` (shell session on a machine)
-- KEEP: `"<tool> cannot write <file>, quit <app> holding it or free disk space"` (each alternative names its cause)
+- KEEP: `"If <app> holds <file> open, quit <app>. If the disk is full, free space"` (each alternative names its cause)
 - KEEP: `"<file> holds no <section> table"` (no action reader can take)

@@ -3,9 +3,10 @@
 from collections.abc import Callable
 from functools import cache, partial
 
+import bpy
 from expression import Error, Ok
 
-from rasm.materials.exchange.bindings import CONTEXT, gf, sdr, shade, TYPES, usd
+from rasm.materials.exchange.bindings import CONTEXT, gf, sdr, shade, THICKNESS, TYPES, usd
 from rasm.materials.exchange.exports.closures import author_displacement, closure_author
 from rasm.materials.exchange.exports.conventions import resolve_textures
 from rasm.materials.exchange.exports.fields import Coordinates, Field, field_textures, Sample
@@ -35,22 +36,27 @@ def export_material(export: MaterialExport, rasterize: Callable[[Field, object, 
     basic, _, _ = material.ComputeSurfaceSource()
     operand, sample = operand_author(export), shader_fields(network.registry, export.meshes.charts, source.spaces)
     resolve_textures(owner, source.spaces, export.meshes.charts.names)
-    if source.volume and not material.GetVolumeOutput(CONTEXT):
+    if "Volume" in source.terminals and not material.GetVolumeOutput(CONTEXT):
         usd.Prim.SetCustomDataByKey(owner, "materialxUnsupportedTerminals", "volume")
 
     def author_surface() -> PreviewFields:
-        if source.surface is None:
+        if (root := source.terminals.get("Surface")) is None:
             return PreviewFields()
         if source.unsupported or (not source.rebuilt and retain_materialx and (not native or native == basic)):
-            raise MaterialXError(material.GetPath(), engine, "native USD changed or omitted the active graph", source.unsupported or source.surface.node.bl_idname)
+            raise MaterialXError(material.GetPath(), engine, "native USD changed or omitted the active graph", source.unsupported or root.node.bl_idname)
         if not source.rebuilt:
             return PreviewFields()
-        output, fields = closure_author(export, operand, sample, universal=universal)(source.surface)
+        output, fields = closure_author(export, operand, sample, universal=universal)(root)
         connect(material.CreateSurfaceOutput(CONTEXT), output)
         return fields
 
     surface = author_surface()
-    offset = None if source.displacement is None else author_displacement(export, source.displacement, operand, universal=universal)
+    if retain_materialx and (thickness := source.terminals.get("Thickness")) is not None:
+        port = material.CreateOutput(THICKNESS, TYPES.Float)
+        port.GetAttr().SetCustomDataByKey("unit", "meter")
+        connect(port, network.materialx("ND_multiply_float", operand(thickness, "float"), export.meters_per_unit))
+    displacement = source.terminals.get("Displacement")
+    offset = None if displacement is None else author_displacement(export, displacement, operand, universal=universal)
     if universal and (source.rebuilt or offset is not None):
         publish_preview(export, surface, None if offset is None else partial(operand_field, sample, offset), rasterize, basic, retain_materialx=retain_materialx)
     prune_material(material, retain_materialx=retain_materialx or not material.ComputeSurfaceSource()[0])
@@ -103,6 +109,7 @@ def publish_preview(
         *surface.approximated,
         *(("undisplacedNormalReference",) if original else ()),
         *(("displacementBump",) if displacement is not None and export.source.displacement_method == "BOTH" else ()),
+        *(("tangentialDisplacement",) if displacement is not None and isinstance(export.source.terminals["Displacement"].node, bpy.types.ShaderNodeVectorDisplacement) else ()),
         *sampled,
     )
     for name, issues in (("previewUnsupportedInputs", (*surface.unsupported, *failed)), ("previewApproximateInputs", approximated)):

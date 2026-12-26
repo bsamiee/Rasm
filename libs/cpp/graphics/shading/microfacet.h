@@ -120,7 +120,7 @@ struct Visible_facets {
     float cosine;
 
     static auto at(const float cosine, const float alpha) -> Visible_facets {
-        const float3 place(cosine, alpha, 0.0F);
+        const float3 place(metal::saturate(cosine), alpha, 0.0F);
         return {rational(shadowed_share, place), rational(facet_cosine, place)};
     }
 
@@ -133,28 +133,49 @@ struct Visible_facets {
 struct Microfacets {
     float3 variance;
 
-    static auto rough(const float roughness, const float2 moment = float2(0.0F), const float added = 0.0F) -> Microfacets {
+    auto tensor(const metal::float3x3 frame) const -> metal::float3x3 {
+        const metal::float2x2 slopes(variance.x, variance.z, variance.z, variance.y);
+        const metal::float2x3 tangent(frame[0], frame[1]);
+        return tangent * slopes * metal::transpose(tangent);
+    }
+
+    static auto rough(const float roughness, const float2 moment, const float3 added) -> Microfacets {
         const float alpha = roughness * roughness;
-        const float size = metal::length(moment);
-        const float2 stretch = moment * metal::min(1.0F, safe_div(steepest_moment, size, 1.0F));
-        return Microfacets{alpha * alpha * float3(1.0F + stretch.x, 1.0F - stretch.x, stretch.y)}.widened(metal::max(added, smoothest_variance));
+        return Microfacets{alpha * alpha * float3(1.0F + moment.x, 1.0F - moment.x, moment.y)}.widened(added);
+    }
+
+    static auto rough(const float roughness, const float2 moment = float2(0.0F), const float added = 0.0F) -> Microfacets {
+        return rough(roughness, moment, float3(added, added, 0.0F));
     }
 
     auto alpha(const float3 direction) const -> float {
         const float2 squared = direction.xy * direction.xy;
-        const float leaning = metal::dot(float3(0.5F * (variance.x - variance.y), 0.0F, variance.z), float3(squared.x - squared.y, 0.0F, 2.0F * direction.x * direction.y));
+        const float leaning = metal::dot(float2(0.5F * (variance.x - variance.y), variance.z), float2(squared.x - squared.y, 2.0F * direction.x * direction.y));
         const float spread = safe_div(leaning, squared.x + squared.y) * metal::fma(metal::abs(direction.z), turned_spread.x, turned_spread.y);
         return metal::min(metal::sqrt(metal::max(mean_variance() + spread, smoothest_variance)), 1.0F);
+    }
+
+    auto widened(const float3 added) const -> Microfacets {
+        const float3 combined = variance + added;
+        const float width = metal::max(0.5F * combined.x + 0.5F * combined.y, smoothest_variance);
+        const float2 moment = float2(0.5F * (combined.x - combined.y), combined.z) / width;
+        const float limit = metal::min(steepest_moment, 1.0F - smoothest_variance / width);
+        const float2 stretch = moment * metal::min(1.0F, safe_div(limit, metal::length(moment), 1.0F));
+        return {metal::min(width, 1.0F) * float3(1.0F + stretch.x, 1.0F - stretch.x, stretch.y)};
     }
 
     auto widened(const float added) const -> Microfacets { return {(variance + float3(added, added, 0.0F)) / metal::max(mean_variance() + added, 1.0F)}; }
 
     auto scaled(const float factor) const -> Microfacets { return Microfacets{variance * factor}.widened(smoothest_variance); }
 
-    auto leaned(const float cosine) const -> float {
+    static auto leaned(const float cosine, const float roughness) -> float {
         const float away = 1.0F - cosine;
-        return metal::sqrt(metal::fma(cosine, cosine, coat_blur * alpha() * away * away));
+        return metal::sqrt(metal::fma(cosine, cosine, coat_blur * roughness * away * away));
     }
+
+    auto leaned(const float cosine) const -> float { return leaned(cosine, alpha()); }
+
+    auto leaned(const float3 direction) const -> float { return leaned(direction.z, alpha(direction)); }
 
     auto visible() const -> Visible_facets { return Visible_facets::at(alpha()); }
 
@@ -213,25 +234,29 @@ struct Microfacets {
     }
 
     template <typename Value>
-    auto mirrored(const float3 view, const float3 light, const float radius, const Value value) const -> Scattered {
+    [[gnu::always_inline]] auto mirrored(const float3 view, const float3 light, const float radius, const Value value) const -> Scattered {
         const float tilt = 0.5F * radius;
         const float3 half_vector = safe_normalize(view + light);
-        const float2 lobe = widened(tilt * tilt).reflected(view, light, half_vector);
-        return {lobe.x * value(metal::dot(view, half_vector)), lobe.y};
+        const float2 sharp = reflected(view, light, half_vector);
+        const float lobe = tilt > 0.0F ? widened(tilt * tilt).reflected(view, light, half_vector).x : sharp.x;
+        return {lobe * value(metal::dot(view, half_vector)), sharp.y};
     }
 
     auto refracted(const float3 view, const float3 light, const float3 half_vector, const float index) const -> float2 {
         const float entering = metal::dot(view, half_vector);
         const float leaving = metal::dot(light, half_vector);
         const float denominator = metal::fma(index, leaving, entering);
-        const float density = distribution(half_vector) * masking(view) * index * index * metal::abs(entering * leaving) / (view.z * denominator * denominator);
-        return entering > 0.0F && leaving < 0.0F ? density * float2(masking(light), 1.0F) : float2(0.0F);
+        const auto crossing = [&] {
+            const float density = distribution(half_vector) * masking(view) * index * index * (-entering * leaving) / (view.z * denominator * denominator);
+            return density * float2(masking(light), 1.0F);
+        };
+        return entering > 0.0F && leaving < 0.0F && denominator != 0.0F ? crossing() : float2(0.0F);
     }
 };
 
 struct Glints {
     float2 place = float2(0.0F);
-    float footprint = 0.0F;
+    float2 footprint = float2(0.0F);
     float density = 0.0F;
     float roughness = 0.0F;
 
@@ -245,35 +270,46 @@ struct Glints {
             const float cosine = half_vector.z;
             const float chance = metal::min(facets.distribution(half_vector) * cosine * cosine * (cosine * cosine) * grain * grain, 1.0F);
             const float2 slope = half_vector.xy / (cosine * grain);
-            const float2 corner = metal::floor(slope);
-            const auto seen = [&](const float octave) {
-                const float width = metal::exp2(octave);
-                const float held = density * width * width;
-                const float expected = held * chance;
-                const float half_filled = metal::precise::tanh(0.5F * expected);
-                const float met = 2.0F * half_filled / (1.0F + half_filled);
-                const float more = metal::max(held - 1.0F, 0.0F) * chance;
-                const uint2 cell = as_type<uint2>(int2(metal::floor(place / width)));
-                const auto counted = [&](const uint index, const float sum) {
-                    const float2 side = corner + float2(index & 1U, index >> 1U);
-                    const float2 near = 1.0F - metal::abs(slope - side);
-                    const float4 draw = unit_draws(pcg(uint4(cell, as_type<uint2>(int2(side)) ^ as_type<uint>(octave))));
-                    const float facets_met = draw.x < met ? metal::max(1.0F + more + normal_quantile(draw.y) * metal::sqrt(more * (1.0F - chance)), 0.0F) : 0.0F;
-                    return sum + near.x * near.y * facets_met;
+            const auto seen = [&](const float2 octave) {
+                const float2 width = metal::exp2(octave);
+                const float expected = density * width.x * width.y * chance;
+                const float empty = metal::exp(-expected);
+                const float occupied = removed_share(expected, empty);
+                const float spread = metal::sqrt(3.0F * metal::fdim(survival_integral(expected, empty), empty));
+                const float4 position(place / width - 0.5F, slope);
+                const uint4 cell = wrap_hash_cell<uint4>(metal::floor(position));
+                const uint4 salt(mixed_word(as_type<uint2>(octave)), 0U, 0U);
+                const auto count = [&](const uint4 offset) {
+                    const float2 draw = unit_draws(pcg((cell + offset) ^ salt)).xy;
+                    return float(draw.x < occupied) * metal::fma(spread, 2.0F * draw.y - 1.0F, 1.0F);
                 };
-                return safe_div(fold(Steps<4U>(), 0.0F, counted), met * (1.0F + more), 1.0F);
+                const float4 part = metal::saturate(smootherstep(metal::fract(position)));
+                const float2 upper = metal::max(part.xy, part.zw);
+                const float2 lower = metal::min(part.xy, part.zw);
+                const float2 middle(metal::min(upper.x, upper.y), metal::max(lower.x, lower.y));
+                const float4 cuts(metal::max(upper.x, upper.y), metal::max(middle.x, middle.y), metal::min(middle.x, middle.y), metal::min(lower.x, lower.y));
+                const float4 weights = cuts - float4(cuts.yzw, 0.0F);
+                const float total = fold(Steps<4U>(), (1.0F - cuts.x) * count(uint4(0U)), [&](const uint index, const float sum) {
+                    return metal::fma(weights[index], count(metal::select(uint4(0U), uint4(1U), part >= cuts[index])), sum);
+                });
+                return safe_div(total, occupied, 1.0F);
             };
-            const float octave = metal::log2(footprint);
-            const float below = metal::floor(octave);
-            return metal::mix(seen(below), seen(below + 1.0F), octave - below);
+            const float2 octave = metal::log2(footprint);
+            const float2 below = metal::floor(octave);
+            const float2 fraction = metal::saturate(smootherstep(octave - below));
+            return fold(Steps<4U>(), 0.0F, [&](const uint index, const float sum) {
+                const uint2 next(index & 1U, index >> 1U);
+                const float2 share = metal::select(1.0F - fraction, fraction, bool2(next));
+                return sum + (share.x * share.y > 0.0F ? share.x * share.y * seen(below + float2(next)) : 0.0F);
+            });
         };
-        return metal::min(density, footprint) > 0.0F && half_vector.z > finest ? flashing() : 1.0F;
+        return density > 0.0F && metal::all(footprint > 0.0F) && half_vector.z > finest ? flashing() : 1.0F;
     }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [SHARES]
+// --- [FRESNEL_WEIGHTS]
 
 static inline auto chosen(const float draw, const float share) -> Choice {
     const bool first = draw < share;
@@ -302,7 +338,7 @@ static inline auto coat_trapped_energy(const float index, const float alpha_bene
 
 static inline auto crossing_spread(const float bend) -> float { return double_crossing * bend * bend; }
 
-// --- [HAZE]
+// --- [LOBE_MIXTURES]
 
 struct Hazy_facets {
     Microfacets core;
@@ -324,16 +360,20 @@ struct Hazy_facets {
 
     template <typename... At>
     auto visible(const At... at) const -> Visible_facets {
-        return {over([&](const Microfacets lobe) { return lobe.visible(at...).lost; }), over([&](const Microfacets lobe) { return lobe.visible(at...).cosine; })};
+        const float2 seen = over([&](const Microfacets lobe) {
+            const auto [lost, cosine] = lobe.visible(at...);
+            return float2(lost, cosine);
+        });
+        return {seen.x, seen.y};
     }
 
     template <typename... At>
-    auto strayed(const float index, const At... cosine) const -> float {
-        return over([&](const Microfacets lobe) { return strayed_energy(index, lobe.alpha(), cosine...); });
+    auto strayed(const float index, const At... direction) const -> float {
+        return over([&](const Microfacets lobe) { return strayed_energy(index, lobe.alpha(direction...), direction.z...); });
     }
 
     template <typename Value>
-    auto mirrored(const float3 view, const float3 light, const float radius, const Value value) const -> Scattered {
+    [[gnu::always_inline]] auto mirrored(const float3 view, const float3 light, const float radius, const Value value) const -> Scattered {
         return over([&](const Microfacets lobe) { return lobe.mirrored(view, light, radius, value); });
     }
 

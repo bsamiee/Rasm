@@ -9,11 +9,12 @@ from MaterialX.PyMaterialXCore import DISPLACEMENT_SHADER_TYPE_STRING, Input, No
 from msgspec import Struct
 from msgspec.structs import replace
 
-from rasm.materials.exchange.bindings import CONTEXT, geom, gf, sdf, sdr, shade, TYPES, usd
+from rasm.materials.exchange.bindings import CONTEXT, geom, gf, sdf, sdr, shade, THICKNESS, TYPES, usd
 from rasm.materials.exchange.imports.definitions import Definitions, Instance
 from rasm.materials.exchange.imports.materials import material_plan, MaterialPlan
-from rasm.materials.exchange.imports.operations import FRAME_AXES, Opinion, PortValue
+from rasm.materials.exchange.imports.operations import FRAME_AXES, Opinion, PortValue, scalar_term
 from rasm.materials.exchange.usd_shaders import authored_layer, color_space, color_space_name, MATERIAL_TERMINALS, materialx_declaration, shader_definition, value_producer, written_by_blender
+from rasm.nodes.expressions.terms import math
 from rasm.records.faults import Outcome
 from rasm.records.trees import reached
 from rasm.textures.errors import MaterialXError
@@ -43,8 +44,14 @@ def material_plans(definitions: Definitions, /) -> Callable[[object], Outcome[Ma
         prim = shade.Material.GetPrim(material)
 
         def read(name: str, /) -> PortValue | None:
-            root = value_producer(MATERIAL_TERMINALS[name](material, CONTEXT), terminal=True)
-            return resolve(root) if root is not None else None
+            port = shade.Material.GetOutput(material, THICKNESS) if name == "thickness" else MATERIAL_TERMINALS[name](material, CONTEXT)
+            if (root := value_producer(port, terminal=True)) is None:
+                return None
+            value = resolve(root)
+            if name == "thickness":
+                unit = definitions.units[port.GetAttr().GetCustomDataByKey("unit")]
+                return PortValue(math("MULTIPLY", scalar_term(value.term), unit / definitions.scene_scale))
+            return value
 
         return material_plan(str(prim.GetPath()), read, method=prim.GetCustomDataByKey("blender:displacementMethod"))
 

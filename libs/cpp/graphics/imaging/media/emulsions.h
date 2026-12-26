@@ -8,6 +8,8 @@
 
 enum { film_lattice_points = 32, film_table_width = film_lattice_points * film_lattice_points, film_table_height = 4 + 3 * film_lattice_points };
 
+enum { film_illuminant_samples = 81 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum film_stock_code : uint32_t {
@@ -104,6 +106,31 @@ typedef struct Film_tables {
     metal_working_gamut working MEANING("Primaries of the picture");
 } Film_tables;
 
+typedef struct Film_illuminant {
+    uint32_t measured MEANING("Use the sampled spectrum in place of the lamp temperature");
+    float power MEANING("Relative spectral power every 5 nm from 380 through 780 nm")[film_illuminant_samples];
+} Film_illuminant;
+
+typedef struct Film_lab_stage {
+    float exposure_seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Duration of the exposure");
+    float exposure_reference PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Duration at which the sensitometric curve was measured, zero to omit reciprocity correction");
+    packed_float3 reciprocity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Loss exponent for red, green, and blue layers, zero for ideal reciprocity");
+    float development_seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Time the film spends in the developer");
+    float development_reference PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Development time of the sensitometric curve, zero to use the published development");
+    float temperature PARAMETER(parameter_unit_kelvin, 250.0F, 400.0F, "Temperature of the developer");
+    float temperature_reference PARAMETER(parameter_unit_kelvin, 250.0F, 400.0F, "Developer temperature of the sensitometric curve");
+    float activation_over_gas_constant PARAMETER(parameter_unit_kelvin, 0.0F, 2.0e+4F, "Activation energy per mole divided by the gas constant");
+    float agitation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Relative replenishment at the emulsion surface, one for a continuously renewed bath");
+} Film_lab_stage;
+
+typedef struct Film_lab {
+    Film_illuminant scene;
+    Film_illuminant printer;
+    Film_illuminant projector;
+    Film_lab_stage camera;
+    Film_lab_stage print;
+} Film_lab;
+
 typedef struct Film_format {
     float pixel PARAMETER(parameter_unit_micrometer, 0.05F, 500.0F, "Width of a pixel on the film, the width of the frame over the pixels across it") USUAL(1.0F, 25.0F);
     film_stage_code stage;
@@ -126,6 +153,7 @@ typedef struct Film_parameters {
 static_assert(sizeof(Film_band) == 16U && sizeof(Film_characteristic) == 20U && sizeof(Film_coating) == 56U && sizeof(Film_layer) == 128U && sizeof(Film_family) == 24U);
 static_assert(sizeof(Film_stock) == 460U && alignof(Film_stock) == 4U);
 static_assert(sizeof(Film_development) == 12U && sizeof(Film_tables) == 160U && alignof(Film_tables) == 4U);
+static_assert(sizeof(Film_illuminant) == 328U && sizeof(Film_lab_stage) == 44U && sizeof(Film_lab) == 1072U);
 static_assert(sizeof(Film_format) == 8U && sizeof(Film_spread) == 16U && sizeof(Film_exposure) == 4U && sizeof(Film_parameters) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -136,29 +164,29 @@ static_assert(sizeof(Film_format) == 8U && sizeof(Film_spread) == 16U && sizeof(
 
 constexpr constant uint spread_taps = 64U;
 
-struct Film_spot {
+struct Film_spread_profile {
     float3 deviation;
-    float foot;
+    float halo_fraction;
 
     auto stride() const -> float { return metal::max(metal::ceil(reach() / float(spread_taps)), 1.0F); }
 
     auto reach() const -> float {
         constexpr float extent = 3.0F;
-        return metal::ceil(extent * (foot > 0.0F ? foot_width : 1.0F) * metal::max3(deviation.x, deviation.y, deviation.z));
+        return metal::ceil(extent * (halo_fraction > 0.0F ? halo_width_scale : 1.0F) * metal::max3(deviation.x, deviation.y, deviation.z));
     }
 
     auto operator()(const uint tap) const -> packed_float3 {
         const float apart = stride() * float(tap + 1U);
         const auto bell = [&](const float3 width) { return metal::exp(-0.5F * apart * apart / (width * width + texel_variance)); };
-        return metal::select(float3(0.0F), metal::mix(bell(deviation), bell(foot_width * deviation), foot), deviation > 0.0F);
+        return metal::select(float3(0.0F), metal::mix(bell(deviation), bell(halo_width_scale * deviation), halo_fraction), deviation > 0.0F);
     }
 
-    static constexpr constant float foot_width = 2.3F;
+    static constexpr constant float halo_width_scale = 2.3F;
     static constexpr constant float texel_variance = 1.0F / 12.0F;
 };
 
 template <typename Read, typename Weights>
-static inline auto spread_light(const Read read, const Film_spot spot, const Weights weights) -> float3 {
+static inline auto convolve_film_line(const Read read, const Film_spread_profile spot, const Weights weights) -> float3 {
     const float stride = spot.stride();
     const metal::float2x3 held = fold(Steps<spread_taps>(spot.reach() / stride), metal::float2x3(read(0), float3(1.0F)), [&](const uint tap, const metal::float2x3 sum) {
         const float3 weight = weights[tap];
@@ -168,7 +196,7 @@ static inline auto spread_light(const Read read, const Film_spot spot, const Wei
     return held[0] / held[1];
 }
 
-// --- [STOCKS]
+// --- [SENSITOMETRY]
 
 template <typename Bands>
 static inline auto band_sum(const Bands bands, const float wavelength) -> float {
@@ -186,7 +214,7 @@ static inline auto layered(const Read read) -> float3 {
 }
 
 template <typename Below>
-static inline auto bisected(const float3 low, const float3 high, const Below below) -> float3 {
+static inline auto bisect_exposure(const float3 low, const float3 high, const Below below) -> float3 {
     const metal::float2x3 found = fold(Steps<24U>(), metal::float2x3(low, high), [&](const uint, const metal::float2x3 held) {
         const float3 middle = 0.5F * (held[0] + held[1]);
         const bool3 under = below(middle);
@@ -195,9 +223,17 @@ static inline auto bisected(const float3 low, const float3 high, const Below bel
     return 0.5F * (found[0] + found[1]);
 }
 
+struct Film_response {
+    float3 light;
+    float3 absorption;
+
+    auto operator()(const float3 dye) const -> float3 { return light * metal::exp10(-metal::dot(absorption, dye)); }
+};
+
 struct Film_curve {
     const constant Film_stock* stock;
     Film_development development;
+    float activity = 1.0F;
 
     template <auto Member>
     auto term() const -> float3 {
@@ -215,7 +251,7 @@ struct Film_curve {
 
     auto contrast() const -> float3 {
         const float3 gain = layered([&](const int layer) { return stock->layers[layer].coating.push_contrast; });
-        return metal::max(1.0F + gain * development.push, 0.0F) * term<&Film_characteristic::contrast>();
+        return activity * metal::max(1.0F + gain * development.push, 0.0F) * term<&Film_characteristic::contrast>();
     }
 
     auto ceiling() const -> float3 { return contrast() * (term<&Film_characteristic::shoulder>() - term<&Film_characteristic::toe>()); }
@@ -244,7 +280,7 @@ struct Film_curve {
 
     auto inverse(const float3 dye) const -> float3 {
         const float2 range = span();
-        return bisected(float3(range.x), float3(range.y), [&](const float3 exposure) { return sense() * ((*this)(exposure)-dye) < 0.0F; });
+        return bisect_exposure(float3(range.x), float3(range.y), [&](const float3 exposure) { return sense() * ((*this)(exposure)-dye) < 0.0F; });
     }
 
     // --- [INHIBITION]
@@ -258,14 +294,15 @@ struct Film_curve {
         const metal::float3x3 lost = inhibition();
         const float3 most = metal::float3x3(metal::abs(lost[0]), metal::abs(lost[1]), metal::abs(lost[2])) * ceiling();
         const auto left = [&](const float3 exposure) { return layered([&](const int layer) { return exposure[layer] - (lost * (*this)(float3(exposure[layer])))[layer]; }); };
-        return (*this)(bisected(target - metal::max3(most.x, most.y, most.z), target + metal::max3(most.x, most.y, most.z), [&](const float3 exposure) { return left(exposure) < target; }));
+        const float span = metal::max3(most.x, most.y, most.z);
+        return (*this)(span > 0.0F ? bisect_exposure(target - span, target + span, [&](const float3 exposure) { return left(exposure) < target; }) : target);
     }
 
     // --- [SPECTRA]
 
-    auto transmission(const float3 dye, const float wavelength) const -> float {
-        const float3 absorbed = layered([&](const int layer) { return band_sum(stock->layers[layer].coating.dye, wavelength); });
-        return metal::exp10(-(stock->floor + band_sum(stock->masks, wavelength) + metal::dot(absorbed, dye) + development.retained_silver * mean(dye).x));
+    auto response(const float wavelength, const float3 illumination) const -> Film_response {
+        const float base = metal::exp10(-stock->floor - band_sum(stock->masks, wavelength));
+        return {illumination * base, layered([&](const int layer) { return band_sum(stock->layers[layer].coating.dye, wavelength); })};
     }
 
     auto sensitivity(const float wavelength) const -> float3 {
@@ -306,9 +343,9 @@ struct Film_crystals {
     auto cloud(const int speed) const -> float3 { return metal::sqrt(mass[speed] / (math_tau * cloud_density)); }
 };
 
-// --- [TABLES]
+// --- [LOOKUP_TABLES]
 
-enum Film_entry : uint { film_entry_exposing = 0U, film_entry_showing = 3U, film_entry_stages = 6U };
+enum Film_entry : uint { film_entry_exposing = 0U, film_entry_showing = 3U, film_entry_reciprocity = 6U, film_entry_stages = 7U };
 
 enum Film_stage_entry : uint {
     film_stage_entry_span = 0U,
@@ -365,7 +402,12 @@ struct Film_table {
 
     auto exposed(const float3 color) const -> float3 {
         constexpr float most = float(HALF_MAX);
-        return metal::clamp(matrix(film_entry_exposing) * metal::clamp(color, -most, most) + entry(film_entry_exposing).w, 0.0F, most);
+        return metal::clamp(matrix(film_entry_exposing) * metal::clamp(color, -most, most), 0.0F, most);
+    }
+
+    auto recorded(const float3 exposure, const float flicker = 0.0F, const float3 leak = 0.0F) const -> float3 {
+        const float3 given = metal::max(exposure, 0.0F) * metal::exp2(flicker) + metal::max(leak, 0.0F) + entry(film_entry_exposing).w;
+        return given * entry(film_entry_reciprocity).xyz;
     }
 
     auto inhibitor(const film_stage_code stage, const float3 exposure) const -> float3 { return matrix(stage, film_stage_entry_inhibition) * along(stage, false, exposure); }
@@ -400,7 +442,7 @@ struct Film_table {
     }
 
     auto operator()(const float3 color) const -> float3 {
-        const float3 root = lattice(2U, filled(film_stage_code_camera, along(film_stage_code_camera, false, exposed(color))));
+        const float3 root = lattice(2U, filled(film_stage_code_camera, along(film_stage_code_camera, false, recorded(exposed(color)))));
         return root * root * root;
     }
 };

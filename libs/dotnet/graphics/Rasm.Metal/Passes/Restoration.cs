@@ -66,12 +66,12 @@ internal static class Restoration {
 
         IO<MPSImage> Measured()
             => from profile in target.Scope.Scratch(Statistics.Texel)
-               from measured in target.Scope.Dispatch(cells.Called(PixelKernel.DefaultEntry<Noise_measurement>(), 576L) with { GroupLimit = Some(s_cells) }, profile, [target.Source])
+               from measured in target.Scope.Dispatch(cells.Called(PixelKernel.DefaultEntry<Noise_measurement>(), 576L) with { Collective = Some(new ThreadgroupShape(s_cells)) }, profile, [target.Source])
                select (MPSImage)profile;
 
         IO<MPSImage> Level(MPSImage noisy, PixelExtent extent, int levels)
             => from deviations in target.Scope.Scratch(Statistics.Bounds, 1)
-               from measured in target.Scope.Dispatch(cells.Called("noise_deviations", 576L) with { GroupLimit = Some(s_cells), Block = (2, 1) }, deviations, [noisy])
+               from measured in target.Scope.Dispatch(cells.Called("noise_deviations", 576L) with { Collective = Some(new ThreadgroupShape(s_cells)), Block = (2, 1) }, deviations, [noisy])
                from filtered in target.Scope.Scratch(extent)
                from smoothed in target.Scope.Dispatch(record.Called("noise_filtered", 49L), filtered, [noisy, deviations])
                from half in IO.lift(PixelExtent.Validated((extent.Width - 1) / 2 + 1, (extent.Height - 1) / 2 + 1))

@@ -20,8 +20,8 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/document/documents.hpp"
 #include "rhino/document/editing.hpp"
-#include "rhino/document/holds.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"

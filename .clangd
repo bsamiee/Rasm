@@ -65,7 +65,7 @@ CompileFlags:
 ---
 If:
     PathMatch: [.*\.metal, .*/Metal/.*\.h, 'tests/support/cpp/msl/.*\.h', 'products/cli/mahak/plate\.cpp', 'tests/libs/cpp/graphics/limits/(functions/functions|stages/stages)\.cpp']
-    PathExclude: tests/libs/cpp/graphics/shading/math\.metal
+    PathExclude: 'tests/libs/cpp/graphics/shading/(math|noise)\.metal'
 Diagnostics: { Suppress: '*' }
 ---
 If: { PathMatch: '.*\.(h|hpp)' }

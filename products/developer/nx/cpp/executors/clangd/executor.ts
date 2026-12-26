@@ -2,20 +2,29 @@ import { relative, resolve } from 'node:path';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Console, Effect, Schema, Struct } from 'effect';
+import { Array, Console, Effect, Number, Schema, Struct } from 'effect';
 import { Clangd } from '#/clangd';
 import { ContentStore } from '#/content-store';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const clangdExecutor = executor(
-    Schema.Struct({}).annotate({ description: 'Prints every finding clangd shows in an editor, hints included, for C, C++ and Objective-C files whose content or includes changed, and refuses any. Workspace-relative files or folders after the target select the files below them' }),
-    function* ({ __unparsed__: words }, { root }) {
-        const named = words.map((word) => relative(root, resolve(root, word)));
-        const { files, diagnose } = yield* Clangd(root);
-        const chosen = named.length === 0 ? files : files.filter((file) => named.some((at) => NxWorkspace.isContained(relative(at, file))));
-        const told = yield* Effect.forEach(chosen, diagnose, { concurrency: ContentStore.places });
-        yield* Console.log(`${chosen.length} files covered: ${told.filter(({ reused }) => !reused).length} read, ${told.filter(Struct.get('reused')).length} unchanged`);
+    Schema.Struct({ database: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Compilation database produced by the configured lint preset' }) }).annotate({
+        description: 'Reports clangd diagnostics, including hints, for C, C++ and Objective-C inputs. Workspace-relative paths select the files below them',
+    }),
+    function* ({ __unparsed__: words, database }, { root, parallel }) {
+        const { files, diagnose } = yield* Clangd(root, database);
+        const matches = yield* Effect.validate(Array.dedupe(words), (word) => {
+            const path = relative(root, resolve(root, word));
+            return Array.match(files.filter((file) => NxWorkspace.isContained(path) && NxWorkspace.isContained(relative(path, file))), {
+                onEmpty: () => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'no clangd inputs match this path' }, word)),
+                onNonEmpty: Effect.succeed,
+            });
+        });
+        const chosen = Array.match(matches, { onEmpty: () => files, onNonEmpty: (groups) => Array.dedupe(groups.flat()) });
+        const told = yield* Effect.forEach(chosen, diagnose, { concurrency: Number.min(parallel, ContentStore.places) });
+        const reused = told.filter(Struct.get('reused')).length;
+        yield* Console.log(`${chosen.length} files covered: ${chosen.length - reused} read, ${reused} unchanged`);
         yield* Array.match(
             told.map(Struct.get('text')).filter((text) => text !== ''),
             { onEmpty: () => Effect.void, onNonEmpty: (findings) => NxError.of({ _tag: 'Refused', findings }, 'clangd') },

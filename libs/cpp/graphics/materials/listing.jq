@@ -54,8 +54,8 @@ def described: . as $name | [controls($name; $name; "")] as $controls | {
         | .unformed = (. as $row | [range($row.lanes) | lane("float"; "unformed"; $row.source + .)])]
 } + (interface($records) as $interface | if $interface == [] then {} else {interface: {
     digest: $digest,
-    records: ($interface | map(. as $record | {key: $record, value: {size: ("sizeof(\($record))" | measured), fields: [$records[$record][] | .name as $field | held as $held | ($scalars[$held.name] // [if $enumerations[$held.name] != null then "uint32" else $held.name end, 1]) as $scalar | {
+    records: ($interface | map(select($records[.] != null and $scalars[.] == null) | . as $record | {key: $record, value: {size: ("sizeof(\($record))" | measured), fields: [$records[$record][] | .name as $field | held as $held | ($scalars[$held.name] // [if $enumerations[$held.name] != null then "uint32" else $held.name end, 1]) as $scalar | {
         name: $field, offset: ("offsetof(\($record), \($field))" | measured), type: $scalar[0], pointer: ($held.pointer != null), count: (if $held.pointer != null then 1 else $scalar[1] * ($held.count // "1" | tonumber) end)
     }]}}) | from_entries),
-    cases: ([$interface[] | $records[.][] | held.name | select($enumerations[.] != null)] + ["material_status"] | unique | map(. as $type | {key: $type, value: ($enumerations[$type] | map({key: (.name | ltrimstr("\($type)_")), value: (.name | measured)}) | from_entries)}) | from_entries)
+    cases: ($interface | map(select($enumerations[.] != null) | . as $type | {key: $type, value: ($enumerations[$type] | map({key: (.name | ltrimstr("\($type)_")), value: (.name | measured)}) | from_entries)}) | from_entries)
 }} end)

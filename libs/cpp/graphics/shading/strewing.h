@@ -39,7 +39,7 @@ struct Strewn_level {
     auto hidden() const -> float { return 1.0F - seen * seen; }
 
     auto covered() const -> Dual<2> {
-        const float area = 1.0F - metal::exp(-share);
+        const float area = shading::removed_share(share);
         return {area * (1.0F - seen), float2(0.0F), metal::float2x2(0.0F), area * (1.0F - area) * hidden()};
     }
 
@@ -65,7 +65,6 @@ template <int L, typename State, typename Paint, typename Merge>
 static inline auto strewn(const Strewing law, const Surface_location at, const uint field, const State empty, const Paint paint, const Merge merged) -> State {
     constexpr uint most_levels = 16U;
     constexpr uint most_members = 16U;
-    constexpr uint most_cells = 4U;
     constexpr float cell_width = 1.25F;
     constexpr float ball = L > 2 ? M_PI_F / 6.0F : M_PI_F / 4.0F;
     const Steps<most_levels> levels(law.levels);
@@ -80,7 +79,7 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
     const float widest = 0.5F * volume / area;
     const float whole = law.falloff == 1.0F ? float(levels.count) : (1.0F - metal::powr(law.falloff, float(levels.count))) / (1.0F - law.falloff);
     const float pixel = at.footprint();
-    const float widened = 1.0F + metal::saturate(law.stray);
+    const float widened = 1.0F + law.stray;
     const float spread = 0.5F * (metal::length_squared(at.dx) + metal::length_squared(at.dy));
 
     struct Opened {
@@ -88,7 +87,7 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
         Lattice<L> lattice;
         Cell_window<L> window;
         float side;
-        float reach;
+        metal::vec<float, L> reach;
         float chance;
         uint stream;
         uint members;
@@ -100,7 +99,7 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
         State drawn;
     };
 
-    const float margin = M_SQRT1_2_F * pixel;
+    const auto margin = 0.5F * lanes_of<L, float>([&](const int axis) { return at.span()[axis]; });
     const auto opened = [&](const uint level) {
         const float2 shrunk = level > 0U ? metal::exp2(float(level) * steps) : float2(1.0F);
         const float size = law.size * shrunk.x;
@@ -109,10 +108,10 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
         const Strewn_level sieve{share, size, noise_visibility(pixel / size), widest * size, spread};
         const float count = share / filled;
         const uint members = Steps<most_members>(metal::ceil(count)).count;
-        const float reach = metal::min((0.5F * size * widened + margin) / side, 0.5F * float(most_cells - 1U));
-        const auto lattice = lattice_at(lanes_of<L, float>([&](const int axis) { return at.point[axis] / side - reach; }));
-        const auto window = Cell_window<L>::between(metal::vec<int, L>(0), metal::vec<int, L>(lattice.local + 2.0F * reach), most_cells);
-        return Opened{sieve, lattice, window, side, reach, metal::min(count / float(members), 1.0F), branch(field, level), members, sieve.seen > 0.0F ? window.count() * members + 1U : 1U};
+        const auto reach = sieve.seen > 0.0F ? (0.5F * size * widened + margin) / side : metal::vec<float, L>(0.0F);
+        const auto lattice = lattice_at(lanes_of<L, float>([&](const int axis) { return at.point[axis] / side; }) - reach);
+        const Cell_window<L> window{metal::vec<int, L>(0), metal::vec<uint, L>(lattice.local + 2.0F * reach) + 1U};
+        return Opened{sieve, lattice, window, side, reach, metal::saturate(safe_div(count, float(members))), branch(field, level), members, sieve.seen > 0.0F ? window.count() * members + 1U : 1U};
     };
     const auto visited = [&](const Opened open, const uint index, const Laid laid) {
         const auto placed = [&] {
@@ -120,19 +119,22 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
             const auto corner = open.window[place];
             const auto cell = open.lattice.neighbor(corner);
             const uint4 words = hashed(int4(cell[0], cell[1], L > 2 ? cell[L - 1] : 0, int(index - place * open.members)), open.stream);
-            const float4 own = unit_draws(pcg(words));
+            const float4 draw = unit_draws(words);
+            const auto offset = (open.lattice.local + open.reach - metal::vec<float, L>(corner) - lanes_of<L, float>([&](const int axis) { return draw[axis]; })) * open.side;
+            const float distance = metal::length_squared(metal::max(metal::abs(offset) - margin, 0.0F));
+            const float reach = 0.5F * open.sieve.size * widened;
             const auto reached = [&] {
-                const float4 draw = unit_draws(words);
-                const auto offset = (open.lattice.local + open.reach - metal::vec<float, L>(corner) - lanes_of<L, float>([&](const int axis) { return draw[axis]; })) * open.side;
+                const float4 own = unit_draws(pcg(words));
                 const float radius = 0.5F * open.sieve.size * sizes(draw.w);
-                const float edge = radius * widened + margin;
+                const float edge = radius * widened;
                 const auto painted = [&] {
-                    const auto axes = Dual_vector<L, 2>::made([&](const int axis) { return Dual<2>(offset[axis], float2(at.dx[axis], at.dy[axis])) * (1.0F / radius); });
+                    const float inverse = 1.0F / radius;
+                    const auto axes = Dual_vector<L, 2>::made([&](const int axis) { return Dual<2>(offset[axis] * inverse, float2(at.dx[axis], at.dy[axis]) * inverse); });
                     return Laid{laid.held, paint(laid.drawn, Strewn<L>{axes, radius, float4(own.x / open.chance, own.yzw), words})};
                 };
-                return metal::length_squared(offset) < edge * edge ? painted() : laid;
+                return own.x < open.chance && distance < edge * edge ? painted() : laid;
             };
-            return own.x < open.chance ? reached() : laid;
+            return distance < reach * reach ? reached() : laid;
         };
         return index + 1U < open.count ? placed() : Laid{merged(laid.held, laid.drawn, open.sieve), empty};
     };

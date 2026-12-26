@@ -1,8 +1,7 @@
 """The ten values, the scale, the views with their lights and the kinds of thing a grade is given for, typed as a renderer needs them and written from here into a judge's brief."""
 
 from collections.abc import Iterable, Mapping
-from enum import auto, Enum, StrEnum
-from importlib import resources
+from enum import auto, StrEnum
 import math
 import statistics
 from typing import Final, Self
@@ -11,7 +10,6 @@ import msgspec
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-DOCUMENT: Final = resources.files(__name__.rpartition(".")[0]).joinpath("grading.md")
 STILL: Final = 3840
 CROP: Final = 960
 PASS: Final = 9.5
@@ -132,7 +130,7 @@ class Light(StrEnum):
         return member
 
 
-class Form(Enum):
+class Form(StrEnum):
     """What stands in front of the camera: a flat panel, or the form the substance has in life with a broken edge."""
 
     PANEL = auto()
@@ -216,6 +214,25 @@ class Kind(StrEnum):
         member._value_, member.judges = name, judges
         return member
 
+    @property
+    def context(self) -> str:
+        """The observable counterparts of the ten values in each medium."""
+        match self:
+            case Kind.MATERIAL:
+                return "Judge the material and the processes evident in its shape, reflection, transmission and changes of scale."
+            case Kind.SCENE:
+                return "Judge the frame, spatial composition, illumination, physical surfaces, camera movement and signs of use or change."
+            case Kind.FILM:
+                return (
+                    "Judge exposure and tone, the form modelled by light, halation and highlights, scattering, the coherence of lens and stock, grain, recorded detail, cadence, age and the framing."
+                )
+            case Kind.EFFECT:
+                return "Judge scene integration, depth, glints, scattering, formation under forces, repeated structures, fine-scale detail, timing, traces left behind and composition."
+            case Kind.PRINT | Kind.PATTERN:
+                return "Judge inks and stock, bite and tooth, finish, transmission and overprint, registration, variation, dots and fibers, tilt or moiré, press history and the composition."
+            case Kind.INTERFACE:
+                return "Judge color roles, layer hierarchy, reflection, background transmission, coherent state, layout range, pixel detail, interaction, visited or undone states and clarity."
+
 
 SCALE: Final[Mapping[float, str]] = {
     10.0: "Best photograph, or better",
@@ -252,44 +269,18 @@ def scaled(grade: float, sizes: Iterable[Size], /) -> float:
 
 
 def tables() -> str:
-    """Writes the values, the scale, the views and the lights as the tables a judge reads in the brief."""
+    """Describes the scoring scale without disclosing a target grade or assuming camera conditions."""
 
     def table(head: tuple[str, ...], rows: Iterable[tuple[object, ...]], /) -> str:
         return "\n".join(f"| {' | '.join(map(str, row))} |" for row in (head, (":-",) * len(head), *rows))
-
-    def lit(light: Light, /) -> str:
-        rig = light.rig
-        lamps = (f"lamp {math.degrees(lamp.width):g}° wide, {math.degrees(lamp.elevation):g}° above the plane, {lamp.kelvin:g} K, {lamp.share:.0%}" for lamp in rig.lamps)
-        return ". ".join((
-            f"{rig.illuminance:,.0f} lx",
-            *(f"even sky {rig.sky:.0%}, {rig.kelvin:g} K" for _ in range(rig.sky > 0.0)),
-            *lamps,
-            *("one black flag, dark room" for _ in range(rig.flag is not None)),
-        ))
-
-    def shown(view: View, /) -> tuple[object, ...]:
-        shot = view.shot
-        camera = (
-            f"{math.degrees(shot.elevation):g}° above the plane",
-            *("lamp mirrored" for _ in range(shot.mirrored)),
-            *(f"{shot.seeds} seeds" for _ in range(shot.seeds > 1)),
-            *(f"{shot.seconds:g} s at {shot.rate} frames" for _ in range(shot.seconds > 0.0)),
-            *(f"closes to {shot.closes:g} m" for _ in range(shot.closes is not None)),
-            *(f"lamp turns {math.degrees(shot.turn):g}°" for _ in range(shot.turn > 0.0)),
-            *("solid with a broken edge" for _ in range(shot.form is Form.BODY)),
-        )
-        return f"`{view}`", f"{shot.across:g} m", ", ".join(camera), ", ".join(shot.lights) or ", ".join(Channel), " ".join(shot.values), f"{shot.pixels} px"
 
     return "\n\n".join((
         table(("Key", "Value", "Question it answers"), ((value.value, value.label, value.question) for value in Value)),
         table(("Place", "Found", "Highest grade with one, two, three or more"), ((size.value, size.found, ", ".join(f"{grade:g}" for grade in size.leaves)) for size in Size)),
         table(("Grade", "Reads as"), ((f"{grade:g}", reading) for grade, reading in SCALE.items())),
-        f"Half steps are allowed below {HALVES:g}. A thing passes from {PASS:g} overall with no value below {FLOOR:g}.",
-        table(("View", "Across", "Camera", "Light", "Grades first", "Still"), map(shown, View)),
-        table(("Light", "Setup"), ((light.value, lit(light)) for light in Light)),
+        f"Half steps are allowed below {HALVES:g}.",
     ))
-
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CROP", "DOCUMENT", "FLOOR", "PASS", "SCALE", "STILL", "UNNAMED", "Channel", "Form", "Kind", "Lamp", "Light", "Rig", "Seen", "Shot", "Size", "Value", "View", "overall", "scaled", "tables"]
+__all__ = ()

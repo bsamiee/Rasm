@@ -1,10 +1,10 @@
 # [TYPESCRIPT]
 
-TypeScript targets hold `.ts`, `.mts`, `.cts`, and `.tsx` files of projects the workspace manifest lists. Placeholders: `<project>` names a project folder holding `package.json`, `<target>` names a target folder under `<roots>`, `<paths>` files each pass touches, `<dir>` session scratch folder, `<roots>` folders holding TypeScript code, and `<config>` the checker configuration folder.
+Follow the workspace manifest and the consuming project's runtime and compiler settings for TypeScript and JavaScript targets.
 
 ## [01]-[SKILLS]
 
-Core TypeScript skills load for every target regardless of imports, and focused skills load for each domain the target touches or writes by hand:
+Use the coding skill for the language and the focused skills for the work the target does.
 
 | [INDEX] | [TARGET]                        | [SKILLS]                          | [CONDITION]                                      |
 | :-----: | :------------------------------ | :-------------------------------- | :----------------------------------------------- |
@@ -17,56 +17,23 @@ Core TypeScript skills load for every target regardless of imports, and focused 
 |  [07]   | Host application scripts        | `<host>:coding`                   | Imports host SDK or application globals          |
 |  [08]   | Tests                           | `typescript:testing`, `code:test` | Test suite, or pass changing one                 |
 
-`typescript:coding` states core language and `effect` forms across its references, each read whole with it.
+`typescript:coding` routes language forms and effects to their relevant references.
 
 ## [02]-[SOURCES]
 
-TypeScript targets read core packages, standard library declarations, and host SDKs every session at lockfile-resolved releases, whatever the target imports. Package reads, one command per step:
-1. Version: exact package release resolved in the workspace lockfile and `node_modules/<pkg>/package.json`
-2. Exports: every public subpath and entry point in `node_modules/<pkg>/package.json`
-3. Core modules: full inventory of `node_modules/effect/dist/*.d.ts` and `effect/schema` before writing code by hand
-4. Domain modules: full `.d.ts` declarations for each module naming a target job's domain
-5. Standard library: V8 and DOM built-in declarations (`lib.esnext*.d.ts`, `@types/node`) for capabilities restated by hand
-6. Host SDK: host ambient types and `.d.ts` declarations the target calls or wraps
-7. Workspace: internal libraries the target imports, each resolved to its source and read whole
-8. Central manifest: workspace dependency catalog and `<project>/package.json` read whole to replace custom wrappers with installed capabilities
+Follow `package.json` exports to the declaration selected by the consuming project. A subpath can expose operations absent from the root. For Effect, read the relevant domain and platform declarations, including the schemas, combinators, and errors they share.
 
-```bash
-jq -r '.version' node_modules/effect/package.json
-jq -r '.exports | keys[]' node_modules/effect/package.json
-fd -e d.ts . node_modules/effect/dist
-rg '^export (declare )?(const|function|class|type|interface|namespace)' node_modules/<pkg>/dist/<module>.d.ts
-jq '{dependencies, peerDependencies, devDependencies}' <project>/package.json
-```
-
-Reads follow conditions below:
-- Subpaths: read `effect/schema`, `effect/http*`, `effect/rpc`, `effect/ui*`, and `@effect/platform-node/*` from exact subpath `.d.ts` files
-- Workspaces: resolve workspace package imports to source files in place of compiled `dist/` outputs
+- Built-ins: use the target's TypeScript libraries, runtime types, and ambient host declarations to determine which globals exist
+- Workspace: follow internal imports to their source. Published declarations describe the public surface and can lag an edit
+- Dependencies: compare the project's direct dependencies with catalog entries when a capability falls outside current imports
 
 ## [03]-[MAPPING]
 
-Maps list what each file declares and exports, who imports each symbol, and where duplication or nesting concentrates, one command per step over `<paths>`:
-1. Levels: declarations per file at each visibility level, narrowing what a pass collapses
-2. Name families: names differing by case, plural, or builder/runner suffixes, read whole before pruning
-3. Constants: exported constants traced to every reader and to the declaration owning each value
-4. Importers: files importing each module and members read, verified by compiler symbol resolution
-5. Text: sites spelling a key, path, literal, or error tag across code, docs, skills, and manifests
-6. Like work: compare the target with sibling implementations across `<roots>`
-7. Nesting: control-flow depth past one level, deepest first
+Resolve references through the language service, including re-exports, type queries, and dynamic imports. Trace keys, error tags, and module paths used as text across manifests, generated inputs, and consumers.
 
-```bash
-ast-grep outline <paths> --view expanded
-ast-grep outline <paths> --items exports --view signatures --json=stream | jq -r '.path as $p | .items[]
-    | [$p, .range.start.line + 1, .symbolType, .name, .signature] | @tsv'
-ast-grep run -l ts -k 'import_statement, export_statement' <roots> | rg -F '<module>'
-rg -nw '<name>' .
-ast-grep run -l ts -k 'if_statement, switch_statement, for_statement, for_in_statement, while_statement, do_statement, try_statement' <paths>
-```
+Read similar names together. A schema, its inferred type, and its constructors can share a declaration. Keep independent behavior and distinguish a missing property from a property set to `undefined`.
 
-Command outputs read by their own rules:
-- Outline: run once over all target paths together for one list of symbols
-- Importers: resolve references through the language service, including re-exports, type queries and dynamic imports
-- Nesting: inspect callbacks and expressions inside each statement, including the return expression of a function
+For nested callbacks, trace the returned expression, effects, and recovery scope. A shared resource must remain live through its last use.
 
 ## [04]-[MECHANISMS]
 
@@ -89,7 +56,8 @@ TypeScript states each domain concept once through schemas, tagged unions, and c
 - Total outcomes: replace nullable flags and sentinel returns with `Option`, `Result`, and `Effect`
 - Domain errors: merge sibling classes into one `Schema.TaggedError` over a `reason` union, one static deriving `message`, never a call-site sentence
 - Recovery: handle failures via `Effect.catchTag`, `catchReason`, `catchReasons`, `unwrapReason`, and `catchFilter`
-- Scoped cleanup: replace `Effect.acquireUseRelease` with `Effect.acquireRelease` or `Effect.acquireDisposable` inside `Effect.scoped`
+- Scoped cleanup: use `Effect.acquireRelease` or `Effect.acquireDisposable` in `Effect.scoped` when release belongs to that scope
+- Narrower lifetime: keep `Effect.acquireUseRelease` when the resource must be released at the end of one operation
 
 [EXPRESSIONS]:
 - Exhaustive dispatch: replace `if`/`else`, `switch`, and nested ternaries with `Match` (`tagsExhaustive`, `whenFilter`, `fn`) or handler tables
@@ -109,7 +77,7 @@ TypeScript code repeats patterns below, each a candidate the map confirms before
 | [INDEX] | [PATTERN]                     | [LOOK_FOR]                                     | [REBUILD]                                            |
 | :-----: | :---------------------------- | :--------------------------------------------- | :--------------------------------------------------- |
 |  [01]   | Forwarded or renamed members  | `detect: X.detect`, `read: readClipboard`      | Declare in place or read through the owner           |
-|  [02]   | Positional parameter lists    | Over 3 positional or `(...[a, b, c])`          | Options record keyed by role                         |
+|  [02]   | Positional parameter lists    | Arguments callers distinguish only by position | Options record keyed by role                         |
 |  [03]   | Product facts in shared libs  | Hardcoded product names, schemas, or paths     | Parameterize operations over caller data/seams       |
 |  [04]   | Redundant service layers      | Single-impl `Context.Service`, no resource     | Replace with pure functions                          |
 |  [05]   | Parallel name families        | Sibling `Foo`, `FooSchema`, `makeFoo`, `isFoo` | One schema `Foo` with its `make` and `Schema.is`     |
@@ -124,5 +92,5 @@ TypeScript code repeats patterns below, each a candidate the map confirms before
 
 Rows hold under conditions below:
 - Single-implementation services: keep `Context.Service` when tests substitute doubles or startup acquires a scoped handle
-- Host callbacks: keep parameter lists a host fixes past 3 (`String.replaceAll` replacers, visitor and device callbacks, `override` members)
+- Host callbacks: keep parameter lists the host fixes (`String.replaceAll` replacers, visitors, device callbacks, and overrides)
 - Explicit boundary codecs: keep a second decode only when crossing a trust boundary (network, disk, host IPC)

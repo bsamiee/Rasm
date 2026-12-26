@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Grade;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.Metal.Passes;
@@ -43,7 +44,8 @@ internal static class ColorKernels {
                 offset = cdl.Offset, power = Directed(cdl.Style, cdl.Power),
                 saturation = Directed(cdl.Style, new Vector3(cdl.Saturation)).X, luma = CdlStyle.Luma,
             })),
-            ColorTransform.Transfer transfer => Transferred(transfer),
+            ColorTransform.Transfer { Function: Transfer.Linear } => [],
+            ColorTransform.Transfer transfer => [TransferRecord(transfer).Called(transfer, transfer.Function)],
             ColorTransform.GamutCompression compression => Call(Parameters.Of(new Gamut_compression_parameters {
                 threshold = compression.Compression.Threshold, scale = compression.Compression.Scale, power = compression.Compression.Power, inverted = compression.Inverted.Flag,
             })),
@@ -114,32 +116,13 @@ internal static class ColorKernels {
         Seq<KernelDispatch> Call(Parameters parameters) => [parameters.Called(transform)];
     }
 
-    private static Seq<KernelDispatch> Transferred(ColorTransform.Transfer step) {
-        return step.Function switch {
-            Transfer.Linear => [],
-            Transfer.Hlg hlg => Encoded(hlg.BlackSignalAdjustment(step.Inverted)),
-            Transfer.Gamma or Transfer.Pq or Transfer.AcesCc or Transfer.Log => Encoded((1f, 0f)),
-        };
-
-        Seq<KernelDispatch> Encoded((float Scale, float Offset) adjustment) {
-            KernelDispatch transfer = TransferRecord(step).Called(step, step.Function);
-            return adjustment is (1f, 0f) ? [transfer] : Lifted();
-
-            Seq<KernelDispatch> Lifted() {
-                ColorTransform.Affine affine = new(Matrix4x4.CreateScale(adjustment.Scale) with { Translation = new(adjustment.Offset) });
-                KernelDispatch adjust = Parameters.Of(affine.Parameters()).Called(affine);
-                return step.Inverted ? [adjust, transfer] : [transfer, adjust];
-            }
-        }
-    }
-
     private static Parameters TransferRecord(ColorTransform.Transfer step)
         => (step.Function, new Transfer_parameters { inverted = step.Inverted.Flag }) switch {
             (Transfer.Linear or Transfer.AcesCc, var transfer) => Parameters.Of(transfer),
             (Transfer.Gamma gamma, var transfer) => Parameters.Of(new Transfer_gamma_parameters { transfer = transfer, exponent = gamma.Exponent, offset = gamma.Offset }),
             (Transfer.Pq pq, var transfer) => Parameters.Of(new Transfer_pq_parameters { transfer = transfer, range = pq.Range.Parameters() }),
             (Transfer.Hlg hlg, var transfer) => Parameters.Of(new Transfer_hlg_parameters {
-                transfer = transfer, range = hlg.Range.Parameters(), luminance = step.Working.Luminance,
+                transfer = transfer, range = hlg.Range.Parameters(), luminance = step.Working.Luminance, black = (float)hlg.Range.MinLuminance,
             }),
             (Transfer.Log log, var transfer) => Parameters.Of(log.Lower.Map(static segment => (segment switch {
                 LowerSegment.Logarithmic logarithmic => new Transfer_log_parameters {

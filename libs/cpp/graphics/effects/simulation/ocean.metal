@@ -59,8 +59,8 @@ struct Sea {
 
     auto window(const uint band, const float wave, const float side) const -> float {
         const float reach = wave / (M_PI_F * side);
-        const float rising = band + 1U < ocean_bands ? metal::smoothstep(0.22F, 0.39F, reach * record.sizes[band + 1U]) : 1.0F;
-        return rising * (1.0F - metal::smoothstep(0.64F, 1.0F, reach * record.sizes[band]));
+        const auto resolved = [&](const uint at) { return 1.0F - metal::smoothstep(0.64F, 1.0F, reach * record.sizes[at]); };
+        return resolved(band) - (band + 1U < ocean_bands ? resolved(band + 1U) : 0.0F);
     }
 
     auto steepness(const uint band, const float side) const -> float {
@@ -148,15 +148,14 @@ static inline auto ocean_gain() -> float { return float(ocean_side) / float(ocea
     Transform{{ocean_side, {local.x, lanes.x}}, scratch}(local.y, load, [&](const uint column, const float4 value) { output.write(ocean_gain() * value, uint2(column, index.y), index.z); });
 }
 
-[[kernel]] void ocean_columns(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d_array<float, metal::access::read> input [[texture(1)]],
+[[kernel]] void ocean_columns(metal::texture2d_array<float, metal::access::read_write> maps [[texture(0)]],
     threadgroup float4* const scratch [[threadgroup(0)]],
     const uint3 local [[thread_position_in_threadgroup]],
     const uint3 lanes [[threads_per_threadgroup]]) {
     const uint3 index = grid_index();
     Transform{
         {ocean_side, {local.x, lanes.x}}, scratch
-    }(local.y, [&](const uint row) { return input.read(uint2(index.y, row), index.z); }, [&](const uint row, const float4 value) { output.write(value / ocean_gain(), uint2(index.y, row), index.z); });
+    }(local.y, [&](const uint row) { return maps.read(uint2(index.y, row), index.z); }, [&](const uint row, const float4 value) { maps.write(value / ocean_gain(), uint2(index.y, row), index.z); });
 }
 
 [[kernel]] void ocean_foam(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],

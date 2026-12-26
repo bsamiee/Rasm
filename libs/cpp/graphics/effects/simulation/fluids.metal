@@ -1,8 +1,8 @@
 #include "graphics/effects/simulation/fluids.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Step {
     fluid_step record;
@@ -32,6 +32,50 @@ struct Step {
         return record.fluid.confinement * grid.narrowest() * metal::cross(safe_normalize(rise), spin.xyz);
     }
 };
+
+struct Quantity_face {
+    int3 lower;
+    int3 upper;
+    float carried;
+    float spread;
+};
+
+struct Transport {
+    Grid fine;
+    Flow flow;
+    Grid_cells provisional;
+    Grid_cells pressure;
+    float interval;
+    float diffusion;
+
+    auto position(const float3 place) const -> float3 { return place * float3(flow.grid.cells) / float3(fine.cells); }
+
+    auto opened(const int3 cell) const -> bool { return flow.open(position(float3(cell) + 0.5F)) > 0.0F; }
+
+    auto face(const int3 boundary, const uint axis) const -> Quantity_face {
+        const int3 upper = fine.around(boundary);
+        const int3 lower = fine.around(boundary - axis_unit(axis));
+        const bool below = fine.holds(lower);
+        const bool above = fine.holds(upper);
+        const bool joined = fine.cells[axis] > 1 && (below ? opened(lower) : fine.open_below[axis]) && (above ? opened(upper) : fine.open_above[axis]);
+        const auto exchange = [&] {
+            const float3 shift = 0.5F * float3(axis_unit(axis));
+            const float3 place = position(float3(upper) + 0.5F - shift);
+            const float share = !above || metal::is_null_texture(flow.faces) ? 1.0F : metal::saturate(flow.faces.sample(grid_linear, flow.grid.coordinate(place + shift))[axis]);
+            const auto outlet = [&] {
+                const uint3 at = uint3(metal::clamp(int3(metal::floor(place - shift)), 0, flow.grid.cells - 1));
+                return provisional.read(at)[axis] + 2.0F * pressure.read(at).r / flow.grid.spacing[axis];
+            };
+            const float carried = share * interval * (above ? flow.component(place, axis) : outlet()) / fine.spacing[axis];
+            return Quantity_face{lower, upper, carried, share * diffusion / (fine.spacing[axis] * fine.spacing[axis])};
+        };
+        return joined ? exchange() : Quantity_face{lower, upper, 0.0F, 0.0F};
+    }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto outflow(const Quantity_face face, const float direction) -> float { return metal::max(direction * face.carried, 0.0F) + face.spread; }
 
 }
 
@@ -94,7 +138,7 @@ struct Step {
     const float3 across = grid.coordinate(place);
     const float3 current = held.flow(place);
     const auto averaged = [&](const Grid_field field) { return block_mean<fluid_most_refinement>(Blocks::between(field, velocity), index, [&](const uint3 cell) { return field.read(cell); }); };
-    const auto toward = [&](const float rate, const float3 wanted) { return approached(rate, step.interval) / step.interval * (wanted - current); };
+    const auto toward = [&](const float rate, const float3 wanted) { return shading::removed_share(rate * step.interval) / step.interval * (wanted - current); };
     const float3 lifted = metal::dot(averaged(quantity), float4(fluid.lift)) * float3(fluid.up);
     const float3 pushed = metal::is_null_texture(force) ? float3(0.0F) : force.sample(grid_linear, across).xyz / fluid.density;
     const float3 confined = fluid.confinement > 0.0F ? held.confined(vorticity, place, vorticity.sample(grid_linear, across)) : float3(0.0F);
@@ -108,7 +152,7 @@ struct Step {
                                const fluid_source source = sources[at];
                                const float active = active_time(source, step.time, step.interval);
                                const float share = supplied(source, point, grid.narrowest(), step.time, active) / step.interval;
-                               return summed + share * float4(approached(source.push, active) * (float3(source.velocity) - current), active * source.expansion);
+                               return summed + share * float4(shading::removed_share(source.push * active) * (float3(source.velocity) - current), active * source.expansion);
                            }),
         index);
 }
@@ -163,7 +207,7 @@ struct Step {
     const auto balance = [&](const uint axis) {
         const int3 next = grid.around(cell + axis_unit(axis));
         const float below = cell[axis] > 0 || grid.joined[axis] || grid.open_below[axis] ? passing(index, axis) : 0.0F;
-        const float above = grid.holds(next) ? passing(uint3(next), axis) : grid.open_above[axis] ? passing(index, axis) : 0.0F;
+        const float above = grid.holds(next) ? passing(uint3(next), axis) : grid.open_above[axis] ? velocity.read(index)[axis] : 0.0F;
         return (above - below) / grid.spacing[axis];
     };
     source.write(float4(metal::dot(along_axes(balance), 1.0F) - acceleration.read(index).w), index);
@@ -190,64 +234,86 @@ struct Step {
     output.write(dithered(float4(along_axes(released), 0.0F), uint4(index, ~as_type<uint>(step.time))), index);
 }
 
-// --- [QUANTITIES]
+// --- [SCALAR_TRANSPORT]
 
-[[kernel]] void fluid_quantity_predict(Grid_output predicted [[texture(0)]],
-    const Grid_field quantity [[texture(1)]],
-    const Grid_field velocity [[texture(2)]],
-    const Grid_field faces [[texture(3)]],
+[[kernel]] void fluid_quantity_rates(Grid_output rates [[texture(0)]],
+    const Grid_field velocity [[texture(1)]],
+    const Grid_field faces [[texture(2)]],
+    const Grid_cells provisional [[texture(3)]],
+    const Grid_cells pressure [[texture(4)]],
     constant fluid_step& step [[buffer(0)]]) {
-    const uint3 index = grid_index();
+    const int3 cell = int3(grid_index());
     const Flow flow = Step::of(step, velocity, velocity, faces).flow;
-    const Grid fine = Grid::of(step.domain, quantity);
-    const float3 ratio = float3(flow.grid.cells) / float3(fine.cells);
-    const float3 origin = flow.departed((float3(index) + 0.5F) * ratio, step.interval) / ratio;
-    predicted.write(quantity.sample(grid_linear, fine.coordinate(origin)) * fine.enclosed(origin), index);
+    const Grid fine = Grid::of(step.domain, rates);
+    const Transport transport{fine, flow, provisional, pressure, step.interval, step.interval * fine.diffusing(step.fluid.diffusivity, step.interval)};
+    const auto lost = [&](const uint axis) { return outflow(transport.face(cell, axis), -1.0F) + outflow(transport.face(cell + axis_unit(axis), axis), 1.0F); };
+    rates.write(float4(metal::dot(along_axes(lost), 1.0F)), uint3(cell));
 }
 
 [[kernel]] void fluid_quantity(Grid_output output [[texture(0)]],
     const Grid_field quantity [[texture(1)]],
     const Grid_field velocity [[texture(2)]],
     const Grid_field faces [[texture(3)]],
-    const Grid_field predicted [[texture(4)]],
+    const Grid_cells rates [[texture(4)]],
+    const Grid_cells provisional [[texture(5)]],
+    const Grid_cells pressure [[texture(6)]],
     constant fluid_step& step [[buffer(0)]],
     const device fluid_source* sources [[buffer(1)]]) {
     const uint3 index = grid_index();
     const Flow flow = Step::of(step, velocity, velocity, faces).flow;
     const fluid_parameters fluid = step.fluid;
     const Grid fine = Grid::of(step.domain, quantity);
-    const float3 ratio = float3(flow.grid.cells) / float3(fine.cells);
-    const float3 place = (float3(index) + 0.5F) * ratio;
-    const float3 point = fine.center(int3(index));
-    const float4 forward = predicted.read(index);
-    const auto corrected = [&] {
-        const float3 origin = flow.departed(place, step.interval) / ratio;
-        const float4 returned = predicted.sample(grid_linear, fine.coordinate(flow.departed(place, -step.interval) / ratio));
-        const auto range = limited(fine, origin, [&](const int3 at) { return quantity.read(uint3(at)); });
-        const float4 sharpened = range.clamped(metal::fma(float4(0.5F * fluid.sharpness), quantity.read(index) - returned, forward));
-        return fine.enclosed(origin) < 1.0F ? forward : sharpened;
+    const Transport transport{fine, flow, provisional, pressure, step.interval, step.interval * fine.diffusing(fluid.diffusivity, step.interval)};
+    const int3 cell = int3(index);
+    const float3 point = fine.center(cell);
+    const auto sent = [&](const int3 donor, const uint axis, const float advection, const float spread, const float direction) -> float4 {
+        const auto outgoing = [&] {
+            const float4 held = quantity.read(uint3(donor));
+            const float rate = rates.read(uint3(donor)).r;
+            const auto sharpened = [&] {
+                const auto read = [&](const int3 offset) {
+                    const int3 near = fine.around(donor + offset);
+                    return fine.holds(near) && transport.opened(near) ? quantity.read(uint3(near)) : held;
+                };
+                const float4 below = held - read(-axis_unit(axis));
+                const float4 above = read(axis_unit(axis)) - held;
+                const float4 slope = metal::select(float4(0.0F), metal::copysign(metal::min(metal::abs(below), metal::abs(above)), below), below * above > 0.0F);
+                return advection * direction * 0.5F * fluid.sharpness * metal::saturate(1.0F - rate) * slope;
+            };
+            return ((advection + spread) * held + (advection > 0.0F && fluid.sharpness > 0.0F ? sharpened() : float4(0.0F))) / metal::max(1.0F, rate);
+        };
+        return advection + spread > 0.0F && fine.holds(donor) ? outgoing() : float4(0.0F);
     };
-    const float4 carried = fluid.sharpness > 0.0F ? corrected() : forward;
-    const auto spread = [&] {
-        const auto beside = [&](const int3 aside) { return quantity.sample(grid_linear, fine.coordinate(float3(int3(index) + aside) + 0.5F)); };
-        return step.interval * fine.diffusing(fluid.diffusivity, step.interval) * laplacian(fine, beside);
+    const auto flux = [&](const int3 boundary, const uint axis) {
+        const Quantity_face face = transport.face(boundary, axis);
+        return sent(face.lower, axis, metal::max(face.carried, 0.0F), face.spread, 1.0F) - sent(face.upper, axis, metal::max(-face.carried, 0.0F), face.spread, -1.0F);
     };
-    const float4 faded = (carried + (fluid.diffusivity > 0.0F ? spread() : float4(0.0F))) * metal::exp(-step.interval * float4(fluid.decay));
+    const float4 carried = fold(Steps<3U>(), quantity.read(index), [&](const uint axis, const float4 held) { return held + flux(cell, axis) - flux(cell + axis_unit(axis), axis); });
+    const float4 faded = carried * metal::exp(-step.interval * float4(fluid.decay));
     const float4 filled = fold(Steps<fluid_most_sources>(step.sources), faded, [&](const uint at, const float4 held) {
         const fluid_source source = sources[at];
         const float active = active_time(source, step.time, step.interval);
-        return metal::mix(held, float4(source.quantity) * tinted(source.shape, point), supplied(source, point, fine.narrowest(), step.time, active) * approached(source.rate, active));
+        return metal::mix(held, float4(source.quantity) * tinted(source.shape, point), supplied(source, point, fine.narrowest(), step.time, active) * shading::removed_share(source.rate * active));
     });
-    output.write(flow.open(place) > 0.0F ? dithered(filled, uint4(index, as_type<uint>(step.time))) : float4(0.0F), index);
+    output.write(transport.opened(cell) ? dithered(filled, uint4(index, as_type<uint>(step.time))) : float4(0.0F), index);
 }
 
-// --- [MEASURES]
+// --- [DIAGNOSTICS]
 
-[[kernel]] void fluid_speed(
-    const Grid_cells velocity [[texture(0)]], const Grid_cells acceleration [[texture(1)]], constant fluid_step& step [[buffer(0)]], device metal::atomic_uint& fastest [[buffer(1)]]) {
+[[kernel]] void fluid_speed(const Grid_cells velocity [[texture(0)]],
+    const Grid_cells acceleration [[texture(1)]],
+    const Grid_cells quantity [[texture(2)]],
+    const Grid_cells reaction [[texture(3)]],
+    const Grid_cells pressure [[texture(4)]],
+    constant fluid_step& step [[buffer(0)]],
+    device metal::atomic_uint& fastest [[buffer(1)]]) {
     const uint3 index = grid_index();
-    const float3 crossed = (metal::abs(velocity.read(index).xyz) + step.interval * metal::abs(acceleration.read(index).xyz)) / Grid::of(step.domain, velocity).spacing;
-    const uint most = metal::simd_max(as_type<uint>(present(crossed) ? metal::max3(crossed.x, crossed.y, crossed.z) : INFINITY));
+    const Grid grid = Grid::of(step.domain, velocity);
+    const float3 crossed = metal::select(float3(0.0F), (metal::abs(velocity.read(index).xyz) + step.interval * metal::abs(acceleration.read(index).xyz)) / grid.spacing, grid.cells > 1);
+    const float broken = block_mean<fluid_most_refinement>(
+        Blocks::between(quantity, velocity), index, [&](const uint3 at) { return float(!present(quantity.read(at)) || (!metal::is_null_texture(reaction) && !present(reaction.read(at).xy))); });
+    const bool bounded = present(crossed) && present(pressure.read(index).r) && broken == 0.0F;
+    const uint most = metal::simd_max(as_type<uint>(bounded ? metal::dot(crossed, 1.0F) : INFINITY));
     metal::simd_is_first() ? void(metal::atomic_fetch_max_explicit(&fastest, most, metal::memory_order_relaxed)) : void();
 }
 

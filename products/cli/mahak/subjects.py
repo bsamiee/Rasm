@@ -1,21 +1,24 @@
 """Subjects: what a word of the command line names, with what draws it and the real thing it stands beside."""
 
 from collections.abc import Mapping
-from functools import cache, partial
+from functools import cache, cached_property, partial
 from importlib import resources
 from itertools import starmap
 from pathlib import Path
 import re
-from typing import Annotated, Final
+from typing import Final
 
 from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import OpenImageIO
 
+from rasm.mahak.evidence import Anchor, Capture, Pictures, Provenance, Route
 from rasm.mahak.grading import Kind
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.fields import words
+from rasm.records.fields import NonNegative, Positive, words
+from rasm.records.stores import RecordFile
+from rasm.textures.materials.channels import map_kind, MapKind
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -39,87 +42,70 @@ class Design(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class _Stated(msgspec.Struct, frozen=True):
-    size_m: tuple[float, float] | None = None
-    width_m: float | None = None
-    height_scale_m: float | None = None
+    size_m: tuple[Positive, Positive] | None = None
+    width_m: Positive | None = None
+    height_scale_m: NonNegative | None = None
+    provenance: Provenance | None = None
 
 
-class Maps(msgspec.Struct, frozen=True, kw_only=True):
+class Maps(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """A surface a folder of maps holds, with the meters it spans and its relief in meters where stated."""
 
     folder: Path
     width: float | None = None
+    size: tuple[float, float] | None = None
     relief: float | None = None
+    provenance: Provenance | None = None
 
     @classmethod
     def of(cls, folder: Path, width: float | None = None, /) -> "Outcome[Maps]":
         """Reads a folder with what the `source.json` beside its maps states, `width` standing for one it leaves out."""
-        stated = folder / "source.json"
-        read = catch(Path.read_bytes, exception=OSError)(stated).bind(catch(msgspec.json.Decoder(_Stated).decode, exception=msgspec.DecodeError)) if stated.exists() else Ok(_Stated())
+        record = RecordFile(path=folder / "source.json", decoder=msgspec.json.Decoder(_Stated))
 
         def spanned(held: _Stated, /) -> "Maps":
-            spans = (width, held.width_m, min(held.size_m) if held.size_m is not None else None)
-            return cls(folder=folder, width=next((span for span in spans if span is not None), None), relief=held.height_scale_m)
+            span = min(held.size_m) if held.size_m else held.width_m or width
+            return cls(folder=folder.resolve(), width=span, size=held.size_m, relief=held.height_scale_m, provenance=held.provenance)
 
-        return read.map(spanned).map_error(partial(Fault.of, Reason.UNREADABLE, stated))
+        return record.found().map(lambda found: spanned(found.default_value(_Stated())))
 
-    @property
+    @cached_property
     def files(self) -> tuple[Path, ...]:
         """Maps of the folder, without the picture that previews them."""
-        return tuple(sorted(file for file in self.folder.iterdir() if file.suffix.lower() in PICTURES and "preview" not in words(file.stem.casefold())))
+        return tuple(sorted(file for file in self.folder.iterdir() if file.is_file() and file.suffix.lower() in PICTURES - FILMS and "preview" not in words(file.stem.casefold())))
 
-    def named(self, *names: str) -> Path | None:
-        """Finds the map whose file name holds one of some words."""
-        return next((file for file in self.files if not set(words(file.stem.casefold())).isdisjoint(names)), None)
-
-
-class Pictures(msgspec.Struct, frozen=True, kw_only=True):
-    """A picture on disk, a film in one file, or the frames of a film in the order of their numbers."""
-
-    files: tuple[Path, ...]
-
-    @property
-    def film(self) -> bool:
-        """Whether the pictures follow each other in time."""
-        return len(self.files) > 1 or self.files[0].suffix.lower() in FILMS
+    @cached_property
+    def channels(self) -> Mapping[MapKind, Path]:
+        """Source maps by the same roles used when constructing their shader."""
+        return {kind: file for file in self.files for kind in map_kind(file).to_list()}
 
 
 type Source = Design | Maps | Pictures
 
 
 class Subject(msgspec.Struct, frozen=True, kw_only=True):
-    """A thing to grade: what draws it, the title of the set or the pictures it stands beside, and the families a stranger may name it by.
-
-    `known` is a grade settled before, which tells how far a judge's scale lies from it.
-    """
+    """The identified candidate, its source, and its intended comparison."""
 
     name: str
     token: str
     source: Source
     title: str = ""
     width: float | None = None
-    known: float | None = None
     families: frozenset[str] = frozenset()
-
-    @property
-    def kind(self) -> Kind:
-        """What the subject is graded as unless the command says otherwise."""
-        return Kind.FILM if isinstance(self.source, Pictures) else Kind.MATERIAL
-
-
-class Row(msgspec.Struct, frozen=True, kw_only=True):
-    """One line of a family: a design, or the set itself where it states none, beside the title of the set it is judged against and what the design cannot show yet."""
-
-    name: str = ""
-    title: str = ""
-    width: float | None = None
-    formed: tuple[Mapping[str, object], ...] = ()
-    weathered: tuple[Mapping[str, object], ...] = ()
-    known: float | None = None
+    kind: Kind = Kind.MATERIAL
+    anchor: Anchor | None = None
     missing: str = ""
 
 
-_ROWS: Final = msgspec.json.Decoder(tuple[Row, ...] | Row)
+class Row(msgspec.Struct, frozen=True, kw_only=True):
+    """An authored design with its opponent, or an explicit map specimen."""
+
+    name: str = ""
+    title: str = ""
+    maps: str = ""
+    width: Positive | None = None
+    formed: tuple[Mapping[str, object], ...] = ()
+    weathered: tuple[Mapping[str, object], ...] = ()
+    missing: str = ""
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -131,17 +117,14 @@ def families() -> Mapping[str, tuple[Row, ...]]:
     return {file.name.partition(".")[0]: decode(file.read_bytes()) for file in sorted(FAMILIES.iterdir(), key=str)}
 
 
-type Substance = Annotated[str, msgspec.Meta(extra_json_schema={"enum": [*(name for name, rows in families().items() if any(row.formed for row in rows)), "none of these"]})]
-
-
 def related(stages: tuple[Mapping[str, object], ...], title: str = "", /) -> frozenset[str]:
     """Names the families that hold a design of the same first stage or beside the same set, any of which a stranger names a surface by."""
-    first = stages[0]["stage"] if stages else None
+    first = next((stage.get("stage") for stage in stages), None)
     formed = {family: tuple(row for row in rows if row.formed) for family, rows in families().items()}
-    return frozenset(family for family, rows in formed.items() if any(row.title == title for row in rows) or 2 * sum(row.formed[0]["stage"] == first for row in rows) > len(rows) > 0)
+    return frozenset(family for family, rows in formed.items() if any(title and row.title == title for row in rows) or 2 * sum(row.formed[0].get("stage") == first for row in rows) > len(rows) > 0)
 
 
-def subjects(token: str, library: Path, /) -> Outcome[tuple[Subject, ...]]:
+def subjects(token: str, library: Path, /, *, rate: float | None = None) -> Outcome[tuple[Subject, ...]]:
     """Decodes one word of the command line into the subjects it names.
 
     A folder with a map of heights or normals is a surface, one of numbered pictures a film, and any
@@ -152,30 +135,48 @@ def subjects(token: str, library: Path, /) -> Outcome[tuple[Subject, ...]]:
     Returns:
         Subjects, or the fault of a file that cannot be read or a word that names nothing.
     """
-    place, _, chosen = token.partition("#")
+    inline = token.lstrip().startswith(("{", "["))
+    place, _, chosen = ("design.json", "", "") if inline else token.partition("#")
     path = Path(place)
 
     def numbered(file: Path, /) -> tuple[tuple[bool, int, str], ...]:
         return tuple((part.isdigit(), int(part) if part.isdigit() else 0, part) for part in re.split(r"(\d+)", file.name))
 
     def pictured(files: tuple[Path, ...], /) -> Subject:
-        return Subject(name=f"{files[0].parent.name}/{files[0].stem}", token=str(files[0]), source=Pictures(files=files), families=frozenset(families().keys() & {files[0].parent.name}))
+        first = files[0].resolve()
+        sequence = len(files) > 1
+        name = str(first.parent if sequence else first)
+        kind = Kind.FILM if sequence or first.suffix.lower() in FILMS else Kind.SCENE
+        indices = tuple(int(re.findall(r"\d+", file.stem)[-1]) for file in files if sequence)
+        captures = tuple(
+            Capture(file=str(file.resolve()), index=number - indices[0], rate=rate) for file, number in zip(files, indices, strict=False)
+        ) or (Capture(file=str(first)),)
+        source = Pictures(name=name, kind=kind, captures=captures, provenance=Provenance(route=Route.PICTURE))
+        return Subject(name=name, token=name, kind=kind, source=source, families=frozenset(families().keys() & {first.parent.name}))
+
+    def captured(held: Pictures, /) -> tuple[Subject, ...]:
+        captures = tuple(msgspec.structs.replace(capture, file=str((path.parent / capture.file).resolve())) for capture in held.captures)
+        return (Subject(name=held.name, token=token, kind=held.kind, source=msgspec.structs.replace(held, captures=captures), families=held.families, anchor=held.anchor),)
 
     def rowed(family: str, row: Row, /) -> Outcome[Subject]:
         stages = (*row.formed, *row.weathered)
-        folder = titles(library).get(row.title)
-        source = (
-            Ok(Design(formed=row.formed, weathered=row.weathered)) if row.formed else Error(Fault.of(Reason.ABSENT, row.name, member="design or set")) if folder is None else Maps.of(folder, row.width)
-        )
+        source: Outcome[Source]
+        match row:
+            case Row(formed=(_, *_), maps=""):
+                source = Ok(Design(formed=row.formed, weathered=row.weathered))
+            case Row(formed=(), weathered=(), maps=name) if name:
+                source = mapped(library, name, row.width)
+            case _:
+                return Error(Fault.of(Reason.UNMET, row.name, member="an authored design, explicit map set or captured output"))
         return source.map(
             lambda held: Subject(
                 name=f"{family}/{row.name}",
-                token=token if path.exists() else row.name,
+                token=token,
                 source=held,
-                title=row.title if row.formed else "",
+                title=row.title,
                 width=row.width,
-                known=row.known,
-                families=related(stages, row.title),
+                families=related(stages, row.title) | (({family} & families().keys()) - {"calibration"}),
+                missing=row.missing,
             )
         )
 
@@ -184,26 +185,37 @@ def subjects(token: str, library: Path, /) -> Outcome[tuple[Subject, ...]]:
         return accumulated(rowed(path.parent.name if isinstance(held, Row) else path.stem, row) for row in rows) if rows else Error(Fault.of(Reason.ABSENT, place, member=chosen))
 
     def decoded(raw: bytes, /) -> Outcome[tuple[Subject, ...]]:
-        return catch(_ROWS.decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.INVALID, place[:80])).bind(listed)
+        try:
+            match msgspec.json.decode(raw):
+                case {"captures": _} as manifest:
+                    return Ok(captured(msgspec.convert(manifest, Pictures)))
+                case rows:
+                    return listed(msgspec.convert(rows, tuple[Row, ...] | Row))
+        except msgspec.DecodeError as error:
+            return Error(Fault.of(Reason.INVALID, place[:80], error))
 
     match path:
-        case _ if place.startswith(("{", "[")):
+        case _ if inline:
             return decoded(token.encode())
         case _ if path.is_dir():
-            files = tuple(sorted((file for file in path.iterdir() if file.suffix.lower() in PICTURES | FILMS), key=numbered))
-            sequence = len({re.sub(r"\d+", "", file.name) for file in files}) == 1 < len(files)
+            files = tuple(sorted((file for file in path.iterdir() if file.suffix.lower() in PICTURES | FILMS and file.is_file()), key=numbered))
+            sequence = len({re.sub(r"\d+(?!.*\d)", "#", file.stem) for file in files}) == 1 < len(files) and all(
+                file.suffix.lower() in PICTURES - FILMS and re.search(r"\d", file.stem) for file in files
+            )
 
             def held(maps: Maps, /) -> tuple[Subject, ...]:
                 whole = (Subject(name=f"{path.parent.name}/{path.name}", token=token, source=maps),)
-                return whole if maps.named("height", "displacement", "normal") is not None else (pictured(files),) if sequence else tuple(pictured((file,)) for file in files)
+                roles = maps.channels.keys()
+                surface = roles & {MapKind.DISPLACEMENT, MapKind.NORMAL, MapKind.NORMAL_DX, MapKind.BUMP} or MapKind.BASE_COLOR in roles and len(roles) > 1
+                return whole if surface else (pictured(files),) if sequence else tuple(pictured((file,)) for file in files)
 
-            return Maps.of(path).map(held)
+            return Maps.of(path).map(held) if files else Error(Fault.of(Reason.ABSENT, path, member="picture, clip or material maps"))
         case _ if path.is_file() and path.suffix.lower() in PICTURES | FILMS:
             return Ok((pictured((path,)),))
         case _ if path.is_file():
             return catch(Path.read_bytes, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNREADABLE, path)).bind(decoded)
         case _:
-            rows = tuple((family, row) for family, held in families().items() for row in held if token in {family, row.name, f"{family}/{row.name}"} and (row.formed or row.known is not None))
+            rows = tuple((family, row) for family, held in families().items() for row in held if token in {family, row.name, f"{family}/{row.name}"})
             return accumulated(starmap(rowed, rows)) if rows else chained(token)
 
 
@@ -220,11 +232,21 @@ def chained(token: str, /) -> Outcome[tuple[Subject, ...]]:
 
 
 @cache
-def titles(library: Path, /) -> Mapping[str, Path]:
-    """Folders of a library two and three levels down, by name."""
-    return {folder.name: folder for level in ("*/*/", "*/*/*/") for folder in library.glob(level)}
+def folders(library: Path, /) -> tuple[Path, ...]:
+    """Discovers library sets once while retaining competing matches for a title."""
+    return tuple(folder for level in ("*/*/", "*/*/*/") for folder in library.glob(level))
 
+
+def mapped(library: Path, title: str, width: float | None, /) -> Outcome[Maps]:
+    """Resolves one titled map set without choosing arbitrarily between duplicate folders."""
+    match tuple(folder for folder in folders(library) if folder.name == title):
+        case (folder,):
+            return Maps.of(folder, width)
+        case ():
+            return Error(Fault.of(Reason.ABSENT, library, member=title))
+        case competing:
+            return Error(Fault.of(Reason.INVALID, title, competing))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Design", "Maps", "Pictures", "Row", "Source", "Subject", "Substance", "families", "related", "subjects", "titles"]
+__all__ = ()

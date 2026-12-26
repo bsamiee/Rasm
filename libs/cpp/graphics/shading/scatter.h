@@ -375,7 +375,11 @@ static inline auto scatter_levels(const metal_scatter_parameters scatter) -> uin
 
 static inline auto scatter_layers(const metal_scatter_parameters scatter) -> uint { return metal::clamp(scatter.layers, 1U, uint(metal_scatter_layers)); }
 
-static inline auto scatter_start(const metal_scatter_parameters scatter) -> int { return scatter.flying != 0U && metal::fract(scatter.zoom) > 0.0F ? -1 : 0; }
+static inline auto scatter_phase(const metal_scatter_parameters scatter) -> float { return scatter.flying != 0U ? metal::fract(scatter.zoom) : 0.0F; }
+
+static inline auto scatter_start(const metal_scatter_parameters scatter) -> int { return -int(scatter_phase(scatter) > 0.0F); }
+
+static inline auto scatter_scale(const metal_scatter_parameters scatter, const int behind) -> float { return behind > 0 ? metal::powr(scatter.recession, -float(behind)) : 1.0F; }
 
 static inline auto scatter_strata(const metal_scatter_parameters scatter) -> uint {
     const bool held = scatter.levels > 0U && scatter.spacing > 0.0F && varying_maximum(scatter.density) > 0.0F;
@@ -393,14 +397,14 @@ static inline auto scatter_margin(const metal_scatter_parameters scatter) -> flo
     const int behind = layers > 1 ? layers - 1 - (stratum - start) / strata : 0;
     const int level = layers > 1 ? start + (stratum - start) % strata : stratum;
     const float zoom = scatter.flying != 0U ? scatter.zoom : 0.0F;
-    const float phase = metal::fract(zoom);
+    const float phase = scatter_phase(scatter);
     const float depth = float(level) + phase;
-    const float scale = behind > 0 ? metal::powr(scatter.recession, -float(behind)) : 1.0F;
+    const float scale = scatter_scale(scatter, behind);
     const float cell = scatter.spacing * metal::fast::exp2(depth) * scale;
     const int layer = as_type<int>(uint(level) - wrap_hash_cell<uint>(metal::floor(zoom)) + (uint(behind) << 16U));
     const float2 shift = scatter.separation < scatter.spacing ? unit_draws(int4(layer, 0, 0, 0), branch(seeded(scatter.seed), 0U)).xy : float2(0.0F);
     const Lattice<2> point = lattice_at(float2(scatter.travel), metal::fast::exp2(scatter.parallax * depth) * scale / cell).shifted(-shift);
-    const float share = level < 0 ? phase : level + 1 == strata + start ? 1.0F - phase : 1.0F;
+    const float share = metal::select(1.0F - phase * float(level + 1 == strata + start), phase, level < 0);
     return Scatter_lattice{point.local * cell, point.cell, cell, depth, share, layer, scale, scale * scatter_margin(scatter), cell};
 }
 
@@ -466,13 +470,16 @@ struct Facing {
 template <typename Read>
 static inline auto scatter_pull(const metal_scatter_parameters scatter, const Read read, const float2 site) -> float2 {
     const auto drawn = [&] {
-        const float level = read(scatter.attractor, site);
         const float2 slope = central_difference([&](const float2 at) { return read(scatter.attractor, at); }, site, scatter.spacing) / (2.0F * scatter.spacing);
         const float steep = metal::length(slope);
-        const float remaining = scatter.attraction > 0.0F ? 1.0F - level : level;
-        return steep > 0.0F ? slope * (metal::copysign(metal::min(metal::abs(scatter.attraction), remaining / steep), scatter.attraction) / steep) : float2(0.0F);
+        const auto pulled = [&] {
+            const float level = read(scatter.attractor, site);
+            const float remaining = scatter.attraction > 0.0F ? 1.0F - level : level;
+            return slope * (metal::copysign(metal::min(metal::abs(scatter.attraction), remaining / steep), scatter.attraction) / steep);
+        };
+        return steep > 0.0F ? pulled() : float2(0.0F);
     };
-    return scatter.attraction != 0.0F ? drawn() : float2(0.0F);
+    return scatter.attraction != 0.0F && scatter.attractor.least != 1.0F && scatter.attractor.value != 0.0F ? drawn() : float2(0.0F);
 }
 
 template <typename Read>
@@ -560,13 +567,14 @@ static inline auto scatter_moments(const Scatter_population drawn, const Scatter
     const metal_scatter_parameters scatter = drawn.scatter;
     const float2 stops = M_LN2_F * float2(2.0F, 1.0F) * float2(scatter.variation);
     const float2 spread = safe_div(metal::sinh(stops), stops, float2(1.0F));
-    const float2 sums = tail_mean(scatter_tails(scatter, lattice.depth), [&](const float tail) {
+    const auto ranked = [&](const float tail) {
         const float area = correlated_mean(tail, scatter.ranks.x, [&](const float at) {
             const float size = scatter_drawn(drawn.size, at);
             return size * size;
         });
         return float2(area, area * correlated_mean(tail, scatter.ranks.y, [&](const float at) { return scatter_drawn(drawn.gain, at); }));
-    });
+    };
+    const float2 sums = metal::all(float2(scatter.ranks.x, scatter.ranks.y) == 0.0F) ? ranked(0.5F) : tail_mean(scatter_tails(scatter, lattice.depth), ranked);
     return spread * float2(sums.x * lattice.scale * lattice.scale, safe_div(sums.y, sums.x));
 }
 
@@ -749,9 +757,10 @@ struct Population_cursor {
 };
 
 template <typename Mean>
-struct Population_level {
-    float2 most;
-    Mean mean;
+struct Population_levels {
+    static constexpr constant uint count = 2U * metal_scatter_levels + 1U;
+    metal::array<float2, count> bounds;
+    metal::array<Mean, count> means;
 };
 
 struct Population_still {
@@ -793,15 +802,20 @@ template <uint Most = metal_population_budget,
     const float rim = knots > 0U ? 1.0F + shape.knot_radius : 1.0F;
     const float dense = scatter_presence(field.scatter, scatter_density(field.scatter, read, view.at));
     const uint groups = levels > 0U ? scatter_strata(centers.scatter) : 0U;
-    const auto first_lattice = scatter_lattice(field.scatter, 0);
-    const float phase = first_lattice.depth;
-    const uint flying = uint(-scatter_start(field.scatter));
+    const float phase = scatter_phase(field.scatter);
+    const uint flying = uint(phase > 0.0F);
     const uint own = levels + flying;
     const auto kept = [&] {
-        metal::array<Population_level<decltype(mean(first_lattice))>, 2U * metal_scatter_levels + 1U> found{};
-        each(Steps<2U * metal_scatter_levels + 1U>(own + (groups > 0U && phase > 0.0F ? levels : 0U)), [&](const uint index) {
+        const float farthest = scatter_scale(field.scatter, int(scatter_layers(field.scatter)) - 1);
+        const bool shared = metal::all(metal::abs(float4(field.scatter.ranks).xy) < 1.0F);
+        Population_levels<decltype(mean(Scatter_lattice{}))> found{};
+        each(Steps<decltype(found)::count>(own + (groups > 0U && phase > 0.0F ? levels : 0U)), [&](const uint index) {
             const Scatter_lattice level{.depth = index < own ? float(index) - float(flying) + phase : float(index - own)};
-            found[index] = {scatter_attribute_bound(field, level), view.crowding > 0.0F ? mean(level) : decltype(mean(level))()};
+            const float cell = field.scatter.spacing * metal::fast::exp2(level.depth) * farthest;
+            const bool clustered = groups > 0U && (phase == 0.0F || index >= own);
+            const bool crowded = view.crowding > 0.0F && (clustered || dense / (cell * cell) * view.area > view.crowding);
+            found.bounds[index] = shared && index > 0U ? found.bounds[0] : scatter_attribute_bound(field, level);
+            found.means[index] = crowded ? mean(level) : decltype(mean(level))();
         });
         return found;
     }();
@@ -809,7 +823,7 @@ template <uint Most = metal_population_budget,
         return gathered ? uint(lattice.depth) + (phase > 0.0F ? own : 0U) : uint(metal::rint(lattice.depth - phase + float(flying)));
     };
     const auto spread_at = [&](const Scatter_lattice lattice, const bool gathered) {
-        const float2 most = kept[level_at(lattice, gathered)].most * float2(lattice.scale, 1.0F);
+        const float2 most = kept.bounds[level_at(lattice, gathered)] * float2(lattice.scale, 1.0F);
         return reach(metal::max(most.x, view.finest), most.y, lattice);
     };
     const auto widened = [&](const uint level) {
@@ -868,7 +882,7 @@ template <uint Most = metal_population_budget,
             const Scatter_population drawn = held.place.core == 0.0F ? field : with<&Scatter_population::field>(field, held.place.key);
             return scatter_visited(drawn, held.band, index, view.at, view.finest, read, state, paint, Scatter_everywhere{}, held.place);
         };
-        return index < held.band.count ? visited() : averaged(state, held.unseen, held.band.lattice, kept[level_at(held.band.lattice, held.place.core > 0.0F)].mean);
+        return index < held.band.count ? visited() : averaged(state, held.unseen, held.band.lattice, kept.means[level_at(held.band.lattice, held.place.core > 0.0F)]);
     };
     const bool every = view.stratum < 0;
     const uint first = every ? 0U : metal::min(uint(view.stratum), strata);

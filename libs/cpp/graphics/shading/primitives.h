@@ -156,6 +156,32 @@ static inline auto safe_div(const T numerator, const T denominator, const T fall
     return metal::select(fallback, numerator / metal::select(T(1), denominator, valid), valid);
 }
 
+namespace shading {
+
+template <typename T>
+static inline auto survival_integral(const T depth, const T transmission) -> T {
+    const T shallow = metal::fma(depth, metal::fma(depth, T(1.0F / 6.0F), T(-0.5F)), T(1.0F));
+    const T thick = (T(1.0F) - transmission) / metal::max(depth, T(FLT_MIN));
+    return metal::select(thick, shallow, depth < T(0.01F));
+}
+
+template <typename T>
+static inline auto survival_integral(const T depth) -> T {
+    return survival_integral(depth, metal::exp(-depth));
+}
+
+template <typename T>
+static inline auto removed_share(const T depth, const T transmission) -> T {
+    return metal::select(T(1.0F) - transmission, depth * survival_integral(depth, transmission), depth < T(0.01F));
+}
+
+template <typename T>
+static inline auto removed_share(const T depth) -> T {
+    return removed_share(depth, metal::exp(-depth));
+}
+
+}
+
 template <typename T>
 static inline auto safe_normalize(const T vector, const float minimum_squared = FLT_MIN) -> T {
 #pragma METAL fp math_mode(safe)
@@ -264,7 +290,7 @@ static inline auto pixel_offset(const uint2 position, const float2 extent) -> fl
 
 static inline auto device_point(const uint2 position, const float2 extent) -> float2 { return pixel_offset(position, extent) * (float2(2.0F, -2.0F) / extent); }
 
-// --- [CHOICES]
+// --- [DISCRETE_SELECTION]
 
 template <auto First, auto... Rest, typename Code, typename Then>
 [[gnu::always_inline]] static inline auto chosen(const Code code, const Then then) {

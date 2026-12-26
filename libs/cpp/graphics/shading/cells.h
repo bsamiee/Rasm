@@ -386,11 +386,8 @@ struct Cellular {
     }
 
     [[gnu::always_inline]] auto batch(const metal::vec<int, L> corner) const -> Batch {
-        const auto cell = as_type<metal::vec<uint, L>>(lattice.template neighbor<At::repeats>(corner));
         const int4 along = corner[Tail] + int4(0, 1, 2, 3);
-        const uint4 row = as_type<uint4>(wrapped_cell<At::repeats>(int4(lattice.cell[Tail]) + along, int4(lattice.period[Tail])));
-        const uint before = unrolled<0, Tail>(cell_root(at.stream), [&](const int axis, const uint held) { return mixed_word(held + cell[axis]); });
-        const uint4 mixed = unrolled<Rank, L>(mixed_word(before + row), [&](const int axis, const uint4 held) { return mixed_word(held + cell[axis]); });
+        const uint4 mixed = lattice.template row<At::repeats>(corner, at.stream);
         const auto placed = [&](const int axis) {
             const float4 whole = axis == Tail ? float4(along) : float4(float(corner[axis]));
             return whole + (0.5F + cells.jitter * (unit_draws(cell_word(mixed, axis)) - 0.5F)) - lattice.local[axis];

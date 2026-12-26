@@ -18,11 +18,18 @@ find_program(node node REQUIRED)
 
 function(compile_metal units includes)
     set(config "${CMAKE_SOURCE_DIR}/.config/metal.cfg")
-    string(MAKE_C_IDENTIFIER "${library_OPTIONS}" variant)
+    set(arguments
+        --config
+        "${config}"
+        "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}"
+        ${library_OPTIONS}
+        "$<LIST:TRANSFORM,$<REMOVE_DUPLICATES:$<PATH:NORMAL_PATH,${includes}>>,PREPEND,-I>"
+    )
+    string(SHA256 variant "${arguments}")
     foreach(unit IN LISTS units)
         cmake_path(ABSOLUTE_PATH unit NORMALIZE)
         cmake_path(RELATIVE_PATH unit BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE relative)
-        set(air "${CMAKE_BINARY_DIR}/metal${variant}/${relative}.air")
+        set(air "${CMAKE_BINARY_DIR}/metal/${variant}/${relative}.air")
         list(APPEND air_files "${air}")
         get_property(declared SOURCE "${air}" PROPERTY GENERATED)
         if(declared)
@@ -30,11 +37,14 @@ function(compile_metal units includes)
         endif()
         add_custom_command(
             OUTPUT "${air}"
-            COMMAND
-                "${node}" "${CMAKE_SOURCE_DIR}/products/developer/nx/metal/compile.node.ts" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${unit}" "${air}" --config "${config}"
-                "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" ${library_OPTIONS} "$<$<NOT:${debug_info}>:-strip-debug>"
-                "$<LIST:TRANSFORM,$<REMOVE_DUPLICATES:$<PATH:NORMAL_PATH,${includes}>>,PREPEND,-I>"
-            DEPENDS "${unit}" "${config}"
+            COMMAND "${node}" "${driver}" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${unit}" "${air}" "$<$<NOT:${debug_info}>:-strip-debug>" "${arguments}"
+            DEPENDS
+                "${unit}"
+                "${config}"
+                ${driver_sources}
+                "${nx}/cpp/includes.ts"
+                "${nx}/metal/textures/module.modulemap"
+                "${nx}/metal/textures/textures.h"
             DEPFILE "${air}.d"
             COMMAND_EXPAND_LISTS
             VERBATIM
@@ -60,7 +70,10 @@ function(stamp_units units folder)
 endfunction()
 
 function(target_metallib target)
-    cmake_parse_arguments(PARSE_ARGN library "" "INTERFACE" "SOURCES;INCLUDE_TARGETS;OPTIONS;EMBEDDED_IN")
+    cmake_parse_arguments(PARSE_ARGN library "" "" "SOURCES;INCLUDE_TARGETS;OPTIONS;EMBEDDED_IN;INTERFACE")
+    set(nx "${CMAKE_SOURCE_DIR}/products/developer/nx")
+    set(driver "${nx}/metal/compile.node.ts")
+    set(driver_sources "${driver}" "${nx}/metal/compiler.ts" "${nx}/cpp/content-store.ts")
     set(debug_info "$<NOT:$<CONFIG:Release>>")
 
     # --- [COMPILATION]
@@ -130,6 +143,7 @@ function(target_metallib target)
             VERBATIM
         )
         add_custom_target(${target}_listing ALL DEPENDS "${listing}")
+        add_dependencies(${target} ${target}_listing)
     endif()
 
     # --- [LINKING]
@@ -138,8 +152,8 @@ function(target_metallib target)
     string(REGEX REPLACE "^.+$" CODEGEN codegen "${library_EMBEDDED_IN}")
     add_custom_command(
         OUTPUT "${output}"
-        COMMAND "${xcrun}" --sdk macosx metal "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" "$<${debug_info}:-frecord-sources>" ${air_files} -o "${output}"
-        DEPENDS ${air_files} ${codegen}
+        COMMAND "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}" "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" "$<${debug_info}:-frecord-sources>" -- ${air_files}
+        DEPENDS ${air_files} ${driver_sources} ${codegen}
         COMMAND_EXPAND_LISTS
         VERBATIM
     )
@@ -147,8 +161,6 @@ function(target_metallib target)
         set_property(SOURCE ${library_EMBEDDED_IN} APPEND PROPERTY OBJECT_DEPENDS "${output}")
     else()
         add_custom_target(${target}_metallib ALL DEPENDS "${output}")
-        if(type STREQUAL EXECUTABLE)
-            add_dependencies(${target} ${target}_metallib)
-        endif()
+        add_dependencies(${target} ${target}_metallib)
     endif()
 endfunction()

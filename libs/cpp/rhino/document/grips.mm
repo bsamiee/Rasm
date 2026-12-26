@@ -16,8 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/document/documents.hpp"
 #include "rhino/document/editing.hpp"
-#include "rhino/document/holds.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
@@ -28,6 +28,7 @@
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/viewport/views.hpp"
 
 namespace rhino::document {
 
@@ -201,7 +202,7 @@ auto drag_grips(std::uint32_t document, const rhino_uuid& viewport, const rhino_
                     });
                 });
         },
-        viewport_at(document, viewport),
+        viewport::viewport_at(document, viewport),
         values::line_of(pointer),
         values::check(std::bit_cast<ON_3dVector>(delta)));
 }

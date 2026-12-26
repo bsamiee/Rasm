@@ -63,8 +63,8 @@ auto simulation_neighbors_index(simulation_library* library, void* points, uint3
         const auto read = count > 0U ? (count - 1UZ) * grid->stride + std::min(grid->stride, 3U) : 0UZ;
         return valid({
                          {.holds = entries_of(*grid) > 0U, .reason = "a grid has cells on every axis, and fewer than 2^32 in all"},
-                         {.holds = grid->reach > 0.0F && grid->stride >= 2U, .reason = "a grid states the reach of a neighbor and at least 2 floats a point"},
-                         {.holds = placed.length >= read * sizeof(float), .reason = "the points end before their count"},
+                         {.holds = grid->reach > 0.0F && std::isfinite(grid->reach) && grid->stride >= 2U, .reason = "a grid states a finite reach of a neighbor and at least 2 floats a point"},
+                         {.holds = placed.length / sizeof(float) >= read, .reason = "the points end before their count"},
                          {.holds = starts.length >= simulation_neighbors_size_read(grid), .reason = "the offsets need the bytes simulation_neighbors_size_read states"},
                          {.holds = sorted.length >= count * sizeof(std::uint32_t), .reason = "the order needs 4 bytes a point"},
                      })

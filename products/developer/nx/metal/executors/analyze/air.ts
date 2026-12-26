@@ -3,7 +3,7 @@ import { Array, Graph, Number, Option, Order, pipe, Struct } from 'effect';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const NAME = String.raw`"[^"]+"|[\w$\-.]+`;
-const DEFINITION = new RegExp(String.raw`^define (?<internal>internal )?[^@]*@(?<name>${NAME})\([^\n]*?(?: !dbg (?<scope>!\d+))? \{\n(?<body>[\s\S]+?)^\}`, 'gmv');
+const DEFINITION = new RegExp(String.raw`^define (?<internal>(?:internal|private) )?[^\n@]*@(?<name>${NAME})\([^\n]*?(?: !dbg (?<scope>!\d+))? \{\n`, 'gmv');
 const CALL = new RegExp(String.raw`\bcall\b[^\n@]*@(?<callee>${NAME})\(`, 'gv');
 const BLOCK = new RegExp(String.raw`^(?=(?:${NAME}):)`, 'mv');
 const HEADER = new RegExp(String.raw`^(?<block>${NAME}):`, 'gmv');
@@ -69,22 +69,28 @@ const Air = {
                 return [name, nested] as const;
             }),
         );
-        const functions = groups(air, DEFINITION).map(({ name = '', internal, scope, body = '' }) => ({
-            name,
-            exported: internal === undefined,
-            place: scopes.get(scope),
-            loops: loops.get(name) ?? [{ depth: 1, header: undefined, latches: new Set(), blocks: new Set([undefined, ...groups(body, HEADER).map(({ block }) => block)]), rounds: Infinity }],
-            blocks: body
-                .split(BLOCK)
-                .map((text) => ({
-                    label: LABEL.exec(text)?.[0],
-                    size: [...text.matchAll(INSTRUCTION)].length,
-                    calls: groups(text, CALL).flatMap(({ callee }) => Array.fromNullishOr(callee)),
-                    targets: groups(text, TARGET).map(Struct.get('target')),
-                    at: PLACE.exec(text)?.groups?.['at'],
-                    repeats: origins.get(REPEAT.exec(text)?.groups?.['loop']),
-                })),
-        }));
+        const functions = Array.fromIterable(air.matchAll(DEFINITION)).map((match) => {
+            const { name = '', internal, scope } = match.groups ?? {};
+            const start = match.index + match[0].length;
+            const end = air.indexOf('\n}', start - 1);
+            const body = air.slice(start, end + 1);
+            return {
+                name,
+                exported: internal === undefined,
+                place: scopes.get(scope),
+                loops: loops.get(name) ?? [{ depth: 1, header: undefined, latches: new Set(), blocks: new Set([undefined, ...groups(body, HEADER).map(({ block }) => block)]), rounds: Infinity }],
+                blocks: body
+                    .split(BLOCK)
+                    .map((text) => ({
+                        label: LABEL.exec(text)?.[0],
+                        size: [...text.matchAll(INSTRUCTION)].length,
+                        calls: groups(text, CALL).flatMap(({ callee }) => Array.fromNullishOr(callee)),
+                        targets: groups(text, TARGET).map(Struct.get('target')),
+                        at: PLACE.exec(text)?.groups?.['at'],
+                        repeats: origins.get(REPEAT.exec(text)?.groups?.['loop']),
+                    })),
+            };
+        });
         const indices = new Map(functions.map(({ name }, index) => [name, index]));
         const edges = functions.flatMap(({ blocks }, source) => Array.dedupe(blocks.flatMap(Struct.get('calls'))).flatMap((callee) => Array.fromNullishOr(indices.get(callee)).map((target) => ({ source, target }))));
         const graph = Graph.fromSnapshot({ type: 'directed', nodes: functions.map((data, index) => ({ index, data })), edges: edges.map((edge, index) => ({ ...edge, data: undefined, index })) });
@@ -129,13 +135,16 @@ const Air = {
                     const frames = Array.unfold(start, (held) => Option.fromNullishOr(locations.get(held)).pipe(Option.map((frame) => [frame, frame.caller] as const)));
                     return { ...(frames.find(({ path }) => path !== frames[0]?.path) ?? frames[0]), instructions, rounds: loop.rounds };
                 });
-            const stopped = entries.filter(({ reached }) => reached.has(index)).toSorted(Order.mapInput(Order.flip(Order.Number), Struct.get('instructions')))[0] ?? { name: functions[index]?.name ?? '', instructions: whole };
+            const stopped = Array.match(entries.filter(({ reached }) => reached.has(index)), {
+                onEmpty: () => ({ name: functions[index]?.name ?? '', instructions: whole }),
+                onNonEmpty: (roots) => Array.max(roots, Order.mapInput(Order.Number, Struct.get('instructions'))),
+            });
             const rows = heavy.length > 0 || inherited(blocks) || whole <= ceiling ? causes : [{ ...place, instructions: whole, rounds: 1 }];
             return rows.map((row) => ({ ...row, entry: { name: stopped.name, instructions: stopped.instructions } }));
         });
         return { recursive: components.filter(([first, ...rest]) => first !== undefined && (rest.length > 0 || Graph.hasEdge(graph, first, first))).flatMap(([first = 0]) => Array.fromNullishOr(functions[first]?.place)), excess };
     },
-    counting: ['-S', '-passes=function(lowerswitch,fix-irreducible,print<loops>,print<scalar-evolution>)', '-scalar-evolution-classify-expressions=0', '-o', '-', '-'],
+    counting: ['-S', '-passes=function(lowerswitch,fix-irreducible,instnamer,print<loops>,print<scalar-evolution>)', '-scalar-evolution-classify-expressions=0', '-o', '-', '-'],
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

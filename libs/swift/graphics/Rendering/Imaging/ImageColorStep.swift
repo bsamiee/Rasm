@@ -165,17 +165,9 @@ extension ImageColorStep {
     public static func pbrNeutral(_ curve: ToneCurveParameters) -> Self { Self(curve, function: "pbr_neutral") }
 
     public static func hlg(_ record: HLGTransferParameters, black: Float) -> Self {
-        let transfer = Self(record)
-        let peak = Double(record.range.peak)
-        let relative = peak / 1000
-        let gamma = (0.4...2).contains(relative) ? 1.2.addingProduct(0.42, log10(relative)) : 1.2 * pow(1.111, log2(relative))
-        let lift = (3 * pow(Double(max(black, 0)) / peak, 1 / gamma)).squareRoot()
-        let span = 1 - lift
-        let decode = record.transfer.inverted != 0
-        let (gain, offset) = decode ? (span, lift) : (1 / span, -lift / span)
-        let adjust = Self(ColorRangeParameters(gain: Float(gain), offset: Float(offset), low: -.infinity, high: .infinity))
-        let lifted = Self(stages: decode ? adjust.stages + transfer.stages : transfer.stages + adjust.stages)
-        return black > 0 ? lifted : transfer
+        var adjusted = record
+        adjusted.black = black
+        return Self(adjusted)
     }
 
     public static func photoreceptor(_ record: PhotoreceptorParameters, logMean: any MTLTexture, logMaximum: any MTLTexture, logMinimum: any MTLTexture, meanColor: any MTLTexture) -> Self {

@@ -16,6 +16,7 @@ extension SingleImageKernel where Self: BitwiseCopyable {
 }
 
 enum ImageGPU {
+    static let dispatchWorkLimit = 1 << 33
 
     // --- [TEXTURES]
 
@@ -80,7 +81,7 @@ enum ImageGPU {
         try RenderingError.require(!inputs.contains { StorageIdentity.overlaps($0, target) }, .disjointStorage)
     }
 
-    static func requireWork(_ samples: Int, into target: any MTLTexture, limit: Int = 1 << 33) throws(RenderingError) {
+    static func requireWork(_ samples: Int, into target: any MTLTexture, limit: Int = dispatchWorkLimit) throws(RenderingError) {
         let work = samples.multipliedReportingOverflow(by: target.width * target.height * target.arrayLength)
         try RenderingError.require(!work.overflow && work.partialValue <= limit, .capacity(work.partialValue, limit: limit))
     }

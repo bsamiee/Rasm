@@ -29,6 +29,7 @@
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/viewport/views.hpp"
 
 namespace rhino::interactive::gumball {
 
@@ -88,15 +89,9 @@ static_assert(controls.size() + 1U == magic_enum::enum_count<rhino_gumball_contr
 namespace {
 
 auto viewport_for(const CRhinoDoc& document, const rhino_uuid& id) -> std::expected<std::optional<const CRhinoViewport&>, values::Rhino_error> {
-    const auto viewport_id = std::bit_cast<ON_UUID>(id);
-    return ON_UuidIsNil(viewport_id) ? std::expected<std::optional<const CRhinoViewport&>, values::Rhino_error>{values::borrowed(document.ActiveView()).and_then([](const CRhinoView& view) static {
-        return std::optional<const CRhinoViewport&>{view.ActiveViewport()};
-    })}
-                                     : values::present(CRhinoViewport::FromViewportId(viewport_id), values::Rhino_error::missing).and_then([&](const CRhinoViewport& viewport) {
-                                           return values::require(viewport.DocumentRuntimeSerialNumber() == document.RuntimeSerialNumber(), values::Rhino_error::mismatched).transform([&] {
-                                               return std::optional<const CRhinoViewport&>{viewport};
-                                           });
-                                       });
+    const auto active = [&] { return values::borrowed(document.ActiveView()).transform([](const CRhinoView& view) static -> const CRhinoViewport& { return view.ActiveViewport(); }); };
+    return ON_UuidIsNil(std::bit_cast<ON_UUID>(id)) ? std::expected<std::optional<const CRhinoViewport&>, values::Rhino_error>{active()}
+                                                    : viewport::viewport_in(document, id).transform([](const CRhinoViewport& port) static { return values::borrowed(&port); });
 }
 
 auto subjects_of(std::uint32_t document, std::ranges::input_range auto&& targets) -> std::expected<std::vector<CRhinoObjRef>, values::Rhino_error> {

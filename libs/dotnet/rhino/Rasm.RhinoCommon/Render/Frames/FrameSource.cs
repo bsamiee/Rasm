@@ -20,6 +20,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
@@ -108,7 +109,7 @@ public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.L
                         from found in Optional(doc.Objects.FindId(hit.ObjectId))
                         select this with {
                             Object = Object || Conversions.Present(SharedObjectId, found.Id),
-                            Material = Material || (hit.GeometryComponentIndex.Bind(index => Optional(found.GetRenderMaterial(index))).ToSeq() + FrameLayers.Materials(found))
+                            Material = Material || Contents.Materials(found, Some(hit.GeometryComponentIndex.IfNone(ComponentIndex.Unset)))
                                 .Map(static paint => paint.Id).Find(id => SharedMaterialId && MaterialCandidates.Exists(candidate => candidate == id)),
                         }).IfNone(this)).OnMainThread,
             None: () => IO.pure(this));

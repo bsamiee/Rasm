@@ -7,6 +7,7 @@
 #include "coverage.h"
 #include "graphics/effects/coverage.h"
 #include "graphics/shading/blend.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
 #include "surface.h"
@@ -47,62 +48,71 @@ struct Layer_site {
     auto center() const -> half4 { return sample(site.position); }
 };
 
-struct Limit_share {
+struct Applied_coverage {
     float amount;
-    Blending_parameters blending;
+    shader_limit record;
+    metal::texture2d<half> mask;
+
+    auto varies() const -> bool { return record.least != 1.0F && record.mix != 0.0F && record.coverage.kind != shader_coverage_kind_constant; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [LIMITS]
+// --- [COMPOSITING]
 
-static inline auto dissolve_at(const Site at, const uint seed) -> float { return dissolve_threshold(uint2(int2(metal::floor((at.position - at.bounds.xy) / at.pixel))), seed); }
+static inline auto convert_display_encoding(const float4 color, const metal_display_encoding source, const metal_display_encoding destination) -> float4 {
+    return source == destination ? color : display_encoded_premultiplied(display_decoded_premultiplied(color, source), destination);
+}
 
-static inline auto blended(const Site at, const half4 under, const half4 over, const Blending_parameters blending) -> half4 {
-    return blended_as_stored(at.encoding, blending, under, over, [](const Blending_parameters stated, const float4 backdrop, const float4 source) {
+static inline auto blend_coverage(const Site site, const Blending_parameters blending, const float amount) -> float {
+    const auto threshold = [&] { return dissolve_threshold(uint2(int2(metal::floor((site.position - site.bounds.xy) / site.pixel))), 0U); };
+    return blending.mode == blending_mode_code_dissolve ? float(threshold() < amount) : amount;
+}
+
+static inline auto blended(const metal_display_encoding encoding, const float4 under, const float4 over, const Blending_parameters blending) -> float4 {
+    return blend_in_display_encoding(encoding, blending, under, over, [](const Blending_parameters stated, const float4 backdrop, const float4 source) {
         return float4(blended_emission(stated, backdrop, packed_layer(source)), source.a);
     });
 }
 
 template <typename At>
-[[gnu::always_inline]] static inline auto joined(const At at, const half4 over, const Blending_parameters blending, const float share) -> half4 {
-    const float taken = blending.mode == blending_mode_code_dissolve ? float(dissolve_at(at, 0U) < share) : share;
+[[gnu::always_inline]] static inline auto blend_effect_sample(const At at, const half4 over, const Blending_parameters blending, const float share) -> half4 {
+    const Site site(at);
+    const float taken = blend_coverage(site, blending, share);
     const auto mixed = [&] {
-        const half4 under = at.center();
-        return half4(crossfaded(float4(under), float4(replaces(blending.mode) ? over : blended(at, under, over, blending)), taken));
+        const float4 under = float4(at.center());
+        return half4(crossfaded(under, replaces(blending.mode) ? float4(over) : blended(site.encoding, under, float4(over), blending), taken));
     };
     return taken >= 1.0F && replaces(blending.mode) ? over : mixed();
 }
 
-template <typename Warp>
-struct Warped {
-    Warp field;
-
-    auto moved(const Layer_site at, const float share) const -> half4 { return at.sample(metal::mix(at.site.position, field(at.site), share)); }
-
-    auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
-};
-
 template <typename Effect, typename At>
-[[gnu::always_inline]] static inline auto drawn(const Effect effect, const At at, const Blending_parameters blending, const float share) -> half4 {
-    return joined(at, effect(at), blending, share);
+[[gnu::always_inline]] static inline auto sample_effect(const Effect effect, const At at, const Applied_coverage share) -> half4 {
+    return blend_effect_sample(at, effect(at), share.record.blending, share.amount);
 }
 
-template <typename Warp>
-[[gnu::always_inline]] static inline auto drawn(const Warped<Warp> warp, const Layer_site at, const Blending_parameters blending, const float share) -> half4 {
-    return joined(at, warp.moved(at, share), blending, 1.0F);
+template <typename Effect>
+[[gnu::always_inline]] static inline auto sample_effect(const Effect effect, const Layer_site at, const Applied_coverage share) -> decltype(effect.sample_displaced(at, share)) {
+    return blend_effect_sample(at, effect.sample_displaced(at, share), share.record.blending, 1.0F);
+}
+
+// --- [COVERAGE]
+
+template <typename Read>
+[[gnu::always_inline]] static inline auto limit_amount(const shader_limit limit, const Site site, const Read color) -> float {
+    return limit.least == 1.0F || limit.mix == 0.0F ? limit.mix : varied(limit.mix, limit.least, covered(limit.coverage, site, color));
 }
 
 template <typename At>
-[[gnu::always_inline]] static inline auto share_of(const At at, const shader_limit limit, const metal::texture2d<half> mask) -> Limit_share {
-    return {varied(limit.mix, limit.least, covered(limit.coverage, with<&Site::image>(Site(at), mask), [&] { return at.center(); })), limit.blending};
+[[gnu::always_inline]] static inline auto measure_effect_coverage(const At at, const shader_limit limit, const metal::texture2d<half> mask) -> Applied_coverage {
+    return {limit_amount(limit, with<&Site::image>(Site(at), mask), [&] { return at.center(); }), limit, mask};
 }
 
 template <typename Effect, typename At>
-[[gnu::always_inline]] static inline auto limited(const Effect effect, const At at, const Limit_share share) -> half4 {
+[[gnu::always_inline]] static inline auto limited(const Effect effect, const At at, const Applied_coverage share) -> half4 {
     const bool applies = share.amount > 0.0F;
     const auto in_quad = [&] {
-        const half4 altered = drawn(effect, at, share.blending, share.amount);
+        const half4 altered = sample_effect(effect, at, share);
         return applies ? altered : at.center();
     };
     return metal::quad_any(applies) ? in_quad() : at.center();
@@ -113,7 +123,7 @@ template <typename Effect, typename At>
     -> half4 {
     const auto missing = [&] { return at.center(); };
     const auto held = [&](const Effect effect) {
-        return load_record<shader_limit>(limit, limit_size, missing, [&](const shader_limit found) { return limited(effect, at, share_of(at, found, mask)); });
+        return load_record<shader_limit>(limit, limit_size, missing, [&](const shader_limit found) { return limited(effect, at, measure_effect_coverage(at, found, mask)); });
     };
     return load_record<Effect>(record, size, missing, held);
 }
@@ -131,6 +141,10 @@ template <typename Effect, typename At>
 }
 
 // --- [TEXTURES]
+
+static inline auto texture_sample_site(const uint2 pixel, const uint2 extent, const shader_effect_frame frame, const metal::texture2d<half> image = {}, const half4 color = half4(0.0H)) -> Site {
+    return {float4(float2(0.0F), float2(extent) * frame.pixel), shading::sample_position(pixel) * frame.pixel, frame.pixel, frame.encoding, image, color};
+}
 
 static inline auto texture_layer_site(const uint2 pixel,
     const uint2 extent,
@@ -185,8 +199,8 @@ template <typename Effect>
     constant shader_effect_frame& frame [[buffer(0)]],
     const device Effect* const record [[buffer(1)]],
     const device half4* const colors [[buffer(2)]],
-    const device shader_limit* const limit [[buffer(3)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
+    const device shader_limit* const limit [[buffer(3)]]) {
+    const uint2 pixel = grid_position();
     const auto layer = texture_layer_site(pixel, uint2(output.get_width(), output.get_height()), source, image, frame, colors, step_after<Effect>(record));
     output.write(image_applied<Effect>(layer, mask, record, frame.size, limit), pixel);
 }

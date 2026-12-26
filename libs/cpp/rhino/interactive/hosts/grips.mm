@@ -22,6 +22,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stop_token>
 #include <utility>
 #include <vector>
 
@@ -939,8 +940,8 @@ auto Enabler_slot::TurnOnGrips(CRhinoObject* object) const -> void {
     });
 }
 
-Grips::Grips(const ON_UUID& product)
-    : slot_{values::Process_slots<Enabler_slot>::slot_for(product)} {
+Grips::Grips(const ON_UUID& product, std::stop_token closing)
+    : slot_{values::Process_slots<Enabler_slot>::slot_for(product)}, closing_{std::move(closing)} {
     std::call_once(slot_->registration, [&] {
         slot_->m_grips_id = product;
         slot_->registered = RhinoApp().FindGripsEnabler(product) == slot_.get() || RhinoApp().RegisterGripsEnabler(slot_.get());

@@ -346,6 +346,13 @@ auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation&
 
 auto output_pass(const CRhinoDisplayPipeline& pipeline) -> bool { return pipeline.RequiresCompleteDraw() || pipeline.InViewCapture() || CRhinoPrintInfo::GetActiveDrawPrintInfo() != nullptr; }
 
+auto screen_pipeline_of(const CRhinoViewport& viewport) -> std::optional<CRhinoDisplayPipeline&> {
+    return values::borrowed(viewport.DisplayPipeline()).and_then([&](CRhinoDisplayPipeline& pipeline) {
+        const auto active = rhino::viewport::active_viewport_of(pipeline);
+        return values::borrowed(active && &*active == &viewport && !output_pass(pipeline) ? &pipeline : nullptr);
+    });
+}
+
 auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> std::optional<Evaluation&> { return in_frame(list, pipeline, now, output_pass(pipeline), false); }
 
 auto prepare_bounds(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> std::optional<Evaluation&> { return in_frame(list, pipeline, now, output_pass(pipeline), true); }
@@ -432,10 +439,9 @@ auto usable(const Rows& rows, const rhino_display_aperture& row, std::span<const
 }
 
 auto sample_apertures(List& list, const CRhinoViewport& viewport, std::optional<ON_2dPoint> pointer, const Selection& selection) -> std::optional<Hit> {
-    const auto state = list.state.lock();
-    const auto pipeline = values::borrowed(viewport.DisplayPipeline());
-    const auto active = pipeline.and_then(rhino::viewport::active_viewport_of);
-    const auto current = active && &*active == &viewport && !output_pass(*pipeline) ? view_of(*pipeline) : std::nullopt;
+    const auto state = lock_scene(list.state);
+    const auto pipeline = screen_pipeline_of(viewport);
+    const auto current = pipeline.and_then(view_of);
     const bool live = state && current && hosted(*state, list.handle, viewport, &Host::shows) && !magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_hidden);
     const auto same = [&](const Evaluation& evaluation) {
         return !evaluation.apertures.empty() && evaluation.frame && evaluation.frame->pipeline == pipeline->RuntimeSerialNumber() && evaluation.view.matches(*current) && evaluation.prepared
@@ -506,7 +512,7 @@ auto set_apertures(Scene& state,
     Clock::time_point now) -> std::expected<void, values::Rhino_error> {
     const auto channel = values::borrowed(pipeline.ChannelAttrs()).transform(&CChannelAttributes::m_nActiveChannel).value_or(0U);
     const bool live = !output_pass(pipeline) && !pipeline.InQuickDrawSurface() && !pipeline.IsCloned();
-    return values::require(live && channel_stages.decode(channel) == stage, values::Rhino_error::declined).and_then([&] { return state.lists.find(handle); }).and_then([&](std::shared_ptr<List> list) {
+    return values::require(live && channel_stages.decode(channel) == stage, values::Rhino_error::declined).and_then([&] { return state.lists.copy(handle); }).and_then([&](const std::shared_ptr<List>& list) {
         return values::require(list->current(definition) && list->read_depth() == 0U, values::Rhino_error::mismatched).and_then([&] {
             return list->read(now, [&] {
                 return values::present(in_frame(*list, pipeline, now, false, false), values::Rhino_error::declined).and_then([&](Evaluation& evaluation) {

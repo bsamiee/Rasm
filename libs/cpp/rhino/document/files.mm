@@ -13,7 +13,7 @@
 #include <string_view>
 #include <utility>
 
-#include "rhino/document/holds.hpp"
+#include "rhino/document/documents.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"

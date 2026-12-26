@@ -16,8 +16,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <initializer_list>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -29,8 +29,8 @@
 #include "graphics/effects/simulation/domain.h"
 #include "graphics/effects/simulation/fluids.h"
 #include "graphics/effects/simulation/simulation.h"
+#include "graphics/pacing/pace.h"
 #include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
 
@@ -45,9 +45,14 @@ struct simulation_error {
 
 namespace graphics::simulation {
 
-struct Spectrum {
-    fire_medium medium{};
-    id<MTLTexture> _Nullable table;
+struct Combustion_spectrum {
+    std::vector<std::byte> parameters;
+    id<MTLTexture> lookup;
+};
+
+struct Spectrum_cache {
+    std::mutex mutex;
+    std::optional<Combustion_spectrum> spectrum;
 };
 
 }
@@ -56,7 +61,7 @@ struct simulation_library {
     std::shared_ptr<graphics::scheduling::Machine> machine;
     id<MTL4CommandQueue> queue;
     scheduling_pace pace;
-    std::shared_ptr<graphics::simulation::Spectrum> spectrum{std::make_shared<graphics::simulation::Spectrum>()};
+    std::shared_ptr<graphics::simulation::Spectrum_cache> spectra{std::make_shared<graphics::simulation::Spectrum_cache>()};
 
     auto device() const -> id<MTLDevice> { return machine->device(); }
 
@@ -65,10 +70,8 @@ struct simulation_library {
 
 namespace graphics::simulation {
 
-struct Rule {
-    bool holds;
-    std::string reason;
-};
+using scheduling::Rule;
+using scheduling::valid;
 
 struct Shapes {
     std::vector<std::byte> records;
@@ -83,11 +86,6 @@ struct Shapes {
 template <typename Object = id<MTLTexture>>
 inline constexpr auto borrowed = [](void* _Nullable object) static { return (__bridge Object)object; };
 
-inline auto valid(std::initializer_list<Rule> rules) -> std::expected<void, scheduling::Failure> {
-    const auto* const broken = std::ranges::find(rules, false, &Rule::holds);
-    return broken != rules.end() ? scheduling::failure(scheduling::Cause::invalid, broken->reason) : std::expected<void, scheduling::Failure>{};
-}
-
 template <std::invocable Operation>
 auto reported(std::optional<const simulation_error* _Nullable&> error, Operation operation) noexcept -> simulation_status {
     constexpr std::array statuses{
@@ -97,7 +95,8 @@ auto reported(std::optional<const simulation_error* _Nullable&> error, Operation
         simulation_status_missing,
         simulation_status_unsupported,
         simulation_status_out_of_memory,
-        simulation_status_endless
+        simulation_status_endless,
+        simulation_status_diverged
     };
     return scheduling::answered(error, scheduling::contain(std::move(operation)), statuses);
 }
@@ -148,6 +147,10 @@ constexpr auto within(std::uint32_t count, std::uint32_t most) -> bool { return 
 // --- [MEMORY]
 
 constexpr auto volume(MTLPixelFormat format, MTLSize cells) -> scheduling::Shape { return {.format = format, .extent = cells, .type = MTLTextureType3D}; }
+
+inline auto furnished(id<MTLDevice> device, id<MTLTexture> _Nullable __strong& held, bool needed, const scheduling::Shape& shape) -> std::expected<void, scheduling::Failure> {
+    return needed && held == nil ? scheduling::texture(device, shape).transform([&](id<MTLTexture> made) { held = made; }) : std::expected<void, scheduling::Failure>{};
+}
 
 template <std::size_t Count>
 auto textures(id<MTLDevice> device, const std::array<scheduling::Shape, Count>& wanted) -> std::expected<std::array<id<MTLTexture>, Count>, scheduling::Failure> {

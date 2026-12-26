@@ -2,20 +2,20 @@
 
 #include <stddef.h>
 
-#include "../../scheduling/pace.h"
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
-#include "../../shading/transport.h"
 #include "../environment/fire.h"
 #include "../environment/volumes.h"
 #include "atmosphere.h"
 #include "combustion.h"
+#include "compositing.h"
 #include "domain.h"
 #include "fluids.h"
+#include "graphics/pacing/pace.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/transport.h"
 #include "neighbor_grid.h"
 #include "ocean.h"
 #include "particles.h"
-#include "picture.h"
 #include "potential.h"
 #include "waves.h"
 
@@ -221,9 +221,9 @@ typedef struct simulation_potential {
 [[gnu::nothrow]] simulation_status simulation_particles_advance(
     simulation_particles* particles, const particle_step* step, const fluid_source* source, float births, const simulation_fluid* _Nullable air, const simulation_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] void* simulation_particles_buffer_read(const simulation_particles* particles);
+[[gnu::nothrow]] MEANING("Particle slots until the next advance, null before the first successful advance") void* _Nullable simulation_particles_buffer_read(const simulation_particles* particles);
 
-[[gnu::nothrow]] void* simulation_particles_alive_read(const simulation_particles* particles);
+[[gnu::nothrow]] MEANING("Indices of live particles until the next advance, null before the first successful advance") void* _Nullable simulation_particles_alive_read(const simulation_particles* particles);
 
 [[gnu::nothrow]] uint32_t simulation_particles_count_read(const simulation_particles* particles);
 
@@ -242,9 +242,9 @@ typedef struct simulation_potential {
     size_t obstacle_count,
     const simulation_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] void* simulation_waves_surface_read(const simulation_waves* waves);
+[[gnu::nothrow]] MEANING("Height and spatial gradient until the next advance, null before the first successful advance") void* _Nullable simulation_waves_surface_read(const simulation_waves* waves);
 
-[[gnu::nothrow]] MEANING("Volume texture of height and rate that holds until the next advance") void* simulation_waves_state_read(const simulation_waves* waves);
+[[gnu::nothrow]] MEANING("Height and rate until the next advance, null before the first successful advance") void* _Nullable simulation_waves_state_read(const simulation_waves* waves);
 
 [[gnu::nothrow]] void simulation_waves_destroy(simulation_waves* _Nullable waves);
 
@@ -256,9 +256,9 @@ typedef struct simulation_potential {
 [[gnu::nothrow]] simulation_status simulation_ocean_advance(
     simulation_ocean* ocean, double time, float choppiness, const simulation_foam* _Nullable foam, const simulation_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Array texture of ocean_maps layers that repeats over each band. The kernel render_ocean draws it") void* simulation_ocean_waves_read(const simulation_ocean* ocean);
+[[gnu::nothrow]] MEANING("The ocean_maps layers that render_ocean draws until the next advance, null before the first successful advance") void* _Nullable simulation_ocean_waves_read(const simulation_ocean* ocean);
 
-[[gnu::nothrow]] MEANING("Array texture of the waves in each band. The first texel of a band holds the variance of its slopes") void* simulation_ocean_spectrum_read(const simulation_ocean* ocean);
+[[gnu::nothrow]] MEANING("Bands from the first successful advance until destruction, otherwise null. The first texel holds slope variance") void* _Nullable simulation_ocean_spectrum_read(const simulation_ocean* ocean);
 
 [[gnu::nothrow]] MEANING("Array texture of foam, null after an advance without foam") void* _Nullable simulation_ocean_foam_read(const simulation_ocean* ocean);
 

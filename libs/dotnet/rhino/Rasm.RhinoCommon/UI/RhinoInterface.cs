@@ -21,6 +21,7 @@ namespace Rasm.RhinoCommon.UI;
 
 public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Interface, Func<RhinoDoc, StateSource<TState>> State) where TState : notnull {
     public Func<WidgetState<TState>, Widget> Model { get; init; } = static _ => Widget.Empty;
+    public Option<Func<RhinoDoc, Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>>> Drafted { get; init; }
     public Func<RhinoDoc, StateReading<Option<SessionView>>, IO<Unit>> Observe { get; init; } = static (_, _) => unitIO;
     public WidgetNeeds ModelRequirements { get; init; }
     public Func<RhinoView, bool> Viewports { get; init; } = static _ => true;

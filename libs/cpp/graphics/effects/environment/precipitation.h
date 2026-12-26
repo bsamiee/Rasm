@@ -21,7 +21,9 @@ enum { shader_weather_maximum_layers = 8, shader_weather_maximum_planes = 4096, 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shader_weather {
-    shader_scatter scatter MEANING("Drops or flakes of one sheet, in meters");
+    shader_coverage density;
+    shader_coverage size;
+    metal_scatter_parameters elements MEANING("Drops or flakes of one sheet, in meters");
     simd_float4 tint MEANING("Light a drop sends on, and its cover");
     simd_float3 camera;
     simd_float3 wind MEANING("Velocity of what falls, in m/s");
@@ -57,6 +59,6 @@ typedef struct shader_weather_plane {
     uint32_t key;
 } shader_weather_plane;
 
-static_assert(sizeof(shader_weather) == 608U && alignof(shader_weather) == 16U);
+static_assert(sizeof(shader_weather) == 512U && alignof(shader_weather) == 16U);
 static_assert(sizeof(shader_weather_frame) == 80U && alignof(shader_weather_frame) == 16U);
 static_assert(sizeof(shader_weather_plane) == 20U && alignof(shader_weather_plane) == 4U);

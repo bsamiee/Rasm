@@ -42,6 +42,7 @@
 #include "rhino/values/identities.h"
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
+#include "rhino/viewport/views.hpp"
 
 namespace rhino::interactive::hosts {
 
@@ -81,10 +82,7 @@ auto dismissal_of(const Overlay& overlay, const ON_UUID& viewport) -> std::optio
 
 auto focus_view(scene::List& list, std::optional<const CRhinoViewport&> viewport) -> std::optional<scene::Evaluation&> {
     return viewport.and_then([&](const CRhinoViewport& view) {
-        const auto current = values::borrowed<const CRhinoDisplayPipeline>(view.DisplayPipeline()).and_then([&](const CRhinoDisplayPipeline& pipeline) {
-            const auto actual = viewport::active_viewport_of(pipeline);
-            return actual && &*actual == &view && !captures(pipeline) ? scene::view_of(pipeline) : std::nullopt;
-        });
+        const auto current = scene::screen_pipeline_of(view).and_then(scene::view_of);
         return list.evaluation(view.RuntimeSerialNumber()).and_then([&](scene::Evaluation& evaluation) {
             const bool exact = current && evaluation.published && evaluation.published->defined == list.defined && evaluation.view.matches(*current);
             return values::borrowed(exact ? &evaluation : nullptr);
@@ -122,11 +120,14 @@ auto stops_in(const Overlay& overlay, std::optional<const CRhinoViewport&> viewp
 
 }
 
-auto stops_of(const Overlay& overlay, const ON_UUID& viewport) -> std::vector<Part> {
-    const auto* const port = CRhinoViewport::FromViewportId(viewport);
-    return port != nullptr && overlay.shows(*port) ? stops_in(overlay, *port, dismissal_of(overlay, viewport))
-           : ON_UuidIsNil(viewport)                ? stops_in(overlay, {}, {}, overlay.last_at)
-                                                   : std::vector<Part>{};
+auto stops_of(const Overlay& overlay, const CRhinoViewport& viewport) -> std::vector<Part> {
+    return overlay.shows(viewport) ? stops_in(overlay, viewport, dismissal_of(overlay, viewport.ViewportId())) : std::vector<Part>{};
+}
+
+auto stops_of(const Overlay& overlay, const ON_UUID& id) -> std::vector<Part> {
+    return ON_UuidIsNil(id) ? stops_in(overlay, {}, {}, overlay.last_at)
+                            : viewport::resolve_viewport(overlay.binding.document, std::bit_cast<rhino_uuid>(id))
+                                  .transform([&](const CRhinoViewport& port) { return stops_of(overlay, port); }).value_or(std::vector<Part>{});
 }
 
 // --- [INPUT]

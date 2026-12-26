@@ -13,10 +13,17 @@ public import SwiftUI
 // --- [PASSES]
 
 public enum InlinePass: Sendable {
+    public enum Requirement: Sendable {
+        case samplingExtent
+        case distinctImages
+        case textureInputs
+    }
+
     case color(Shader)
     case distortion(Shader, maxSampleOffset: CGSize)
     case layer(Shader, maxSampleOffset: CGSize)
     case gaussianBlur(radius: CGFloat)
+    case unsupported(Requirement)
 
     internal static let disabled = EffectDraw.unchanged.inline
 
@@ -25,7 +32,7 @@ public enum InlinePass: Sendable {
         case .color(let shader): (shader, .zero, .colorEffect)
         case .distortion(let shader, let reach): (shader, reach, .distortionEffect)
         case .layer(let shader, let reach): (shader, reach, .layerEffect)
-        case .gaussianBlur: nil
+        case .gaussianBlur, .unsupported: nil
         }
     }
 }
@@ -555,7 +562,7 @@ extension VisualEffect {
         let radius: CGFloat =
             switch pass {
             case .gaussianBlur(let radius) where isEnabled: radius
-            case .gaussianBlur, .color, .distortion, .layer: 0
+            case .gaussianBlur, .color, .distortion, .layer, .unsupported: 0
             }
         return colorEffect(shader, isEnabled: isEnabled && usage == .colorEffect && configuration != nil).distortionEffect(
             shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .distortionEffect

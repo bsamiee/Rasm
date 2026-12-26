@@ -249,6 +249,7 @@ Tags:
           - { Name: shadow_steps, SwiftName: shadowSteps }
           - { Name: near_steps, SwiftName: nearSteps }
           - { Name: shadow_growth, SwiftName: shadowGrowth }
+    - { Name: metal_cloud_frame, SwiftName: CloudFrameParameters }
     - Name: shader_weather
       SwiftName: WeatherUniforms
       Fields:
@@ -376,6 +377,8 @@ Tags:
     - { Name: shader_shatter_transition, SwiftName: ShatterTransition }
     - { Name: shader_shard, SwiftName: Shard }
     - { Name: shader_shard_pose, SwiftName: ShardPose }
+    - { Name: shader_shard_geometry, SwiftName: ShardGeometry }
+    - { Name: shader_shard_layer, SwiftName: ShardLayer }
     - { Name: shader_sand_transition, SwiftName: SandTransition }
     - { Name: shader_melt_transition, SwiftName: MeltTransition }
 
@@ -642,15 +645,8 @@ Tags:
 
     - { Name: simulation_side, SwiftName: SimulationSide, EnumKind: CFClosedEnum }
     - { Name: simulation_shape_kind, SwiftName: SimulationShapeKind, EnumKind: CFClosedEnum }
-    - { Name: simulation_status, SwiftName: SimulationStatus, EnumKind: CFClosedEnum }
-    - { Name: simulation_solver, SwiftName: SimulationSolver, EnumKind: CFClosedEnum }
-    - { Name: simulation_field, SwiftName: SimulationField, EnumKind: CFClosedEnum }
     - { Name: simulation_domain, SwiftName: SimulationDomain }
     - { Name: simulation_shape, SwiftName: SimulationShape }
-    - { Name: simulation_resolution, SwiftName: SimulationResolution }
-    - { Name: simulation_air, SwiftName: SimulationAir }
-    - { Name: simulation_scene, SwiftName: SimulationScene }
-    - { Name: simulation_drawing, SwiftName: SimulationDrawing }
     - { Name: pressure_sweep, SwiftName: PressureSweep }
     - { Name: pressure_bottom_solve, SwiftName: PressureBottomSolve }
     - { Name: fluid_obstacle, SwiftName: FluidObstacle }

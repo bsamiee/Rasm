@@ -11,21 +11,6 @@
 #endif
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-typedef enum parameter_unit : uint32_t {
-    parameter_unit_one,
-    parameter_unit_meter,
-    parameter_unit_micrometer,
-    parameter_unit_per_meter,
-    parameter_unit_radian,
-    parameter_unit_year,
-    parameter_unit_kelvin,
-    parameter_unit_candela_per_square_meter,
-    parameter_unit_second,
-    parameter_unit_hertz
-} parameter_unit;
-
 // --- [VALUES] --------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
@@ -42,6 +27,22 @@ typedef enum parameter_unit : uint32_t {
 #define REFLECTANCE(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 1.1F, meaning, 3)
 #define TINT(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 16.0F, meaning, 3)
 #define MEANING(text) ANNOTATED("meaning", text)
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum parameter_unit : uint32_t {
+    parameter_unit_one,
+    parameter_unit_meter,
+    parameter_unit_micrometer,
+    parameter_unit_per_meter,
+    parameter_unit_radian,
+    parameter_unit_year,
+    parameter_unit_kelvin,
+    parameter_unit_candela_per_square_meter,
+    parameter_unit_second,
+    parameter_unit_hertz,
+    parameter_unit_per_square_meter
+} parameter_unit;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -68,6 +69,8 @@ static inline const char* _Nonnull parameter_unit_code(const parameter_unit unit
         return "s";
     case parameter_unit_hertz:
         return "Hz";
+    case parameter_unit_per_square_meter:
+        return "m-2";
     }
     return "";
 }

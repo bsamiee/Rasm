@@ -111,20 +111,26 @@ public enum VectorGeometry: Sendable {
 
     private static func preparePaths(_ paths: ArraySlice<VectorPath>, configuration: Configuration) -> [PreparedPath] {
         paths.indexed().compactMap { index, path in
-            prepareGeometry(path.segments, configuration: configuration).map { geometry in
-                PreparedPath(index: index, path: path, geometry: geometry, clips: path.clips.map { prepareGeometry($0.segments, configuration: configuration) })
+            let dots = path.strokeWidth.isFinite && path.strokeWidth > 0 && (path.strokeStyle.startCap != .butt || path.strokeStyle.endCap != .butt)
+            return prepareGeometry(path.subpaths, configuration: configuration, dots: dots).map { geometry in
+                PreparedPath(index: index, path: path, geometry: geometry, clips: path.clips.map { prepareGeometry($0.subpaths, configuration: configuration) })
             }
         }
     }
 
-    private static func prepareGeometry(_ segments: [VectorSegment], configuration: Configuration) -> PreparedGeometry? {
-        let curves = segments.map(\.controls).filter { curve in
-            curve.allSatisfy(isFinite) && curve.dropFirst().contains { simd_distance_squared($0, curve[0]) > configuration.degenerateDistanceSquared }
+    private static func prepareGeometry(_ subpaths: [VectorSubpath], configuration: Configuration, dots: Bool = false) -> PreparedGeometry? {
+        let curves = subpaths.flatMap { subpath in
+            let finite = subpath.closedSegments.map(\.controls).filter { $0.allSatisfy(isFinite) }
+            let extended = finite.filter { curve in curve.dropFirst().contains { simd_distance_squared($0, curve[0]) > configuration.degenerateDistanceSquared } }
+            let present = extended.isEmpty && dots ? finite.prefix(1).map { Array(repeating: $0[0], count: $0.count) } : extended
+            return present.chunked { previous, next in previous[3] == next[0] }.map { chunk in
+                (points: chunk.flatMap(\.self), contour: Outline.Contour(count: UInt32(chunk.count), closed: subpath.closed && chunk.first?[0] == chunk.last?[3]))
+            }
         }
-        let points = curves.flatMap(\.self)
+        let points = curves.flatMap(\.points)
         let low = points.reduce(SIMD2(repeating: .infinity), simd_min)
         let extent = points.reduce(SIMD2(repeating: -.infinity), simd_max) - low
-        let contours = curves.chunked { previous, next in previous[3] == next[0] }.map { chunk in Outline.Contour(count: UInt32(chunk.count), closed: chunk.first?[0] == chunk.last?[3]) }
+        let contours = curves.map(\.contour)
         switch UInt32(exactly: points.count) {
         case let count? where count > 0 && isFinite(low) && isFinite(extent):
             return PreparedGeometry(origin: low, outline: Outline(extent: extent, points: points.map { $0 - low }, contours: contours))

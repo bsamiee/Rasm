@@ -14,6 +14,8 @@
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
 #include "rhino/values/arguments.hpp"
+#include "rhino/values/identities.h"
+#include "rhino/viewport/views.hpp"
 
 namespace rhino::interactive::scene {
 
@@ -212,9 +214,14 @@ auto snap_curve(const Reader& reader, const rhino_snap_curve& row, const CRhinoO
 }
 
 auto snap(List& list, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event, const Selection& selection, Clock::time_point now) -> bool {
-    const auto viewport = values::borrowed<const CRhinoViewport>(
-        ON_UuidIsNil(context.m_snap_viewport_id) ? (context.m_view == nullptr ? nullptr : &context.m_view->ActiveViewport()) : CRhinoViewport::FromViewportId(context.m_snap_viewport_id));
     const auto document = object.DocumentRuntimeSerialNumber();
+    const auto requested = [&] {
+        const auto owner = context.m_view == nullptr ? document : context.m_view->DocumentRuntimeSerialNumber();
+        const auto found = viewport::resolve_viewport(owner, std::bit_cast<rhino_uuid>(context.m_snap_viewport_id));
+        return found ? &found->get() : nullptr;
+    };
+    const auto viewport = values::borrowed<const CRhinoViewport>(
+        ON_UuidIsNil(context.m_snap_viewport_id) ? (context.m_view == nullptr ? nullptr : &context.m_view->ActiveViewport()) : requested());
     return &object != context.m_do_not_snap_to_me && list.read(now, [&] {
         return viewport
             .and_then([&](const CRhinoViewport& port) {

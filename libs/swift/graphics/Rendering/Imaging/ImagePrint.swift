@@ -1,3 +1,4 @@
+internal import Concurrency
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -18,10 +19,24 @@ public struct ImagePrint: Sendable {
         public var copies: [Photocopier] = []
         public var raster: Raster? = nil
         public var scan: ScannedSheet? = nil
+        public var illuminant: PrintIlluminant? = nil
+    }
+
+    public struct Plates: Sendable {
+        public let separations: [any MTLTexture]
+        public let screenEdges: [any MTLTexture]
+        public let impressions: [any MTLTexture]
+        fileprivate let screening: [Pass]
+        fileprivate let inked: Pass
+        public var passes: [Pass] { screening + [inked] }
+
+        public func bitmaps() throws(RenderingError) -> (textures: [any MTLTexture], passes: [Pass]) {
+            let targets = try screenEdges.map { edges throws(RenderingError) in try ImageGPU.surface(edges, format: .rgba8Unorm) }
+            return (targets, screening + zip(screenEdges, targets).map { edges, target in ImageGPU.kernel("plate_bitmap", into: target, reading: [edges]) })
+        }
     }
 
     public let process: PrintProcess
-    public let prepared: [Pass]
     private let inks: any MTLTexture
     private let films: [any MTLTexture]
     private let thresholds: any MTLTexture
@@ -30,7 +45,9 @@ public struct ImagePrint: Sendable {
 
     // --- [PLATES]
 
-    public init(_ process: PrintProcess, on device: any MTLDevice, rounds: Int = 6, mark: (any MTLTexture)? = nil) throws(RenderingError) {
+    @concurrent public init(_ process: PrintProcess, using renderer: Renderer, rounds: Int = 6, mark: (any MTLTexture)? = nil) async throws(RenderingError) {
+        try RenderingError.checkCancellation()
+        let device = renderer.device
         let (count, most, side) = (Int(process.count), Int(PrintLimit.plates.rawValue), Int(ScreenTile.side.rawValue))
         try RenderingError.require(1...most ~= count, .capacity(count, limit: most))
         try RenderingError.require(1...32 ~= rounds && process.texelSize > 0 && process.texelSize.isFinite, .parameters)
@@ -65,9 +82,10 @@ public struct ImagePrint: Sendable {
         self.inks = inks
         self.films = films
         self.thresholds = thresholds
-        prepared =
+        let prepared =
             [ImageGPU.kernel("ink_films", into: inks, buffers: [record]), Self.kernel("separation_table", into: films, reading: [.texture(2): .texture(inks)], record: record)]
             + screens.flatMap(\.self)
+        _ = try await renderer.run(prepared)
     }
 
     func record(at corner: SIMD2<Float>?) -> Halftone {
@@ -78,10 +96,29 @@ public struct ImagePrint: Sendable {
     // --- [SHEETS]
 
     public func passes(from source: any MTLTexture, onto sheet: Sheet = Sheet(), into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        let plates = try plates(from: source, onto: sheet, matching: target)
+        let record = Pass.Argument.value(process)
+        let paper = Pass.Argument.value(sheet.paper)
+        let page = try sheet.scan == nil ? target : ImageGPU.surface(target, format: .rgba16Float)
+        let bindings: [Pass.Binding: Pass.Argument] = [
+            .texture(0): .texture(page), .texture(1): Self.pair(plates.impressions), .texture(3): .texture(inks), .texture(4): .texture(sheet.relief), .buffer(0): record, .buffer(2): paper
+        ]
+        let lit =
+            try sheet.illuminant.map { illuminant throws(RenderingError) in
+                let lamp = try ImageGPU.surface(page, width: Int(print_lamp_table_width), height: Int(print_lamp_table_height), format: .rgba32Float)
+                return [
+                    ImageGPU.kernel("print_lamp_table", into: lamp, buffers: [.value(illuminant)]),
+                    Pass("printed_sheet_illuminated", bindings: bindings.merging([.texture(5): .texture(lamp)]) { _, lamp in lamp }, library: .rendering)
+                ]
+            } ?? [Pass("printed_sheet", bindings: bindings, library: .rendering)]
+        let scanned = [sheet.scan].compactMap(\.self).map { scan in ImageGPU.kernel("scanned_sheet", into: target, reading: [page], buffers: [.value(scan)]) }
+        return plates.passes + lit + scanned
+    }
+
+    public func plates(from source: any MTLTexture, onto sheet: Sheet = Sheet(), matching target: any MTLTexture) throws(RenderingError) -> Plates {
         try ImageGPU.match([source], target, sampling: [sheet.relief, sheet.bends].compactMap(\.self))
         try ImageGPU.requireDisjoint(reads, from: target)
         let record = Pass.Argument.value(process)
-        let paper = Pass.Argument.value(sheet.paper)
         func planes() throws(RenderingError) -> [any MTLTexture] { try films.map { _ throws(RenderingError) in try ImageGPU.surface(target, format: .rgba16Float) } }
         let originals = try [source] + sheet.copies.map { _ throws(RenderingError) in try ImageGPU.surface(target, format: .rgba16Float) }
         let copied = zip(sheet.copies, zip(originals, originals.dropFirst())).map { copier, pictures in
@@ -100,13 +137,23 @@ public struct ImagePrint: Sendable {
                 ]
             }
         let inked = Self.kernel("ink_impressions", into: impressions, reading: [.texture(2): Self.pair(plates), .texture(4): .texture(sheet.relief), .texture(5): .texture(inks)], record: record)
-        let page = try sheet.scan == nil ? target : ImageGPU.surface(target, format: .rgba16Float)
-        let lit = Pass(
-            "printed_sheet",
-            bindings: [.texture(0): .texture(page), .texture(1): Self.pair(impressions), .texture(3): .texture(inks), .texture(4): .texture(sheet.relief), .buffer(0): record, .buffer(2): paper],
-            library: .rendering)
-        let scanned = [sheet.scan].compactMap(\.self).map { scan in ImageGPU.kernel("scanned_sheet", into: target, reading: [page], buffers: [.value(scan)]) }
-        return copied + [separated] + exposed + [inked, lit] + scanned
+        return Plates(separations: tones, screenEdges: plates, impressions: impressions, screening: copied + [separated] + exposed, inked: inked)
+    }
+
+    public func material(
+        from source: any MTLTexture, onto sheet: Sheet = Sheet(), reflectance: any MTLTexture, heightSlopeCoverage: any MTLTexture, inkTransmissionRoughness: any MTLTexture
+    ) throws(RenderingError) -> [Pass] {
+        try ImageGPU.match([heightSlopeCoverage, inkTransmissionRoughness], reflectance)
+        try ImageGPU.requireDisjoint([heightSlopeCoverage], from: inkTransmissionRoughness)
+        let plates = try plates(from: source, onto: sheet, matching: reflectance)
+        return plates.passes + [
+            Pass(
+                "printed_sheet_material",
+                bindings: [
+                    .texture(0): .texture(reflectance), .texture(1): .texture(heightSlopeCoverage), .texture(2): .texture(inkTransmissionRoughness), .texture(3): Self.pair(plates.impressions),
+                    .texture(5): .texture(inks), .texture(6): .texture(sheet.relief), .buffer(0): .value(process), .buffer(2): .value(sheet.paper)
+                ], library: .rendering)
+        ]
     }
 
     public static func relief(of paper: PaperSheet, process: PrintProcess, into target: any MTLTexture, loss: (any MTLTexture)? = nil) throws(RenderingError) -> [Pass] {

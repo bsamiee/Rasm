@@ -211,7 +211,8 @@ private struct SurfaceHostState: Sendable {
         pipelines: Set<EffectLibrary.Pipeline> = []
     ) {
         let previousConfiguration = self.configuration
-        let isRescheduled = !content.program.isScheduled(like: self.content.program)
+        let changedDevice = content.device !== self.content.device
+        let isRescheduled = changedDevice || !content.program.isScheduled(like: self.content.program)
         let isReconfigured = isRescheduled || previousConfiguration != configuration || self.budget != budget || self.content.cadence != content.cadence
         let isPresentationStale = isRescheduled || self.pipelines != pipelines || self.content.cadence != content.cadence
         let isContextStale = self.context.contentIdentity != context.contentIdentity || self.context.interaction != context.interaction
@@ -237,11 +238,15 @@ private struct SurfaceHostState: Sendable {
 
         progress.pacing = previousConfiguration.pacing == configuration.pacing ? progress.pacing : FramePacing(limits: configuration.pacing)
 
-        let signatureChanged = isReconfigured && configureLayer()
-        switch (previousConfiguration.ringDepth == configuration.ringDepth, isRescheduled) {
-        case (false, _): rebuildFrameRingIfMounted()
-        case (true, true): stopScheduling()
-        case (true, false): ()
+        let signatureChanged = isReconfigured && !changedDevice && configureLayer()
+        switch (metalLayer, previousConfiguration.ringDepth == configuration.ringDepth, isRescheduled) {
+        case (.some, _, _) where changedDevice:
+            releaseDrawables()
+            detachRingResources(layer: nil)
+            mountDrawableLayer()
+        case (_, false, _): rebuildFrameRingIfMounted()
+        case (_, true, true): stopScheduling()
+        case (_, true, false): ()
         }
         syncScheduling(invalidatingDemand: invalidatesDemand, invalidatingPresentation: signatureChanged || isPresentationStale)
     }
@@ -391,7 +396,7 @@ private struct SurfaceHostState: Sendable {
     @discardableResult private func configureLayer() -> Bool {
         switch metalLayer {
         case let layer?:
-            let device = layer.device ?? layer.preferredDevice ?? MTLCreateSystemDefaultDevice()
+            let device = content.device ?? layer.device ?? layer.preferredDevice ?? MTLCreateSystemDefaultDevice()
             layer.device = device
             layer.name = configuration.label
             let resolvedCapabilities = device.map { SurfaceCapabilities(device: $0, screen: unsafe window?.screen) }

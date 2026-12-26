@@ -4,7 +4,7 @@ from collections import ChainMap
 from collections.abc import Iterable, Mapping
 from functools import partial
 from itertools import batched, chain, islice, starmap
-from math import log
+from math import inf, log
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Final, get_args, get_origin, get_type_hints, Self
@@ -22,12 +22,12 @@ from rasm.materials.surfaces.closures import Bsdf, bsdf, bsdf_inputs, bsdf_socke
 from rasm.materials.surfaces.inputs import arithmetic, given, product, unit_factor, value_or
 from rasm.materials.surfaces.layers import layered, mix_fields, mix_terms, phase_areas
 from rasm.materials.surfaces.normals import bump, displacement, uv_frame
-from rasm.materials.texture_maps.channels import DATA_TAG
-from rasm.materials.texture_maps.sampling import image_fields, ImagePlane
+from rasm.materials.texture_maps.sampling import DATA_TAG, image_fields, ImagePlane
 from rasm.nodes.expressions.terms import Expr, math, Scalar, Term
+from rasm.nodes.graphs.topology import End
 from rasm.records.faults import Outcome
 from rasm.records.fields import label
-from rasm.textures.materials.listing import Listing
+from rasm.textures.materials.listing import Listing, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -100,12 +100,14 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
     element: Scalar | None = None
 
     @classmethod
-    def from_exr(cls, path: Path, listing: Listing, /, *, uv_map: str, white_luminance: float = REFERENCE_WHITE, geometry_m: Scalar | None = None) -> Outcome[Self]:
-        """Binds the properties a material EXR stores on one UV chart."""
+    def from_exr(cls, path: Path, listing: Listing | None = None, /, *, uv_map: str = "", white_luminance: float = REFERENCE_WHITE, geometry_m: Scalar | None = None) -> Outcome[Self]:
+        """Reads a self-describing bake on its original chart or a chosen replacement."""
         return MaterialMaps.read(path, listing).map(partial(cls.from_maps, uv_map=uv_map, name=path.stem, white_luminance=white_luminance, geometry_m=geometry_m))
 
     @classmethod
-    def from_maps(cls, maps: MaterialMaps, /, *, uv_map: str, name: str, white_luminance: float = REFERENCE_WHITE, geometry_m: Scalar | None = None) -> Self:
+    def from_maps(
+        cls, maps: MaterialMaps, /, *, name: str, uv_map: str = "", white_luminance: float = REFERENCE_WHITE, geometry_m: Scalar | Plane | None = None, padding: float = inf, periodic: bool | None = None
+    ) -> Self:
         """Binds a bake with its chart gutters filled to every OpenPBR input the listing names.
 
         Emission of `white_luminance` cd/m² renders as 1.0. Varying single-lane properties without an
@@ -114,10 +116,16 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Surface terms with uniform properties as literals and lobes of zero weight left out.
         """
+        chart = maps.metadata.get("material:uv_map", "")
+        uv_map = uv_map or chart
+        wrap = not chart if periodic is None else periodic
         channels = maps.listing.channels
-        colors, scalars, fields = _openpbr(maps.extended(), white_luminance)
+        colors, scalars, fields = _openpbr(maps.extended(padding, periodic=(wrap, wrap)), white_luminance)
+        if geometry_m is not None and not isinstance(geometry_m, int | float | Expr | End):
+            fields["coarse_m"] = geometry_m
+            geometry_m = None
         whole = frozenset(key for key, channel in channels.items() if channel.most == numpy.iinfo(numpy.uint16).max)
-        tints, terms = _sampled(colors, scalars | fields, whole, name, uv_frame(uv_map)[0])
+        tints, terms = _sampled(colors, scalars | fields, whole, name, uv_frame(uv_map)[0], periodic=wrap)
         roles: dict[str, Term] = {openpbr_role(term): held for term, held in chain(tints.items(), terms.items()) if term not in fields} | {
             "Geometry Thin Walled": thin > 0.5 if isinstance(thin := terms["geometry_thin_walled"], float) else thin
         }
@@ -143,7 +151,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
             haze=Haze(weight=terms["haze"], roughness=terms["haze_roughness"], orientation=wide) if terms["haze"] != 0.0 else None,
             element=terms["element"] or None,
             controls={f"{key}_m" if channels[key].code == "m" else key: terms[key] for key in maps.varying if key in fields},
-            geometry_m=geometry_m,
+            geometry_m=terms.get("coarse_m", geometry_m),
         )
         return msgspec.structs.replace(surface, **lobes[SurfaceFields])
 
@@ -373,7 +381,7 @@ def _openpbr(maps: MaterialMaps, white_luminance: float, /) -> tuple[_Planes, _P
     scattered, depth, radius = tints["scattering"] * optical, scalars["transmission_depth"], scalars["subsurface_radius_scale"]
     span = numpy.where(depth > 0.0, 1.0 / max(1.0, scattered.max(), optical.max() / -log(1e-5)), 1.0)
     reach = radius.max(keepdims=True)
-    top, reference = held["coat_height" if "coat_height" in maps.values else "height"], fields["coat_thickness"]
+    top, reference = held["coat_height" if maps.sampled("coat_height") is not None else "height"], fields["coat_thickness"]
     laid = numpy.where(top > held["height"], top - held["height"], reference)
     colors |= {
         "base_color": joined(colors["base_color"] * scalars["base_weight"], tints["conductor"]),
@@ -401,7 +409,7 @@ def _openpbr(maps: MaterialMaps, white_luminance: float, /) -> tuple[_Planes, _P
     return present, kept, fields
 
 
-def _sampled(colors: _Planes, data: _Planes, whole: frozenset[str], name: str, coordinates: Term, /) -> tuple[dict[str, Term], dict[str, Scalar]]:
+def _sampled(colors: _Planes, data: _Planes, whole: frozenset[str], name: str, coordinates: Term, /, *, periodic: bool) -> tuple[dict[str, Term], dict[str, Scalar]]:
     """Reads uniform planes as literals and the rest from images, a color with one scalar in its alpha and other scalars four to an image, never blending `whole` numbers.
 
     Returns:
@@ -420,7 +428,9 @@ def _sampled(colors: _Planes, data: _Planes, whole: frozenset[str], name: str, c
 
     def placed(pack: tuple[str, ...], interpolation: str, /) -> tuple[Mapping[str, Expr], Mapping[str, Scalar]]:
         plane = ImagePlane(f"{name} {', '.join(map(label, pack))}", numpy.dstack([planes[key] for key in pack]).astype(numpy.float32))
-        image, *lanes = image_fields(plane, coordinates=coordinates, tag=_SCENE_TAG if pack[0] in colors else DATA_TAG, members={"interpolation": interpolation})
+        image, *lanes = image_fields(
+            plane, coordinates=coordinates, tag=_SCENE_TAG if pack[0] in colors else DATA_TAG, members={"interpolation": interpolation, "extension": "REPEAT" if periodic else "EXTEND"}
+        )
         return ({pack[0]: image}, dict(zip(pack[1:], lanes[3:], strict=False))) if pack[0] in tinted else ({}, dict(zip(pack, lanes, strict=False)))
 
     images, scalars = zip(*starmap(placed, packs), strict=True) if packs else ((), ())

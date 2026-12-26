@@ -28,7 +28,7 @@
             "film": 9e-6,
             "adhesion": 0.8,
             "stripping": 0.03,
-            "wear": 0.00016,
+            "wear": 0.00043,
             "tracking": 0.25,
             "track": 0.7,
             "seed": 4
@@ -64,7 +64,8 @@
             "film": 9e-6,
             "adhesion": 0.8,
             "stripping": 0.03,
-            "wear": 0.00012,
+            "wear": 0.00032,
+            "ravelling": 0.002,
             "tracking": 0.25,
             "track": 0.7,
             "seed": 6

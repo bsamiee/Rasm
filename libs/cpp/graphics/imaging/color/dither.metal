@@ -5,6 +5,8 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+// --- [PALETTE_CLUSTERING]
+
 [[kernel, max_total_threads_per_threadgroup(palette_limit_cluster_threads)]] void palette_centroids(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> samples [[texture(1)]],
     const metal::texture2d<float, metal::access::read> seeds [[texture(2)]],
@@ -44,6 +46,8 @@
     });
     each_share<entries>(count, worker, [&](const uint slot) { output.write(palette[slot], uint2(slot, 0U)); });
 }
+
+// --- [PALETTE_MAPPING]
 
 [[kernel]] void palette_mapped(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
@@ -95,6 +99,8 @@
     output.write(color.a > 0.0F ? mapped() : color, position);
 }
 
+// --- [ERROR_DIFFUSION]
+
 [[kernel, required_threads_per_threadgroup(dither_tile_rows, 1, 1)]] void diffused(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     metal::texture2d<float, metal::access::read> entries [[texture(2)]],
@@ -121,7 +127,7 @@
     const uint2 extent = texture_extent(output);
     const uint2 reach = texture_extent(dither.weights);
     const uint before = uint(dither.offset);
-    const uint2 start = group * uint2(dither_tile_width, dither_tile_height);
+    const uint2 start = grid_group(group, uint2(dither_tile_rows, 1U)) * uint2(dither_tile_width, dither_tile_height);
     const uint2 end = metal::min(start + uint2(dither_tile_width, dither_tile_height), extent);
     const uint2 origin = metal::subsat(start, uint2(dither_tile_apron));
     const uint2 size = metal::min(uint2(end.x + dither_tile_apron, end.y), extent) - origin;
@@ -150,10 +156,10 @@
                 threadgroup metal::packed_float3& target = carry[slot(local + step - uint2(before, 0U))];
                 target = metal::packed_float3(float3(target) + error * weight(tap).x);
             };
-            step.x >= first&& step.x < size.x + before - local.x ? spread() : void();
+            step.x >= first && step.x < size.x + before - local.x ? spread() : void();
         });
     };
-    each(Steps<dither_tile_span + dither_tile_reach*(dither_tile_rows - 1U)>(size.x + lag * (size.y - 1U)), [&](const uint step) {
+    each(Steps<dither_tile_span + dither_tile_reach * (dither_tile_rows - 1U)>(size.x + lag * (size.y - 1U)), [&](const uint step) {
         const uint first = metal::subsat(step + lag, size.x) / lag;
         each_share<1U>(metal::subsat(metal::min(size.y, step / lag + 1U), first), worker, [&](const uint row) { placed(uint2(step - lag * (first + row), first + row)); });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);

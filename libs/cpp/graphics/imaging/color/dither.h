@@ -71,7 +71,7 @@ typedef struct Dither_parameters {
     uint32_t period MEANING("Frame of a noise, or draw of the place a screen starts at. 0 keeps a screen in its corner");
     uint32_t frames MEANING("Masks stacked down the thresholds");
     uint32_t doublings PARAMETER(parameter_unit_one, 0.0F, 11.0F, "Doublings of a dispersed screen from one pixel, 3 for the screen of 8 by 8");
-    Threshold_code source MEANING("Screen or masks of the thresholds, or a dispersed screen, blue or white noise made in place");
+    Threshold_code source MEANING("A supplied screen or noise mask, a dispersed screen, a sampling sequence or white noise");
     float cell PARAMETER(parameter_unit_one, 1.0F, 256.0F, "Side in pixels of the square that shares one threshold");
 
 #ifdef __METAL_VERSION__
@@ -122,9 +122,19 @@ static_assert(sizeof(Code_curve) == 12U && alignof(Code_curve) == 4U);
 static_assert(sizeof(Dither_parameters) == 40U && alignof(Dither_parameters) == 8U);
 static_assert(sizeof(Quantized) == 72U && alignof(Quantized) == 8U && __builtin_offsetof(Quantized, dither) == 32U);
 
+#ifdef __METAL_VERSION__
+
+struct Identity_entry {
+    auto operator()(const float4 entry) const -> float4 { return entry; }
+};
+
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+
+// --- [CHANNEL_QUANTIZATION]
 
 static inline auto quantized_applied(const float4 color, const float2 point, const Quantized settings) -> float4 {
     return float4(settings(color.rgb, settings.amount != 0.0F ? settings.dither(uint2(point)) : float3(0.0F)), color.a);
@@ -132,15 +142,11 @@ static inline auto quantized_applied(const float4 color, const float2 point, con
 
 // --- [PALETTES]
 
-struct As_stored {
-    auto operator()(const float4 entry) const -> float4 { return entry; }
-};
-
-template <uint Capacity, typename Coded = As_stored>
-[[gnu::always_inline]] inline auto cached_table(threadgroup float4 (&held)[Capacity], const metal_table_texture table, const Worker worker, const Coded coded = {}) {
-    each_share<Capacity>(metal::min(table_size(table), Capacity), worker, [&](const uint at) { held[at] = coded(table_entry(table, at)); });
+template <uint Capacity, typename Transform = Identity_entry>
+[[gnu::always_inline]] inline auto cached_table(threadgroup float4 (&held)[Capacity], const metal_table_texture table, const Worker worker, const Transform transform_entry = {}) {
+    each_share<Capacity>(metal::min(table_size(table), Capacity), worker, [&](const uint at) { held[at] = transform_entry(table_entry(table, at)); });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    return [table, coded, cached = &held[0]](const uint at) { return at < Capacity ? cached[at] : coded(table_entry(table, at)); };
+    return [table, transform_entry, cached = &held[0]](const uint at) { return at < Capacity ? cached[at] : transform_entry(table_entry(table, at)); };
 }
 
 template <uint Most = palette_limit_entries, typename Distance>

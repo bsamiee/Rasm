@@ -6,9 +6,14 @@ using Darkroom.Interface.Lighting;
 using Darkroom.Interface.Picture;
 using Darkroom.Output;
 using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.PlugIns;
+using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
@@ -36,6 +41,7 @@ namespace Darkroom.Interface;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class DarkroomInterface {
+    private static readonly PlugInReference.Named s_materials = new("MaterialStudio");
     private static readonly StyleRole s_search = new();
     private static readonly StyleRole s_render = new(StyleRole.Button);
     private static readonly StyleSheet s_dock = Rules(Inked(Fraction.MaxValue));
@@ -51,6 +57,23 @@ internal static class DarkroomInterface {
     internal static Key KeyOf(Guid id) => new Key.Named(id.ToString("D"));
 
     internal static Fin<Guid> IdOf(Key key) => key is Key.Named { Name: var name } && Guid.TryParseExact(name, "D", out Guid id) ? id : Fault.Of(DarkroomReason.Missing, key);
+
+    private static IO<Unit> OpenMaterials(RhinoDoc document, CultureInfo culture)
+        => IO.lift(static () => InstalledPlugIns.Identity(s_materials).ToOption()).OnMainThread.Bind(plugIn => plugIn.Match(
+            Some: id => InstalledPlugIns.Load(id, new())
+                .Bind(_ => CommandInvocation.Execute(document, s_materials.Name))
+                .Bind(static result => IO.lift(result.ToFin(s_materials))),
+            None: () => Contents.ShowMaterials(document)
+                >> Notify(document, DarkroomWords.Write(culture, "Picture.InstallMaterials", ("package", s_materials.Name)))));
+
+    internal static IO<Unit> InspectMaterials(RhinoDoc document, Seq<Guid> ids, CultureInfo culture)
+        => IO.lift(() => ids.Filter(id => document.RenderMaterials.Find(id) is not null).Strict()).OnMainThread.Bind(found => found switch {
+            [] => Notify(document, DarkroomWords.Write(culture, "Part.MissingMaterials")),
+            _ => Contents.ShowMaterials(document, found),
+        });
+
+    private static IO<Unit> Notify(RhinoDoc document, string message)
+        => new Notice.Toast(document, new ViewportSet.One(new ViewportTarget.Active()), message).Show().Map(unit);
 
     internal static Arrangement.Sheets Sheets { get; } = new(
         new SKMatrix(0.86f, -0.60f, 0f, 0.19f, 0.36f, 0f, 0.02f, -0.06f, 1f),
@@ -170,6 +193,7 @@ internal static class DarkroomInterface {
             } : form),
             _ when !look => RenderPanel(room, form.State, new View.Flex(PhysicalAxis.Vertical,
                 room.Picture.Frame.IsSome ? form : EmptyPicture(room, form.State, look: false),
+                Form.Button(Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Picture.Materials"), room => OpenMaterials(room.Document, culture)), form.State),
                 new SceneLightPanel(room, form).Drawn()) { Gap = Gap.Group }),
             _ when finding && room.View.Naming.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
             _ when room.Picture.Frame.IsNone => RenderPanel(room, form.State, EmptyPicture(room, form.State, look: true)),

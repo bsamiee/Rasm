@@ -4,7 +4,7 @@ Covers Mach-O dynamic libraries loaded by an application or plug-in.
 
 ## [01]-[LINKING]
 
-For a C-only export surface, generate exact symbol names from the public header and check what the linker actually exports. `image.o` is compiled with default visibility for its public definitions.
+For a C-only function interface, derive Mach-O export names from the public declarations. Compile the public definitions in `image.o` with default visibility.
 
 ```bash
 xcrun -sdk macosx clang -extract-api -x c-header -std=c2y --product-name=Image \
@@ -12,7 +12,6 @@ xcrun -sdk macosx clang -extract-api -x c-header -std=c2y --product-name=Image \
 jq -r '.symbols[] | select(.kind.identifier == "c.func" and (.identifier.precise | startswith("c:@F@"))) | "_" + .names.title' image-api.json | sort -u > image.exports
 xcrun -sdk macosx clang++ -dynamiclib image.o -Wl,-install_name,@rpath/libimage.dylib \
     -Wl,-exported_symbols_list,image.exports -o libimage.dylib
-nm -gjU libimage.dylib | sort -u | diff -u image.exports -
 ```
 
 - Use exact names to diagnose missing definitions. An unmatched wildcard can link successfully, and an export list cannot promote a hidden definition
@@ -24,7 +23,7 @@ nm -gjU libimage.dylib | sort -u | diff -u image.exports -
 - Set the install name to `@rpath/...` and add a runpath relative to `@loader_path` when a client locates its dependency relative to itself
 - `@loader_path` names the folder of the image holding the reference, a plug-in or nested dylib included
 - Inspect install names with `otool -L` and compare the paths actually loaded. A shared install name can resolve to one image
-- Balance `dlopen` with `dlclose`. Opening an already loaded file adds a reference to the image
+- Each successful `dlopen` adds a reference. Defer the matching `dlclose` until all callbacks and resource destructors using the library return, even after failure or timeout
 - `dlclose` never unloads an image the executable links, one in the shared cache, or one with thread-local variables or Objective-C classes
 - Give incompatible libraries distinct install names. Hide private symbols since weak definitions can coalesce across images
 - Inspect a linked dependency's current version against the recorded compatibility requirement. A `dlopen` client negotiates compatibility itself

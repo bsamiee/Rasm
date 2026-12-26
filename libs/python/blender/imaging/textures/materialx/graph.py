@@ -49,7 +49,13 @@ def selected_output(definition: InterfaceElement, name: str, /) -> Output:
 
 
 def graph_values[T](
-    scope: Document | NodeGraph, operation: Callable[[NodeDef, Output, Callable[[Input], T]], T], literal: Callable[[PortElement], T], /, *, interface: Callable[[str], T] | None = None
+    scope: Document | NodeGraph,
+    operation: Callable[[NodeDef, Output, Callable[[Input], T]], T],
+    literal: Callable[[PortElement], T],
+    /,
+    *,
+    interface: Callable[[str], T] | None = None,
+    connection: Callable[[PortElement, T], T] | None = None,
 ) -> Callable[[PortElement], T]:
     """Returns a reader of connected values that evaluates each node output once.
 
@@ -58,6 +64,7 @@ def graph_values[T](
         operation: Evaluates a node definition's output from a reader of its inputs.
         literal: Reads a value authored on an unconnected port.
         interface: Reads an input of the placed node that `scope` implements.
+        connection: Applies a receiving port's metadata to its value, leaving the shared upstream output unchanged.
     """
     values: dict[tuple[str, str], T] = {}
 
@@ -72,11 +79,7 @@ def graph_values[T](
             values[key] = operation(definition, selected, lambda port: resolve(node.getActiveInput(port.getName()) or port, ancestors))
         return values[key]
 
-    def resolve(port: PortElement, ancestors: frozenset[str] = frozenset(), /) -> T:
-        path = port.getNamePath()
-        if path in ancestors:
-            raise MaterialXError(path, "cyclic MaterialX connection")
-        lineage = ancestors | {path}
+    def source(port: PortElement, lineage: frozenset[str], /) -> T:
         match port:
             case Input() if name := port.getInterfaceName():
                 owner = port.getParent()
@@ -85,7 +88,7 @@ def graph_values[T](
                     return interface(name)
                 if isinstance(binding := option.of_optional(port.getInterfaceInput()), Some):
                     return resolve(binding.value, lineage)
-                raise MaterialXError(path, "unbound MaterialX interface", name)
+                raise MaterialXError(port.getNamePath(), "unbound MaterialX interface", name)
             case _ if port.getNodeName() and (node := port.getConnectedNode()):
                 return evaluated(node, port.getOutputString(), lineage)
             case _ if port.hasNodeGraphString() or port.hasOutputString():
@@ -96,7 +99,14 @@ def graph_values[T](
             case _:
                 if not port.getNodeName():
                     return literal(port)
-        raise MaterialXError(path, "unresolved MaterialX connection")
+        raise MaterialXError(port.getNamePath(), "unresolved MaterialX connection")
+
+    def resolve(port: PortElement, ancestors: frozenset[str] = frozenset(), /) -> T:
+        path = port.getNamePath()
+        if path in ancestors:
+            raise MaterialXError(path, "cyclic MaterialX connection")
+        value = source(port, ancestors | {path})
+        return connection(port, value) if connection is not None else value
 
     return resolve
 

@@ -56,6 +56,7 @@ from .catalog import CATEGORY, effect_chain
 from .color.looks import film_controls
 from .effects.finish.diagnostics import Difference, difference
 from .effects.grade.primary import tone_deck
+from .interchange import export_usd_collection, import_materialx, import_usd
 from .render.workflow import delivery, production, render_picture
 from .review.metering import meter
 from .review.proof import finer_strip, proof, proof_capture, STRIP, strip_proof, wider_strip
@@ -363,7 +364,17 @@ def strip_pages(extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]], /) ->
         StripMode.LOOKS: (comparison(proof, "Compare Looks", "ARROW_LEFTRIGHT"), effect_chain.stack_editor.look, film_controls),
         StripMode.STYLES: (
             Layout(
-                rows=(styles, OperatorButton(target=import_texture_set, keywords={"text": "Import Texture Set"}), DesignRows(), *extensions.get(WorkflowSlot.STYLE_SLICES, ())),
+                rows=(
+                    styles,
+                    OperatorButton(target=import_texture_set, keywords={"text": "Import Texture Set"}),
+                    OperatorButton(target=import_materialx, keywords={"text": "Import MaterialX"}),
+                    DesignRows(),
+                    Layout(
+                        rows=(OperatorButton(target=import_usd, keywords={"text": "Import USD"}), OperatorButton(target=export_usd_collection, keywords={"text": "Export Collection USD"})),
+                        container=Some(aligned),
+                    ),
+                    *extensions.get(WorkflowSlot.STYLE_SLICES, ()),
+                ),
                 visible=Some(VIEW_SPACE),
                 prerequisites=(MaterialRegistration(),),
             ),

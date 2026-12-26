@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../imaging/relief/domain.h"
-#include "../shading/parameter.h"
-#include "../shading/primitives.h"
+#include "graphics/imaging/relief/domain.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

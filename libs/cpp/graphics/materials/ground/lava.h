@@ -8,6 +8,10 @@
 #include "../structure/relief.h"
 #include "granular.h"
 
+#ifdef __METAL_VERSION__
+#include "../metals/treated.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(substance, 1.0F) material_lava {
@@ -21,51 +25,50 @@ typedef struct ROLE(substance, 1.0F) material_lava {
     float skin PARAMETER(parameter_unit_kelvin, 0.0F, 2000.0F, "Temperature of the skin far from a crack") USUAL(293.0F, 700.0F);
     float stretching PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the core's heat that shows between the ropes, where the skin tore thin") USUAL(0.0F, 1.0F);
     float cooling PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from a crack over which the skin loses two thirds of that difference") USUAL(0.001F, 0.03F);
+    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Mean depth of the cooled skin, with wider folds and breaks as it thickens") USUAL(0.001F, 0.05F);
+    float chilling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Variation in crust thickness between and across lobes");
     uint32_t seed MEANING("Draw of the flow");
     STAGE
 } material_lava;
 
 #ifdef __METAL_VERSION__
 
-#include "../metals/treated.h"
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_lava::operator()(const Surface_state held) const -> Surface_state {
-    const auto flowed = [&](const Surface_state ground) -> Surface_state {
-        const Surface_location at = ground.stock;
-        const float2 heading = bearing(folds.wind);
-        const auto carried = [&] {
-            const Dual<2> ahead = undulation(at, lobe, branch(seed, 1U)) * drag;
-            return Surface_location{at.point + float3(heading * ahead.value, 0.0F), at.dx + float3(heading * ahead.slope.x, 0.0F), at.dy + float3(heading * ahead.slope.y, 0.0F)};
-        };
-        const Surface_location streamed = drag * lobe > 0.0F ? carried() : at;
-        const auto roped = [&] {
-            const Dual<2> crest = folds(streamed);
-            return 1.0F - squared(1.0F - crest);
-        };
-        const Dual<2> rope = folds.wavelength > 0.0F ? roped() : Dual<2>();
-        const Dual<2> swells = swell.amplitude > 0.0F ? along(broken_face(swell, at, branch(seed, 2U)), at) : Dual<2>();
-        const auto torn = [&] {
-            constexpr float drawn_out = 8.0F;
-            constexpr float finer = 0.5F;
-            const metal::float3x3 along_ropes(float3(heading.x, -heading.y, 0.0F), float3(heading.y, heading.x, 0.0F), float3(0.0F, 0.0F, 1.0F));
-            const Dual<2> skinned = ruggedness(along_ropes * streamed, float3(1.0F, drawn_out, 1.0F) * metal::max(finer * folds.wavelength, crust.pitch), brownian, branch(seed, 3U));
-            constexpr float gradual = 3.0F;
-            return exceeding(skinned - rope, 1.0F - 3.0F * stretching, gradual).value;
-        };
-        const float bared = stretching > 0.0F ? torn() : 0.0F;
-        const Surface_state cooled = ground.raised(swells + rope * safe_div(folds.wavelength, folds.index)) >> crust;
-        const float warm = metal::mix(skin, core, bared);
-        return cooled >> material_glow{.temperature = warm, .ambient = warm};
+inline auto material_lava::operator()(const Surface_state substrate) const -> Surface_state {
+    const Surface_location at = substrate.stock;
+    const float2 heading = bearing(folds.wind);
+    const float width = lobe > 0.0F ? lobe : metal::max(cracks.across, cracks.along);
+    const Dual<2> lobe_shape = width * (drag + chilling) > 0.0F ? undulation(at, width, branch(seed, 1U)) : Dual<2>();
+    const Dual<2> flow_displacement = lobe_shape * drag;
+    const Surface_location flow_coordinates{
+        at.point + float3(heading * flow_displacement.value, 0.0F),
+        at.dx + float3(heading * flow_displacement.slope.x, 0.0F),
+        at.dy + float3(heading * flow_displacement.slope.y, 0.0F)
     };
-    const auto split = [&] {
-        const Fractured found = fractures(cracks, held.stock);
-        const float away = found.presence > 0.0F ? metal::max(found.edge.value, 0.0F) : INFINITY;
-        const float hot = metal::mix(skin, core, metal::exp(-safe_div(away, cooling, INFINITY)) * metal::saturate(found.presence));
-        return fractured(cracks, held, flowed) >> material_glow{.temperature = hot, .ambient = hot};
+    const float reference = metal::max(safe_div(folds.wavelength, folds.index), cooling);
+    const float crust_scale = thickness > 0.0F ? metal::sqrt(safe_div(thickness, reference, 1.0F)) : 1.0F;
+    const material_ripples ropes = with<&material_ripples::wavelength>(folds, folds.wavelength * crust_scale);
+    const auto sample_ropy_relief = [&] { return 1.0F - squared(1.0F - ropes(flow_coordinates)); };
+    const Dual<2> ropy_relief = ropes.wavelength * ropes.index > 0.0F ? sample_ropy_relief() : Dual<2>();
+    const Dual<2> swells = swell.amplitude * swell.reach > 0.0F ? along(broken_face(swell, at, branch(seed, 2U)), at) : Dual<2>();
+    const float stretched = stretching * metal::saturate(1.0F - ropy_relief.value);
+    const auto retained_heat = [&](const float distance) { return cooling > 0.0F ? metal::exp(-metal::log(3.0F) * distance / cooling) : float(distance <= 0.0F); };
+    const float crust_depth = thickness * uneven(lobe_shape)(width > 0.0F ? chilling : 0.0F) * (1.0F - stretched);
+    const float retained_heat_fraction = thickness > 0.0F ? retained_heat(crust_depth) : stretched;
+    const auto apply_crust = [&](const Surface_state ground) { return ground.raised(swells + ropy_relief * safe_div(ropes.wavelength, ropes.index)) >> crust; };
+    const auto emit_glow = [&](const Surface_state ground, const float exposed) {
+        const float warm = metal::mix(skin, core, metal::mix(retained_heat_fraction, 1.0F, exposed));
+        return ground >> material_glow{.temperature = warm, .ambient = warm};
     };
-    return cracks.aperture > 0.0F ? split() : flowed(held);
+    const auto sample_fractured_crust = [&] {
+        const auto set = with<&material_fractures::across, &material_fractures::along, &material_fractures::aperture>(
+            cracks, crust_scale * cracks.across, crust_scale * cracks.along, crust_scale * cracks.aperture * (1.0F + stretched));
+        const Fractured found = fractures(set, flow_coordinates);
+        const float exposed = metal::saturate(found.presence) * retained_heat(metal::max(found.edge.value, 0.0F));
+        return emit_glow(fractured(set, found, substrate, apply_crust), exposed);
+    };
+    return cracks.aperture > 0.0F && cracks.sized() ? sample_fractured_crust() : emit_glow(apply_crust(substrate), 0.0F);
 }
 
 #endif

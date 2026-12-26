@@ -83,6 +83,7 @@ typedef struct ROLE(finish, 0.1F) material_finish {
     uint32_t seed MEANING("Draw of the workpiece");
 #ifdef __METAL_VERSION__
     auto swell(const struct Surface_location at) const -> Dual<2>;
+    auto worked(const struct Surface_state held, const Dual<2> waves) const -> struct Surface_state;
 #endif
     STAGE
 } material_finish;
@@ -109,7 +110,9 @@ struct Tool_path {
 
 // --- [RELIEF]
 
-static inline auto even_spread(const Surface_location at, const float power) -> float3 { return 0.5F * power * float3(metal::length_squared(at.dx), metal::length_squared(at.dy), 0.0F); }
+static inline auto even_spread(const Surface_location at, const float power) -> float3 {
+    return 0.5F * power * float3(metal::length_squared(at.dx), metal::length_squared(at.dy), metal::dot(at.dx, at.dy));
+}
 
 static inline auto undulating(const Strand_guide lay, const float wavelength, const float stretch, const uint field) -> Dual<2> {
     const Dual<2> along = lay.along / (wavelength * stretch);
@@ -122,7 +125,7 @@ static inline auto undulating(const Strand_guide lay, const material_undulation 
     return wave.amplitude > 0.0F ? undulating(lay, wave.wavelength, wave.stretch, field) * wave.amplitude : Dual<2>(0.0F);
 }
 
-// --- [PATHS]
+// --- [MACHINING_PATHS]
 
 static inline auto tool_path(const material_lay lay, const Surface_location at, const uint field) -> Tool_path {
     const Strand_guide feed = straight_guide(at, lay.angle);
@@ -243,39 +246,47 @@ static inline auto cut_by(const material_cut cut, const Strand_guide path, const
 }
 
 static inline auto abraded(const material_abrasion abrasion, const Tool_path path) -> Tooled_relief {
-    const float finer = metal::exp2(-metal::max(2.0F * abrasion.grooves.width_spread, 1.0F));
-    const float place = path.guide.across.value / abrasion.pass;
-    const auto pressed = [&](const float strip) { return bounded_draw(unit_draws(pcg(uint3(as_type<uint>(int(metal::floor(strip))), path.key, 3U))).x); };
-    const float press = metal::exp2(abrasion.pressure * metal::mix(pressed(place), pressed(place + 1.0F), smootherstep(1.0F - abrasion.lap, 1.0F, metal::fract(place))));
-    return fold(Steps<material_abrasion_grades>(abrasion.grades), Tooled_relief{Dual<2>(0.0F), float3(0.0F)}, [&](const uint grade, const Tooled_relief sum) {
-        const float scale = metal::powr(finer, float(grade));
+    const auto pressure = [&] {
+        const float place = path.guide.across.value / abrasion.pass;
+        const auto pressed = [&](const float strip) { return triangular_quantile(unit_draws(pcg(uint3(as_type<uint>(int(metal::floor(strip))), path.key, 3U))).x); };
+        return metal::exp2(abrasion.pressure * metal::mix(pressed(place), pressed(place + 1.0F), smootherstep(1.0F - abrasion.lap, 1.0F, metal::fract(place))));
+    };
+    const float press = abrasion.pressure > 0.0F && abrasion.pass > 0.0F ? pressure() : 1.0F;
+    const float spacing = metal::max(2.0F * abrasion.grooves.width_spread, 1.0F);
+    const uint grades = abrasion.abundance > 0.0F ? abrasion.grades : metal::min(abrasion.grades, 1U);
+    const Tooled_relief cuts = fold(Steps<material_abrasion_grades>(grades), Tooled_relief{}, [&](const uint grade, const Tooled_relief sum) {
+        const float scale = metal::exp2(-spacing * float(grade));
         material_strands grooves = abrasion.grooves;
         grooves.length *= scale;
         grooves.width *= scale;
         grooves.depth *= scale;
         grooves.curvature /= scale;
         grooves.curvature_spread /= scale;
-        grooves.density *= metal::pow(abrasion.abundance, float(grade));
+        grooves.density *= grade > 0U ? metal::powr(abrasion.abundance, float(grade)) : 1.0F;
         grooves.seed = pcg(uint3(grooves.seed, path.key, grade)).x;
         const Strand_sample marks = grooves.drawn<material_strand_candidates, true>(path.guide);
-        return sum + Tooled_relief{marks.height * press, marks.spread * (press * press)};
+        return sum + Tooled_relief{marks.height, marks.spread};
     });
+    return {cuts.height * press, cuts.spread * (press * press)};
 }
+
+// --- [FINISH]
 
 inline auto material_finish::swell(const Surface_location at) const -> Dual<2> {
     const Strand_guide straight = straight_guide(at, lay.angle);
     return unrolled<0, material_undulation_count>(Dual<2>(0.0F), [&](const int index, const Dual<2> sum) { return sum + undulating(straight, undulations[index], branch(seed, 1U + uint(index))); });
 }
 
-inline auto material_finish::operator()(const Surface_state held) const -> Surface_state {
+inline auto material_finish::worked(const Surface_state held, const Dual<2> waves) const -> Surface_state {
     constexpr float patch_stretch = 3.0F;
     const Surface_location at = held.stock;
     const Strand_guide straight = straight_guide(at, lay.angle);
     const Tool_path path = tool_path(lay, at, branch(seed, 0U));
-    const Tooled_relief dents = fold(Steps<material_blow_causes>(), Tooled_relief{path.level + swell(at), float3(0.0F)}, [&](const uint index, const Tooled_relief sum) {
+    const Tooled_relief dents = fold(Steps<material_blow_causes>(), Tooled_relief{path.level + waves, float3(0.0F)}, [&](const uint index, const Tooled_relief sum) {
         return sum + struck(blows[index], at, branch(seed, 8U + index));
     });
-    const Tooled_relief relief = (cut.feed > 0.0F ? dents + cut_by(cut, path.guide, path.key) : dents) + abraded(abrasion, path);
+    const Tooled_relief machined = cut.feed > 0.0F ? dents + cut_by(cut, path.guide, path.key) : dents;
+    const Tooled_relief relief = abrasion.grades > 0U && abrasion.grooves.density > 0.0F ? machined + abraded(abrasion, path) : machined;
 
     const float smooth = metal::saturate(roughness * metal::exp2(mottle * undulating(straight, mottle_size, patch_stretch, branch(seed, 16U)).value));
     const float facets = fold(Steps<material_blow_causes>(), 0.0F, [&](const uint index, const float most) {
@@ -286,5 +297,7 @@ inline auto material_finish::operator()(const Surface_state held) const -> Surfa
         held.surface, smooth, float2(0.0F), haze, haze_spread);
     return held.with<&Surface_state::surface, &Surface_state::glint_density, &Surface_state::glint_roughness>(roughened(surface, relief.spread, at), facets, smooth).raised(relief.height);
 }
+
+inline auto material_finish::operator()(const Surface_state held) const -> Surface_state { return worked(held, swell(held.stock)); }
 
 #endif

@@ -26,25 +26,39 @@ struct Comparison {
 
         constexpr uint widest = 2U * shader_comparison_most_reach + 1U;
         const int reach = int(metal::min(held.reach, uint(shader_comparison_most_reach)));
-        const int side = 2 * reach + 1;
+        const float tolerance = held.tolerance * held.tolerance;
         const float4 own_first = first(float2(0.0F));
         const float4 own_second = second(float2(0.0F));
         const float4 residual = own_first - own_second;
+        const auto unresolved = [&](const Match closest) { return metal::any(closest.squared > tolerance); };
         const Match best = fold(
-            Steps<widest * widest>(uint(side * side)),
+            Steps<widest>(uint(2 * reach + 1)),
             Match{float2(metal::length_squared(residual)), float2(residual.x)},
-            [&](const uint index, const Match closest) {
-                const float2 shift = float2(int2(int(index) % side, int(index) / side) - reach);
-                const auto nearest = [&] {
-                    const float4 forward = own_first - second(shift);
-                    const float4 backward = first(shift) - own_second;
-                    const float2 squared(metal::length_squared(forward), metal::length_squared(backward));
-                    const bool2 nearer = squared < closest.squared;
-                    return Match{metal::select(closest.squared, squared, nearer), metal::select(closest.lightness, float2(forward.x, backward.x), nearer)};
-                };
-                return metal::any(shift != 0.0F) && metal::length_squared(shift) <= float(reach * reach) ? nearest() : closest;
+            [&](const uint row, const Match above) {
+                const int y = int(row) - reach;
+                const int radius = int(metal::sqrt(float(reach * reach - y * y)));
+                return fold(
+                    Steps<widest>(uint(2 * radius + 1)),
+                    above,
+                    [&](const uint column, const Match closest) {
+                        const int x = int(column) - radius;
+                        const float2 shift{float(x), float(y)};
+                        const bool neighbor = x != 0 || y != 0;
+                        const auto nearer = [&](const uint side, const auto delta) {
+                            const auto measured = [&] {
+                                const float4 difference = delta();
+                                const float squared = metal::length_squared(difference);
+                                return squared < closest.squared[side] ? float2(squared, difference.x) : float2(closest.squared[side], closest.lightness[side]);
+                            };
+                            return neighbor && closest.squared[side] > tolerance ? measured() : float2(closest.squared[side], closest.lightness[side]);
+                        };
+                        const float2 forward = nearer(0U, [&] { return own_first - second(shift); });
+                        const float2 backward = nearer(1U, [&] { return first(shift) - own_second; });
+                        return Match{float2(forward.x, backward.x), float2(forward.y, backward.y)};
+                    },
+                    unresolved);
             },
-            [&](const Match closest) { return metal::any(closest.squared > held.tolerance * held.tolerance); });
+            unresolved);
         const float2 weight = metal::select(float2(0.5F), float2(best.squared.x > best.squared.y, best.squared.y > best.squared.x), best.squared.x != best.squared.y);
         const float lightness = metal::dot(weight, best.lightness);
         const float energy = metal::saturate((metal::sqrt(metal::max(best.squared.x, best.squared.y)) - held.tolerance) * held.gain);

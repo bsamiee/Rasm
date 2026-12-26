@@ -164,6 +164,10 @@ typedef struct rhino_preview {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[[gnu::nothrow]] rhino_status rhino_drawing_add(rhino_session* session, const rhino_drawing* drawing, rhino_handle* handle);
+
+[[gnu::nothrow]] rhino_status rhino_drawing_draw(rhino_session* session, void* pipeline, rhino_handle handle, rhino_region destination);
+
 [[gnu::nothrow]] rhino_status rhino_preview_draw(void* pipeline, const rhino_preview* preview);
 
 #pragma clang assume_nonnull end

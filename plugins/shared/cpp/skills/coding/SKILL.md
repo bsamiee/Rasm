@@ -48,6 +48,7 @@ Select callable parameter types by ownership and inlining need:
 
 - Bind compile-time callables with `std::bind_front<fn>`, `std::bind_back<fn>`, or `std::not_fn<pred>()` without storing a function pointer
 - Constrain the callable category the body invokes, such as `std::invocable<F&, Args...>` when it calls a named `F` as an lvalue
+- Keep borrowed state alive through every invocation of a stored callback, including invocations of its copies
 - Collapse `&`, `const&`, `&&`, and `const&&` accessors into one explicit-object member (`this auto&& self`) using `std::forward_like`
 - Pass small trivial receivers by value (`this Vec3 self`) and write mixins with `this const auto& self` in place of CRTP
 - Place `[[clang::lifetimebound]]` on explicit `this` or reference parameters so Clang's lifetime diagnostics can report dangling views
@@ -103,7 +104,9 @@ struct Overloaded : Arms... {
 - Compose predicates as values (`every = [](auto... tests) static { return [=](const auto& item) { return (std::invoke(tests, item) && ...); }; }`)
 - Store mappings on other static keys in `constexpr std::array<Row, N>` searched via `std::ranges::find(rows, key, &Row::key)`
 - Keep conditional operators for binary value choices. Use `std::ranges::min`, `max`, or `clamp` when the choice is an extremum or a bound
-- Compute an expensive default through `or_else` or the conditional arm that reads it, as `value_or` evaluates its argument eagerly
+- Use `held ? f(*held) : g()` when only missing input selects `g`. After `and_then(f)`, `or_else` also handles an empty or failed result from `f`
+- Keep expensive defaults in the arm that needs them. `value_or` evaluates its argument eagerly
+- Return the next state and commands from a transition. Install that state and release the lock before dispatching reentrant callbacks
 - Pass constructor arguments to `try_emplace`. A hit skips mapped value construction but still evaluates every argument
 - Reserve `std::unreachable()` for paths proven impossible and use a checked failure for invalid input
 
@@ -235,7 +238,7 @@ auto validate(Build build, std::expected<Values, Error>... parts) {
 
 template <typename Map, typename Work, typename Error = std::invoke_result_t<Map&, std::exception_ptr>>
 constexpr auto contain(Map map, Work work) -> decltype(std::expected<void, Error>{}.transform(std::move(work))) try {
-    return std::expected<void, Error>{}.transform([&work] { return std::invoke(std::move(work)); });
+    return std::expected<void, Error>{}.transform(std::move(work));
 } catch (...) {
     return std::unexpected{std::invoke(map, std::current_exception())};
 }

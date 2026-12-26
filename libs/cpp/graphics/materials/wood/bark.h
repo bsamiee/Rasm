@@ -72,7 +72,7 @@ inline auto material_bark::scaled(const Dual<2> loss, const Dual<2> around, cons
     const auto parted = [&]() -> Bark_scale {
         const metal::float2x3 pixel(float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F));
         const auto seated = [&](const Dual<2> at) { return Dual<3>(at.value, pixel * at.slope, metal::float3x3(pixel * at.curvature[0], pixel * at.curvature[1], float3(0.0F)), at.variance); };
-        const Layer scale = layer(periderms.rhythm, Gradings::of(periderms.shade), Strata_point{seated(around), seated(loss), seated(up), 0.0F, pixel}, branch(seed, 2U));
+        const Layer scale = layer(periderms.rhythm, Layer_grading::of(periderms.shade), Strata_point{seated(around), seated(loss), seated(up), 0.0F, pixel}, branch(seed, 2U));
         const Dual<2> place = along(scale.place, pixel[0], pixel[1]);
         const float thickness = safe_div(scale.height.value, scale.place.value);
         const float grade = metal::sqrt(safe_div(metal::length_squared(loss.slope), 0.5F * (metal::length_squared(around.slope) + metal::length_squared(up.slope))));

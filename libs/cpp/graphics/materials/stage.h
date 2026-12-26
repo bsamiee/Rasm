@@ -1,9 +1,12 @@
 #pragma once
 
-#include "../shading/parameter.h" // IWYU pragma: export
-#include "../shading/primitives.h"
+#include "graphics/shading/parameter.h" // IWYU pragma: export
+#include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "../shading/surface_properties.h"
+#include "graphics/imaging/relief/domain.h"
+#include "graphics/shading/dual.h"
+#include "graphics/shading/surface_location.h"
+#include "graphics/shading/surface_properties.h"
 #include "texel.h"
 #endif
 
@@ -33,19 +36,6 @@ struct Surface_state;
 #endif
 
 #ifdef __METAL_VERSION__
-
-#include "../imaging/relief/domain.h"
-#include "../shading/dual.h"
-#include "../shading/surface_location.h"
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto metric_slope(const Surface_location at, const Dual<2> relief) -> float3 {
-    const metal::float3x3 axes = surface_axes(at);
-    const float across = safe_div(relief.slope.x, metal::length(at.dx));
-    const float down = safe_div(relief.slope.y - across * metal::dot(at.dy, axes[0]), metal::dot(at.dy, axes[1]));
-    return float3(across, down, safe_div(relief.slope_variance, 0.5F * (metal::length_squared(at.dx) + metal::length_squared(at.dy))));
-}
 
 // --- [STATE]
 
@@ -83,13 +73,14 @@ struct Surface_state {
     Dual<2> coat;
     Dual<2> edge;
     Dual<2> bed;
-    float gap;
+    Dual<2> gap;
     float gap_depth;
     float pores;
     float moisture;
     float oxide;
     float deposit;
     float wear;
+    float local_visibility = 1.0F;
     float glint_density;
     float glint_roughness;
     uint element;
@@ -101,9 +92,7 @@ struct Surface_state {
         return ::with<Member...>(*this, values...);
     }
 
-    auto shape(const float reach) const -> Surface_shape {
-        return surroundings.finest > 0.0F ? surroundings.shape(reach) : Surface_shape{metric_slope(site, height).xy, surroundings.shapes[0].convexity};
-    }
+    auto shape(float reach) const -> Surface_shape;
 
     auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind) const -> Surface_state {
         return with<&Surface_state::surface, &Surface_state::constituent>(phase_mixed(surface, other, share.value), share.value > 0.5F ? kind : constituent);
@@ -120,6 +109,22 @@ struct Formed {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto metric_relief(const Surface_location at, const Dual<2> relief) -> Dual<2> {
+    const metal::float3x3 axes = surface_axes(at);
+    const float across = safe_div(1.0F, metal::length(at.dx));
+    const float down = safe_div(1.0F, metal::dot(at.dy, axes[1]));
+    return relief.pulled_back(metal::float2x2(float2(across, 0.0F), float2(-across * down * metal::dot(at.dy, axes[0]), down)));
+}
+
+static inline auto metric_slope(const Surface_location at, const Dual<2> relief) -> float3 {
+    const auto metric = metric_relief(at, relief);
+    return float3(metric.slope, metric.slope_variance());
+}
+
+inline auto Surface_state::shape(const float reach) const -> Surface_shape {
+    return surroundings.finest > 0.0F ? surroundings.shape(reach) : Surface_shape{metric_relief(site, height).slope, surroundings.shapes[0].convexity};
+}
 
 template <typename Stage>
 static inline auto operator>>(const Surface_state held, const Stage stage) -> Surface_state {

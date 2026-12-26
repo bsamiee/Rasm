@@ -7,19 +7,14 @@ include(GNUInstallDirs)
 
 # --- [PATHS] ----------------------------------------------------------------------------
 
-file(GLOB interface CONFIGURE_DEPENDS "*.h")
 file(GLOB private_headers CONFIGURE_DEPENDS "*.hpp")
 file(GLOB implementations CONFIGURE_DEPENDS "*.mm")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(${PROJECT_NAME} SHARED ${implementations})
-target_sources(
-    ${PROJECT_NAME}
-    PUBLIC FILE_SET HEADERS BASE_DIRS ../../.. FILES ${interface} ../environment/clouds.h ../environment/fire.h ../environment/sky.h ../environment/volumes.h ../../scheduling/pace.h
-    PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../../.. FILES ${private_headers}
-)
-target_link_libraries(${PROJECT_NAME} PUBLIC rasm-effects-layouts PRIVATE rasm-scheduling)
+target_sources(${PROJECT_NAME} PUBLIC FILE_SET HEADERS BASE_DIRS ../../.. FILES simulation.h PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../../.. FILES ${private_headers})
+target_link_libraries(${PROJECT_NAME} PUBLIC rasm-effects-layouts rasm-pacing PRIVATE rasm-scheduling)
 target_link_options(${PROJECT_NAME} PRIVATE "LINKER:-exported_symbol,_simulation_*")
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
 
@@ -33,7 +28,7 @@ target_metallib(
         neighbor_grid.metal
         ocean.metal
         particles.metal
-        picture.metal
+        compositing.metal
         potential.metal
         pressure.metal
         waves.metal

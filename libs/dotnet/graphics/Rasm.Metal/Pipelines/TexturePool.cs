@@ -199,14 +199,14 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
         => WithImage(extent, channels, MTLStorageMode.Private, descriptor =>
             Spare<IMTLTexture>(SpareShape.Of(descriptor)).Match(Some: Fin.Succ, None: () => Allocated(descriptor)), kind);
 
-    public Fin<TextureLease> Leased(TextureShape shape) => Leased(shape, MTLStorageMode.Private);
+    public Fin<TextureLease> Leased(TextureShape shape) => Bounded(shape.Extent).Bind(_ => Leased(shape, MTLStorageMode.Private));
 
     public Fin<TextureLease> Leased(PixelFrame frame) => Leased(frame, None);
 
     public Fin<TextureLease> Leased(PixelFrame frame, ColorEncoding straightEncoding) => Leased(frame, Some(straightEncoding));
 
     private Fin<TextureLease> Leased(PixelFrame frame, Option<ColorEncoding> straightEncoding)
-        => Leased(new TextureShape(frame.Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared)
+        => Bounded(frame.Extent).Bind(extent => Leased(new TextureShape(extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared))
             .Bind(lease => Filled(lease, target => Written(target.Texture, frame, straightEncoding)));
 
     public Fin<TextureLease> Leased(TextureShape shape, ReadOnlySpan<byte> bytes, int bytesPerRow) {
@@ -215,34 +215,33 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
     }
 
     private Fin<TextureLease> Leased(TextureShape shape, nint start, int length, int bytesPerRow)
-        => from extent in Bounded(shape.Extent)
-           let texel = TexelBytes(shape.Format)
-           from known in Fault.Unless(texel > 0, ImagingReason.Unsupported, shape.Format)
-           let width = extent.Width * texel
+        => from layout in LinearLayout(shape)
+           let extent = shape.Extent
+           let width = extent.Width * layout.Texel
            let stride = extent.Height is 1 ? width : bytesPerRow
            from fits in Fault.Unless(long.Abs(stride) >= width && (extent.Height - 1L) * long.Abs(stride) + width <= length, ImagingReason.Range,
                (length, bytesPerRow, shape.Extent, shape.Format))
-           from lease in LeasedLinear(shape, width)
+           from lease in Leased(shape, MTLStorageMode.Shared, layout.Stride)
            from filled in Filled(lease, target => target.Texture switch {
-               var texture when stride > 0 && stride % texel is 0 => Fin.Succ(Replaced(texture, start, extent, stride)),
+               var texture when stride > 0 && stride % layout.Texel is 0 => Fin.Succ(Replaced(texture, start, extent, stride)),
                { Buffer.Contents: not 0 and var address } texture => Copied(texture, address + (nint)texture.BufferOffset, start, stride, width, extent.Height),
                _ => Fault.Of(MetalReason.Refused, shape),
            })
            select filled;
 
     public Fin<TextureLease> Mapped(TextureShape shape)
-        => TexelBytes(shape.Format) switch {
-            0 => Fault.Of(ImagingReason.Unsupported, shape.Format),
-            var texel => Bounded(shape.Extent).Bind(extent => LeasedLinear(shape, extent.Width * texel)),
-        };
+        => LinearLayout(shape).Bind(layout => Leased(shape, MTLStorageMode.Shared, layout.Stride));
 
-    private Fin<TextureLease> LeasedLinear(TextureShape shape, int rowBytes) {
-        nuint alignment = device.GetMinimumLinearTextureAlignment(shape.Format);
-        nuint stride = alignment > 0 ? ((nuint)rowBytes + alignment - 1) / alignment * alignment : 0;
-        nuint length = stride * (nuint)shape.Extent.Height;
-        return Fault.Unless(stride > 0 && length <= device.MaxBufferLength && length <= int.MaxValue, MetalReason.Oversize, (shape, length))
-            .Bind(_ => Leased(shape, MTLStorageMode.Shared, stride));
-    }
+    public Fin<long> MappedBytes(TextureShape shape) => LinearLayout(shape).Map(static layout => layout.Length);
+
+    private Fin<(int Texel, nuint Stride, long Length)> LinearLayout(TextureShape shape)
+        => from extent in Bounded(shape.Extent)
+           from texel in TexelBytes(shape.Format)
+           let alignment = device.GetMinimumLinearTextureAlignment(shape.Format)
+           let stride = alignment switch { 0 => 0U, _ => ((nuint)extent.Width * (nuint)texel + alignment - 1) / alignment * alignment }
+           let length = stride * (nuint)extent.Height
+           from fits in Fault.Unless(stride > 0 && length <= device.MaxBufferLength && length <= int.MaxValue, MetalReason.Oversize, (shape, length))
+           select (texel, stride, (long)length);
 
     private static unsafe Fin<IMTLTexture> Copied(IMTLTexture texture, nint target, nint start, int stride, int width, int height) {
         nint first = stride < 0 ? start - (nint)(height - 1) * stride : start;
@@ -256,7 +255,7 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
         => Try.lift(() => write(resource)).Run().Map(_ => resource)
             .MapFail(error => Try.lift(resource.Dispose).Run().Match(Succ: _ => error, Fail: cleanup => error + cleanup));
 
-    private static int TexelBytes(MTLPixelFormat format) => format switch {
+    private static Fin<int> TexelBytes(MTLPixelFormat format) => format switch {
         MTLPixelFormat.A8Unorm or MTLPixelFormat.R8Unorm or MTLPixelFormat.R8Unorm_sRGB or MTLPixelFormat.R8Snorm or MTLPixelFormat.R8Uint or MTLPixelFormat.R8Sint => 1,
         MTLPixelFormat.RG8Unorm or MTLPixelFormat.RG8Unorm_sRGB or MTLPixelFormat.RG8Snorm or MTLPixelFormat.RG8Uint or MTLPixelFormat.RG8Sint
             or MTLPixelFormat.R16Unorm or MTLPixelFormat.R16Snorm or MTLPixelFormat.R16Uint or MTLPixelFormat.R16Sint or MTLPixelFormat.R16Float
@@ -271,20 +270,19 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
             or MTLPixelFormat.RG32Uint or MTLPixelFormat.RG32Sint or MTLPixelFormat.RG32Float
             or MTLPixelFormat.BGRA10_XR or MTLPixelFormat.BGRA10_XR_sRGB => 8,
         MTLPixelFormat.RGBA32Uint or MTLPixelFormat.RGBA32Sint or MTLPixelFormat.RGBA32Float => 16,
-        _ => 0,
+        _ => Fault.Of(ImagingReason.Unsupported, format),
     };
 
-    internal Fin<TextureLease> Leased(TextureShape shape, MTLStorageMode storage, nuint stride = 0)
-        => Bounded(shape.Extent).Bind(extent => {
-            using MTLTextureDescriptor descriptor = new() {
-                TextureType = MTLTextureType.k2D, PixelFormat = shape.Format, Width = (nuint)extent.Width, Height = (nuint)extent.Height, StorageMode = storage, Usage = shape.Usage,
-            };
-            SpareShape allocation = SpareShape.Of(descriptor, stride);
-            lock (_gate)
-                return _disposed ? Error.New(new ObjectDisposedException(nameof(TexturePool))) : Spare<IMTLTexture>(allocation)
-                    .Match(Some: Fin.Succ, None: () => stride == 0 ? Allocated(descriptor) : Linear(descriptor, stride))
-                    .Map(texture => new TextureLease(texture, shape, (returned, reusable) => Returned(allocation, returned, reusable)));
-        });
+    private Fin<TextureLease> Leased(TextureShape shape, MTLStorageMode storage, nuint stride = 0) {
+        using MTLTextureDescriptor descriptor = new() {
+            TextureType = MTLTextureType.k2D, PixelFormat = shape.Format, Width = (nuint)shape.Extent.Width, Height = (nuint)shape.Extent.Height, StorageMode = storage, Usage = shape.Usage,
+        };
+        SpareShape allocation = SpareShape.Of(descriptor, stride);
+        lock (_gate)
+            return _disposed ? Error.New(new ObjectDisposedException(nameof(TexturePool))) : Spare<IMTLTexture>(allocation)
+                .Match(Some: Fin.Succ, None: () => stride == 0 ? Allocated(descriptor) : Linear(descriptor, stride))
+                .Map(texture => new TextureLease(texture, shape, (returned, reusable) => Returned(allocation, returned, reusable)));
+    }
 
     private Fin<IMTLTexture> Linear(MTLTextureDescriptor descriptor, nuint stride) {
         using IMTLBuffer? storage = device.CreateBuffer(stride * descriptor.Height, MTLResourceOptions.HazardTrackingModeTracked);

@@ -63,6 +63,8 @@ install(TARGETS core EXPORT core FILE_SET HEADERS)
 ```
 
 - List headers in generator commands with `$<TARGET_PROPERTY:<target>,HEADER_SET_<set>>` and `COMMAND_EXPAND_LISTS`. Use `HEADER_SET` for `HEADERS`
+- Name every public and interface file set in the exported target's install rule. Install additional runtime files separately
+- Select generator inputs by role. Module maps select declarations for import, API notes refine them and linker rules control symbol visibility
 - For self-contained include checks, enable `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS` in a development preset
 - Target `all_verify_header_sets` compiles each header by itself in its usage contexts. Set a header's `LANGUAGE` when inference picks the wrong one
 
@@ -72,14 +74,15 @@ Swift imports C++ through Clang modules. Link the native target and match its la
 
 ```cmake
 project(<mixed_pkg> LANGUAGES CXX Swift)
+set(standard 26)
 add_library(core_cxx STATIC core.cpp)
 target_sources(core_cxx PUBLIC FILE_SET HEADERS FILES engine.hpp)
-target_compile_features(core_cxx PUBLIC cxx_std_26)
+target_compile_features(core_cxx PUBLIC cxx_std_${standard})
 set_target_properties(core_cxx PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(core_cxx INTERFACE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc -std=c++${standard}>")
 
 add_library(swift_bridge STATIC bridge.swift)
 target_compile_options(swift_bridge PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:-cxx-interoperability-mode=default>")
-target_compile_options(swift_bridge PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc -std=c++2d>")
 target_link_libraries(swift_bridge PRIVATE core_cxx)
 ```
 
@@ -140,7 +143,7 @@ Put shared inputs in hidden presets. Use visible presets to select configuration
 
 - Explicit fields override inherited fields. When parents define the same field, the first parent in `inherits` takes precedence
 - Set an inherited cache variable to `null` to omit it from a configure preset
-- Rerun `cmake --preset <name>` after editing configure presets. Build regeneration reads CMake inputs with the existing configure cache
+- `cmake --preset <name>` reads configure preset edits. Build regeneration reuses the existing configure cache
 - `$env{VAR}` reads the preset environment with fallback to the process. `$penv{VAR}` reads the process value even when the preset sets it
 - `errors.nonTargetDirective` catches directory-wide build directives such as `add_compile_options`
 

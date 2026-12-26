@@ -117,7 +117,7 @@ struct Glyph_outline {
                 return index >= opening.y && (entry & shader_glyph_entry_continued) != 0U ? held : crossed();
             },
             [](const Walk held) { return held.within; });
-        return Pixel_winding{walk.winding, 0U, 0U, 0U, float2(0.0F), float2(0.0F)}.area(vector_fill_rule_non_zero);
+        return Pixel_winding{.mean = walk.winding, .unsettled = 0U, .touching = 0U, .inner_ends = 0U, .directions = 0U}.area(vector_fill_rule_non_zero);
     }
 };
 

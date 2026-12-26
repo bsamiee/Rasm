@@ -1,11 +1,11 @@
 # [GRADING]
 
-Grades of materials, patterns, prints, films, effects, scenes and interface. Ten values, one scale, one procedure for every judge.
+Materials, patterns, prints, films, effects, scenes and interfaces use the same ten values. The evidence depends on the medium.
 
 Rules above all others:
 - Top of the scale is what the best photograph of the real thing shows, and a picture people want
-- Downloaded scans are opponents, never the top of the scale. The best of 11 graded reaches 6.0
-- Pictures are judged at full size. Thumbnails, reduced sheets and descriptions earn no grade
+- A scan can be the strongest available opponent. Its physical scale, resolution, lighting and relief determine what it can support
+- Inspect each whole and crop at native resolution. Read adjacent frames in timestamp order. Consecutive batches share a boundary frame
 - Eyes grade and numbers assist. No number passes a thing, and a number can stop one
 - Makers never grade their own work
 
@@ -19,7 +19,7 @@ world class = overall 9.5 or more, no value below 9.3, both judges agree, blind 
 - Values have no weights. Ten equal values and a lowest limit stop a strong value from paying for a weak one
 - `lowest value + 1` holds because a viewer believes a picture no longer than its worst place
 - One 9.3 needs one 10 beside eight 9.5 to pass
-- Every value gets a grade for every thing. Section 09 says what a value means where it seems not to apply
+- Every value needs enough evidence and independent ratings for a complete grade. Judges abstain where the pictures do not show the value
 - Grades with a required view missing are marked `provisional` and cannot pass
 - Cost per frame stands beside the grade and never moves it
 
@@ -29,11 +29,11 @@ A place is a spot in a picture that tells the made thing from the real one. Its 
 
 The brief lists the three sizes of a place with the moment each is found.
 
-The brief lists the grades from 10 to 1 with how the thing reads then, and the highest grade one, two or three places of a size leave a value. A grade above it is cut to it.
+The brief lists the grades from 10 to 1. The size of a convincing visible defect helps the judge choose the grade before attribution. A later diagnostic annotation cannot change the blind rating.
 
 - Half steps are allowed below 9. From 9 upward only `9`, `9.3`, `9.5` and `10` exist
 - Same place counts under one value, the one that owns its cause, once in each view it shows in
-- Places without a picture, a position and a size in millimeters do not count and lower nothing
+- Diagnostics name the displayed picture, position and size in pixels. The ledger adds source pixels and physical size when the frame supplies the conversion
 - Judges in doubt between two grades take the lower one and name the place
 
 ## [03]-[VALUES]
@@ -334,7 +334,7 @@ Pictures and crops:
 - Stills are 3840 × 3840 pixels. `pore` may be 1920 × 1920, as light resolves nothing finer
 - 1:1 means one picture pixel for one pixel of the judge's image. No picture is reduced or enlarged after rendering
 - Judges get at least five crops of 960 × 960 per still: four at places drawn by seed, one they choose
-- A pair is one image of 1920 × 960, two crops side by side. Images above 2000 pixels a side reach a judge reduced
+- A pair joins two equal-sized images at native resolution. A complete material comparison uses crops of at least 960 pixels per side
 - Whole stills reduced to 1920 serve the first impression and find large places alone
 - Bakes of 1 m at 2048, 4096 and 8192 texels are judged in crops at 1:1 texels, 0.49, 0.24 and 0.12 mm each
 - At a distance `d` an eye resolves `0.00029 · d`: 1.2 mm from 4 m, 0.29 mm from 1 m, 0.07 mm from 25 cm
@@ -370,94 +370,71 @@ Known limits of what is on disk:
 - Height and normal map that agree below 0.5 give false relief. `scene.py` then draws the set without displacement
 - Agreement above 0.5 can still give black halos and floating stones. Look for them before the pair is used
 
-## [06]-[JUDGING]
+## [06]-[STUDIES]
 
-### [06.1]-[JUDGES]
+Run `mahak CANDIDATE --reference OPPONENT` with paths to stills, films, ordered frame folders or capture manifests. A still without physical metadata permits a provisional visual comparison. Add `--kind` to select the rubric explicitly. The producer's manifest can describe the lighting, spans and camera views needed for deeper judgment.
 
-- Two judges per round. Neither made the thing, advised its maker or graded an earlier round of it
-- Two judges come from two model families where possible, as one family shares its errors
-- Judges see pictures, subject name, widths and this file. Maker, round, earlier grades, numbers and code stay hidden
-- Prints, patterns, interface and abstract effects take three judges, as people agree less on them than on natural things
+A capture manifest describes one subject. Paths are relative to the manifest. Give the candidate and the reference comparable captures under the same view, light, place, time and setting. Physical widths are in meters. Origins identify the top-left material coordinates where known. Elevation is in degrees. `form` describes the photographed panel or body. The source files should already use the intended display transform. Eight- and sixteen-bit stills are prepared as RGB display images. Straight alpha is shown over neutral gray. Supply separately composited references to compare different backgrounds. Films use FFmpeg and ffprobe installed on the machine running Mahak.
 
-### [06.2]-[ROUND]
-
-1. Program draws both sides at the texel size of the real one, checks them for void causes and builds the pairs with neutral file names
-2. Each judge names the substance of both wholes, before a word on what they show, and the spot it would step closer to
-3. Each judge sees 8 pairs of ours with the best photograph, then the same pairs with sides exchanged in new order
-4. For each pair the judge writes which one is real, which one is wanted, and when it was seen: at once, after a look, not at all
-5. Two pairs among them hold two photographs. One pair holds a known bad picture
-6. Judge learns which side is ours, then searches each view for places in a process of its own, the spot it asked for among them
-7. Judge grades the values each view shows, and the lowest view counts, held to what the places of all views leave
-8. Numbers are opened last. A number that contradicts a grade sends the judge back to the picture, never to the grade
-
-### [06.3]-[DECISION]
-
-- Judges who follow the side and not the picture in 3 or more of 8 exchanged pairs are replaced
-- Judges who name a place in a photograph pair, or miss the bad picture, are replaced
-- Judges who grade the sets of the family `calibration` more than 1.0 from their settled grade are replaced
-- Both judges within 0.5 below 9, or equal from 9 upward -> the lower grade counts
-- Wider apart, or one judge passes the thing and the other does not -> a third judge, and the median counts
-- First pairs of both judges make 16. Exchanged pairs test the judge and do not count
-- Most judges call ours another substance while they name the real one -> 3 at most, whatever the grades
-- Ours is told at once in 12 or more of 16 -> 6 at most. Told at all in 12 or more -> 8 at most, and no pass. Chance gives 12 once in 26
-- Ours is wanted over the opponent in fewer than 12 of 16 -> no pass
-- New round, new judges. A pass needs both judges of one round, never the best of two rounds
-
-### [06.4]-[RETURN]
-
-Judge writes one row per value, then the decision:
-
-```text
-value: Relief   grade: 6
-place: hand/raking, crop 3, x 412 y 655, 18 mm wide, large, also in grazing
-ours: joint is a dark line without depth
-photograph: joint lies 4 mm back, sand floor, torn lip on the upper brick
-cause: joint exists in color and is missing in height
+```json
+{
+  "name": "Yellow sandfaced brick arch",
+  "kind": "material",
+  "families": ["brick"],
+  "provenance": {
+    "route": "metal",
+    "producer": "material bake and viewport capture",
+    "revision": "build revision or artifact identity",
+    "specimen": "2.5 m yellow sandfaced arch",
+    "input": "arch design, seed, asset identifiers and field settings",
+    "renderer": "recorded renderer version",
+    "output_transform": "sRGB",
+    "settings": {"exposure": "recorded exposure"}
+  },
+  "captures": [
+    {"file": "arch.png", "view": "arm", "light": "overcast", "width": 1.0, "elevation": 90.0, "form": "panel"}
+  ]
+}
 ```
 
-- One row names the lowest place. Further places follow, worst first, at most five per value
-- `photograph` says what the real thing does there, with a size, share or angle a maker can aim for
-- Rows praise nothing and propose no code, preset or parameter
+Use `photograph` for a direct specimen capture, `scan` for a digitized surface and `metal`, `blender`, `rhino`, `swift` or `exchange` for the corresponding product output. Include the physical specimen or object, source revision, renderer, relevant design and output transform so the record can identify what was assessed. For a scan set read as maps, Mahak records the Cycles presentation separately from its source. The CPU-lowered shader route uses the selected shader source and a Cycles scene. It evaluates pointwise stages. Neighborhood-dependent weathering takes a native capture.
 
-Maker gets back:
-- Ten grades, the overall grade and every place with its marked crop
-- Three places to fix first: those of the lowest value, then those that lower the most values
-- What must stay: up to three things no judge could fault
-- Names, order and side answers of the judges stay with the lead
+### [06.1]-[BLIND]
 
-### [06.5]-[BRIEF]
+1. Each judge first receives unlabelled stills for material recognition.
+2. The judge receives equally presented anonymous pairs in shuffled order. Originals contribute to preference, and reference photographs permit discrimination. Exchanged sides and reference controls measure reliability.
+3. Each judge independently scores both anonymous sides against the same scale using the evidence for each view. The model cites a neutral picture and a visible observation for each score and abstains where the evidence is insufficient.
+4. Once the blind judgments are in, a separate task receives the labelled pictures and locates differences, strengths and likely causes after the blind ratings. Numerical measurements and diagnostic comments are open to the maker after the judgment.
 
-A judge is asked twice, each time in a fresh process beside the pictures and this file: once for the pair answers, and once, told which files are ours, for the ten rows. The brief of both questions and its tables are written from `grading.py` and `judges.py`, where views, lights, values and the scale stand once as the renderer reads them.
+Use `--judges none` to assemble this evidence for independent reviewers. The command prints the path of the private `kit.json`. Its sibling `blind` directory holds the individual tasks with their `question.txt`, derived `schema.json` and neutral images. Give each reviewer the tasks in order. The kit, source paths, earlier answers and side keys stay with the study owner.
 
-### [06.6]-[CONTROL]
+A new invocation opens a fresh study by default. Pass `--study NAME` to resume that study. Preparation of unchanged images can be reused across studies. Cached answers are scoped to the study, model, question and exact image bytes. The ledger retains study and source identities alongside the grades.
 
-Control is a gate before grading, as no single picture shows it:
-- Every control has a name of the trade, a unit and limits
-- Low, middle and high of each control give a believable thing, seen in `kin`. One broken end closes the gate
-- Another seed changes the place and not the kind
+### [06.2]-[DECISION]
 
-## [07]-[VOID]
+- Score each value using the weaker of two blind judges or the lower middle of a larger set. The lowest supported view counts for each judge. With two judges, disagreement over half a point below 9, or any disagreement at 9 and above, leaves the value provisional
+- Require two independent judges for materials, scenes and film, and three for effects, prints, patterns and interfaces. Both sides need comparable evidence for the required views, settings and scales. The ledger lists missing coverage
+- A complete study supplies eight distinct original comparisons per judge. Swaps and controls never contribute to the count. Preference must reach three quarters of the original comparisons
+- At least two judges must recognize the authentic reference before a majority calling the candidate a different substance can cap it at 3. Correct discrimination of an authentic reference in three quarters of original comparisons caps a grade at 6 if immediate or 8 after a look. A cap cannot pass
+- The numerical goal is 9.5 overall and at least 9.3 in each value. A passing study also needs the required calibrated judges, sufficient preference, agreement and complete evidence from one round
 
-Void things get no number. They go back and take no judge's time:
+### [06.3]-[RETURN]
 
-| [INDEX] | [CAUSE]                                                  | [FOUND_BY]                                     |
-| :-----: | :------------------------------------------------------- | :--------------------------------------------- |
-|  [01]   | Values not finite, black sheet, sheet missing            | `scene.py`, then an eye on `maps`              |
-|  [02]   | One flat color without relief, or subject not to be seen | `scene.py`, eye                                |
-|  [03]   | Width wrong by more than 5 percent                       | Known part: brick 215 or 240 mm, thread, coin  |
-|  [04]   | Different light, camera, exposure or tone curve in a pair | Gray card                                     |
-|  [05]   | Crop below 960 × 960, or enlarged or reduced             | File size against stated width                 |
-|  [06]   | Kit older than the code it grades                        | Commit in `kit.json`                           |
-|  [07]   | Judge saw maker, numbers or earlier grades               | Lead                                           |
-|  [08]   | Drawn by anything but the shipped shader and its own record: a copy of its formulas, a sketch in another language, another build | Program that draws writes source, route and digest into the kit |
-|  [09]   | Rows of one round drawn by different routes (Metal GPU, the shader's source on a processor) | Route in the kit, one route a round |
+The ledger records provenance, file identity, the independent ratings of both sides, missing evidence, preference and any cap. The archived kit holds the actual views, anonymous assignments and model answers. Labelled diagnostics record marked crops and source coordinates in the orientation shown by the source image.
 
-Void references are replaced, and ours is graded against the next one:
-- False relief: black halos, floating or swollen parts, worms on flat metal
-- Unlike subject: red brick beside yellow brick, a pebble face beside crushed stone, tartan beside open weave
-- Fewer texels than the crop has pixels, for Detail and Relief at that view
-- Shade or highlights baked into color, for Color, Relief and Shine
-- Photograph with background in the crop
+```text
+value: Relief
+place: hand/raking, crop 3, x 412 y 655, 18 mm wide
+candidate: joint is a dark line
+reference: joint lies 4 mm back, with a sand floor and torn lip above
+cause: the color map describes a recess absent from the relief
+```
+
+## [07]-[VOID AND OPEN EVIDENCE]
+
+A malformed or unreadable input is refused. A rendered result with unusable numeric fields can be void. A void has no score. An open study can retain supported ratings for the evidence it has. An unresolved reference, missing scale, absent view, insufficient agreement or uncalibrated judge leaves the result open or provisional.
+
+When the reference is a scan, inspect whether apparent relief comes from a displaced surface, normals or shading already in the color. Compare closer views only at native sampling density. A shot sampled sparsely in time can expose a defect, while continuous motion requires a sequence at a known cadence.
 
 ## [08]-[MEASURES]
 
@@ -512,7 +489,9 @@ All classes share the ten values, the scale and the rule for the overall grade. 
 
 Scenes are graded as film for the frame and as material for each thing the camera can reach. The lower overall grade counts.
 
-Views of the other classes:
+Set `setting` on each capture to identify its condition. Films use `skin`, `gray-ramp`, `point-light` and `moving-edge`. Effects use `black`, `gray`, `white` and `plate`. Prints use `sheet`, `10cm`, `1cm`, `1mm` and `tilted`, and patterns add `repeat`. Interfaces combine appearance, background and scale, as in `light-plain-1x` or `dark-busy-3x`. Scenes use `camera-path`, `establishing` and `subject`, with distinct `place` numbers for stills.
+
+Each medium has its own views.
 - Effects: whole run at 3840 × 2160 and 60 frames, stills at birth, peak and end, crops at 1:1, over black, gray, white and a real plate
 - Films: 8 s at 3840 × 2160, frames at 1:1, with skin, a gray ramp, a point lamp in the dark and a moving edge
 - Prints: sheet at 30 cm from the eye, 10 cm, 1 cm and 1 mm across, flat, tilted and raking
@@ -524,7 +503,11 @@ Photograph means a filmed effect, a frame from the camera and stock, a print und
 
 ## [10]-[CALIBRATION]
 
-Judges grade three rows of `calibration.md` before their first round, unseen, and compare. Differences above 1.0 are talked through on the picture. That file stays out of a round, as it holds earlier grades.
+To establish a scale for a particular model and medium, give it separate capture studies of independently assessed anchor specimens. Put the agreed values and their evidence citation in a manifest's `anchor` field. For example, `"anchor": {"source": "independent panel record", "values": {"C": 6.5, "R": 5.0}}`. Only score values the anchor actually demonstrates. The assignment and its settled values remain private.
+
+Record the anchor studies before the consequential comparison. Mahak reads at least three previously assessed specimens with distinct image identities for that model and kind from the same ledger. An absolute error above one point on any settled value disqualifies the judge. The settled values together must cover the ones being scored. The ledger reports calibration bias and error separately. It excludes both current sources from calibration.
+
+[Historical sheets](calibration.md) preserve the older visual study. Its labelled scores supply no live calibration.
 
 ## [11]-[SOURCES]
 

@@ -45,9 +45,14 @@ auto records(const limits::Subject& subject) -> std::vector<Held> {
     return subject.presets.empty() ? std::vector{Held{.preset = "every control at its least", .record = least}} : subject.presets | std::views::transform(read) | std::ranges::to<std::vector>();
 }
 
+auto subject_named(const std::string_view name) -> const limits::Subject& { return *std::ranges::find(limits::subjects(), name, &limits::Subject::name); }
+
+}
+
 // --- [LAWS]
 
-auto expect_bounded_at_limits(const limits::Subject& subject) -> void {
+auto limits::expect_bounded_at_limits(const std::string_view name) -> void {
+    const auto& subject = subject_named(name);
     struct Fault {
         limits::Outlier worst;
         std::set<std::string> presets;
@@ -107,7 +112,8 @@ auto expect_bounded_at_limits(const limits::Subject& subject) -> void {
     CHECK(faults.empty());
 }
 
-auto expect_return_past_limits(const limits::Subject& subject) -> void {
+auto limits::expect_return_past_limits(const std::string_view name) -> void {
+    const auto& subject = subject_named(name);
     const auto record = records(subject).front().record;
     std::size_t returned = 0;
     const auto entered = [&](const std::string& change, const std::vector<std::byte>& wrong) {
@@ -124,11 +130,3 @@ auto expect_return_past_limits(const limits::Subject& subject) -> void {
         [&](const std::size_t bytes) { entered(std::format("its record read {} bytes late", bytes), limits::shifted(record, bytes)); });
     CHECK(returned > 0U);
 }
-
-auto subject(const std::string_view name) -> const limits::Subject& { return *std::ranges::find(limits::subjects(), name, &limits::Subject::name); }
-
-}
-
-// --- [TESTS] ---------------------------------------------------------------------------
-
-#include CASES

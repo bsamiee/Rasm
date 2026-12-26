@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -13,7 +14,10 @@
 #include <expected>
 #include <format>
 #include <functional>
+#include <initializer_list>
+#include <memory>
 #include <new>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -29,13 +33,18 @@ namespace graphics::scheduling {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Cause : std::uint8_t { failed, invalid, missing, unsupported, out_of_memory, endless };
+enum class Cause : std::uint8_t { failed, invalid, missing, unsupported, out_of_memory, endless, diverged };
 
-enum class Fault : std::uint8_t { timeout = 2, hang = 3, submissions_refused = 4, out_of_memory = 8, display_delayed = 14 };
+enum class Fault : std::uint8_t { unknown, out_of_memory, timeout, submissions_refused };
 
 struct Failure {
     Cause cause;
     std::string message{};
+};
+
+struct Rule {
+    bool holds;
+    std::string_view reason;
 };
 
 template <typename... Arms>
@@ -43,13 +52,13 @@ struct Overloaded : Arms... {
     using Arms::operator()...;
 };
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-inline constexpr auto causes = std::to_underlying(Cause::endless) + 1UZ;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto aligned(std::size_t length, std::size_t alignment) -> std::size_t { return (length + alignment - 1U) / alignment * alignment; }
+// --- [ALIGNMENT]
+
+constexpr auto aligned(std::size_t length, std::size_t alignment) -> std::size_t { return std::saturating_add(length, (alignment - length % alignment) % alignment); }
+
+// --- [BOUNDARY_CONVERSIONS]
 
 inline auto text(NSString* _Nullable held) -> std::string_view {
     const char* const found = held.UTF8String;
@@ -77,24 +86,55 @@ auto filled(Object _Nullable object) -> std::optional<Object> {
 
 inline auto failure(Cause cause, std::string message) -> std::unexpected<Failure> { return std::unexpected{Failure{.cause = cause, .message = std::move(message)}}; }
 
-inline auto faults_of(NSError* _Nullable error) -> std::vector<NSInteger> {
-    std::vector<NSInteger> found{};
-    [error.underlyingErrors enumerateObjectsUsingBlock:[&](NSError* inner, NSUInteger, BOOL*) { found.append_range(faults_of(inner)); }];
-    return found.empty() && [error.domain isEqualToString:@"IOGPUCommandQueueErrorDomain"] ? std::vector{error.code} : found;
+inline auto drained(const std::expected<void, Failure>& submitted, const std::expected<void, Failure>& completed) -> std::expected<void, Failure> {
+    const auto both = [&] {
+        const auto& first = submitted.error();
+        const auto& last = completed.error();
+        return failure(first.cause == Cause::endless ? first.cause : last.cause, std::format("{}. While completing the work, {}", first.message, last.message));
+    };
+    const auto& outcome = submitted ? completed : submitted;
+    return !submitted && !completed ? both() : outcome;
+}
+
+inline auto valid(std::initializer_list<Rule> rules) -> std::expected<void, Failure> {
+    const auto* const broken = std::ranges::find(rules, false, &Rule::holds);
+    return broken != rules.end() ? failure(Cause::invalid, std::string{broken->reason}) : std::expected<void, Failure>{};
+}
+
+inline auto fault_of(NSError* _Nullable error) -> Fault {
+    const auto code = error.code;
+    const bool queue = [error.domain isEqualToString:MTL4CommandQueueErrorDomain];
+    const bool commands = [error.domain isEqualToString:MTLCommandBufferErrorDomain];
+    const bool driver = [error.domain isEqualToString:@"IOGPUCommandQueueErrorDomain"];
+    const bool revoked = (queue && code == MTL4CommandQueueErrorAccessRevoked) || (commands && code == MTLCommandBufferErrorAccessRevoked) || (driver && code == 4);
+    const bool stalled = (queue && code == MTL4CommandQueueErrorTimeout) || (commands && code == MTLCommandBufferErrorTimeout) || (driver && (code == 2 || code == 3 || code == 14));
+    const bool exhausted = (queue && code == MTL4CommandQueueErrorOutOfMemory) || (commands && code == MTLCommandBufferErrorOutOfMemory) || (driver && code == 8);
+    auto found = std::max({revoked ? Fault::submissions_refused : Fault::unknown, stalled ? Fault::timeout : Fault::unknown, exhausted ? Fault::out_of_memory : Fault::unknown});
+    [error.underlyingErrors enumerateObjectsUsingBlock:[&](NSError* inner, NSUInteger, BOOL*) { found = std::max(found, fault_of(inner)); }];
+    return found;
 }
 
 inline auto failure(NSError* _Nullable error, std::string_view subject, Cause cause = Cause::failed) -> std::unexpected<Failure> {
-    const auto faults = faults_of(error);
-    const auto met = [&](auto... kinds) { return (... || std::ranges::contains(faults, std::to_underlying(kinds))); };
-    const auto found = met(Fault::timeout, Fault::hang, Fault::display_delayed, Fault::submissions_refused) ? Cause::endless : met(Fault::out_of_memory) ? Cause::out_of_memory : cause;
-    const auto listed = faults.empty() ? std::string{} : std::format(" (GPU faults {})", faults);
-    return failure(found, error != nil ? std::format("{}: {}{}", subject, text(error.localizedDescription), listed) : std::string{subject});
+    const auto reason = [&] {
+        switch (fault_of(error)) {
+        case Fault::unknown:
+            return cause;
+        case Fault::out_of_memory:
+            return Cause::out_of_memory;
+        case Fault::timeout:
+        case Fault::submissions_refused:
+            return Cause::endless;
+        }
+    };
+    return failure(reason(), error != nil ? std::format("{}: {} ({} {})", subject, text(error.localizedDescription), text(error.domain), error.code) : std::string{subject});
 }
 
 template <typename Object>
 auto required(Object _Nullable made, NSError* _Nullable error, std::string_view subject, Cause cause = Cause::failed) -> std::expected<Object, Failure> {
     return made != nil ? std::expected<Object, Failure>{made} : failure(error, subject, cause);
 }
+
+// --- [TRAVERSAL]
 
 template <std::ranges::input_range Items, typename Step>
 auto each(Items&& items, Step step) -> std::invoke_result_t<Step&, std::ranges::range_reference_t<Items>> {
@@ -116,7 +156,7 @@ auto settled(State state, Step step) -> State {
     return state;
 }
 
-// --- [BOUNDARY]
+// --- [EXCEPTION_BOUNDARIES]
 
 template <std::invocable Operation>
 auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> try {
@@ -135,9 +175,21 @@ auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> tr
     return std::unexpected{Failure{.cause = Cause::failed}};
 }
 
-template <typename Error, typename Status>
-auto answered(std::optional<const Error* _Nullable&> error, std::expected<void, Failure> outcome, const std::array<Status, causes + 1U>& statuses) noexcept -> Status {
-    const auto status = outcome ? statuses.front() : statuses[std::to_underlying(outcome.error().cause) + 1U];
+template <std::invocable Operation>
+auto exclusive(std::atomic_flag& active, Operation operation) -> std::invoke_result_t<Operation> {
+    const auto perform = [&] {
+        constexpr auto release = [](std::atomic_flag* flag) static { flag->clear(std::memory_order_release); };
+        const std::unique_ptr<std::atomic_flag, decltype(release)> held{&active, release};
+        return contain(std::move(operation));
+    };
+    return active.test_and_set(std::memory_order_acquire) ? failure(Cause::invalid, "an active encoder cannot be reentered") : perform();
+}
+
+template <typename Error, typename Status, std::size_t Count>
+    requires(Count >= std::to_underlying(Cause::endless) + 2U)
+auto answered(std::optional<const Error* _Nullable&> error, std::expected<void, Failure> outcome, const std::array<Status, Count>& statuses) noexcept -> Status {
+    const auto index = outcome ? 0U : std::to_underlying(outcome.error().cause) + 1U;
+    const auto status = statuses[index < statuses.size() ? index : 1U];
     std::ranges::for_each(error, [&](const Error* _Nullable& into) { into = outcome ? nullptr : new(std::nothrow) Error{.status = status, .message = std::exchange(outcome.error().message, {})}; });
     return status;
 }

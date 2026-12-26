@@ -1,34 +1,46 @@
+import { Buffer } from 'node:buffer';
 import { existsSync } from 'node:fs';
-import { join, posix, relative } from 'node:path';
+import { basename, delimiter, dirname, extname, join, posix, resolve, sep } from 'node:path';
+import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { hashObject } from '@nx/devkit/internal';
+import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { ProcessInheritance } from '@rasm/process/inheritance';
 import { runProcess } from '@rasm/process/run';
-import { Array, Clock, Effect, FileSystem, Option, Schema, Stream, Struct } from 'effect';
+import { Array, Clock, Effect, FileSystem, Match, Option, Predicate, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { ContentStore } from '#/content-store';
 import { Includes } from '#/includes';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LANGUAGES = { h: 'c', c: 'c', hpp: 'cpp', cc: 'cpp', cpp: 'cpp', m: 'objective-c', mm: 'objective-cpp' } as const;
 const LEVELS = ['error', 'warning', 'notice', 'hint'] as const;
-const DATABASE = '.cache/.build/cmake/lint/compile_commands.json';
 const FRAME = /Content-Length: \d+\r\n\r\n/v;
-const SEARCH = /^-I(?<folder>.+)$/v;
-const UNIT = /\.(?:[cmo]|cc|cpp|cxx|mm)$/v;
+const DRIVER = [import.meta.url, import.meta.resolve('#/includes')].map((url) => hashFile(fileURLToPath(url)));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Commands = Schema.fromJsonString(Schema.Array(Schema.Struct({ directory: Schema.String, file: Schema.String, command: Schema.String })));
+const Source = Struct.Record(['directory', 'file'], Schema.String);
+const Commands = Schema.fromJsonString(Schema.Array(Schema.Union([Schema.Struct({ ...Source, arguments: Schema.NonEmptyArray(Schema.String) }), Schema.Struct({ ...Source, command: Schema.String })])));
+const Dependencies = Schema.Struct({ 'file-deps': Schema.Array(Schema.String) });
+const Scan = Schema.fromJsonString(Schema.Struct({ modules: Schema.Array(Dependencies), 'translation-units': Schema.NonEmptyArray(Schema.Struct({ commands: Schema.NonEmptyArray(Dependencies) })) }));
+const Position = Schema.Struct({ start: Schema.Struct({ line: Schema.Int, character: Schema.Int }) });
 const Published = Schema.fromJsonString(
     Schema.Struct({
         method: Schema.Literal('textDocument/publishDiagnostics'),
         params: Schema.Struct({
             uri: Schema.String,
-            diagnostics: Schema.Array(Schema.Struct({ range: Schema.Struct({ start: Schema.Struct({ line: Schema.Int, character: Schema.Int }) }), severity: Schema.optionalKey(Schema.Int), code: Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite])), message: Schema.String })),
+            version: Schema.optionalKey(Schema.Int),
+            diagnostics: Schema.Array(
+                Schema.Struct({
+                    range: Position,
+                    severity: Schema.optionalKey(Schema.Int),
+                    code: Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite])),
+                    message: Schema.String,
+                    relatedInformation: Schema.optionalKey(Schema.Array(Schema.Struct({ location: Schema.Struct({ uri: Schema.String, range: Position }), message: Schema.String }))),
+                }),
+            ),
         }),
     }),
 );
@@ -36,39 +48,48 @@ const Published = Schema.fromJsonString(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodePublished = Schema.decodeUnknownOption(Published);
+const decodeScan = Schema.decodeEffect(Scan);
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const framed = (method: string, params: object, id?: number) => {
     const body = encodeJson({ jsonrpc: '2.0', method, params, ...(id !== undefined && { id }) });
-    return `Content-Length: ${new TextEncoder().encode(body).length}\r\n\r\n${body}`;
+    return `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`;
 };
 
-const Clangd = Effect.fnUntraced(function* (root: string, configured: string = root) {
+const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
     const fs = yield* FileSystem.FileSystem;
     const { seat, remember } = yield* ContentStore(root);
     const { stdout } = yield* runProcess(['clangd', '--version'], { cwd: root });
-    const { stdout: listed } = yield* runProcess(['git', 'ls-files', '-co', '--exclude-standard', '--', ...Struct.keys(LANGUAGES).map((extension) => `*.${extension}`)], { cwd: root });
-    const text = Option.getOrElse(yield* NxWorkspace.readOptional(join(configured, DATABASE)), () => '[]').replaceAll(new RegExp(`${RegExp.escape(configured)}/(?!\\.(?:artifacts|cache)/)`, 'gv'), `${root}/`);
-    yield* configured === root ? Effect.void : Effect.andThen(fs.makeDirectory(join(root, DATABASE, '..'), { recursive: true }), fs.writeFileString(join(root, DATABASE), text));
-    const commands = new Map((yield* NxWorkspace.decode(Commands, DATABASE)(text)).map(({ file, command }) => [relative(root, file), command.replaceAll(`${root}/`, '').replaceAll(`${configured}/`, '')] as const));
-    const flags = Array.dedupe(
-        commands
-            .values()
-            .flatMap((command) => command.split(' ').filter((word) => !UNIT.test(word)))
-            .toArray(),
-    ).toSorted();
-    const search = flags.flatMap((flag) => SEARCH.exec(flag)?.groups?.['folder'] ?? []).filter(NxWorkspace.isContained);
-    const includes = Includes(root);
+    const { stdout: listed } = yield* runProcess(['git', 'ls-files', '-coz', '--exclude-standard', '--', ...Includes.extensions.map((extension) => `*.${extension}`)], { cwd: root });
+    const { roots, located } = new Includes({ root });
+    const workspace = new RegExp(`(?:${roots.map(RegExp.escape).join('|')})(?=[${RegExp.escape(sep + delimiter)}="']|$)`, 'gv');
+    const normalized = (word: string) => word.split(workspace);
+    const identity = [DRIVER, stdout, [...Includes.environment, 'CMAKE_SYSTEM_ENVIRONMENT_ID', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'].map((name) => UndefinedOr.map(process.env[name], normalized))];
+    const entries = yield* UndefinedOr.match(database, { onUndefined: () => Effect.succeed([]), onDefined: (path) => NxWorkspace.decodeFile(Commands, path, { root }) });
+    const commands = Map.groupBy(entries, ({ directory, file }) => located(resolve(root, directory, file)));
+    const shaders = commands.keys().filter((file) => extname(file) === '.metal');
+    const compiler = yield* Effect.cached(Effect.map(runProcess(['clang', '-print-prog-name=clang'], { cwd: root }), (result) => result.stdout.trim()));
+    const standalone = Effect.fnUntraced(function* (file: string, config?: string) {
+        const text = yield* UndefinedOr.match(config, { onUndefined: () => Effect.succeed(''), onDefined: (path) => fs.readFileString(join(root, path)) });
+        const flags = Array.fromIterable(String.linesIterator(text)).map(String.trim).filter(String.isNonEmpty);
+        return { directory: dirname(join(root, config ?? file)), flags: [yield* compiler, ...flags, '-c', join(root, file)] };
+    });
+    const scan = Effect.fnUntraced(function* (directory: string, flags: readonly string[]) {
+        const result = yield* runProcess(['nice', 'clang-scan-deps', '-j', '1', '-format=experimental-full', '--', ...flags], { cwd: directory });
+        const report = yield* decodeScan(result.stdout);
+        const inputs = [...report.modules, ...report['translation-units'].flatMap(Struct.get('commands'))];
+        return Array.dedupe(inputs.flatMap(Struct.get('file-deps')).filter((path) => !NxWorkspace.isStorePath(path)).map((path) => located(resolve(directory, path))));
+    }, Effect.option);
 
-    const diagnosed = Effect.fnUntraced(function* (file: string) {
+    const diagnosed = Effect.fnUntraced(function* (file: string, config?: string) {
         const uri = pathToFileURL(join(root, file)).href;
         const source = yield* fs.readFileString(join(root, file));
-        const languageId = Object.entries(LANGUAGES).find(([extension]) => file.endsWith(`.${extension}`))?.[1];
         const opening = [
             framed('initialize', { processId: null, rootUri: pathToFileURL(root).href, capabilities: { textDocument: { publishDiagnostics: { relatedInformation: true } } } }, 1),
             framed('initialized', {}),
-            framed('textDocument/didOpen', { textDocument: { uri, languageId, version: 1, text: source } }),
+            framed('textDocument/didOpen', { textDocument: { uri, languageId: Includes.language(file), version: 1, text: source } }),
         ].join('');
-        const handle = yield* ChildProcess.make('nice', ['clangd', '--query-driver=/usr/bin/clang', '-j=1', '--background-index=false', '--pch-storage=memory', '--log=error'], {
+        const databases = Array.fromNullishOr(config).map((path) => `--compile-commands-dir=${dirname(resolve(root, path))}`);
+        const handle = yield* ChildProcess.make('nice', ['clangd', ...databases, '--query-driver=/usr/bin/clang', '-j=1', '--background-index=false', '--pch-storage=memory', '--log=error'], {
             cwd: root,
             stdin: Stream.concat(Stream.encodeText(Stream.make(opening)), Stream.never),
             stderr: 'ignore',
@@ -82,25 +103,61 @@ const Clangd = Effect.fnUntraced(function* (root: string, configured: string = r
                 (told, piece) => told + piece,
             ),
             Stream.flatMap((told) => Stream.fromIterable(Array.getSomes(told.split(FRAME).map((body) => decodePublished(body))))),
-            Stream.filter(({ params: { uri: at } }) => fileURLToPath(at) === join(root, file)),
+            Stream.filter(({ params: { uri: at, version } }) => located(fileURLToPath(at)) === file && (version === undefined || version === 1)),
             Stream.runHead,
             Effect.flatMap((published) => Effect.fromOption(published, () => NxError.of({ _tag: 'Missing', expected: 'diagnostics from clangd' }, file))),
         );
-        return params.diagnostics.map(({ range: { start }, severity = 1, code, message }) => `${file}:${start.line + 1}:${start.character + 1}: ${LEVELS[severity - 1] ?? 'hint'}: ${message.split('\n', 1).join('')}${code === undefined ? '' : ` [${code}]`}\n`).join('');
+        return params.diagnostics
+            .flatMap(({ range: { start }, severity = 1, code, message, relatedInformation = [] }) => [
+                `${file}:${start.line + 1}:${start.character + 1}: ${LEVELS[severity - 1] ?? 'hint'}: ${message}${UndefinedOr.map(code, (value) => ` [${value}]`) ?? ''}\n`,
+                ...relatedInformation.map(
+                    ({
+                        location: {
+                            uri: at,
+                            range: { start: place },
+                        },
+                        message: detail,
+                    }) => `${located(fileURLToPath(at))}:${place.line + 1}:${place.character + 1}: notice: ${detail}\n`,
+                ),
+            ])
+            .join('');
     }, Effect.scoped);
 
     return {
-        files: listed.split('\n').filter((file) => file !== '' && existsSync(join(root, file))),
-        includes: (file: string) => includes(file, search),
-        diagnose: (file: string) =>
-            remember(hashObject([stdout, commands.get(file) ?? flags, file]), () =>
-                Effect.map(seat(Effect.all([Clock.currentTimeMillis, diagnosed(file)])), ([started, found]) => ({
-                    started,
-                    text: found,
-                    failed: found !== '',
-                    files: Option.some([...includes(file, search), ...['.clangd', ...NxWorkspace.ancestors(file).map((folder) => posix.join(folder, '.clang-tidy'))].filter((at) => existsSync(join(root, at)))]),
-                })),
-            ).pipe(Effect.map(({ text: found, reused }) => ({ file, text: found, reused }))),
+        files: Array.dedupe([...listed.split('\0'), ...shaders]).filter((file) => file !== '' && NxWorkspace.isContained(file) && existsSync(join(root, file))),
+        diagnose: Effect.fnUntraced(function* (file: string) {
+            const configs = NxWorkspace.ancestors(file)
+                .flatMap((folder) => ['.clangd', '.clang-tidy', 'compile_flags.txt'].map((name) => posix.join(folder, name)))
+                .filter((at) => existsSync(join(root, at)));
+            const rows = commands.get(file);
+            const config = UndefinedOr.match(rows, { onUndefined: () => configs.find((path) => basename(path) === 'compile_flags.txt'), onDefined: () => database });
+            const invocation = yield* UndefinedOr.match(rows, {
+                onUndefined: () => Effect.when(standalone(file, config), Effect.succeed(config !== undefined || database === undefined)).pipe(Effect.orElseSucceed(() => Option.none())),
+                onDefined: (candidates) => Option.liftPredicate(candidates, Predicate.isTupleOf(1)).pipe(
+                    Option.map(([row]) => Match.value(row).pipe(
+                        Match.when({ command: Match.string }, ({ command }) => Includes.parse(command)),
+                        Match.orElse((entry) => Effect.succeed(entry.arguments)),
+                        Effect.map((flags: readonly string[]) => ({ directory: resolve(root, row.directory), flags })),
+                    )),
+                    Effect.transposeOption,
+                    Effect.orElseSucceed(() => Option.none()),
+                ),
+            });
+            const read = diagnosed(file, config);
+            const report = yield* Option.match(invocation, {
+                onNone: () => Effect.map(seat(read), (text) => ({ text, reused: false })),
+                onSome: ({ directory, flags }) => remember(hashObject([identity, file, configs, located(directory), flags.map(normalized)]), () =>
+                    seat(Effect.gen(function* () {
+                        const started = yield* Clock.currentTimeMillis;
+                        const text = yield* read;
+                        const paths = yield* scan(directory, flags);
+                        const files = paths.pipe(Option.filter((dependencies) => dependencies.includes(file)), Option.map((dependencies) => [...dependencies, ...configs]));
+                        return { started, text, failed: text !== '', files };
+                    })),
+                ),
+            });
+            return { file, text: report.text, reused: report.reused };
+        }),
     };
 });
 

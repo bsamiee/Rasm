@@ -106,6 +106,10 @@ typedef enum rhino_history_action : uint32_t { rhino_history_action_command, rhi
 
 [[gnu::nothrow]] rhino_status rhino_history_result_update(void* results, int32_t index, const void* geometry, const void* _Nullable attributes);
 
+// --- [RECORDING]
+
+[[gnu::nothrow]] rhino_status rhino_history_hold_add(rhino_session* session, uint32_t document, rhino_handle* handle);
+
 #pragma clang assume_nonnull end
 
 #ifdef __cplusplus

@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <atomic>
 #include <concepts>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <type_traits>
 #include <utility>
 
@@ -21,18 +23,25 @@ namespace rhino::values {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename Callbacks>
-concept Releasing = std::is_trivially_copyable_v<Callbacks> && requires(const Callbacks& callbacks) {
+concept Callback_table = std::is_trivially_copyable_v<Callbacks> && requires(const Callbacks& callbacks) {
     { callbacks.released(callbacks.context) } -> std::same_as<void>;
     { callbacks.on != nullptr } -> std::same_as<bool>;
 };
 
-template <Releasing Callbacks>
+template <Callback_table Callbacks>
 class Registration {
 public:
-    explicit Registration(Callbacks callbacks)
-        : guard_{std::make_shared<Guard>(callbacks)} {}
+    explicit Registration(Callbacks callbacks, std::stop_token closing = {})
+        : state_{std::make_shared<State>(callbacks, std::move(closing))} {}
 
-    auto adopt() noexcept -> void { guard_->adopted.store(true, std::memory_order::relaxed); }
+    auto adopt() noexcept -> void { state_->ownership.store(Ownership::adopted, std::memory_order::release); }
+
+    auto retire() noexcept -> void {
+        auto owned = Ownership::adopted;
+        state_->ownership.compare_exchange_strong(owned, Ownership::retired, std::memory_order::release);
+    }
+
+    auto active() const noexcept -> bool { return state_->active(); }
 
     auto ask(const auto& event) const noexcept -> std::expected<void, Rhino_error> { return ask(&Callbacks::on, &event); }
 
@@ -46,21 +55,27 @@ public:
     }
 
 private:
-    struct Guard {
+    enum class Ownership : std::uint8_t { borrowed, adopted, retired };
+
+    struct State {
         Callbacks callbacks;
-        std::atomic<bool> adopted{};
+        std::stop_token closing;
+        std::atomic<Ownership> ownership{Ownership::borrowed};
 
-        explicit Guard(Callbacks held) noexcept
-            : callbacks{held} {}
+        State(Callbacks registered_callbacks, std::stop_token session) noexcept
+            : callbacks{registered_callbacks}, closing{std::move(session)} {}
 
-        Guard(Guard&&) = delete("only the final owner can release a callback");
-        auto operator=(Guard&&) -> Guard& = delete("only the final owner can release a callback");
+        auto active() const noexcept -> bool { return !closing.stop_requested() && ownership.load(std::memory_order::acquire) != Ownership::retired; }
 
-        ~Guard() noexcept {
-            const auto release = adopted.load(std::memory_order::relaxed) && callbacks.released != nullptr ? std::optional{std::bind_front(callbacks.released, callbacks.context)} : std::nullopt;
-            std::ranges::for_each(release, [](const auto& owed) static {
+        State(State&&) = delete("only the final owner can release a callback");
+        auto operator=(State&&) -> State& = delete("only the final owner can release a callback");
+
+        ~State() noexcept {
+            const bool owned = ownership.load(std::memory_order::acquire) != Ownership::borrowed && callbacks.released != nullptr;
+            const auto release_callback = owned ? std::optional{std::bind_front(callbacks.released, callbacks.context)} : std::nullopt;
+            std::ranges::for_each(release_callback, [](const auto& release) static {
                 const Protected_region region;
-                contain(owed);
+                contain(release);
             });
         }
     };
@@ -68,20 +83,23 @@ private:
     template <typename Call, typename... Args>
     auto dispatch(Call Callbacks::* member, auto finish, Args&&... args) const noexcept {
         const Protected_region region;
-        const auto pin = guard_;
-        const auto& callbacks = pin->callbacks;
+        const auto state = state_;
+        const auto& callbacks = state->callbacks;
         const auto call = callbacks.*member;
-        return unpooled_catch(finish, [&] { return std::invoke(finish, call != nullptr ? call(callbacks.context, std::forward<Args>(args)...) : rhino_status_declined); });
+        return unpooled_catch(finish, [&] {
+            const auto status = call != nullptr && state->active() ? call(callbacks.context, std::forward<Args>(args)...) : rhino_status_declined;
+            return std::invoke(finish, state->active() ? status : rhino_status_missing);
+        });
     }
 
-    std::shared_ptr<Guard> guard_;
+    std::shared_ptr<State> state_;
 };
 
-template <Releasing Callbacks>
-Registration(Callbacks) -> Registration<Callbacks>;
+template <Callback_table Callbacks>
+Registration(Callbacks, std::stop_token = {}) -> Registration<Callbacks>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto require_callbacks(const Releasing auto& callbacks) noexcept -> std::expected<void, Rhino_error> { return require(callbacks.on != nullptr, Rhino_error::invalid); }
+constexpr auto require_callbacks(const Callback_table auto& callbacks) noexcept -> std::expected<void, Rhino_error> { return require(callbacks.on != nullptr, Rhino_error::invalid); }
 
 }

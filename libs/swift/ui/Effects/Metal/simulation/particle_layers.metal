@@ -90,7 +90,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const float3 turn = metal::cross(axis, side);
     const float3 carried = cosine > -0.9999F ? side + turn + metal::cross(axis, turn) / (1.0F + cosine) : side;
     const float3 projected = safe_normalize(carried - tangent * metal::dot(carried, tangent));
-    return metal::any(projected != 0.0F) ? projected : ribbon_volume ? shading::across(tangent) : float3(-tangent.y, tangent.x, 0.0F);
+    return metal::any(projected != 0.0F) ? projected : ribbon_volume ? shading::orthogonal_tangent(tangent) : float3(-tangent.y, tangent.x, 0.0F);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

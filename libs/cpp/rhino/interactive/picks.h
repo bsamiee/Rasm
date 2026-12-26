@@ -76,6 +76,8 @@ typedef struct rhino_choice {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[[gnu::nothrow]] rhino_status rhino_pick_filter_register(rhino_session* session, const rhino_pick_filter* filter, rhino_pick_filter_callbacks callbacks, rhino_handle* handle);
+
 [[gnu::nothrow]] rhino_status rhino_object_choose(const rhino_choice_request* request, rhino_choice* choice);
 
 #pragma clang assume_nonnull end

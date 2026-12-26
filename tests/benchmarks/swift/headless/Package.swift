@@ -32,6 +32,6 @@ let package = Package(
             name: suite.name,
             dependencies: [.product(name: "Benchmark", package: "benchmark"), .product(name: "BenchmarkSupport", package: "BenchmarkSupport")]
                 + suite.products.map { .product(name: $0, package: workspaceIdentity) }, path: "Benchmarks/\(suite.name)", exclude: suite.exclude, resources: suite.resources,
-            swiftSettings: [.defaults, .unsafeFlags(["-Xcc", "-std=c2y", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])],
+            swiftSettings: [.defaults, .unsafeFlags(["-Xcc", "-std=c2y", "-Xcc", "-I\(workspace.appending(path: "libs/cpp").path(percentEncoded: false))", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-fatal_warnings"])], plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
     })

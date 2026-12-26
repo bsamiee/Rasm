@@ -55,7 +55,7 @@ public sealed class MaterialProgramTests : IDisposable {
         using TextureLease target = _encoder.Textures.Mapped(new TextureShape(extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite)).ThrowIfFail();
         MaterialBaking baking = s_flat with { Planes = [new(material_property.conductor, target.Texture)] };
         Vector4[] written = GC.AllocateArray<Vector4>(32 * 32, pinned: true);
-        await Expect.FailReasonAsync(Encoded(program, baking), MetalReason.Refused);
+        await Expect.FailReasonAsync(Encoded(program, baking), MetalReason.Invalid);
         await program.Bake(baking).RunAsync(token);
         target.Texture.ReplaceRegion(MTLRegion.Create2D(0, 0, 32, 32), 0, Marshal.UnsafeAddrOfPinnedArrayElement(written, 0), 32 * 16);
 
@@ -74,7 +74,7 @@ public sealed class MaterialProgramTests : IDisposable {
 
     [Fact]
     public async Task ControlsOutsideTheirLimitsAreRefusedByName() {
-        Fault<MetalReason> refused = await Expect.FailReasonAsync(MaterialProgram.Compiled(_library, _encoder.Textures, MaterialSurface.Of(s_authored with { ior = 9f })), MetalReason.Refused);
+        Fault<MetalReason> refused = await Expect.FailReasonAsync(MaterialProgram.Compiled(_library, _encoder.Textures, MaterialSurface.Of(s_authored with { ior = 9f })), MetalReason.Invalid);
 
         Assert.Contains(nameof(material_texture.ior), $"{refused.Inner}", StringComparison.Ordinal);
     }

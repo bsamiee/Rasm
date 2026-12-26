@@ -33,45 +33,63 @@ constexpr constant Rational<3U, 5U> mean_flake_trapped{
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Microflakes {
-    metal::float3x3 area;
-    metal::float3x3 inverse;
-    float determinant;
-    float roughness;
+    float3 diagonal;
+    float3 lower;
 
     static auto fibers(const metal::float3x3 directions, const float along) -> Microflakes {
         const float alpha = metal::clamp(along * along, slimmest_fiber * slimmest_fiber, 1.0F);
         const metal::float3x3 area = metal::float3x3(1.0F) - (1.0F - alpha * alpha) * directions;
-        const metal::float3x3 cofactors(metal::cross(area[1], area[2]), metal::cross(area[2], area[0]), metal::cross(area[0], area[1]));
-        const float determinant = metal::dot(area[0], cofactors[0]);
-        return {area, cofactors * (1.0F / determinant), determinant, metal::sqrt(metal::sqrt(area[2].z))};
+        const float l00 = metal::sqrt(area[0].x);
+        const float2 lower_column = area[0].yz / l00;
+        const float l11 = metal::sqrt(metal::fma(-lower_column.x, lower_column.x, area[1].y));
+        const float l21 = metal::fma(-lower_column.x, lower_column.y, area[1].z) / l11;
+        const float l22 = metal::sqrt(metal::fma(-l21, l21, metal::fma(-lower_column.y, lower_column.y, area[2].z)));
+        return {float3(l00, l11, l22), float3(lower_column, l21)};
     }
 
     static auto upright(const float roughness) -> Microflakes { return fibers(metal::float3x3(float3(0.0F), float3(0.0F), float3(0.0F, 0.0F, 1.0F)), roughness); }
 
-    auto projected_area(const float3 direction) const -> float { return metal::sqrt(metal::dot(direction, area * direction)); }
+    auto projected_area(const float3 direction) const -> float { return metal::length(diagonal * direction + float3(metal::dot(lower.xy, direction.yz), lower.z * direction.z, 0.0F)); }
 
-    auto distribution(const float3 half_vector) const -> float {
-        const float quadratic = metal::dot(half_vector, inverse * half_vector);
-        return M_1_PI_F / (metal::sqrt(determinant) * quadratic * quadratic);
+    auto upright_area_squared() const -> float { return metal::dot(lower.yz, lower.yz) + diagonal.z * diagonal.z; }
+
+    auto incidence(const float3 direction) const -> float {
+        const float area = projected_area(direction);
+        return metal::saturate(direction.z * metal::rsqrt(metal::fma(1.0F - upright_area_squared(), direction.z * direction.z, area * area)));
     }
 
-    auto reflected(const float cosine) const -> float { return rational(flake_reflected, float3(cosine, roughness, 0.0F)); }
+    auto roughness() const -> float { return metal::sqrt(metal::sqrt(upright_area_squared())); }
 
-    auto reflected() const -> float { return rational(mean_flake_reflected, float3(0.0F, roughness, 0.0F)); }
+    auto distribution(const float3 half_vector) const -> float {
+        const float x = half_vector.x / diagonal.x;
+        const float y = metal::fma(-x, lower.x, half_vector.y) / diagonal.y;
+        const float z = (half_vector.z - metal::dot(float2(x, y), lower.yz)) / diagonal.z;
+        const float quadratic = metal::length_squared(float3(x, y, z));
+        return M_1_PI_F / (diagonal.x * diagonal.y * diagonal.z * quadratic * quadratic);
+    }
 
-    auto repeated(const float cosine) const -> float { return metal::min(rational(flake_repeated, float3(cosine, roughness, 0.0F)), reflected(cosine)); }
+    auto reflected(const float cosine) const -> float { return rational(flake_reflected, float3(cosine, roughness(), 0.0F)); }
 
-    auto repeated() const -> float { return rational(mean_flake_repeated, float3(0.0F, roughness, 0.0F)); }
+    auto reflected(const float3 direction) const -> float { return reflected(incidence(direction)); }
 
-    auto trapped(const float alpha_beneath, const float cosine) const -> float { return rational(flake_trapped, float3(cosine, roughness, alpha_beneath)); }
+    auto reflected() const -> float { return rational(mean_flake_reflected, float3(0.0F, roughness(), 0.0F)); }
 
-    auto trapped(const float alpha_beneath) const -> float { return rational(mean_flake_trapped, float3(0.0F, roughness, alpha_beneath)); }
+    auto repeated(const float cosine) const -> float { return metal::min(rational(flake_repeated, float3(cosine, roughness(), 0.0F)), reflected(cosine)); }
+
+    auto repeated() const -> float { return rational(mean_flake_repeated, float3(0.0F, roughness(), 0.0F)); }
+
+    auto trapped(const float alpha_beneath, const float cosine) const -> float { return rational(flake_trapped, float3(cosine, roughness(), alpha_beneath)); }
+
+    auto trapped(const float alpha_beneath, const float3 direction) const -> float { return trapped(alpha_beneath, incidence(direction)); }
+
+    auto trapped(const float alpha_beneath) const -> float { return rational(mean_flake_trapped, float3(0.0F, roughness(), alpha_beneath)); }
 
     auto operator()(const float3 view, const float3 light) const -> float {
         const auto facing = [&] {
-            const float depth = projected_area(view) / view.z + projected_area(light) / light.z;
-            const float single = 0.25F * distribution(safe_normalize(view + light)) * (1.0F - metal::exp(-depth)) / (depth * view.z);
-            return metal::fma(M_1_PI_F * light.z / repeated(), repeated(view.z) * repeated(light.z), single);
+            const float projected = projected_area(view) * light.z + projected_area(light) * view.z;
+            const float depth = projected / (view.z * light.z);
+            const float single = 0.25F * distribution(safe_normalize(view + light)) * removed_share(depth) * (light.z / projected);
+            return metal::fma(M_1_PI_F * light.z / repeated(), repeated(incidence(view)) * repeated(incidence(light)), single);
         };
         return view.z > 0.0F && light.z > 0.0F ? facing() : 0.0F;
     }

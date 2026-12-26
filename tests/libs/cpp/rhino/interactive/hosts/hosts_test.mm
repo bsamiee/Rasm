@@ -6,7 +6,6 @@
 #include "rhino/interactive/hosts/attachments.h"
 #include "rhino/interactive/lists.h"
 #include "rhino/library_session.hpp"
-#include "rhino/session/display.h"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/identities.h"

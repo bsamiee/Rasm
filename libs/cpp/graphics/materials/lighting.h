@@ -1,20 +1,20 @@
 #pragma once
 
-#include "../shading/fiber.h"
-#include "../shading/lights.h"
-#include "../shading/parameter.h"
-#include "../shading/primitives.h"
+#include "graphics/shading/fiber.h"
+#include "graphics/shading/lights.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 #include "texel.h"
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { material_most_bounces = 64, material_most_scatterings = 256, material_path_steps = 16, material_stored_paths = 1U << 19U, material_look_lamps = 3 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
-#endif
 
 #ifdef __METAL_VERSION__
 typedef metal::texture2d_array<float, metal::access::sample> metal_layered_texture;
@@ -33,7 +33,8 @@ typedef enum __attribute__((flag_enum)) material_path_state : uint32_t {
     material_path_state_ended = 0U,
     material_path_state_alive = 1U << 0U,
     material_path_state_buried = 1U << 1U,
-    material_path_state_scattered = 1U << 2U
+    material_path_state_scattered = 1U << 2U,
+    material_path_state_dispersed = 1U << 3U
 } material_path_state;
 
 typedef enum material_ray : uint32_t { material_ray_path, material_ray_shadow, material_ray_kinds } material_ray;
@@ -130,12 +131,6 @@ typedef struct material_view {
     uint32_t round MEANING("Dispatches this sample already took");
     uint32_t rounds MEANING("Dispatches the sample may take");
 } material_view;
-
-typedef struct material_survey {
-    material_texel texel MEANING("Rows of the first texel");
-    uint32_t varying MEANING("Bit of every row another texel differs in");
-    uint32_t reserved[3];
-} material_survey;
 
 static_assert(sizeof(material_relief) == 80U && alignof(material_relief) == 4U);
 static_assert(sizeof(material_vertex) == 44U && alignof(material_vertex) == 4U);

@@ -54,25 +54,14 @@ static_assert(sizeof(metal_local_light) == 48U && __builtin_offsetof(metal_local
 #ifdef __METAL_VERSION__
 namespace shading {
 
-template <typename T>
-static inline auto survival_integral(const T depth, const T transmission) -> T {
-    const T shallow = metal::fma(depth, metal::fma(depth, T(1.0F / 6.0F), T(-0.5F)), T(1.0F));
-    const T thick = (T(1.0F) - transmission) / metal::max(depth, T(FLT_MIN));
-    return metal::select(thick, shallow, depth < T(0.01F));
-}
-
-template <typename T>
-static inline auto survival_integral(const T depth) -> T {
-    return survival_integral(depth, T(metal::exp(-depth)));
-}
-
-static inline auto absorbed_moments(const float depth) -> float2 {
+static inline auto absorbed_moments(const float3 depth, const float3 transmission, const float3 entering) -> float2 {
     constexpr float shallowest = 0.05F;
-    const float transmission = metal::exp(-depth);
-    const float survived = survival_integral(depth, transmission) - transmission;
-    const float2 shallow = depth * metal::fma(depth, metal::fma(depth, float2(1.0F / 8.0F, 1.0F / 10.0F), float2(-1.0F / 3.0F, -1.0F / 4.0F)), float2(1.0F / 2.0F, 1.0F / 3.0F));
-    const float2 thick(survived, 2.0F * survived / metal::max(depth, FLT_MIN) - transmission);
-    return metal::select(thick, shallow, depth < shallowest);
+    const float3 survived = survival_integral(depth, transmission) - transmission;
+    const auto moment = [&](const float order, const float3 thick) {
+        const float3 shallow = depth * (1.0F / (order + 1.0F) - depth * (1.0F / (order + 2.0F) - 0.5F * depth / (order + 3.0F)));
+        return channel_mean(entering * metal::select(thick, shallow, depth < shallowest));
+    };
+    return float2(moment(1.0F, survived), moment(2.0F, 2.0F * survived / metal::max(depth, FLT_MIN) - transmission));
 }
 
 struct Ray_interval {
@@ -89,7 +78,7 @@ struct Ray_path {
 
     auto length() const -> float { return near.length() + far.length(); }
 
-    auto at(const float travelled) const -> float { return travelled < near.length() ? near.first + travelled : far.first + (travelled - near.length()); }
+    auto at(const float travelled) const -> float { return travelled < near.length() || far.length() == 0.0F ? near.first + travelled : far.first + (travelled - near.length()); }
 };
 
 struct Segment {
@@ -100,7 +89,9 @@ struct Segment {
     float3 depth = float3(0.0F);
     float draw = 0.0F;
 
-    auto attenuated(const float3 rate = float3(1.0F)) const -> float3 { return width * metal::exp(-rate * before) * survival_integral(rate * depth); }
+    auto attenuated(const float3 rate = float3(1.0F), const float3 incident = float3(0.0F)) const -> float3 {
+        return width * metal::exp(-rate * (before + incident)) * survival_integral(rate * depth);
+    }
 
     auto within(const float share) const -> Segment {
         return {.first = metal::fma(share, width, first), .place = metal::fma(share, width, first), .before = metal::fma(depth, share, before), .draw = draw};
@@ -118,7 +109,7 @@ struct Transported {
 
     auto over(const float3 background) const -> float3 { return radiance + transmission * background; }
 
-    auto opacity() const -> float { return 1.0F - channel_mean(transmission); }
+    auto opacity() const -> float { return channel_mean(1.0F - transmission); }
 
     auto distance() const -> float2 { return safe_div(moments, float2(opacity()), float2(INFINITY)); }
 };
@@ -142,11 +133,11 @@ struct Traversal {
         const auto crossed = [&] {
             const Segment segment{first, width, place, depth, taken, draw};
             const float3 passed = metal::exp(-taken);
-            const float opacity = 1.0F - channel_mean(passed);
-            const float2 inside = absorbed_moments(channel_mean(taken)) * float2(width, width * width);
+            const float opacity = channel_mean(light.transmission * removed_share(taken, passed));
+            const float2 inside = absorbed_moments(taken, passed, light.transmission) * float2(width, width * width);
             const float2 moments(metal::fma(first, opacity, inside.x), first * metal::fma(first, opacity, 2.0F * inside.x) + inside.y);
             const float3 arriving = medium.emission * segment.attenuated() + source(medium, segment);
-            return Traversal{{light.radiance + arriving, light.transmission * passed, light.moments + channel_mean(light.transmission) * moments}, depth + taken};
+            return Traversal{{light.radiance + arriving, light.transmission * passed, light.moments + moments}, depth + taken};
         };
         return metal::any(taken > 0.0F) || metal::any(medium.emission > 0.0F) ? crossed() : *this;
     }
@@ -188,7 +179,7 @@ static inline auto surface_distance(const metal_depth_view view, const Ray sight
     return metal::is_null_texture(depth) ? INFINITY : view.depth(float4(depth.read(pixel)).x) / along;
 }
 
-// --- [SPACING]
+// --- [STEP_DISTRIBUTIONS]
 
 static inline auto step_edge(const float share, const float growth, const float focus = 0.0F) -> float {
     const float away = share - focus;
@@ -209,7 +200,7 @@ static inline auto exponential_depth(const float extinction, const float origin,
     return extinction > 0.0F && length > 0.0F ? metal::precise::exp(metal::precise::log(extinction) + metal::precise::log(reach) - origin - densest) : 0.0F;
 }
 
-// --- [SPREADING]
+// --- [PHASE_SCATTERING]
 
 struct Diffusion {
     float3 transport;
@@ -277,13 +268,13 @@ static inline auto point_glow(const Diffusion diffusion, const Optical_depths de
 template <typename Phase, typename Glow>
 static inline auto scattered_toward(
     const Phase phase, const Diffusion diffusion, const Optical_depths depths, const float cosine, const uint octaves, const Glow glow, const Segment segment = Segment{}) -> float3 {
-    const Steps<metal_march_most_octaves> steps(octaves);
-    const auto carried = [&](const float3 rate) { return metal::exp(-rate * depths.toward) * segment.attenuated(rate); };
+    const auto carried = [&](const float3 rate) { return segment.attenuated(rate, depths.toward); };
     const float3 direct = carried(float3(1.0F));
-    const float3 asymmetry = metal::max(phase.asymmetry(), 0.0F);
-    const float3 ratio = metal::powr(diffusion.transport, float3(1.0F / float(metal::max(steps.count, 1U))));
     const metal::float3x3 once(direct, direct * phase(cosine), float3(1.0F));
+    const Steps<metal_march_most_octaves> steps(octaves);
     const auto diffused = [&] {
+        const float3 asymmetry = metal::max(phase.asymmetry(), 0.0F);
+        const float3 ratio = metal::powr(diffusion.transport, float3(1.0F / float(steps.count)));
         const metal::float3x3 spread = fold(steps, once, [&](const uint, const metal::float3x3 held) {
             const float3 rate = held[2] * ratio;
             const float3 passed = carried(rate);
@@ -291,7 +282,7 @@ static inline auto scattered_toward(
         });
         return spread[1] + isotropic_phase * diffusion.redirected * segment.attenuated(diffusion.transport) * glow();
     };
-    return depths.visible > 0.0F ? depths.visible * (octaves > 0U ? diffused() : once[1]) : float3(0.0F);
+    return depths.visible > 0.0F ? depths.visible * (steps.count > 0U ? diffused() : once[1]) : float3(0.0F);
 }
 
 // --- [LIGHTS]
@@ -369,7 +360,7 @@ static inline auto daylit(const Ray view, const Phase phase, const uint octaves,
     };
 }
 
-// --- [MARCHING]
+// --- [RAY_MARCHING]
 
 template <uint Most, typename State, typename Step, typename... Continue>
 static inline auto marched(const Ray_path path, const Steps<Most> steps, const float growth, const float offset, const State initial, const Step step, const Continue... continuing) -> State {

@@ -118,6 +118,9 @@ internal sealed class ShellReader(Compilation compilation, ShellOptions options,
         => [.. owners.SelectMany(static owner => owner.GetMembers().OfType<IMethodSymbol>())
             .Where(static method => method is { MethodKind: MethodKind.Ordinary, IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsVoid: false })];
 
+    private static bool CallableWithoutArguments(IMethodSymbol method)
+        => method.Parameters.All(static parameter => parameter.IsOptional || parameter.IsParams);
+
     private IEnumerable<Match> Matches(ImmutableArray<INamedTypeSymbol> types, ImmutableArray<IMethodSymbol> methods)
         => methods.IsEmpty ? [] : types.Select(type => {
             token.ThrowIfCancellationRequested();
@@ -134,7 +137,7 @@ internal sealed class ShellReader(Compilation compilation, ShellOptions options,
 
     private ImmutableArray<Family> Families(IEnumerable<IMethodSymbol> operations, ImmutableArray<INamedTypeSymbol> candidates) {
         ImmutableArray<IGrouping<ITypeSymbol, IMethodSymbol>> groups = [
-            .. operations.Where(static method => method.Parameters.IsEmpty)
+            .. operations.Where(CallableWithoutArguments)
                 .GroupBy<IMethodSymbol, ITypeSymbol>(static method => method.ReturnType, SymbolEqualityComparer.Default)
                 .OrderBy(static group => Spelling.Name(group.Key), StringComparer.Ordinal),
         ];
@@ -271,8 +274,7 @@ internal sealed class ShellReader(Compilation compilation, ShellOptions options,
             _ => method.Parameters[0].Type switch {
                 not INamedTypeSymbol { TypeKind: TypeKind.Class, IsSealed: false, IsStatic: false, IsRecord: false } => $"Host {Spelling.Name(method.Parameters[0].Type)} must be an inheritable class",
                 INamedTypeSymbol host when !Public(host) => $"Host {Spelling.Name(host)} must be publicly accessible",
-                INamedTypeSymbol host when !host.InstanceConstructors.Any(constructor => HostSurface.Visible(compilation, constructor)
-                    && constructor.Parameters.All(static parameter => parameter.IsOptional || parameter.IsParams))
+                INamedTypeSymbol host when !host.InstanceConstructors.Any(constructor => HostSurface.Visible(compilation, constructor) && CallableWithoutArguments(constructor))
                     => $"Host {Spelling.Name(host)} must have an accessible constructor callable without arguments",
                 _ => null,
             },

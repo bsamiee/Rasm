@@ -18,10 +18,13 @@ filter=(jq -L "${folder}")
     realpath -- "$@"
     echo graphics/shading/substances.h
 } | sed 's/.*/#include "&"/' >"${work}/stages.h"
-"${compiler[@]}" -nostdlibinc -fsyntax-only -Xclang -ast-dump=json "${work}/stages.h" >"${work}/declarations.json"
-"${compiler[@]}" -nostdlibinc -MM -MT stages "${work}/stages.h" >"${work}/headers"
-tr -s '\\ ' '\n' <"${work}/headers" | sed -n 's|/[^/]*\.h$||p' | xargs realpath | sort -u >"${work}/folders"
-xargs -I{} find {} -maxdepth 1 -name '*.json' <"${work}/folders" >"${work}/documents"
+"${compiler[@]}" -nostdlibinc -H -fsyntax-only -Xclang -ast-dump=json "${work}/stages.h" >"${work}/declarations.json" 2>"${work}/headers" || {
+    cat -- "${work}/headers" >&2
+    exit 1
+}
+sed -nE 's|^\.+ (.*)/[^/]+\.h$|\1|p' "${work}/headers" | LC_ALL=C sort -u >"${work}/folders"
+mapfile -t folders <"${work}/folders"
+find "${folders[@]}" -maxdepth 1 -type f -name '*.json' -exec realpath -- {} + | LC_ALL=C sort -u >"${work}/documents"
 mapfile -t documents <"${work}/documents"
 jq -c 'del(."$schema")' "${documents[@]:-/dev/null}" >"${work}/documents.json"
 digest=$(cat -- "${INTERFACE_DIGEST:-/dev/null}")

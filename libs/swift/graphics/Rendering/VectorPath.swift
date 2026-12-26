@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Algorithms
 internal import MemberwiseInit
 public import ShadingLayout
 public import VectorLayout
@@ -12,6 +13,12 @@ public enum VectorSegment: Equatable, Sendable {
 }
 
 extension VectorSegment {
+    var endpoints: (start: SIMD2<Float>, end: SIMD2<Float>) {
+        switch self {
+        case .line(let start, let end), .quadratic(let start, _, let end), .cubic(let start, _, _, let end): (start, end)
+        }
+    }
+
     var controls: [SIMD2<Float>] {
         switch self {
         case .line(let start, let end): [start, start + (end - start) / 3, end + (start - end) / 3, end]
@@ -21,7 +28,11 @@ extension VectorSegment {
     }
 
     public static func contours(of path: CGPath, transform: CGAffineTransform = .identity, closingOpenSubpaths: Bool = false) -> [[Self]] {
-        var contours: [[Self]] = []
+        subpaths(of: path, transform: transform, closingOpenSubpaths: closingOpenSubpaths).map(\.closedSegments)
+    }
+
+    public static func subpaths(of path: CGPath, transform: CGAffineTransform = .identity, closingOpenSubpaths: Bool = false) -> [VectorSubpath] {
+        var contours: [VectorSubpath] = []
         var segments: [Self] = []
         var start = SIMD2<Float>.zero
         var cursor = start
@@ -29,8 +40,7 @@ extension VectorSegment {
             switch segments.isEmpty {
             case true: ()
             case false:
-                let close = (closed || closingOpenSubpaths) && cursor != start
-                contours.append(close ? segments + [.line(cursor, start)] : segments)
+                contours.append(VectorSubpath(segments: segments, closed: closed || closingOpenSubpaths))
                 segments = []
             }
         }
@@ -68,24 +78,48 @@ extension VectorSegment {
         return contours
     }
 
-    fileprivate static func filled(_ path: CGPath, rule: VectorFillRule, transform: CGAffineTransform) -> [Self] {
+    fileprivate static func filled(_ path: CGPath, rule: VectorFillRule, transform: CGAffineTransform) -> [VectorSubpath] {
         func placed() -> CGPath {
             let placed = CGMutablePath()
             placed.addPath(path, transform: transform)
             return placed
         }
         let local = transform.isIdentity ? path : placed()
-        return contours(of: local.normalized(using: rule == .evenOdd ? .evenOdd : .winding), closingOpenSubpaths: true).flatMap(\.self)
+        return subpaths(of: local.normalized(using: rule == .evenOdd ? .evenOdd : .winding), closingOpenSubpaths: true)
+    }
+}
+
+@MemberwiseInit(.public) public struct VectorSubpath: Equatable, Sendable {
+    public let segments: [VectorSegment]
+    public let closed: Bool
+
+    var closedSegments: [VectorSegment] {
+        switch (closed, segments.first?.endpoints.start, segments.last?.endpoints.end) {
+        case (true, let start?, let end?) where start != end: segments + [.line(end, start)]
+        default: segments
+        }
+    }
+
+    static func inferred(_ segments: [VectorSegment]) -> [Self] {
+        segments.chunked { previous, next in previous.endpoints.end == next.endpoints.start }.map { chunk in
+            Self(segments: Array(chunk), closed: chunk.first?.endpoints.start == chunk.last?.endpoints.end)
+        }
     }
 }
 
 public struct VectorClip: Equatable, Sendable {
-    public let segments: [VectorSegment]
+    public let subpaths: [VectorSubpath]
     public let fillRule: VectorFillRule
     public let opacity: Float
 
+    public var segments: [VectorSegment] { subpaths.flatMap(\.closedSegments) }
+
     public init(segments: [VectorSegment], fillRule: VectorFillRule = .nonZero, opacity: Float = 1) {
-        self.segments = segments
+        self.init(subpaths: VectorSubpath.inferred(segments), fillRule: fillRule, opacity: opacity)
+    }
+
+    public init(subpaths: [VectorSubpath], fillRule: VectorFillRule = .nonZero, opacity: Float = 1) {
+        self.subpaths = subpaths
         self.fillRule = fillRule
         self.opacity = opacity.isFinite ? min(max(opacity, 0), 1) : 0
     }
@@ -93,7 +127,7 @@ public struct VectorClip: Equatable, Sendable {
 
 extension VectorClip {
     public init(_ path: CGPath, fillRule: VectorFillRule = .nonZero, opacity: Float = 1, transform: CGAffineTransform = .identity) {
-        self.init(segments: VectorSegment.filled(path, rule: fillRule, transform: transform), fillRule: fillRule, opacity: opacity)
+        self.init(subpaths: VectorSegment.filled(path, rule: fillRule, transform: transform), fillRule: fillRule, opacity: opacity)
     }
 }
 
@@ -122,7 +156,7 @@ extension VectorClip {
 }
 
 public struct VectorPath: Equatable, Sendable {
-    public let segments: [VectorSegment]
+    public let subpaths: [VectorSubpath]
     public let fillColor: SIMD4<Float>
     public let strokeColor: SIMD4<Float>
     public let strokeWidth: Float
@@ -132,11 +166,22 @@ public struct VectorPath: Equatable, Sendable {
     public let blendMode: ShaderBlendMode
     public let clips: [VectorClip]
 
+    public var segments: [VectorSegment] { subpaths.flatMap(\.closedSegments) }
+
     public init(
         segments: [VectorSegment], fillColor: SIMD4<Float>, strokeColor: SIMD4<Float> = .zero, strokeWidth: Float = 0, strokeWidthUnit: VectorLengthUnit = .pixels,
         strokeStyle: VectorStrokeStyle = .standard, fillRule: VectorFillRule = .nonZero, blendMode: ShaderBlendMode = .normal, clips: [VectorClip] = []
     ) {
-        self.segments = segments
+        self.init(
+            subpaths: VectorSubpath.inferred(segments), fillColor: fillColor, strokeColor: strokeColor, strokeWidth: strokeWidth, strokeWidthUnit: strokeWidthUnit,
+            strokeStyle: strokeStyle, fillRule: fillRule, blendMode: blendMode, clips: clips)
+    }
+
+    public init(
+        subpaths: [VectorSubpath], fillColor: SIMD4<Float>, strokeColor: SIMD4<Float> = .zero, strokeWidth: Float = 0, strokeWidthUnit: VectorLengthUnit = .pixels,
+        strokeStyle: VectorStrokeStyle = .standard, fillRule: VectorFillRule = .nonZero, blendMode: ShaderBlendMode = .normal, clips: [VectorClip] = []
+    ) {
+        self.subpaths = subpaths
         self.fillColor = fillColor
         self.strokeColor = strokeColor
         self.strokeWidth = strokeWidth
@@ -150,7 +195,7 @@ public struct VectorPath: Equatable, Sendable {
 
 extension VectorPath {
     public init(_ path: CGPath, fillColor: SIMD4<Float>, fillRule: VectorFillRule = .nonZero, blendMode: ShaderBlendMode = .normal, clips: [VectorClip] = [], transform: CGAffineTransform = .identity)
-    { self.init(segments: VectorSegment.filled(path, rule: fillRule, transform: transform), fillColor: fillColor, fillRule: fillRule, blendMode: blendMode, clips: clips) }
+    { self.init(subpaths: VectorSegment.filled(path, rule: fillRule, transform: transform), fillColor: fillColor, fillRule: fillRule, blendMode: blendMode, clips: clips) }
 
     public init(
         stroking path: CGPath, color: SIMD4<Float>, width: CGFloat, cap: CGLineCap = .butt, join: CGLineJoin = .miter, miterLimit: CGFloat = 10, dash: [CGFloat] = [], phase: CGFloat = 0,
@@ -160,7 +205,7 @@ extension VectorPath {
             let centerline = dash.isEmpty ? path : path.copy(dashingWithPhase: phase, lengths: dash)
             return centerline.copy(strokingWithWidth: width, lineCap: cap, lineJoin: join, miterLimit: miterLimit)
         }
-        let segments = width.isFinite && width > 0 ? VectorSegment.filled(outline(), rule: .nonZero, transform: transform) : []
-        self.init(segments: segments, fillColor: color, blendMode: blendMode, clips: clips)
+        let subpaths = width.isFinite && width > 0 ? VectorSegment.filled(outline(), rule: .nonZero, transform: transform) : []
+        self.init(subpaths: subpaths, fillColor: color, blendMode: blendMode, clips: clips)
     }
 }

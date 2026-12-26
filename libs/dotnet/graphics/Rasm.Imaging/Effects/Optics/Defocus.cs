@@ -21,6 +21,9 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
 
         [Description("Optical thin-lens override; leaves direct blur radius in place when unset")]
         public Option<LensFocus> Lens { get; init; }
+
+        [Description("Camera-space normal of the plane through the focus distance")]
+        public Option<Vector3> FocusNormal { get; init; }
     }
 
     public sealed record Curvature(
@@ -65,7 +68,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
                    Uniform => Bokeh.Uniform(input, context.Extent, shape, radius, WrapMode.Clamp).Map(static pass => Some(pass)),
                    Depth depth => from guide in context.Required(GuideRole.Depth)
                                   from camera in context.View
-                                  from gathered in Bokeh.Depth(input, guide, shape, camera, radius, depth.FocusDistance, depth.Lens)
+                                  from gathered in Bokeh.Depth(input, guide, shape, camera, radius, depth.FocusDistance, depth.Lens, depth.FocusNormal)
                                   select gathered,
                    Curvature curvature => Focal(radius, curvature.Placement, curvature.Extent, curvature.Feather, curvature.Aspect, 2),
                    Tilt tilt => Focal(radius, tilt.Placement, tilt.Extent, tilt.Feather, 0f, 1),

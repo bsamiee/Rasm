@@ -14,7 +14,6 @@ using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
-using Rhino.UI;
 
 namespace Darkroom.Interface.Picture;
 
@@ -278,6 +277,9 @@ internal static class MaskTool {
                 })),
             .. modes,
             .. sources,
+            .. Present(mask).Bind(static layer => layer.Source is CoverageSource.Materials { Ids.IsEmpty: false } materials ? Some(materials.Ids) : None)
+                .Map<Row<DarkroomState>>(ids => Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Part.InspectMaterials"), state =>
+                    DarkroomInterface.InspectMaterials(state.Document, ids, culture))).ToSeq(),
             .. !matching.IsEmpty && tool.Occurrence < matching.Count ? Seq<Row<DarkroomState>>(
                 Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Part.AddOwner", ("name", DarkroomWords.Write(culture, tool.By.Caption))),
                     state => Select(state, tool.By, state.Stack.Find(effect.Id).Map(current => Matches(current.Where, tool.By).Count).IfNone(matching.Count)))) : [],

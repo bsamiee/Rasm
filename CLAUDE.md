@@ -12,6 +12,7 @@
 - Refactoring and removals delete every mention and adjust each consumer to the absence, nothing stands in for removed content
 - Defects and findings in each project the work touches are fixed at their cause, whoever wrote them, never suppressed, lowered, or guarded
 - Tests are written only at user request
+- In shared work, writers and adversaries deliver source changes, one owner integrates them and runs project commands on the combined revision
 - Run `hk check` once on edited files to apply repairs, format them and report remaining file issues
 - Run `nx check <project>` for project diagnostics or `nx affected -t check` when other projects read the change
 - Use `nx fix <project>` for project repairs. Only `check` reports the full set of C# diagnostics, including name simplification

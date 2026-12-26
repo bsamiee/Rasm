@@ -27,48 +27,41 @@ Choose the interface by client language and deployment:
 |  [04]   | Swift `@c` function        | Swift implements a function callable through a C ABI      |
 
 - Headers state contracts in declarations bindings read: `_Nullable` per pointer level under `assume_nonnull`, a release per acquire, status returns
-- Specify callback delivery threads, possible overlap, reentrancy, and how the caller knows delivery has ended
+- Specify delivery threads, possible overlap, reentrancy, and when the caller can reclaim callback state
 - Use fixed-width C scalars where width is part of the ABI and opaque handles for resources with private layout
 - Pair each ownership transfer with its release operation, including allocations returned to another runtime
 
 ## [02]-[FILES]
 
 - Keep public C declarations in `.h` with C linkage under `__cplusplus` and direct includes for the types they use
-- Keep C++ declarations in `.hpp` and implementation in `.cpp`, including C-compatible system APIs where sufficient
-- Use `.mm` with `-fobjc-arc` for Objective-C++ that uses ARC ownership or Objective-C syntax
+- Keep portable C++ declarations in `.hpp` and implementations in `.cpp`
+- Use `.mm` with `-fobjc-arc` for Objective-C++ implementations and keep typed SDK declarations in headers for Objective-C++ readers
 - Match the C dialect and target across the C compiler, Swift importer, and binding generator. C++ interoperability parses headers as C++
 
 ## [03]-[FAILURE]
 
-Validate nullable pointers and extents before dereferencing or forming views. Continue through `std::expected`, converting exceptions to statuses inside the exported call.
+Validate nullable pointers and extents before dereferencing or forming views. Convert exceptions inside the exported call using its status type. Derive status and error detail from one outcome.
 
 ```cpp
-template <std::invocable Work>
-auto boundary(Work&& work) noexcept -> packet_status try {
-    return std::invoke(std::forward<Work>(work)).error_or(packet_status_ok);
+extern "C" auto packet_decode(const packet_header* raw, const std::uint8_t* bytes, std::size_t count, std::uint64_t* out) noexcept -> packet_status try {
+    return require(raw != nullptr && out != nullptr && (bytes != nullptr || count == 0)
+                       && std::uint64_t{raw->width} * raw->height == count, packet_status_invalid_argument)
+        .and_then([&] { return checksum(*raw, std::span{bytes, count}); })
+        .transform([&](std::uint64_t value) { *out = value; })
+        .error_or(packet_status_ok);
 } catch (const std::bad_alloc&) {
     return packet_status_out_of_memory;
 } catch (...) {
     return packet_status_failed;
 }
-
-extern "C" auto decode_packet(const packet_header* raw, const std::uint8_t* bytes, std::size_t count, std::uint64_t* out) noexcept -> packet_status {
-    return boundary([&] {
-        return require(raw != nullptr && out != nullptr && (bytes != nullptr || count == 0)
-                           && std::uint64_t{raw->width} * raw->height == count, packet_status_invalid_argument)
-            .and_then([&] { return checksum(*raw, {bytes, count}); })
-            .transform([&](std::uint64_t value) { *out = value; });
-    });
-}
 ```
 
-Members `width` and `height` are `uint32_t`, so their product fits in `uint64_t`. `require` returns `std::expected<void, packet_status>` and `checksum` returns `std::expected<std::uint64_t, packet_status>`. The caller supplies readable input and writable output storage for the stated extents. The call writes `out` on success alone.
+Members `width` and `height` are `uint32_t`, so their product fits in `uint64_t`. `require` returns `std::expected<void, packet_status>` and `checksum` returns `std::expected<std::uint64_t, packet_status>`. The caller supplies readable input and writable output storage for the stated extents. The packet declaration defines `out` on success. Other declarations can define outputs on failure.
 
 Use `[[gnu::nothrow]]` only on declarations that prevent exception propagation. The compiler can omit unwind handling at those call sites.
 
 ## [04]-[COST]
 
-- Use a native function pointer or a blittable `LibraryImport` as a benchmark baseline
-- Measure dispatch, ownership, marshalling, and batch size separately
+- When profiling a boundary, isolate dispatch, ownership, marshalling and batch size against a native function pointer or a blittable `LibraryImport`
 - Pass buffers with their extent to process batches in one call
-- Use `SuppressGCTransition` only for calls that always take under one microsecond and never block, lock, throw, or call managed code
+- Reserve `SuppressGCTransition` for trivial native calls with bounded, very short execution that never block, lock, throw or call managed code

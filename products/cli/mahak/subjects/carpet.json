@@ -1,6 +1,36 @@
 [
     { "name": "ambientcg-carpet-016", "title": "Carpet 016_ambientCG", "formed": [{ "stage": "pile", "base": "carpet_loop" }] },
-    { "name": "polyhaven-dirty-carpet", "title": "Dirty Carpet_Poly Haven", "formed": [{ "stage": "pile", "base": "carpet_cut" }] },
+    {
+        "name": "polyhaven-dirty-carpet",
+        "title": "Dirty Carpet_Poly Haven",
+        "width": 0.6,
+        "formed": [
+            {
+                "stage": "pile",
+                "base": "carpet_cut",
+                "yarn": {
+                    "color": [0.055, 0.044, 0.029],
+                    "blend": [0.012, 0.01, 0.007],
+                    "blend_share": 0.34,
+                    "fiber": { "diameter": 0.00017, "run": 17.0, "tuft": 4.8, "disorder": 0.22, "clumping": 0.9, "mottle": 0.53, "roundness": 0.67 },
+                    "diameter": 0.00535,
+                    "shade": 0.155,
+                    "twist": 6.5,
+                    "unevenness": 0.074,
+                    "wander": 0.033,
+                    "looseness": 0.22
+                },
+                "tufts": { "pitch": [0.00735, 0.0075], "scatter": 0.29, "height_spread": 0.09, "bow": 0.095, "splay": 0.2, "compression": 0.5 },
+                "nap": { "length": 0.0069, "lean": 0.09, "disorder": 0.31, "strokes": 0.14, "clump": 0.0075, "cover": 0.99 },
+                "hairs": { "strands": { "width": 0.000125, "length": 0.0036, "density": 0.105 }, "color": [0.14, 0.11, 0.07], "paling": 0.26 },
+                "backing": [0.016, 0.013, 0.009],
+                "heather": [0.116, 0.092, 0.02],
+                "heather_share": 0.4,
+                "rows": { "dyes": [1, 0, 1, 2, 1, 3, 1, 2], "counts": [8, 2, 8, 1, 10, 1, 9, 1], "runs": 8 },
+                "dyes": [[0.055, 0.044, 0.029], [0.078, 0.063, 0.034], [0.104, 0.081, 0.021]]
+            }
+        ]
+    },
     {
         "name": "thick-pile",
         "title": "Thick Carpet A - Plain Color_Textures",

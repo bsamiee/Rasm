@@ -8,10 +8,11 @@ import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Predicate, Record, Schema, Struct } from 'effect';
 import { CMakeLists } from '#/cmake-lists';
+import { Includes } from '#/includes';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const HEADERS = ['**', '*.{h,hh,hpp,hxx,inc,inl,ipp,tpp,modulemap}'] as const;
+const HEADERS = ['**', '*.{h,hh,hpp,hxx,h++,hp,H,def,inc,inl,ipp,tpp,modulemap}'] as const;
 const BUILDSYSTEM_FILES = ['**/{.cmake,CMakeFiles,Testing}/**', '**/{*.ninja,.ninja_*,CMakeCache.txt,compile_commands.json,cmake_install.cmake,CTestTestfile.cmake}'] as const;
 const TRAVERSAL_COMMANDS = new Set(['add_subdirectory', 'foreach', 'include']);
 const TARGET_COMMANDS = new Set(['add_library', 'add_executable']);
@@ -108,6 +109,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
             return { ...call, first, references, root: owner(call.folder) };
         });
         const calls = Array.groupBy(declarations, Struct.get('root'));
+        const shaderRoots = new Set(declarations.filter(({ words }) => words.some((word) => word.endsWith('.metal'))).map(Struct.get('root')));
         const included = cmakeLists.projectIncludeCalls.filter(active);
         const versioned = new Set(declarations.filter(({ name, words }) => name === 'project' && words.includes('VERSION')).map(Struct.get('root')));
         const keyed = ({ root, first }: (typeof declarations)[number]) => (first.includes('$') ? `${root} ${first}` : first);
@@ -168,7 +170,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
                 const releases = compiling.filter(({ configure }) => presets.cacheVariable(configure, 'CMAKE_BUILD_TYPE') === 'Release');
                 const configurations = Array.dedupe([...(benched ? releases : []), ...compiling]);
                 const external = reached.flatMap((from) => (elsewhere[from] ?? []).flatMap(Struct.get('filesets')));
-                const shaders = platform === 'darwin' && reached.some((projectRoot) => (calls[projectRoot] ?? []).some(({ words }) => words.some((word) => word.endsWith('.metal')))) ? [{ runtime: 'xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1' }] : [];
+                const shaders = platform === 'darwin' && reached.some((projectRoot) => shaderRoots.has(projectRoot)) ? [{ runtime: 'xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1' }, ...Includes.environment.map((env) => ({ env }))] : [];
                 const memberInputs = [...treeInputs, ...external, ...shaders];
                 const scopedInputs = (workflows: readonly (typeof plans)[number][]) => ['default', '^default', ...toolchains(workflows)];
                 const outputAt = (folder: string, fallback: string, part: string) => (options.outputPath === undefined ? posix.join(directory(folder), fallback) : posix.join(context.resolveOutput(options.outputPath, root, name), part));
@@ -210,6 +212,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
                         rowOf('build', {
                             weight: buildWeight(workflows),
                             cache: true,
+                            dependsOn: [`^${targetName('build')}`],
                             ...configurationsOf(workflows, ({ configure, folder, step }) => ({
                                 tree,
                                 steps: [step],
@@ -305,7 +308,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
             configure: when(visibleWorkflows(system), (workflows) =>
                 rowOf('configure', { weight: cores, inputs: ['default', ...treeInputs, ...toolchains(plans)], ...configurationsOf(workflows, ({ configure }) => ({ tree, steps: [{ configure }] })), metadata: describe(`Configures one CMake preset tree of ${title}, as each task does for its own`, 'cmake --help') }),
             ),
-            clangd: when(existsSync(join(workspaceRoot, clangd)) && members.every(({ conditions }) => conditions.every((condition) => CMakeLists.supports(system, condition))) ? linting : [], ([{ configure }]) =>
+            clangd: when(existsSync(join(workspaceRoot, clangd)) && members.every(({ conditions }) => conditions.every((condition) => CMakeLists.supports(system, condition))) ? linting : [], ([{ configure, folder }]) =>
                 rowOf(
                     'check',
                     {
@@ -313,9 +316,19 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
                         weight: parallel,
                         cache: true,
                         dependsOn: [{ target: targetName('configure'), configuration: configure }],
-                        inputs: [NxWorkspace.fileset(tree, '**/*.{c,cc,cpp,h,hpp,m,mm}'), NxWorkspace.fileset(clangd), NxWorkspace.fileset(tree, '**', '.clang-tidy'), ...treeInputs, ...toolchains(linting), { runtime: 'clangd --version' }],
-                        options: {},
-                        metadata: describe('Reports every finding clangd shows in an editor over C, C++ and Objective-C files', 'clangd --help'),
+                        inputs: [
+                            NxWorkspace.fileset(tree, ...HEADERS),
+                            NxWorkspace.fileset(tree, '**/*.{c,cc,cpp,cxx,m,mm,jq,sh}'),
+                            ...[...shaderRoots].map((root) => NxWorkspace.fileset(root, '**/*.{metal,json}')),
+                            NxWorkspace.fileset(tree, '**/{.clangd,.clang-tidy,compile_flags.txt}'),
+                            ...filesets(cmakeLists.files),
+                            ...treeInputs,
+                            ...toolchains(linting),
+                            ...Includes.environment.map((env) => ({ env })),
+                            { runtime: 'clangd --version' },
+                        ],
+                        options: declared.length === 0 ? {} : { database: posix.join(folder, 'compile_commands.json') },
+                        metadata: describe('Reports clangd diagnostics for C, C++ and Objective-C source and header files', 'clangd --help'),
                     },
                     { merge: true, variant: 'clangd' },
                 ),

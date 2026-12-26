@@ -4,6 +4,7 @@
 #include <boost/scope/scope_exit.hpp>
 #include <stdckdint.h>
 
+#include <algorithm>
 #include <bit>
 #include <compare>
 #include <concepts>
@@ -12,10 +13,12 @@
 #include <deque>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace data::handles {
 
@@ -67,6 +70,8 @@ public:
 
     auto empty() const noexcept -> bool { return count_ == 0UZ; }
 
+    // --- [INSERTION]
+
     template <typename... Args>
         requires std::constructible_from<Value, Args...>
     auto emplace(Args&&... args) -> std::expected<Key, Error> {
@@ -99,6 +104,8 @@ public:
         return add([&make](Key) -> decltype(auto) { return std::invoke(std::forward<Make>(make)); });
     }
 
+    // --- [LOOKUP]
+
     auto find(this auto& self [[clang::lifetimebound]], Key key) noexcept {
         return self.locate(key).transform([](auto slot) static noexcept {
             auto& value = slot.get().stored->value;
@@ -106,35 +113,43 @@ public:
         });
     }
 
+    auto copy(Key key) const noexcept(std::is_nothrow_copy_constructible_v<Value>) -> std::expected<Value, Error>
+        requires std::is_copy_constructible_v<Value>
+    {
+        return find(key).transform([](const Value& value) static { return Value(value); });
+    }
+
+    // --- [REMOVAL]
+
     auto take(Key key) noexcept -> std::expected<Value, Error>
         requires(std::is_nothrow_move_constructible_v<Value> || std::is_nothrow_copy_constructible_v<Value>)
     {
-        return take(key, [](Value& value) static noexcept -> Value { return std::move_if_noexcept(value); });
+        return extract(key, [](Value& value) static noexcept { return Value(std::move_if_noexcept(value)); });
     }
 
-    template <std::invocable<Value&> Project>
-        requires(!std::is_reference_v<std::invoke_result_t<Project, Value&>>)
-    auto take(Key key, Project&& project) noexcept(std::is_nothrow_invocable_v<Project, Value&>) {
-        return locate(key).transform([&](auto held) noexcept(std::is_nothrow_invocable_v<Project, Value&>) -> decltype(auto) {
-            Slot& slot = held.get();
-            const auto generation = std::exchange(slot.generation, 0U);
-            --count_;
-            const boost::scope::defer_guard release{[&] noexcept { recycle(slot, key.index, generation); }};
-            return std::invoke(std::forward<Project>(project), slot.stored->value);
-        });
+    template <std::invocable<Value&> Consume>
+        requires std::same_as<std::invoke_result_t<Consume, Value&>, void>
+    auto consume(Key key, Consume&& consume) noexcept(std::is_nothrow_invocable_v<Consume, Value&>) -> std::expected<void, Error> {
+        return extract(key, std::forward<Consume>(consume));
     }
 
     auto remove(Key key) noexcept -> std::expected<void, Error> {
-        return take(key, [](Value&) static noexcept {});
+        return consume(key, [](Value&) static noexcept {});
     }
 
+    // --- [ENUMERATION]
+
     auto entries(this auto& self [[clang::lifetimebound]]) noexcept {
-        return std::views::indices(self.empty() ? 0UZ : self.slots_.size())
-               | std::views::filter([&self](auto index) noexcept { return self.slots_[index].occupied(); })
-               | std::views::transform([&self](auto index) {
-                     auto& slot = self.slots_[index];
-                     return std::pair<Key, decltype((slot.stored->value))>{self.key_at(static_cast<decltype(Key::index)>(index), slot.generation), slot.stored->value};
-                 });
+        return self.occupied_keys() | std::views::transform([&self](Key key) noexcept {
+            return std::make_pair(key, std::ref(self.slots_[static_cast<std::size_t>(key.index)].stored->value));
+        });
+    }
+
+    auto keys() const -> std::vector<Key> {
+        std::vector<Key> occupied;
+        occupied.reserve(count_);
+        std::ranges::copy(occupied_keys(), std::back_inserter(occupied));
+        return occupied;
     }
 
 private:
@@ -166,7 +181,27 @@ private:
         }
     };
 
-    auto key_at(decltype(Key::index) index, decltype(Key::generation) generation) const -> Key { return {.index = index, .generation = generation, .pool = serial_}; }
+    // --- [GENERATIONS]
+
+    auto key_at(decltype(Key::index) index, decltype(Key::generation) generation) const noexcept -> Key { return {.index = index, .generation = generation, .pool = serial_}; }
+
+    auto occupied_keys() const& [[clang::lifetimebound]] {
+        return std::views::indices(empty() ? 0UZ : slots_.size()) | std::views::transform([this](std::size_t index) noexcept {
+            const auto& slot = slots_[index];
+            return slot.occupied() ? std::optional{key_at(static_cast<decltype(Key::index)>(index), slot.generation)} : std::nullopt;
+        }) | std::views::join;
+    }
+
+    template <std::invocable<Value&> Work>
+    auto extract(Key key, Work&& work) noexcept(std::is_nothrow_invocable_v<Work, Value&>) {
+        return locate(key).transform([&](auto held) noexcept(std::is_nothrow_invocable_v<Work, Value&>) {
+            Slot& slot = held.get();
+            const auto generation = std::exchange(slot.generation, 0U);
+            --count_;
+            const boost::scope::defer_guard release{[&] noexcept { recycle(slot, key.index, generation); }};
+            return std::invoke(std::forward<Work>(work), slot.stored->value);
+        });
+    }
 
     auto locate(this auto& self [[clang::lifetimebound]], Key key) noexcept {
         const bool owned = key.pool == self.serial_;

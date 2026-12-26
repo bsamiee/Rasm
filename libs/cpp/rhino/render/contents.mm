@@ -1,5 +1,7 @@
 #include "rhino/render/contents.h"
 
+#include <RhRdkContentUndo.h>
+
 #include <algorithm>
 #include <bit>
 #include <cstddef>
@@ -70,7 +72,43 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [DATA]
+// --- [EDITS]
+
+auto begin_content_change(const CRhRdkContent& content) -> CRhRdkContent::Change<CRhRdkContent> {
+    return CRhRdkContent::Change<CRhRdkContent>{content, content.RdkDocumentOwner() == nullptr ? RhRdkChangeContext::Ignore : RhRdkChangeContext::Program};
+}
+
+}
+
+extern "C" rhino_status rhino_content_addition_record(uint32_t document, const void* content) noexcept {
+    return values::boundary(
+        [document](const CRhRdkContent& target) {
+            return values::require_main_thread()
+                .and_then([] static { return require_rdk(values::Rhino_error::declined); })
+                .and_then([document] { return values::document_of(document); })
+                .and_then([&target](const CRhinoDoc& doc) {
+                    return values::require(target.IsTopLevel() && target.RdkDocumentOwner() == nullptr, values::Rhino_error::mismatched).and_then([&] {
+                        return values::require(doc.UndoRecordingIsActive() && CRhRdkContentUndo{doc}.AddContent(target, nullptr), values::Rhino_error::declined);
+                    });
+                });
+        },
+        values::borrowed(static_cast<const CRhRdkContent*>(content)));
+}
+
+extern "C" rhino_status rhino_content_refresh(const void* content) noexcept {
+    return values::boundary(
+        [](const CRhRdkContent& target) static {
+            return values::require_main_thread().transform([&] {
+                const auto edited = begin_content_change(target);
+                edited().Changed();
+            });
+        },
+        values::borrowed(static_cast<const CRhRdkContent*>(content)));
+}
+
+// --- [USER_DATA]
+
+namespace {
 
 auto key_of(const rhino_content_data_key& key) -> std::expected<Data_key, values::Rhino_error> {
     return values::require_main_thread().and_then([&key] {
@@ -120,7 +158,7 @@ extern "C" rhino_status rhino_content_data_write(const void* content, rhino_cont
                 return values::build_from(
                     [&](int size, std::span<const std::uint8_t> text) {
                         auto supplied = std::make_unique<Content_data>(asked, text.empty() ? ON_wString{} : ON_wString{text.data(), size});
-                        const CRhRdkContent::Change<CRhRdkContent> edited{target, target.RdkDocumentOwner() == nullptr ? RhRdkChangeContext::Ignore : RhRdkChangeContext::Program};
+                        const auto edited = begin_content_change(target);
                         return values::require(edited().AttachCustomUserData(supplied.get()), values::Rhino_error::declined).transform([&] {
                             static_cast<void>(supplied.release());
                             edited().Changed();

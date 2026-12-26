@@ -27,6 +27,17 @@ public closed record Printing : ProceduralField {
 
     public sealed record SheetRelief(Print_process Process, Paper_sheet Paper) : Printing;
 
+    public sealed record LampTable(Print_illuminant Illumination) : Printing;
+
+    public sealed record SheetMaterial(Sheet Print) : Printing {
+        public (PixelPass Reflectance, PixelPass Relief, PixelPass Transmission) Planes(PixelExtent extent) {
+            PixelPass whole = new PixelPass.Generated(extent, this);
+            return (Plane(0), Plane(1), Plane(2));
+
+            PixelPass Plane(int index) => new PixelPass.Generated(extent, new Slice(whole, index));
+        }
+    }
+
     public sealed record Sheet(PixelPass Picture, Print_process Process, Paper_sheet Paper, int Rounds) : Printing {
         public Option<Rasterizing> Raster { get; init; }
         public Option<PixelPass> Bends { get; init; }
@@ -34,6 +45,7 @@ public closed record Printing : ProceduralField {
         public Option<PixelPass> Relief { get; init; }
         public Seq<Photocopier> Copies { get; init; }
         public Option<Scanned_sheet> Scan { get; init; }
+        public Option<Print_illuminant> Illumination { get; init; }
     }
 }
 
@@ -111,6 +123,9 @@ public sealed record InkPrint(
     [Description("Scanner that reads the printed sheet")]
     public Option<Scanned_sheet> Scan { get; init; }
 
+    [Description("Measured light and fluorescent response of the inks in print order")]
+    public Option<Print_illuminant> Illumination { get; init; }
+
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     [Description("Print head that sets fixed marks in place of the plates' screens")]
@@ -145,7 +160,7 @@ public sealed record InkPrint(
                    ScreenPicture = pattern.Map(static frame => PixelPass.Of(frame)),
                    Relief = relief.Map(static frame => PixelPass.Of(frame)),
                    Copies = Copier.ToSeq().Bind(copier => toSeq(Range(0, Generations)).Map(copy => copier with { texel_size = texel, seed = unchecked(copier.seed + (uint)copy) })),
-                   Scan = Scan.Map(scan => scan with { texel_size = texel, size = sheet.size, spine = scan.spine * sheet.size.X / scan.size.X }),
+                   Scan = Scan.Map(scan => scan with { texel_size = texel, size = sheet.size, spine = scan.spine * sheet.size.X / scan.size.X }), Illumination = Illumination,
                })
                select Some<EffectResult>(printed.Converted(light, context.Encoding));
     }

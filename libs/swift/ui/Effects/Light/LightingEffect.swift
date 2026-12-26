@@ -450,9 +450,10 @@ public enum LightingEffect: Sendable {
             switch (march.gain, color.w) {
             case (...0, _), (_, ...0): try EffectDraw.unchanged.encode(source: source, destination: destination, context: context, into: &graph)
             default:
-                let selected = try LightingEffect.extracted(source, mask: image, selection: emission(in: context), context: context, session: session, into: &graph)
-                let rays = try session.resources(of: Self.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
-                    try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Light.Rays")
+                let format = LightingEffect.spreadFormat(source, destination)
+                let selected = try LightingEffect.extracted(source, mask: image, selection: emission(in: context), format: format, context: context, session: session, into: &graph)
+                let rays = try session.resources(of: Self.self, for: (source.width, source.height, format), in: graph) { allocator throws(RenderingError) in
+                    try allocator.texture(width: source.width, height: source.height, pixelFormat: format, label: "Light.Rays")
                 }
                 let settings = LightingEffect.join(context, source: source, destination: destination, intensity: 1)
                 try EffectLibrary.encode(
@@ -604,9 +605,10 @@ public enum LightingEffect: Sendable {
         filtering: (any MTLTexture, any MTLTexture, inout PassGraph) throws(RenderingError) -> (first: any MTLTexture, green: (any MTLTexture)?, blue: (any MTLTexture)?)
     ) throws(RenderingError) {
         try destination.requireExtent(of: [source])
-        let selected = try extracted(source, mask: mask, selection: selection, opacity: opacity, context: context, session: session, into: &graph)
-        let glow = try session.resources(of: GlareJoin.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
-            try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Light.Spread")
+        let format = spreadFormat(source, destination)
+        let selected = try extracted(source, mask: mask, selection: selection, opacity: opacity, format: format, context: context, session: session, into: &graph)
+        let glow = try session.resources(of: GlareJoin.self, for: (source.width, source.height, format), in: graph) { allocator throws(RenderingError) in
+            try allocator.texture(width: source.width, height: source.height, pixelFormat: format, label: "Light.Spread")
         }
         let layers = try filtering(selected, glow, &graph)
         let settings = join(context, source: source, destination: destination, intensity: intensity, core: core, occlusion: occlusion)
@@ -614,16 +616,21 @@ public enum LightingEffect: Sendable {
             ImageOptics.glareJoin(source, spread: layers.first, into: destination, settings: settings, tint: tint, source: selected, green: layers.green, blue: layers.blue), into: &graph)
     }
 
+    fileprivate static func spreadFormat(_ source: any MTLTexture, _ destination: any MTLTexture) -> MTLPixelFormat {
+        source.device.supports32BitFloatFiltering && (source.pixelFormat == .rgba32Float || destination.pixelFormat == .rgba32Float) ? .rgba32Float : .rgba16Float
+    }
+
     fileprivate static func extracted(
-        _ source: any MTLTexture, mask: (any MTLTexture)?, selection: LightSource, opacity: Float = 0, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph
+        _ source: any MTLTexture, mask: (any MTLTexture)?, selection: LightSource, opacity: Float = 0, format: MTLPixelFormat, context: EffectContext, session: ComputeEffectSession,
+        into graph: inout PassGraph
     ) throws(RenderingError) -> any MTLTexture {
-        let selected = try session.resources(of: LightSource.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
-            try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Light.Source")
+        let selected = try session.resources(of: LightSource.self, for: (source.width, source.height, format), in: graph) { allocator throws(RenderingError) in
+            try allocator.texture(width: source.width, height: source.height, pixelFormat: format, label: "Light.Source")
         }
         let shape = selection.coverage
         let coverage: (any MTLTexture)? =
             switch shape.kind {
-            case .constant: nil
+            case .constant where (shape.inverted == 0 ? shape.shape.x >= 1 : shape.shape.x <= 0): nil
             default:
                 try session.resources(of: Coverage.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
                     try allocator.texture(width: source.width, height: source.height, pixelFormat: .r16Float, label: "Light.Coverage")
