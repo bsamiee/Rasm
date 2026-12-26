@@ -1,5 +1,3 @@
-#![feature(default_field_values)]
-
 use core::num::NonZero;
 use core::ops::ControlFlow;
 use std::io;
@@ -10,11 +8,10 @@ use clap::builder::Styles;
 use crossterm::event::{Event, KeyCode, KeyModifiers};
 use futures::stream;
 use rasm_cli::tui::{Action, Binding, Effects, Input, Mode, Program, ScreenError};
-use rasm_telemetry::process::{self, Filter};
+use rasm_telemetry::process::Filter;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::widgets::Paragraph;
-use tokio::runtime::Builder;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -113,13 +110,6 @@ fn main() -> ExitCode {
     };
     detached.map_or_else(
         |source| sysexits::ExitCode::from(source).into(),
-        |()| {
-            rasm_cli::tui::run(
-                process::Program { scopes: vec![(module_path!(), None)], .. },
-                tracing_subscriber::layer::Identity::new(),
-                |_: &Args| Builder::new_current_thread(),
-                async |invocation| Ok((Fixture::new(invocation.args, invocation.filter), stream::empty())),
-            )
-        },
+        |()| rasm_cli::tui::run(rasm_cli::application::<Args>([module_path!()]), async |invocation| Ok((Fixture::new(invocation.args, invocation.filter), stream::empty()))),
     )
 }

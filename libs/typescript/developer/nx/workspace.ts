@@ -182,7 +182,7 @@ const NxWorkspace = {
                     ),
                     Array.join(' '),
                 );
-            const fetched = (file: string, destination: string) => Result.map(Result.all([words(['mkdir', '-p', dirname(destination)]), words(['boatparty', 'fetch', relative(root, file), destination])]), Array.join(' && '));
+            const fetched = (file: string, destination: string) => Result.map(Result.all([words(['mkdir', '-p', dirname(destination)]), words(['navgan', 'fetch', relative(root, file), destination])]), Array.join(' && '));
             const hand = (steps: readonly ReturnType<typeof words>[]) =>
                 Result.all(steps).pipe(
                     Effect.fromResult,

@@ -1,458 +1,214 @@
 # [COMPUTE]
 
-Editors, agents and their logins stay on the machine holding a checkout. Programs that compile, test or load installed dependencies run in a Boat sandbox of that checkout through `boatparty`, or on that machine while it has free threads.
+Navgan runs commands from a Git checkout on Boat. It transfers the working tree, streams output and returns the command's exit status and file changes. Editors, agents and their logins stay on the machine holding the checkout.
 
-## [01]-[PARTS]
+## [01]-[OWNERS]
 
-Each part has one declaration, in a repository file or in Forge:
+| [INDEX] | [PART]                    | [SOURCE]                                                                                                                 |
+| :-----: | :------------------------ | :----------------------------------------------------------------------------------------------------------------------- |
+|  [01]   | Checkout execution        | [Navgan](../products/developer/boat/navgan/Cargo.toml)                                                                    |
+|  [02]   | Installed command         | [Forge package](https://github.com/bsamiee/Parametric_Forge/blob/main/packages/navgan.nix)                                 |
+|  [03]   | Repository and toolchains | [Rasm shell](../.config/nix/shells.nix) and [Forge shell builder](https://github.com/bsamiee/Parametric_Forge/blob/main/modules/dev/envs/shells.nix) |
+|  [04]   | Machine settings          | [Forge host rows](https://github.com/bsamiee/Parametric_Forge/tree/main/modules/hosts)                                     |
+|  [05]   | Boat environments         | [Cloud program](../infra/cloud-resources.ts) and [repository definitions](../infra/repositories.ts)                       |
+|  [06]   | Other systems             | [Forge run-on](https://github.com/bsamiee/Parametric_Forge/blob/main/modules/dev/run-on.nix)                               |
+|  [07]   | Runner labels             | [Delivery workflows](Workflows.md) read `CI_RUNNERS` from Forge's inventory                                                |
 
-| [INDEX] | [PART]             | [HOLDS]                                                         | [DECLARED_IN]                              |
-| :-----: | :----------------- | :-------------------------------------------------------------- | :----------------------------------------- |
-|  [01]   | Engine             | `boatparty`: sync, placement, sandboxes of a project, records   | Repository `bsamiee/boatparty`             |
-|  [02]   | Engine release     | Commit of that engine every machine runs                        | Forge `packages/boatparty.nix`             |
-|  [03]   | Sandbox definition | Project, size, environment, steps, services, variables and base | `devSandbox.definition` and shell parts    |
-|  [04]   | Linked names       | Programs that run in a sandbox when called by name              | `devSandbox.programs` and `drivers`        |
-|  [05]   | Project file       | `boatparty.toml`, an ignored link at each checkout root         | Forge's shell builder, at shell entry      |
-|  [06]   | Machine            | Machine name, sandbox limits, API key and command wait          | Forge host row                             |
-|  [07]   | Worktree scripts   | `dev-setup` at creation on a Mac, `boatparty release` at an end | T3 Code policy, written by Forge           |
-|  [08]   | Base               | Saved snapshot new sandboxes start from                         | `base` of a definition                     |
-|  [09]   | Shared stores      | Nix paths, Nx results and compiler objects                      | Forge services, written into `[run.env]`   |
-|  [10]   | Account state      | Environment values, telemetry endpoint and runner access        | `infra/cloud-resources.ts`                 |
-|  [11]   | Other systems      | `run-on`, which runs a command in a checkout on another system  | Forge `modules/dev/run-on.nix`             |
-|  [12]   | Runner labels      | Runner of each GitHub job by system                             | Forge, written to `CI_RUNNERS`             |
-|  [13]   | Measures           | Collectors and panels                                           | Forge `modules/services/observability.nix` |
+Forge installs `navgan` and links selected programs to it. Each checkout's flake supplies its toolchain and generated `boatparty.toml`. Machine settings live in `~/.config/boatparty/account.toml`.
 
-- `boatparty.toml` holds every row a sandbox runs, so a definition is read there and changed at its source
-- Rows of a toolchain (install steps, package stores, build folders, variables) come from that toolchain's shell part
-- Rows every sandbox needs come from Forge's shell builder, and `devSandbox.definition` holds what a repository alone knows
-- Use `README.md` of `bsamiee/boatparty` for each key, placement arithmetic, stop rules and splits
-- Use `docs/json.md` there for record fields and error codes
+## [02]-[COMMANDS]
 
-Commands cross from checkout to sandbox and back:
+Build with `nx build navgan --configuration=release`. The `dist_fat_lto` profile keeps full link-time optimization for the executable that linked tools start on every call. `nx install navgan` installs that release in the Cargo bin directory.
 
-```mermaid
-flowchart LR
-    checkout(["Checkout<br/>edits, Git, logins"])
-    client["boatparty<br/>called under a linked name"]
-    sandbox["Sandbox<br/>Nix shell, dependencies, outputs, Docker engine"]
-    base[("Base<br/>saved snapshot")]
-    stores[("Shared stores<br/>Nix paths, Nx results, compiler objects")]
+| [INDEX] | [CALL]                                        | [EFFECT]                                                                                       |
+| :-----: | :-------------------------------------------- | :--------------------------------------------------------------------------------------------- |
+|  [01]   | `navgan start`                                | Wait for this checkout's sandbox and its SSH connection                                       |
+|  [02]   | `navgan run`                                  | Synchronize the Git working tree                                                              |
+|  [03]   | `navgan run nx build <project>`               | Synchronize and run the words through `[run] script`                                         |
+|  [04]   | `navgan run -- <program> <arg>`                | Run one quoted argument list. Use `--sh` for a shell expression                               |
+|  [05]   | `navgan run --commit <rev> -- <program>`       | Run a commit on a spare. Keep its changes as a patch in the caller's Git directory              |
+|  [06]   | `navgan serve --forward auto:5173 nx serve …`  | Run a long-lived command with a local forward on a free port                                  |
+|  [07]   | `navgan fetch <path> [<destination>]`          | Copy a sandbox file or directory without synchronizing first                                  |
+|  [08]   | `navgan status`                               | Show sandboxes, leases, forwards, base, environment drift and account start windows           |
+|  [09]   | `navgan release`                              | Let another checkout use this checkout's sandbox                                              |
+|  [10]   | `navgan rm [<member>]`                         | Delete a sandbox. Use `--base` to delete the saved base                                         |
 
-    checkout -->|linked name and arguments| client
-    client -->|thin Git pack over SSH| sandbox
-    sandbox -->|output, exit status, patch of tracked edits, handed-back command| client
-    base -->|creation| sandbox
-    sandbox <-->|equal keys| stores
+- Put engine options before the program's first word. `run --commit` uses the definition at that commit when present and the current checkout's otherwise.
+- `serve --forward [BIND:]LOCAL:REMOTE` reaches the sandbox and defaults to both loopback addresses where available. `--reverse [BIND:]REMOTE:LOCAL` reaches the caller and defaults to `127.0.0.1` in the sandbox.
+- `serve --expose <port>` reports a Boat URL. Bind the service to all interfaces, or to loopback when called with `--localhost`.
+- `serve --ready-port <port>` reports when the port is listening. An automatic local forward uses its remote port for readiness by default.
+- A serve without a command prints links for `--expose` and `--desktop`. It waits while holding local or reverse forwards.
+- A serve holds one lease and opens its own SSH connection for forwarding. Use `run` to send edits to its checkout. A serve command stops after `--max-minutes`, which defaults to 120. Zero disables the cap.
+- `fetch` resolves relative paths inside the sandbox checkout, follows symlinks and defaults to copying into the current directory. Pass `--merge` to merge into an existing copy. `--member` or `BOATPARTY_MEMBER` selects the sandbox when the checkout ran on a different one.
+- `start` and `release` skip checkouts without a definition and accounts without a machine name. `release` and `rm` require the selected sandbox to be idle.
+
+### [02.1]-[LINKED_PROGRAMS]
+
+Forge puts links before the real tools on `PATH`. A linked call reaches a sandbox when its Git root holds `boatparty.toml`, the account names a machine, and the caller has a terminal stream or `BOATPARTY_ROUTE`. Forge supplies that variable to agent harnesses. When a call falls through, it resolves the next executable, skipping links to the engine.
+
+- `devSandbox.programs` names repository tools such as `nx` and `vitest`. Forge derives toolchain drivers and checkers from the shell and its installed packages.
+- `devSandbox.drivers` defaults to enabled on Linux. Macs keep local toolchain drivers for their own targets.
+- Forge generates `[run] local` prefixes for toolchain operations such as `cargo fmt`, `uv lock` and `nx show`. These run on the caller when there is a next executable on `PATH`, and go to the sandbox otherwise.
+- Calls already inside a sandbox, or with `BOATPARTY` set, use the real program. The editor wrappers remove linked directories so language servers stay local.
+- `hk` runs on the caller. Its [configuration](../.config/hk.pkl) sends dependency-backed steps together when local dependencies or generated SDKs are absent.
+- `bash`, `git`, `nix`, `sh` and `ssh` resolve locally. Nix-supplied formatters such as `rustfmt` and `clang-format` stay on the caller.
+- `[run] own` keeps commands such as Docker on the checkout's sandbox. A shared call can use the sandbox while a command holds it, without synchronizing over that command's files.
+- When a linked command starts listening on a TCP port, the engine attempts to forward it to the caller's loopback address and shares the sandbox with compatible calls.
+- Sandboxes serve linked builds and suites. Commands selecting local execution run in the caller's checkout under its own shell and limits.
+- Ogden uses the project account for linked commands. The Mac has no transparent Boat account. Its linked tools fall through to local programs. An explicit `navgan run` can use Boat credentials without enabling linked routing.
+- Keep a short related sequence on one warm checkout. When the work is complete, fetch any ignored outputs from the member that produced them. Run `navgan release` before removing the worktree. Forge can also release the checkout when its last T3 thread settles.
+
+### [02.2]-[OTHER_SYSTEMS]
+
+Sandboxes are Linux x86-64. Run GPU timings, Xcode builds and native Mac integration in the caller's Mac session or through `run-on darwin`.
+
+- Use the linked `nx` command on Ogden for portable plugin checks and Linux work. A named target such as `nx test @rasm/test-nx-metal` can request Darwin. The linked caller runs the returned command after applying the sandbox changes. Explicit `navgan run` reports the remote result without executing a returned command on the caller.
+- Keep Xcode, Apple SDK integration, Metal compilation, native installs and device or host tests on Darwin. A portable suite can skip native cases on Linux. Combine compatible targets in one `nx run-many` graph. When install and diagnostics need separate calls, build shared prerequisites once in the same Darwin checkout before starting the consumers.
+- Nx keeps platform-limited targets in every graph. A sandbox uses `CALLER_PLATFORM` for targets it hands back to its caller, and `REMOTE_PLATFORMS` for named targets it can send through `run-on`.
+- `run-on darwin <command>` syncs to a leased worktree on the Mac, runs in its login session and returns the output, status and tracked edits.
+- `run-on darwin --detach <command>` leaves the call running. Invoke `run-on darwin` to collect its result. An attached call forwards cancellation.
+- A final `unchecked:` line names Nx targets without a result. See [Nx](Nx.md#01-plugins) for target and missing-result semantics.
+- Linux checks can type-check AppKit and SwiftUI with the shell's macOS SDK. Xcode builds, tests that load macOS applications and GPU benchmarks still need a Mac.
+- GitHub selects its runners from `CI_RUNNERS`. A job needing sandbox contents can run a commit explicitly. Host-only effects such as installs can use `fetch` to bring an ignored build output back.
+
+## [03]-[CONFIGURATION]
+
+### [03.1]-[PROJECT]
+
+For a standalone Git project, put its identity in `boatparty.toml` at the checkout root, create an initial commit and supply Boat access. An explicit `run` can use the account defaults without an account file.
+
+```toml
+project.name = "example"
 ```
 
-## [02]-[PLACEMENT]
+The name uses lowercase ASCII letters, digits and hyphens, begins with a letter or digit and fits in 41 characters including any machine suffix. Add only settings the project uses.
 
-`devSandbox` in `.config/nix/shells.nix` states a repository's linked names beside its sandbox definition:
+| [INDEX] | [NEED]                            | [KEYS]                                                       |
+| :-----: | :-------------------------------- | :----------------------------------------------------------- |
+|  [01]   | Size or provider environment      | `[sandbox] machine`, `environment`                           |
+|  [02]   | Git ancestors and refs            | `[sync] history = "full"` instead of the default `"head"`      |
+|  [03]   | Command wrapper and environment   | `[run] script`, `pass_env`, `github_token` and `[run.env]`      |
+|  [04]   | Linked command prefixes           | `[run] local`, `own`, and the `[run.shards]` table             |
+|  [05]   | Boot preparation                  | `[[setup]] name, run, check, timeout_seconds`                |
+|  [06]   | Input-dependent preparation       | `[[ensure]]` adds `key_files` and `key_checkout` to a step     |
+|  [07]   | Background process                | `[[service]] name, start, check`                             |
+|  [08]   | Saved base                        | `[base] warm`, `max_age_hours`, `stale_inputs`                |
 
-```nix
-devSandbox = {
-  programs = [ "<program>" ];
-  warm = [ "<command>" ];
-  definition.project.name = "<project>";
-};
+- Setup runs in file order when the boot or the setup definition changes. A passing optional `check` skips that step. During restore the runner can repeat setup until it can persist its boot stamp.
+- Ensure keys include command text and the contents Git pathspecs match. A key change or a failed check reruns the step. `key_checkout = true` includes caller checkout identity and skips preparation for builders and spares. With no file keys, a passing check can record an initial ensure stamp without running the command.
+- The runner starts services whose readiness checks fail and waits for them to pass. `status` can report running and ready states for services in the last recorded command specification.
+- `[run.env]` sets variables for preparation and commands. `pass_env` forwards named caller variables or names matching a trailing `*`. A cache variable set only on the caller stays there.
+
+In Rasm, change `devSandbox.definition` for repository settings. Shell entry generates the ignored `boatparty.toml` link and the program links. Forge prepends boot and toolchain setup steps, merges the repository's overrides and takes lockfiles, cache paths and build folders from the toolchains that own them. For example, a changed lockfile reruns its own installation step.
+
+Rasm requests full history for Nx and keeps sparse assets and generated SDK preparation in its own definition. The `store` step mounts the Nix image when a base supplies one, `nix` installs Nix for the sandbox user, and `tools` realizes the shell by its store path. A toolchain change can update that closure without rerunning every dependency installation. Forge resolves `XDG_CACHE_HOME` references when it generates `[run.env]` so alphabetical export cannot leave dependent paths empty.
+
+### [03.2]-[ACCOUNT]
+
+Provide Boat access through `BOATPARTY_BOAT_API_KEY`. For linked commands and `start`/`release`, name the machine once in the account configuration.
+
+```toml
+account.machine = "laptop"
 ```
 
-[LINKED_NAMES]:
-- `programs` names programs of `node_modules/.bin` and `.venv/bin` (`nx`, `tsc`, `vitest`), as their names stand in no file before an install
-- `drivers` links build drivers (`cargo`, `dotnet`, `cmake`, `ninja`, `pnpm`, `uv`, `clang-tidy`/`clangd` with `llvm-sysroot`, Linux `swift`/`swiftc`)
-- `drivers` also links `dev-setup` and runs on Linux alone unless stated, as a Mac keeps dependency folders and real drivers for its own targets
-- Forge links `npx`, `ty`, `clang-tidy-cache` and `docker` where a shell or the definition holds what they read
-- Checkers of named files (`ty`, `oxlint`, `clang-tidy-cache`) link on Linux alone, as a Mac's dependency folders serve them faster than a sync
-- `hk` never links, and `BOATPARTY` in its configuration keeps each tool a step starts on the same machine
-- Files of its Node and Python steps go to a sandbox as one run where a checkout holds no `node_modules` or no generated `infra/sdks`
-- Programs a Nix shell supplies whole (`ruff`, `rustfmt`, `clang-format`) stay unlinked, and `bash`, `git`, `nix`, `sh` and `ssh` never link
-- Links point at the engine of the system profile, and a machine without one runs the next program of each name
-- `[run] script` runs each linked call inside the repository's Nix shell
-- `[run] local` lists calls of linked names that run on the calling machine, written by Forge from each toolchain's group
+The default account file is `~/.config/boatparty/account.toml`. State lives under `~/.local/state/boatparty`. XDG directory overrides apply. Set an absolute `BOATPARTY_HOME` to use its `config` and `state` directories. Leases and helper locks use the same state directory across terminal, service and agent sessions. Finish and release existing sessions before switching a host from a build using runtime-directory locks. The machine suffix keeps pools and records distinct on the same Boat account. The sandbox checkout path stays `/home/user/<project>` on every caller.
 
-Shell entry links each name to `boatparty` ahead of every other `PATH` entry, and a call runs by its caller, checkout and arguments:
-- Linked name an agent or a terminal calls in a checkout of a machine with sandboxes -> checkout's sandbox, arguments unchanged
-- Linked name of a definition with rows naming the host, on a Linux machine with free threads -> workspace on that machine
-- Linked name from any other caller (a language server, an editor task) -> next program of that name on `PATH`
-- Linked name in a sandbox, on a machine without sandboxes, in a checkout with no project file, or with `BOATPARTY` set -> next program
-- Driver call that needs sources alone (`cargo fmt`, `uv lock`, `uv run --script`, `<driver> --version`) -> calling machine
-- Linked name whose program sits inside its checkout (`nx` of a Mac's `node_modules/.bin`) -> calling machine while its past runs end no later there
-- Nx graph query (`nx show`, `nx graph`, `nx report`, `nx list`) -> calling machine where its checkout holds `node_modules`, its sandbox otherwise
-- `docker` call -> sandbox holding its checkout's containers, beside a command running there
-- Linked name with an argument path outside its checkout -> sandbox, where files and folders to 64 MiB travel there and back
-- Linked command listening on a TCP port -> sandbox, with that port forwarded to its caller's loopback address
-- Any other program (`git`, `nix`, `rg`, a formatter, an inline script) -> machine holding the checkout
-- `boatparty run --commit <rev> -- <command>` -> spare sandbox holding that commit's files, apart from every working tree
-- `boatparty serve --forward <local>:<remote> -- <command>` -> long process in the checkout's sandbox, reached on a local port
-- `boatparty serve --expose <port>` -> Boat URL of a sandbox port, opened by its access token
-- `boatparty serve --expose 5173 --ready-port 5173 nx serve @rasm/portfolio --host 0.0.0.0` -> page and its edits live at that URL, for the owner
-- Message log inspector of such a page listens on the sandbox's loopback alone, so a browser refuses it behind a Boat URL, and the page works
-- GitHub job -> runner its system's label names
+| [INDEX] | [KEY UNDER DEFAULTS]         | [WITHOUT AN ACCOUNT OVERRIDE] | [EFFECT]                                               |
+| :-----: | :--------------------------- | :--------------------------- | :----------------------------------------------------- |
+|  [01]   | `machine`                    | `"default"`                  | Machine size when a project omits its own              |
+|  [02]   | `acquire_wait_seconds`       | 900                          | Time the client can wait for a sandbox                 |
+|  [03]   | `spares`                     | 0                            | Limit on retaining used extra workers for active work         |
+|  [04]   | `idle_minutes`               | 30                           | Boat's idle stop window. Zero disables it              |
+|  [05]   | `max_sandboxes`              | 16                           | Live pool sandboxes allowed per project on one machine |
+|  [06]   | `min_thread_mib_per_second`   | Unset                        | Ranking threshold for slower spare sandboxes           |
 
-Callers count as an agent or a terminal by a terminal on a standard stream or by `BOATPARTY_ROUTE`, set by Forge for each agent harness. Tools under `.cache/editor-tools` drop linked names from `PATH`, so a language server's `cargo check` starts no sandbox.
-
-[HOST]:
-- Commands run in a workspace on their calling machine only where a row of their definition names the host, on Linux alone
-- Workspaces take the sync as a sandbox does and run the rows naming the host, and a row that states nothing never runs on a machine
-- Commands take a workspace when no sandbox is ready, their memory peak fits and no task waits for a CPU
-- Workspace commands run under a kernel thread grant starting at their past peak and growing to free threads across projects while held back
-- Workspace commands see their workspace at their caller's checkout root, in a user namespace where another owner's files read as nobody's
-- Workspaces are deleted with their folder by the rule that deletes a sandbox
-- Commands wait for a sandbox while a task of their machine waits for a CPU, or where under one thread is free
-- Steps failing in a workspace send their command to a sandbox, and that machine serves the definition again once the row's text changes
-- Workspace commands get their calling shell's variables in place of a Boat environment, so a secret reaches one through that shell
-- Forge names the host on a definition's rows only where every `ensure` row its repository states names it, so a workspace prepares in full
-- `serve`, shell lines and `docker` calls take a sandbox alone
-
-Placement follows where capacity, state and credentials are:
-- Sandboxes cap their commands: a whole-workspace run, a cache bypass or a repeated build fills one sandbox's vCPUs and no machine's
-- Subagents work in their parent's checkout, and their commands overlap as any others do
-- No verdict depends on where a command ran, as sandbox and workspace enter the Nix shell their checkout's files state
-- Checkouts of a Linux agent host hold sources alone, so a new worktree costs `git worktree add` and a removed one deletes few files
-- `deploy` runs in its caller's sandbox with the credentials `[run] pass_env` names
-- Sandboxes are x86-64 Linux with no GPU, so Apple and arm64 outputs and GPU timings come from their own machines
-- Agent harnesses stay on owned machines, as provider terms keep a subscription login off rented ones
-- Whole agents in a sandbox run on an API key through `boat prompt`
-- GitHub's runners keep macOS jobs and npm publishing, as npm's trusted publishing accepts no Boat runner
-- Linux jobs stay on GitHub's runners until one needs more disk, cores or memory, and then take a Boat runner label
-- Jobs needing a base's content call `boatparty run --commit` from GitHub's runner
-
-Work only one system or machine can do reaches it inside the same call:
-
-| [INDEX] | [WORK]                                              | [BOUND_BY]                               | [REACHED_BY]                          |
-| :-----: | :-------------------------------------------------- | :--------------------------------------- | :------------------------------------ |
-|  [01]   | Swift, Metal and Xcode targets, benchmarks included | Apple toolchain and GPU of a Mac         | Mac caller, or `run-on` from Linux    |
-|  [02]   | `test-host` of a host Linux lacks                   | Host application installed there         | Caller of that system, or `run-on`    |
-|  [03]   | Effect of `install`                                 | Applications and services of one machine | Sandbox build, then `boatparty fetch` |
-
-- AppKit and SwiftUI type checks run on Linux through `swiftc` with the shell's `MACOS_SDKROOT` and `MACOS_RESOURCE_DIR`, in a sandbox
-- Targets only some systems run stay in every system's graph, and other systems end each without running it
-- Sandbox runs hand targets of their caller's system back as the original call, run on that caller once file changes return
-- Runs fail only where every named target is one no system of that run takes, and each run lists targets it did not run
-- Runs whose last line starts with `unchecked:` prove nothing about the targets it lists, whatever their status
-- Sandbox runs hand Mac-only targets to `run-on darwin nx run-many`, where a call names project and target and `REMOTE_PLATFORMS` holds `darwin`
-- `run-on` sends its checkout's files to the Mac over Git, runs its command in a checkout kept there per running call, and brings tracked edits back
-- `run-on darwin` runs its command in the login session of the Mac's user, so code signing and per-user services answer it
-- Stopping a `run-on` call ends its command on the Mac
-- `run-on darwin --detach <command>` leaves its command running there, and `run-on darwin` alone returns its output, status and tracked edits
-- Calls naming no such target (`nx affected -t check`) list Mac targets with the command that runs each, so a wide run from Linux loads no Mac
-- Status 125 of `run-on` means the Mac gave no result, and a call whose Linux targets ran keeps their status then
-- `run-on darwin <command>` runs any other program there (`xcodebuild`, `xcrun`)
-- Host suites of an application Linux runs (Blender, headless Rhino) run in a sandbox or a workspace, where drawing uses CPU and software Vulkan
-- Benchmarks of suites that run on Linux run in a sandbox as any linked `nx` call does
-- Instruction counts are exact in a sandbox, and wall times compare inside one sandbox alone, as sandboxes of one size differ in speed
-- `git bisect run boatparty run --commit BISECT_HEAD -- <command>` searches history with no checkout, and status 125 skips a commit
-- Use `docs/Nx.md` for targets limited to a system and commands handed back to a caller
-
-T3 Code runs the worktree scripts of Forge's policy:
-- Creation on a Linux agent host runs nothing, as a sandbox prepares itself at the first linked command
-- `dev-setup` typed there is a linked name and runs in the checkout's sandbox
-- Creation on a Mac runs `dev-setup` in the background, its real program there, which prepares dependency folders
-- Commands of agents, scripts and SSH sessions wait for the shell their files state, and a prompt enters the held one at once
-- `boatparty release` runs once a worktree's last thread finishes, and its sandbox then stays as a spare or is deleted
-
-## [03]-[RUNS]
-
-One linked call passes through `boatparty` in order:
-1. `boatparty` takes its checkout's sandbox, a ready spare or a workspace, whichever serves first, and a helper starts a sandbox where none is
-2. Working tree becomes one commit through a private index, and Git's own index and files stay untouched
-3. Objects a sandbox lacks go as one thin Git pack over SSH, and a new sandbox fetches pushed commits from GitHub itself
-4. Sandbox rewrites files with changed content alone, so unchanged files keep modification times and builds stay incremental
-5. `[[setup]]` steps run once per boot, `[[ensure]]` steps where their key changed or a `check` fails, and each `[[service]]` starts
-6. Command runs in its caller's folder, with `[run.env]` and each caller variable `[run] pass_env` names
-7. Output streams back, with its caller's checkout root in place of the sandbox's own path
-8. Tracked files a command changed return as one patch, applied file by file
-9. Line a command wrote to the file `BOATPARTY_HAND_BACK` names runs on its caller through `sh -c`
-10. `boatparty` exits with its command's status, and with a handed-back line's where its command exited 0
-
-Statuses other than a command's own name what failed:
-
-| [INDEX] | [STATUS]     | [MEANS]                                                               |
-| :-----: | :----------- | :-------------------------------------------------------------------- |
-|  [01]   | `122`        | Command exited 0 and a file it changed was refused or not fetched     |
-|  [02]   | `125`        | `boatparty` or its sandbox failed, with its message on standard error |
-|  [03]   | `126`, `127` | Next program of a linked name failed to start, or `PATH` holds none   |
-|  [04]   | `130`, `143` | Interrupt or termination signal, sent on to the remote command        |
-
-- Commands end with Boat's message once no sandbox came inside `acquire_wait_seconds` and their machine had no turn
-- Lost connections send again only a command that never started, so no command runs twice
-- Dropped connections leave their command running while `boatparty` reattaches, and a sandbox ends a command nothing reattached to
-- Commands reading a pipe or a file on standard input stay on one connection and end with it
-- Commands a killed client left running are cancelled before their checkout's next command syncs
-- `boatparty --json run` states `error.code` for a failure of its own, apart from a command that exits 125 itself
-
-Files cross by Git's rules:
-- Ignored files stay where a command wrote them, so outputs under `.artifacts` and `.cache/.build` sit in a sandbox
-- `boatparty fetch <path> <destination>` copies a sandbox file or folder to its caller
-- Untracked files Git does not ignore go with each sync, and deletions go as absences
-- Ignore rules of `core.excludesFile` and `.git/info/exclude` go with each sync, so a file they alone ignore stays where it was written
-- Tracked edits of one command (`nx fix`, `hk check`, a formatter) return file by file
-- Files with a conflicting local edit keep it, and their command names each and ends with status 122
-- Refused patches stay in the Git folder as `boatparty-pullback-<id>.patch`, as do edits of a command its kernel killed
-- Files staged as new arrive as intent-to-add entries
-- Lockfiles `.gitattributes` marks `-diff` return as binary patches, applying to a byte-identical local file alone
-- Commits, tags and stashes a command creates stay in its sandbox, as a patch returns file content alone
-- Absolute paths under a checkout root resolve in a sandbox unchanged, through a link from that root to its sandbox checkout
-- Paths outside a checkout cross where an argument names them, and any other file a command writes there (under `/tmp`) stays in its sandbox
-- Variables reach a sandbox through `[run.env]` and `[run] pass_env` alone, so a cache or target folder moved in a calling shell stays local
-- Standard input that is a pipe or a file reaches its command, and a terminal's does not
+Forge writes the account file from the host's `sandboxes` row and derives the harness wait from `acquire_wait_seconds` plus `startSeconds`. Edit that row on managed hosts.
 
 ## [04]-[SANDBOXES]
 
-[LIFETIME]:
-- Each checkout keeps one sandbox of its project and returns to it, so installed dependencies and build outputs stay between commands
-- Sandboxes get no stop time, and a helper deletes one once no command, start or unreleased checkout holds it and the spares are full
-- Commands create no sandbox: one detached helper per project starts each as a command needs it, keeps spares ready and builds its base
-- Spares follow the steps, key files and base of the default branch
-- Commands take the free sandbox their checkout used last, then the one holding most of its steps, then one no checkout used
-- Sandboxes another checkout takes return each build folder to its base's state, as build state of one checkout fills a disk for the next
-- Sandboxes with no free disk, a refused pack or a failed step leave the free ones, and one with a stalled restore or failing steps is replaced
-- Boat bounds an account by its sandboxes at once and its starts per minute, hour and day, and names the time its next start frees
-- Helpers ask for no start and delete no sandbox while Boat refuses starts, and a command then takes another checkout's idle sandbox or waits
-- Boat draws machines of differing speed under one size, so commands take a spare below `min_thread_mib_per_second` last
-- Sandboxes run with snapshots off, as Boat's first save on each new machine sends its whole disk while a first command compiles
-- Deleted sandboxes take their build outputs with them, and a checkout's next command takes a spare or a new sandbox from its base
+- The checkout takes its usable sandbox first. The pool ranks free spares by machine speed and CPU steal, previous checkout use, and how many of the command's preparation steps the spare already holds.
+- A waiting command can start a worker when no ready or arriving worker can serve it. A worker on loan is busy. The helper connects the worker and leaves preparation to the requesting command, which uses the actual snapshot. Only successful preparation records ready steps.
+- The pool can retain a used secondary worker for an active checkout, up to `spares`. The allowance never initiates a start. An unused arrival whose request disappeared goes through surplus cleanup. Releasing the checkout lets the pool retire surplus workers. Boat’s native auto-stop still covers interrupted callers.
+- Boat limits active sandboxes and starts across the entire account. During known start exhaustion, the pool can lend idle sandboxes from other checkouts, preserve useful capacity by clearing auto-stop and restore auto-stop when starts return. Cleanup of broken and stopped sandboxes can still proceed.
+- Ordinary sandboxes use Boat's native auto-stop with snapshots disabled. The engine renews the deadline when it acquires a sandbox that needs more time, and continues renewal after the command starts. An idle sandbox can stop when its caller is offline. The helper can delete surplus spares earlier.
+- A ready SSH connection can serve a restore while Boat fetches remaining files. Forge mounts overlays under `/run` and links package and output paths there so retiring a restore mount leaves those overlays available.
+- Each acquisition runs on one sandbox. A `[run.shards]` row can instead send a command's parts to separate sandboxes. A list of argument lists fixes the split. A single argument list with `<index>` and `<count>` uses measured command durations and startup cost to size the split within `max_sandboxes`. The estimate uses observed cold preparation, including runs that exited unsuccessfully, and falls back to provisioning history when those samples are absent. Setting `spares` to zero still permits profitable splits. The output identifies each shard and the overall exit code is the highest result. Only a failure to start the child process permits another attempt. A command that returns 125 runs once.
 
-[DEFINITION]: `devSandbox.definition` holds the keys of `boatparty.toml` a repository alone knows, each need under the key matching how it changes.
+### [04.1]-[BASES_AND_ENVIRONMENTS]
 
-| [INDEX] | [NEED]                                                 | [KEY]                                            |
-| :-----: | :----------------------------------------------------- | :----------------------------------------------- |
-|  [01]   | State a boot loses (mounts, kernel settings)           | `[[setup]]` step with a `check`                  |
-|  [02]   | Content keyed by files (installed dependencies)        | `[[ensure]]` step with `key_files` and a `check` |
-|  [03]   | State one checkout derived (build folders)             | `[[ensure]]` step with `key_checkout`            |
-|  [04]   | Process commands need running beside them              | `[[service]]` with a `start` and a `check`       |
-|  [05]   | Row a workspace on a calling machine can run           | `runs_on` naming the host on that row            |
-|  [06]   | Variables of every command                             | `[run.env]`                                      |
-|  [07]   | Caller variables a command receives                    | `[run] pass_env`                                 |
-|  [08]   | History `nx affected` and release tags compare against | `[sync] history = "full"`                        |
-|  [09]   | Calls split across sandboxes                           | `[run.shards]`                                   |
-|  [10]   | Values no commit can hold                              | Boat environment of `[sandbox] environment`      |
+A base is the named Boat snapshot `bp-<project>`, shared by the machine pools of that project. New sandboxes take it when available. The helper refreshes missing, aged or changed bases from the exact locally known tip of the default remote branch when the tracked checkout is clean. The default age is seven days in a standalone project and 24 hours in Forge's generated configuration. It defers when starts are exhausted, another builder is active or the saved base comes from a newer checkout. Recipe changes and retries after refresh failures have a 20-minute cooldown.
 
-- Forge's builder adds its steps ahead of a repository's, the cache and telemetry rows of `[run.env]`, and one `sccache` service
-- Repository keys replace Forge's where both state one, and steps run in file order, every setup step ahead of every ensure step
-- Toolchains of a shell state its package stores, build folder, lockfiles, variables, warm-up and split options, and Forge writes the steps
-- Setup step `store` mounts a base's Nix store image under an overlay, and passes where a sandbox holds none
-- Step `nix` installs static Nix for one user with no daemon, as a daemon started during a restore keeps a slow view of `/nix`
-- Step `tools` fetches `flakenv`, `sccache` and the `default` shell by store path, with no flake fetch and no evaluation
-- Step text holds x86-64 Linux store paths on every caller, so a Mac and a Linux machine write one definition and save one base
-- Sandboxes created from a base hold its record of each `[[ensure]]` key and skip the step, and a step with `key_files` and no record runs
-- Sandboxes keep the disk of their creation, so a need of every sandbox is an `[[ensure]]` step, reaching old ones at their next command
-- Each toolchain with a lockfile gets one step (`pnpm`, `uv`, a folder's own), keyed by that lock and a digest of its setup scripts
-- Setup step `browsers` of step `pnpm` sets nix-ld as loader of Playwright's browsers, so a sandbox and a workspace load the shell's libraries alike
-- Lock moves rerun their own install, and a Forge move reruns `tools` alone
-- Step `outputs` returns each build folder a toolchain states to its base's state once another checkout's command arrives
-- Package stores stay across checkouts, as their entries are keyed by content and serve every checkout alike
-- Step `machine-id` binds a sandbox's first machine id over each later machine's, as Nx names its task database by that id
-- `devSandbox.sysctl` states kernel settings of each boot: `kernel.perf_event_paranoid` for `nx bench`, `kernel.yama.ptrace_scope` for attaching tests
-- `net.ipv6.conf.default.addr_gen_mode` there gives a new interface no address, as Chromium drops queued requests once a container's appears
-- `[run.env]` sets `SHLVL`, as Ubuntu's Bash reads Boat's `~/.bashrc` over the shell's variables at a level below 2
-- `[run.env]` sets `XDG_CACHE_HOME` to `$HOME/.local/cache`, as a snapshot drops `~/.cache`, `/tmp`, `/var/tmp` and `/var/cache`
-- Caches growing by one file a run (`NODE_COMPILE_CACHE`) sit under `~/.cache`, so no snapshot holds them
-- Service `sccache` starts one compiler server with a temp folder of its own, as a server a test started keeps that test's deleted folder
-- Step `codegen` generates the ignored sources `hk` reads, and its failure stops no command, as a broken Nx graph would otherwise end every one
-- Step `codegen` keys on `infra/Pulumi.json` and `**/codegen.ts`, a Git pathspec the engine resolves in the synced tree
-- Lockfile and Forge moves rerun no `codegen`, as a sandbox's next base holds newer sources
-- Step `assets` clones the assets checkout sparse, with the files Linux suites read alone, as each file adds to a restore
-- Settings changing a verdict, a cache key or a test result sit in the repository, as a sandbox reads no home folder's configuration
+- Each base uses a new blank builder, runs setup, ensure and `[base] warm`, then saves the resulting disk. It records the commit, recipe and known Git objects in `/home/user/.boatparty/base.json`. A failed refresh leaves the previous base available.
+- For projects with a Boat environment, builders use the account's `bp-builder` environment and ordinary sandboxes use the project's. The cloud program provisions the builder as safe for third parties. Without a project environment, creation uses `noEnv`.
+- Forge supplies one project environment per repository from [the cloud program](../infra/cloud-resources.ts). It installs private registry settings there, including `.docker/config.json` where configured. Runs attempt to move a sandbox to the current version of its environment.
+- `[run] github_token = true` separately supplies a command-scoped GitHub credential where available. Checkout sync itself transfers Git objects from the caller.
+- The helper refreshes a base when its recipe changes. Use `stale_inputs` for Git pathspecs whose matching changes also warrant a refresh. Leave it unset where rerunning one install step costs less than building the whole base.
+- Keep widely reused downloads in base images and compiled results in shared stores. Forge packs and mounts the Nix closure, toolchain stores and declared output directories. The ensure step named `outputs` resets declared build folders to their base state when the sandbox serves a different checkout.
+- `devSandbox.docker` runs Forge's Docker engine on the same sandbox as its suites. It starts after the tools are available. Suites fetch the images they use, and ordinary sandbox loss removes its local containers.
 
-[BASE]:
-- That helper builds a base Boat lacks, an aged one or one of another definition, from a clean checkout at the tip of its default remote branch
-- Each base builds on a new blank builder, saved while it runs and deleted after, so a base holds what its steps wrote alone
-- Builders attach no environment, so a base holds no credential
-- Failed builds keep the base before them, and refreshed bases reach sandboxes created after them alone
-- Bases take one name per project on every machine (`bp-<project>`), so Boat keeps the files its sandboxes open first across saves
-- Step `tools` holds the shell's store path, so a moved shell saves its base again
-- `stale_inputs` stays unset, as a lockfile's change costs a new sandbox one install and a new base its whole build
-- Paths enter a base when every new sandbox needs them and no shared store supplies them (shell closure, package stores, dependencies)
-- Restore time grows with the count of files holding content, so `warm` compiles nothing and shared stores return compiled results
-- `devSandbox.warm` lists commands a base runs first (Rasm reads its project graph), beside each toolchain's own (`cargo fetch`)
-- Bases pack each package store, Python environment and compiled build folder into one squashfs image and empty its folder
-- Setup step `images` mounts each image under an overlay at each boot, as `store` does for the Nix store
-- Step `snapshot-scope` writes `.boatignore` rules for package stores under the home folder, as Boat obeys none in `/usr`, `/etc` or `/boot`
-- Emptying a packed folder alone keeps `/usr/local/cargo` out of a base
-- Overlay writes end with their sandbox, so each new one fetches again a package newer than its image
-- `uv` installs by copy and keeps no cache in a sandbox, so each Python environment is whole inside its image
-- Steps read CPU counts at run time and leave Boat's systemd at its installed version
+## [05]-[TRANSFERS]
 
-[SECRETS]:
-- `[sandbox] environment` names one Boat environment, holding each shared store's write credential and a registry sign-in
-- `infra/cloud-resources.ts` writes one environment per repository from 1Password at `nx deploy @rasm/infra`, and `boatparty` handles no secret
-- Each apply that changes an environment replaces it whole as one version, so a variable dropped from `infra/repositories.ts` leaves Boat too
-- Each run moves its sandbox to that environment's newest version, so a changed value reaches a sandbox at its next command
-- `[run] github_token = true` serves a GitHub token from memory for one command's lifetime, for Git in steps and commands
+1. A private Git index snapshots the working tree. Head-only sync carries the current commit and its working tree snapshot. Full history adds ancestry for HEAD, tags and the default remote branch used by operations such as `nx affected`.
+2. The client sends missing Git objects using a thin pack. Large packs can use a signed upload, with SSH as fallback. If the receiver lacks a required base object, the client retries once with a full pack. A fresh sandbox needs no GitHub clone.
+3. The runner applies changed files, leaves identical paths with their existing modification times, runs preparation and starts the command in the caller's relative working directory.
+4. Output streams back with the sandbox checkout path mapped to the caller's. Tracked changes return as a Git patch. On conflicts the runner applies independent paths and leaves conflicting local edits and their patch.
+5. For linked calls, an emitted `BOATPARTY_HAND_BACK` command runs locally after edits return, with `BOATPARTY_MEMBER` naming the sandbox. The local status wins when the remote status is zero.
 
-[CONTAINERS]:
-- `devSandbox.docker` gives each sandbox Forge's Docker engine over Boat's stock one, as suites need the release hosts run
-- `docker` is a linked name, so container suites of a checkout start their containers in its sandbox
-- Suites and their engine share one sandbox, as each request to a distant engine pays a round trip
-- Snapshots keep containers, named volumes and tagged images, and drop Docker's build cache and untagged images
-- Suites pull their images by digest when they run, so no base holds one
-- Forge's ensure step `docker` starts that engine at a sandbox's first command after each boot, as its Nix store mounts then
-- Use `docs/Infrastructure.md` for container channels and local services
+- Git's ignored paths stay where they are written, including local exclude rules. Sync includes non-ignored untracked files and removes files deleted on the caller.
+- Changes staged as new return as intent-to-add. Files marked `-diff` can return as binary patches. A remote commit, tag or stash stays on the sandbox.
+- A conflicting or interrupted run can leave `boatparty-pullback-<id>.patch` in the worktree's Git directory. A successful command with a failed or incomplete pullback ends with status 122.
+- Linked calls resolve absolute paths under the caller's checkout through a sandbox symlink. Eligible paths outside the checkout travel when named by an argument. The directory transfer limit is 64 MiB. Copy ignored build outputs explicitly with `fetch`.
+- A dropped connection can reattach to a started command and resume its output. Reconnection after launch never runs the command a second time. Pipe or file input uses an attached connection, and terminal input is omitted.
+- The SSH control socket is named by sandbox ID under a short per-user directory. An absolute `BOATPARTY_CONTROL_DIR` overrides that directory. Dedicated serve connections own their forwards.
 
-## [05]-[MACHINES]
+### [05.1]-[STRUCTURED_OUTPUT]
 
-Machines run linked names in sandboxes where their Forge host row states `sandboxes`, and that row supplies each part with no step by hand:
-- `boatparty` and the Boat CLI on `PATH`, with one API key as `BOAT_API_KEY` and `BOATPARTY_BOAT_API_KEY` in every shell
-- `~/.config/boatparty/account.toml` as a link, with the row's name as `[account] machine` and its limits as `[defaults]`
-- Machine names join each project name (`<project>-<machine>`), so sandboxes, labels and local state stay apart per machine on one Boat account
-- `[defaults]` serves every project and names no repository, and `boatparty` writes no account file, so limits change in host rows
-- `BOATPARTY_ROUTE` in each agent harness's environment, as an agent's shell holds no terminal
-- Harness command timeouts of `acquire_wait_seconds` and `startSeconds` together, so a wait for a sandbox ends in `boatparty`'s own message
-- T3 Code's policy with its worktree scripts locked, read when T3 Code's server starts
-- Rows without `sandboxes` supply clients and key alone, and each linked name there runs its next program
-- `boatparty status` lists a project's sandboxes and workspaces with their leases, base and start counts
-- `boatparty status` and a checkout's first command say where its definition is older than the one its base was saved from
-- `boatparty rm` deletes one sandbox or workspace, or the base (`--base`)
-- Machine owners run `boatparty rm`, as a project's sandboxes and base serve every checkout of a machine
-- Engine releases reach a machine at its Forge switch, as a machine runs its own engine whatever a repository pins
+Set `--json` for machine-readable output. Commands such as `status`, `fetch` and a sync-only `run` print one document. `run` and `serve` with a command print one JSON object per line with `stdout`, `stderr`, `event` or `shard` frames, then a `result` frame. Output frames use `data` for UTF-8 and `base64` for other bytes. Events mark preparation, launch, readiness, reattachment and step failure. Client notices go to standard error.
 
-[CPU]:
-- Slices `system`, `user` and `batch` of a NixOS agent host hold equal CPU weight, so system services keep their share while agents fill every thread
-- Nix daemon and Docker containers run in slice `batch`, apart from system services
-- Workspace commands run under their thread grant, so a machine serving its own commands keeps threads for its sessions
-- `systemd-oomd` ends one control group under lasting memory pressure or full swap, so a machine short of memory stays reachable
-- One sccache server per machine runs as a user service, so one job limit bounds compiler processes of every shell
-- Host rows state Nix `cores` and `jobs`
-- Macs have no CPU sets, and Forge bounds no agent work there, so each build program runs at its caller's priority
-- Mac Nix daemons and sccache servers run in launchd's interactive band at nice 20, as its daemon band runs their compilers at a quarter of that speed
-- One sandbox bounds a command, so tools keep their own job counts
+| [INDEX] | [STATUS]     | [MEANING]                                                               |
+| :-----: | :----------- | :---------------------------------------------------------------------- |
+|  [01]   | `2`          | Usage error                                                             |
+|  [02]   | `122`        | A successful command's requested changes did not all arrive             |
+|  [03]   | `125`        | Engine or sandbox failure when `error` is present in the result         |
+|  [04]   | `126`, `127` | The next local program failed to start or could not be found            |
+|  [05]   | `130`, `143` | Interrupt or termination                                               |
 
-[DISKS]:
-- NixOS agent hosts with a second disk hold `/home`, `/tmp` and `/var/tmp` on one XFS file system of that disk
-- Btrfs stalls every reader of a subvolume behind each delete, rename and overwrite in it, so system, Nix store and logs alone keep it
-- Scratch goes in `/tmp`, which an agent host empties at boot
-- Files unchanged for a day leave `/tmp` and `/var/tmp` at a daily run, so scratch of an ended session goes without its session
+Read `ok` before interpreting status 125. A failed request sets `ok` to `false` and supplies `error.code` and `error.message`. A completed command can itself exit 125. Its result includes `command_exit_code` and the overall `exit_code`. Unknown observations can be `null`.
+
+The [output envelope](../products/developer/boat/navgan/output.rs), [stream frames](../products/developer/boat/navgan/stream.rs) and [run records](../products/developer/boat/navgan/runs.rs) define the serialized fields.
 
 ## [06]-[STORES]
 
-Sandboxes of every machine run one Nix closure at one checkout path, so they hit each other's entries in full, and a machine hits a sandbox's entry under an equal key:
+| [INDEX] | [STORE]                              | [SCOPE]                                                        |
+| :-----: | :----------------------------------- | :------------------------------------------------------------- |
+|  [01]   | Nix paths                            | Shared cache read by hosts, sandboxes, base builders and CI    |
+|  [02]   | Nx task results                      | Shared cache named by `NX_SELF_HOSTED_REMOTE_CACHE_SERVER`     |
+|  [03]   | Compilers, clang-tidy and vcpkg       | Shared tool stores behind their local caches                   |
+|  [04]   | Package, download and browser stores | Base images of the same toolchain                              |
+|  [05]   | Graph, plugin state and outputs      | Checkout's sandbox for the current worktree                    |
 
-| [INDEX] | [STORE]                               | [SHARED_BY]                       | [REACHED_BY]                                        |
-| :-----: | :------------------------------------ | :-------------------------------- | :-------------------------------------------------- |
-|  [01]   | Nix store paths                       | Every machine, sandbox and runner | Nix settings step `nix` installs                    |
-|  [02]   | Nx task results                       | Sandboxes and Linux machines      | `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` in `[run.env]` |
-|  [03]   | Compiler, vcpkg and clang-tidy stores | Sandboxes and Linux machines      | One store with a prefix per tool, in `[run.env]`    |
-|  [04]   | Package, download and browser stores  | Sandboxes of one base             | Base, one image per store                           |
-|  [05]   | Project graph and plugin state        | One sandbox                       | Its disk                                            |
-|  [06]   | Build outputs and tool caches         | One sandbox, for one checkout     | Its disk                                            |
+- Shared endpoints accept reads without a write credential. See [Infrastructure](Infrastructure.md#04-caches) for which tools read each endpoint from each host.
+- A matching cache key requires the same relevant toolchain, inputs and platform. Sandbox checkout and Nix store paths stay fixed. Native outputs stay scoped to their target.
+- Cargo builds with incremental compilation off so sccache can store results. Workspace build folders and Nx graph state stay on the sandbox's disk. Passing `--skip-nx-cache` sends that argument to the actual executor.
+- Base warm-up should populate shared state the next command needs. Local compile results should reach new sandboxes through shared stores. Compare wall times within the same sandbox because machines of one size can differ.
 
-- Tools with a remote store share it, tools with a download store alone keep it in a base, and state derived from one checkout stays with it
-- Shared stores answer reads without a credential, so a base builder restores what other machines computed
-- Writes take a credential of the Boat environment, and an Nx client without one skips its upload
-- Keys equal across machine and sandbox once inputs they differ in leave the key
-- Inputs that differ are variables a distribution sets (`LANGUAGE`), CPU counts, paths under a home folder and versions of preinstalled tools
-- Boat's own image differs between sandboxes, so no key reads a tool outside the Nix closure
-- Sandbox checkouts sit at `/home/user/<project>` whatever machine created them, so keys holding a path stay equal across sandboxes
-- Macs share a result where its task's key holds no native tool bytes and its output fits every system
-- Outputs built for one CPU and system (Rust, C++, Swift, .NET for macOS) stay per platform
-- Workspace members compile with no incremental set in a sandbox, as on a host, so `sccache` stores them as it stores their dependencies
-- Cargo keeps every superseded incremental set and `sccache` stores no crate compiled with one, so no profile or variable turns them on
-- Each sandbox computes its own project graph, as a Linux agent host holds no dependency folders to compute one from
-- Sandboxes missing one key at once each compute it, on sandbox time and no machine CPU
-- Cache flags in arguments (`--skip-nx-cache`) reach a sandbox, and their load ends at its vCPUs
-- Use `docs/Nx.md` for task keys and Nx's remote cache, and `docs/Infrastructure.md` for cache servers, their routes and compile keys
+## [07]-[DIAGNOSIS]
 
-## [07]-[CAPACITY]
+Forge assigns Nix daemon and Docker container work to the batch slice on Linux agent hosts. Host rows supply Nix cores and jobs. The sandbox's CPU allocation bounds its build tools, and Forge runs one sccache server per host or sandbox. On hosts with a second disk, Forge puts `/home`, scratch and the Docker data root on XFS. The system and Nix store use the system disk. Benchmarks run on the platform the suite declares.
 
-Boat offers fixed sizes and no custom image, and creates each sandbox as a command needs it, so capacity has one rule per key of `sandboxes.account.defaults` in a Forge host row:
+| [INDEX] | [QUESTION]                     | [READ]                                                                          |
+| :-----: | :----------------------------- | :------------------------------------------------------------------------------ |
+|  [01]   | Where did the CPU work run?    | Host CPU time and pressure, Nx task system, sandbox resource measurements        |
+|  [02]   | Why did a command wait?        | `waited_seconds`, current lease, supply errors and Boat's account windows         |
+|  [03]   | What prepared each run?        | `steps` with its recorded reason, and the base and environment in `status`        |
+|  [04]   | Why did a cache miss?          | Nx task lookup, sccache counters, matching toolchain and target paths             |
+|  [05]   | Did parallelism help?          | `shards` duration, `command_seconds` and the comparable whole run                |
+|  [06]   | Where did an ignored file go?  | Sandbox path and `fetch`. For tracked edits read `copy_back`                      |
+|  [07]   | Which failures are transport? | Final frame's `error.code`, retry and reattachment fields                        |
 
-| [INDEX] | [SETTING]    | [KEY]                             | [RULE]                                                                |
-| :-----: | :----------- | :-------------------------------- | :-------------------------------------------------------------------- |
-|  [01]   | Size         | `machine`, or `[sandbox] machine` | One size for every sandbox, as work that divides takes more sandboxes |
-|  [02]   | Spares       | `spares`                          | Parts of a split command less one, as each spare costs a start        |
-|  [03]   | Speed floor  | `min_thread_mib_per_second`       | Between Boat's slow and fast machines of one size                     |
-|  [04]   | Sandbox wait | `acquire_wait_seconds`            | Longest wait for a sandbox                                            |
-
-- Boat's own limits bound a project: its account's sandboxes at once and its starts per minute, hour and day
-- Starts bound every project of an account together, so a start spent on a sandbox that serves nothing is taken from each of them
-- Sandboxes keep their creation size, and `[sandbox] machine` of a definition sets the size of sandboxes created after a change
-- One cold task runs slower in a sandbox than on a machine with more threads
-- Speed comes from shared stores, a sandbox kept between commands, a machine's own free threads and sandboxes side by side
-- Calls opening with a `[run.shards]` prefix run as shards, each on a sandbox of its own
-- Rows of one argument list holding `<index>` and `<count>` split a call only where its records show a gain, and it stays whole otherwise
-- Shard output lines open `[<index>/<count>]`, and a call exits with its shards' highest status
-- Last line of a split counts its failed shards and names each by prefix and status
-- Vitest `--shard` and nextest `--partition` split one suite, hashed into that task's key, so no shard passes for its suite
-- Splits pay where parts run alike in time, so a command its tool divides by count alone states no split row
-
-## [08]-[MEASURES]
-
-Forge panels read each measure for every machine from one source:
-
-| [INDEX] | [MEASURE]                                                       | [SOURCE]                            |
-| :-----: | :-------------------------------------------------------------- | :---------------------------------- |
-|  [01]   | Load per logical CPU, CPU pressure                              | Machine collector                   |
-|  [02]   | Busy CPU time, and its share in agent and tool processes        | Machine collector, by control group |
-|  [03]   | Nx run wall time, lookups that had to run                       | Nx run records                      |
-|  [04]   | Compiler store misses, errors and results another machine wrote | Nx run records, by sccache counters |
-|  [05]   | Sandbox preparation by phase, kind of start, spare use, repeats | `boatparty` OpenTelemetry export    |
-|  [06]   | CPU steal of a run, machine speed, a split against its parts    | `boatparty` OpenTelemetry export    |
-|  [07]   | Boat's starts of a day, starts by project, removals by reason   | `boatparty` OpenTelemetry export    |
-|  [08]   | Running sandboxes, their memory and disk, running time, events  | Boat's OpenTelemetry export         |
-|  [09]   | Duration and exit status of each agent command                  | Atuin, by each harness's hook       |
-|  [10]   | Units in their failed state                                     | Machine collector, from systemd     |
-
-- Nx run records state where each run executed, so work that left a machine stays in its measure
-- Boat pushes account and sandbox metrics every 60 seconds, and lifecycle events as log records, to the public route of Forge's collector
-- Nx in a sandbox sends its run records to that route itself, as `[run.env]` names the route, a 2 s export timeout and the sandbox
-- `boatparty` exports spans and metrics directly to `OTEL_EXPORTER_OTLP_ENDPOINT`
-- Split calls count apart from sandbox runs, and a split's wall time over its parts' run time states what it saves
-- Dashboards hold their panels in sections by subject
-- Boat's export states sandbox and account figures, and `boatparty` exports what it alone knows
-- Figures are stored as metrics, and a log record holds one only where no metric states it
-- Measures show on panels alone: no alert rule exists, and nothing notifies a person or starts an agent
-- Use `docs/Infrastructure.md` for collectors and panels, and `docs/Nx.md` for run records
-
-[RECORDS]:
-- `runs.jsonl` in `~/.local/state/boatparty` holds local run history for shard sizing, and `runs.jsonl.1` its lines before rotation
-- `at` is a call's start, and its command ran from `at` with `prep_seconds` to `at` with `seconds`, so overlaps count from command starts
-- `kind` tells a sandbox run (`run`), served session (`serve`), local call (`local`), helper start (`supply`), `removal`, and split (`shards`)
-- `acquired` states where a run got its member: `own`, `spare`, `taken` from another checkout, or `created`
-- `error` is a failure of `boatparty` and `exit_code` its command's own, so a failed command with no `error` failed by its own code
-- `waited_seconds` is a wait for a member, with waits on a lock left out
-- `steps` names each step that ran and why, so a step that runs at every command shows there
-- `boatparty status` lists what a project holds on its machine, and `boat list --json` what Boat holds for every machine
-
-[SYMPTOMS]:
-
-| [INDEX] | [SYMPTOM]                           | [READ]                                     | [CAUSE]                                         |
-| :-----: | :---------------------------------- | :----------------------------------------- | :---------------------------------------------- |
-|  [01]   | Commands wait for a sandbox         | `waited_seconds`, `supply` errors          | Boat refusing starts, its day of them used up   |
-|  [02]   | Status 125 before a command ran     | `error`, failed step of its record         | Step failing on that member                     |
-|  [03]   | Step runs at every command          | `steps` and each reason                    | Check that never passes, key file a run changes |
-|  [04]   | Sandbox disk fills                  | Boat's disk metric, size of build folders  | Build state no toolchain states as an output    |
-|  [05]   | Machine at full CPU                 | CPU pressure, busy time by control group   | Work that left no machine: unlinked or unbound  |
-|  [06]   | Sandbox compiles what another built | Compiler store misses, Nx lookups that ran | Key input that differs, or no write credential  |
-|  [07]   | Starts used and no command served   | `supply` lines against `run` lines         | Helper starting what no command takes           |
-|  [08]   | Mac target fails through `run-on`   | Status 125 against its target's own status | Mac gave no result, or its session refused it   |
-|  [09]   | Split call no faster than its whole | Split's wall time against its parts' time  | Uneven parts, or one part on a slow machine     |
-|  [10]   | Workspace program refuses a file    | Owner of that file                         | User namespace that maps its own user alone     |
-
-- Causes in a step or variable are fixed in its row's owner: a toolchain's shell part, Forge's builder or `devSandbox.definition`
-- Causes in placement, sandbox supply or records are fixed in the engine, then reach machines through its Forge pin and each switch
-- Readings of one run decide nothing: sandboxes of one size differ in speed, and a restore or a cold store can fill a first run
-
-## [09]-[CHANGES]
-
-Each change has one owner:
-- Program needing installed dependencies -> name in `devSandbox.programs`
-- Build program of a toolchain -> `drivers` of that toolchain's group in Forge
-- Repository -> `devSandbox` in its Nix shell file, and `/boatparty.toml` in its `.gitignore`
-- Machine -> Forge host row with `sandboxes`
-- Machine leaving sandboxes -> Forge host row without `sandboxes`
-- Limit of spares or wait -> `sandboxes.account.defaults` of a Forge host row
-- State a boot loses -> `[[setup]]` step with a `check`
-- Content every sandbox needs -> `[[ensure]]` step with a `check`, run by a base builder and skipped by a sandbox created from its base
-- Content one kind of work needs -> `[[ensure]]` step keyed by that work's own lockfile, as a base charges its files to every restore
-- Build folder of a toolchain -> `outputs` of its shell part, packed into a base and returned to it at a change of checkout
-- Step a workspace on a calling machine can run -> `runs_on` naming the host on that row
-- Caller variable a command reads -> name in `[run] pass_env`
-- Tool store -> shared store where its tool offers one, image in a base otherwise
-- Credential -> item in 1Password and its name under `shared` or `own` of `sandbox` in `infra/repositories.ts`, then `nx deploy @rasm/infra`
-- Command split across sandboxes -> row of `[run.shards]`, one argument list holding `<index>` and `<count>` or one list per sandbox
-- Target with an effect on its caller's machine -> `local` on its plugin row, with one command line handed back
-- Engine behavior -> repository `bsamiee/boatparty`, then Forge's pin and each host's switch
-- Linux jobs on Boat runners -> runner label in Forge, then `nx deploy @rasm/infra`
-- Measure -> panel in Forge reading one source
-- Use `docs/Workflows.md` for runner labels and jobs
+- `runs.jsonl` records local history for sizing and diagnosis. Rotated entries are in `runs.jsonl.1`. Types include `run`, `serve`, `local`, `supply`, `removal` and `shards`. `at` is the call's start. For a run, add `prep_seconds` to find the command's start and `seconds` to find the call's end.
+- `status` gives the pool view, and `boat list --json` gives the account view. During a provider restore, check readiness and hydration independently.
+- The engine emits OTLP spans and delta metrics with exponential histograms to `OTEL_EXPORTER_OTLP_ENDPOINT`. Dashboards select its `boatparty` service identity. Forge panels read preparation phases, CPU steal and per-run details from spans, and aggregate durations, start counts and removals from metrics.
+- `boatparty.runs` and `boatparty.run.duration` count only launched run commands. Serving, provisioning, local work and shard coordination keep their own trace evidence. Split dashboard comparisons at the change in counting policy.
+- Command spans include the checkout under `process.working_directory`. On run spans `boatparty.cgroup_cpu_seconds` measures the CPU charged to the command cgroup, including its runner and children. Elapsed seconds include waiting.
+- Boat exports platform sandbox and account measures separately. Forge collects host CPU, pressure and systemd state. Nx records the task and compiler cache statistics. See [Infrastructure](Infrastructure.md#03-hosts) for endpoints.

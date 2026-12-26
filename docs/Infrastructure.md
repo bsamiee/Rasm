@@ -18,7 +18,7 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - Google's trust condition binds the immutable repository ID, and service accounts bind individual environments
 - 1Password holds each secret as item `<NAME>` with field `token`. Applies read every named item in one `op inject` call
 - Applies write those values to Doppler configs and GitHub environment secrets, and Doppler syncs `release` to its GitHub environment
-- Applies write Boat's account state: one environment per repository with sandboxes, the telemetry endpoint and runner access
+- Applies manage each repository's Boat environment, the shared builder environment, the telemetry endpoint and runner access
 - Deploys typed on a machine with sandboxes run in their checkout's sandbox, which receives its caller's `DOPPLER_TOKEN` and `GOOGLE_CREDENTIALS`
 - On a Forge machine, run `google <account> nx <target> @rasm/infra`, as that wrapper sets `GOOGLE_CREDENTIALS` to one account's sign-in
 - Applies and previews list the vault's items once. Applies read a value when the version of its item changed, and the state keeps it until then
@@ -67,7 +67,7 @@ Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EX
 - Run `nix run .#install -- --force-wipe --from file:///absolute/path/to/store derby`. The store supplies disko and the system closure
 - Apply the tailnet policy before enrollment
 - Installers retire the previous node by ID before reboot, and empty the one-time enrollment key once the new machine is online
-- `redeploy switch` activates the calling host and managed peers, and `redeploy switch <host>` selects one
+- `redeploy switch` activates the calling host, `redeploy switch <host>` selects one, and `redeploy switch --all` includes managed peers
 - Compare the path each switch prints with `nix eval --json .#lib.deployment`
 - Host telemetry records running revision in `host.image.version`, and an error during cleanup can follow a successful switch
 
@@ -86,7 +86,7 @@ Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EX
 - Reads of the Nx cache take no token
 - Writes take `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`, which Linux hosts and sandboxes hold, and Nx uploads nothing without it
 - Compilers, clang-tidy and vcpkg share results at `compiler-cache`, behind every machine's own disk cache
-- Sessions without the Nx cache token name no `compiler-cache` and keep results on their own disk, every Mac among them
+- Macs keep sccache results on local disk. clang-tidy and vcpkg read the shared compiler cache without write access on a Mac
 - Reads of `compiler-cache` take no token, and writes take the Nx cache token as `SCCACHE_WEBDAV_PASSWORD`
 - Machines key compiles alike: Rust profiles set `trim-paths = "all"`, and Linux builders name Cargo's home `/usr/local/cargo`
 - Compiling shells name Cargo's home, Rust toolchain and checkout root as sccache base directories, and Forge's sccache adds the build folder

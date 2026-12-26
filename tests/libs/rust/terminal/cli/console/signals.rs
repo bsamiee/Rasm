@@ -2,12 +2,12 @@ use core::panic::Location;
 use std::process::Stdio;
 
 use nix::sys::signal::Signal;
+use rasm_testing::process::signal;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::time::timeout;
 
 use super::{LIMIT, command};
 use crate::errors::Failure;
-use crate::process::signal;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ async fn graceful_termination_after_first_record_exits_with_its_status() -> Resu
     let mut child = command(directory.path(), &["--format", "jsonl", "held"])?.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     let mut lines = BufReader::new(child.stdout.take().ok_or(Location::caller())?).lines();
     assert_eq!(timeout(LIMIT, lines.next_line()).await??.as_deref(), Some("{\"id\":0,\"label\":\"oak\"}"));
-    signal(&child, Signal::SIGTERM)?;
+    signal(child.id().ok_or(Location::caller())?, Signal::SIGTERM)?;
     assert_eq!(timeout(LIMIT, child.wait()).await??.code(), Some(143));
     assert_eq!(timeout(LIMIT, lines.next_line()).await??, None);
     Ok(())

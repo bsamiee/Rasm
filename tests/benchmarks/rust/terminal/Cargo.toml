@@ -49,18 +49,17 @@ bench = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-clap               = { workspace = true }
-crossterm          = { workspace = true }
-futures            = { workspace = true }
-rasm-cli           = { workspace = true, features = ["console", "process", "tui"] }
-rasm-telemetry     = { workspace = true, features = ["process"] }
-ratatui            = { workspace = true }
-serde              = { workspace = true }
-sysexits           = { workspace = true }
-thiserror          = { workspace = true }
-tokio              = { workspace = true, features = ["io-std", "io-util", "rt"] }
-tracing-subscriber = { workspace = true }
-xxhash-rust        = { workspace = true }
+clap           = { workspace = true }
+crossterm      = { workspace = true }
+futures        = { workspace = true }
+rasm-cli       = { workspace = true, features = ["console", "tui"] }
+rasm-processes = { workspace = true, features = ["streams", "supervision"] }
+ratatui        = { workspace = true }
+serde          = { workspace = true }
+sysexits       = { workspace = true }
+thiserror      = { workspace = true }
+tokio          = { workspace = true, features = ["io-std", "io-util", "rt"] }
+xxhash-rust    = { workspace = true }
 
 [target."cfg(unix)".dependencies]
 nix = { workspace = true, features = ["process", "term"] }

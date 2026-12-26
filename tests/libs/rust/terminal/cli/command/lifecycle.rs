@@ -10,6 +10,8 @@ use std::process::Stdio;
 use camino::Utf8PathBuf;
 use rasm_cli_tests::invocation::Report;
 use rasm_testing::process::isolated;
+#[cfg(unix)]
+use rasm_testing::process::signal;
 use rstest::rstest;
 use tempfile::TempDir;
 #[cfg(unix)]
@@ -19,8 +21,6 @@ use tokio::time::timeout;
 
 use crate::errors::Failure;
 use crate::json;
-#[cfg(unix)]
-use crate::process::signal;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -151,7 +151,7 @@ async fn registered_signals_reach_work(#[case] kind: nix::sys::signal::Signal) -
     let ready = timeout(PATIENCE, lines.next_line()).await??.ok_or(Location::caller())?;
     let actual: Report = json::read(ready.as_bytes())?;
     assert_eq!(actual.required, "go");
-    signal(&child, kind)?;
+    signal(child.id().ok_or(Location::caller())?, kind)?;
     assert_eq!(timeout(PATIENCE, lines.next_line()).await??.as_deref(), Some("shutdown"));
     assert_eq!(timeout(PATIENCE, child.wait()).await??.code(), Some(0));
     Ok(())

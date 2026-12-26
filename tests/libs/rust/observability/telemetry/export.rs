@@ -2,16 +2,19 @@ use core::panic::Location;
 use core::time::Duration;
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
 
 use enum_map::enum_map;
 use opentelemetry::logs::{AnyValue, Severity};
+use opentelemetry::metrics::MeterProvider as _;
+use opentelemetry::trace::{SpanKind, Status};
 use opentelemetry::{InstrumentationScope, Key, KeyValue};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
 use opentelemetry_sdk::logs::{InMemoryLogExporter, LogProcessor, SdkLogRecord, SdkLoggerProvider};
-use opentelemetry_sdk::metrics::data::ResourceMetrics;
+use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData, ResourceMetrics, ScopeMetrics};
 use opentelemetry_sdk::metrics::reader::MetricReader;
-use opentelemetry_sdk::metrics::{InMemoryMetricExporter, InstrumentKind, Pipeline, SdkMeterProvider, Temporality};
+use opentelemetry_sdk::metrics::{InMemoryMetricExporter, InMemoryMetricExporterBuilder, InstrumentKind, Pipeline, SdkMeterProvider, Temporality};
 use opentelemetry_sdk::trace::{BatchSpanProcessor, InMemorySpanExporter, SdkTracerProvider, Span, SpanData, SpanProcessor};
 use rasm_telemetry::ObservabilityError;
 use rasm_telemetry::events::PANIC;
@@ -100,6 +103,10 @@ fn exporters_suppress_sdk_and_transport_noise_but_preserve_http_tracing_and_fata
         tracing::error!(target: "fixture", "ordinary error");
     });
 
+    let scope = InstrumentationScope::builder("fixture").with_version("1").build();
+    let started = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+    let elapsed = Duration::from_millis(240);
+    providers.record_span(scope.clone(), "handoff", started, elapsed, Some("disconnected"), || [KeyValue::new("attempts", 2_i64)]);
     providers.tracer.force_flush()?;
     providers.logger.as_ref().ok_or(Location::caller())?.force_flush()?;
     let records = logs.get_emitted_logs()?;
@@ -110,8 +117,34 @@ fn exporters_suppress_sdk_and_transport_noise_but_preserve_http_tracing_and_fata
         (Some(&AnyValue::from("panicked")), Some(Severity::Fatal)),
         (Some(&AnyValue::from("ordinary error")), Some(Severity::Error)),
     ]);
-    assert_eq!(spans.get_finished_spans()?.iter().map(|span| span.name.as_ref()).collect::<Vec<_>>(), vec!["received"]);
+    let finished = spans.get_finished_spans()?;
+    assert_eq!(finished.iter().map(|span| span.name.as_ref()).collect::<Vec<_>>(), ["received", "handoff"]);
+    let handoff = finished.last().ok_or(Location::caller())?;
+    assert_eq!(
+        (&handoff.instrumentation_scope, &handoff.span_kind, handoff.start_time, handoff.end_time, &handoff.status, handoff.attributes.as_slice()),
+        (&scope, &SpanKind::Internal, started, started + elapsed, &Status::error("disconnected"), &[KeyValue::new("attempts", 2_i64)][..]),
+    );
     assert_eq!(records.iter().map(|record| record.resource.get(&Key::new("service.name"))).collect::<Vec<_>>(), vec![Some("fixture".into()); 4]);
+    core::assert_matches!(providers.shutdown(Duration::from_secs(1)), Ok(()));
+    Ok(())
+}
+
+#[test]
+fn exporter_keeps_delta_exponential_histograms_without_minimum_or_maximum() -> Result<(), Failure> {
+    let metrics = InMemoryMetricExporterBuilder::new().with_temporality(Temporality::Delta).build();
+    let resource = Resource::builder_empty().build();
+    let providers = Providers::new(&resource, None::<Blocked>, Some(metrics.clone()), None::<InMemoryLogExporter>);
+    let meter = providers.meter.as_ref().ok_or(Location::caller())?;
+    let instrument = meter.meter_with_scope(InstrumentationScope::builder("fixture").build()).f64_histogram("run.duration").with_unit("s").build();
+    [1.0, 2.0].into_iter().for_each(|seconds| instrument.record(seconds, &[]));
+    meter.force_flush()?;
+    let finished = metrics.get_finished_metrics()?;
+    let data = finished.iter().flat_map(ResourceMetrics::scope_metrics).flat_map(ScopeMetrics::metrics).filter_map(|metric| match metric.data() {
+        AggregatedMetrics::F64(MetricData::ExponentialHistogram(histogram)) =>
+            Some(histogram.data_points().map(move |point| (histogram.temporality(), point.scale(), point.count(), point.sum(), point.min(), point.max()))),
+        _ => None,
+    });
+    assert_eq!(data.flatten().collect::<Vec<_>>(), [(Temporality::Delta, 2, 2, 3.0, None, None)]);
     core::assert_matches!(providers.shutdown(Duration::from_secs(1)), Ok(()));
     Ok(())
 }

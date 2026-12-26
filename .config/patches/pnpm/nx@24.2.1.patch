@@ -226,10 +226,9 @@ index 10a82166d9cfb06ef37831dab5dac4d37b8ca300..ac90fb005a91acf637f4e355215dbd0c
              const isInPackageManagerWorkspaces = isInPackageJsonWorkspaces(packageJsonPath);
              if (!isInPackageManagerWorkspaces &&
 diff --git a/dist/src/project-graph/affected/affected-tasks.js b/dist/src/project-graph/affected/affected-tasks.js
-index 252e504df972f7f9c3753cfe3ef93ec43b0c108f..af89f1c41e08e3258ea8a6435109a5cd38ff8a87 100644
 --- a/dist/src/project-graph/affected/affected-tasks.js
 +++ b/dist/src/project-graph/affected/affected-tasks.js
-@@ -4,6 +4,7 @@ exports.selectsAffectedTasks = selectsAffectedTasks;
+@@ -4,6 +4,7 @@
  exports.taskGranularityRequirement = taskGranularityRequirement;
  exports.computeAffectedTasks = computeAffectedTasks;
  exports.selectAffectedTasks = selectAffectedTasks;
@@ -237,7 +236,16 @@ index 252e504df972f7f9c3753cfe3ef93ec43b0c108f..af89f1c41e08e3258ea8a6435109a5cd
  const native_1 = require("../../native");
  const overrides_1 = require("../../ultracache/overrides");
  const native_task_hasher_impl_1 = require("../../hasher/native-task-hasher-impl");
-@@ -206,7 +207,9 @@ async function matchAffectedTasks(projectGraph, nxJson, planningContext, request
+@@ -177,7 +178,7 @@
+                 : undefined,
+         };
+     }
+-    const { taskGraph, dependencyOverrides } = (0, create_task_graph_1.createTaskGraphWithDependencyOverrides)(projectGraph, request.extraTargetDependencies, candidates, targets, request.configuration, request.overrides, 
++    const { taskGraph, initiatingTaskIds, dependencyOverrides } = (0, create_task_graph_1.createTaskGraphWithDependencyOverrides)(projectGraph, request.extraTargetDependencies, candidates, targets, request.configuration, request.overrides, 
+     // Dependencies carry a change even when they won't run; `keep` drops them.
+     false);
+     const taskIds = Object.keys(taskGraph.tasks);
+@@ -206,24 +207,20 @@
          explain: request.explain ?? false,
          changedFileStatuses: request.changedFileStatuses,
      };
@@ -248,6 +256,34 @@ index 252e504df972f7f9c3753cfe3ef93ec43b0c108f..af89f1c41e08e3258ea8a6435109a5cd
      // The run builds from the owning projects, so only their requested tasks
      // take the CLI overrides there; every other task is a dependency.
      const owning = new Set(selection.affected.map((id) => taskGraph.tasks[id].target.project));
+-    const initial = new Set(taskIds.filter((id) => {
+-        const { project, target } = taskGraph.tasks[id].target;
+-        return owning.has(project) && targets.includes(target);
+-    }));
++    const initial = new Set(initiatingTaskIds.filter((id) => owning.has(taskGraph.tasks[id].target.project)));
+     // Without dependencies the run builds its initial tasks and nothing else.
+     const keep = request.excludeTaskDependencies
+         ? selection.required.filter((id) => initial.has(id))
+         : selection.required;
+     // `--exclude` and `--exclude-task-dependencies` drop tasks whatever changed.
+     const excluded = new Set(options.excludedProjects);
+-    const runnable = new Set(taskIds.filter((id) => {
+-        const { project, target } = taskGraph.tasks[id].target;
+-        return targets.includes(target) && !excluded.has(project);
+-    }));
++    const runnable = new Set(initiatingTaskIds.filter((id) => !excluded.has(taskGraph.tasks[id].target.project)));
+     if (!request.excludeTaskDependencies) {
+         // A Set visits what is added while iterating it.
+         for (const id of runnable) {
+@@ -250,7 +247,7 @@
+         taskGraph,
+         explanation: selection.explanation && {
+             ...explainTasks(selection.affected, selection.explanation, dependencies, request.changedFiles, taskGraph, customHashed, keep),
+-            requested: requestedTasks(taskIds, taskGraph, targets, options),
++            requested: requestedTasks(initiatingTaskIds, taskGraph, targets, options),
+         },
+         taskSelection: {
+             // Edges that disagree on a dependency's overrides leave it to a build
 diff --git a/dist/src/tasks-runner/cache.js b/dist/src/tasks-runner/cache.js
 index ce2c1d5d7d80b7c7212afe26cf6f296c149e6f97..c4ea672933148d7cf98b36af71396a3a28158c14 100644
 --- a/dist/src/tasks-runner/cache.js
@@ -326,11 +362,63 @@ index ce2c1d5d7d80b7c7212afe26cf6f296c149e6f97..c4ea672933148d7cf98b36af71396a3a
 +        });
 +    });
 +}
+diff --git a/dist/src/tasks-runner/create-task-graph.d.ts b/dist/src/tasks-runner/create-task-graph.d.ts
+--- a/dist/src/tasks-runner/create-task-graph.d.ts
++++ b/dist/src/tasks-runner/create-task-graph.d.ts
+@@ -28,7 +28,7 @@
+     readonly dependencyOverrides: DependencyOverrides;
+     private readonly allTargetNames;
+     constructor(extraTargetDependencies: TargetDependencies, projectGraph: ProjectGraph, recordDependencyOverrides?: boolean);
+-    processTasks(projectNames: string[], targets: string[], configuration: string | undefined, overrides: Record<string, unknown>, excludeTaskDependencies: boolean): string[];
++    processTasks(projectNames: string[], targets: string[], configuration: string | undefined, overrides: Record<string, unknown>, excludeTaskDependencies: boolean): { roots: string[]; initiatingTaskIds: string[]; };
+     processTask(task: Task, projectUsedToDeriveDependencies: string, configuration: string | undefined, overrides: Record<string, unknown>): void;
+     private processTasksForMultipleProjects;
+     private processTasksForSingleProject;
+@@ -40,6 +40,11 @@
+     resolveConfiguration(project: ProjectGraphProjectNode, target: string, configuration: string | undefined): string | undefined;
+ }
+ export declare function createTaskGraph(projectGraph: ProjectGraph, extraTargetDependencies: TargetDependencies, projectNames: string[], targets: string[], configuration: string | undefined, overrides: Record<string, unknown>, excludeTaskDependencies?: boolean): TaskGraph;
++export declare function createTaskSelection(projectGraph: ProjectGraph, extraTargetDependencies: TargetDependencies, projectNames: string[], targets: string[], configuration: string | undefined, overrides: Record<string, unknown>, excludeTaskDependencies?: boolean): {
++    taskGraph: TaskGraph;
++    initiatingTaskIds: string[];
++};
+ /** `createTaskGraph`, plus the overrides each dependency edge would give. */
+ export declare function createTaskGraphWithDependencyOverrides(projectGraph: ProjectGraph, extraTargetDependencies: TargetDependencies, projectNames: string[], targets: string[], configuration: string | undefined, overrides: Record<string, unknown>, excludeTaskDependencies?: boolean): {
+     taskGraph: TaskGraph;
++    initiatingTaskIds: string[];
 diff --git a/dist/src/tasks-runner/create-task-graph.js b/dist/src/tasks-runner/create-task-graph.js
-index 62109a16ab37a5ae1e5001fb8dc52458e342e9b9..b6e226fafd74bfdc46819da728c7964c9462b27c 100644
 --- a/dist/src/tasks-runner/create-task-graph.js
 +++ b/dist/src/tasks-runner/create-task-graph.js
-@@ -123,7 +123,7 @@ class ProcessTasks {
+@@ -2,6 +2,7 @@
+ Object.defineProperty(exports, "__esModule", { value: true });
+ exports.ProcessTasks = void 0;
+ exports.createTaskGraph = createTaskGraph;
++exports.createTaskSelection = createTaskSelection;
+ exports.createTaskGraphWithDependencyOverrides = createTaskGraphWithDependencyOverrides;
+ exports.filterTaskGraphToSelection = filterTaskGraphToSelection;
+ exports.filterDummyTasks = filterDummyTasks;
+@@ -45,7 +46,8 @@
+         }
+         // used when excluding tasks
+         const initialTasks = { ...this.tasks };
+-        for (const taskId of Object.keys(this.tasks)) {
++        const initiatingTaskIds = Object.keys(initialTasks);
++        for (const taskId of initiatingTaskIds) {
+             const task = this.tasks[taskId];
+             this.processTask(task, task.target.project, configuration, overrides);
+         }
+@@ -65,8 +67,9 @@
+             }
+         }
+         filterDummyTasks(this.dependencies, this.continuousDependencies);
+-        return Object.keys(this.tasks).filter((d) => this.dependencies[d].length === 0 &&
++        const roots = Object.keys(this.tasks).filter((d) => this.dependencies[d].length === 0 &&
+             this.continuousDependencies[d].length === 0);
++        return { roots, initiatingTaskIds };
+     }
+     processTask(task, projectUsedToDeriveDependencies, configuration, overrides) {
+         const seenKey = `${task.id}-${projectUsedToDeriveDependencies}`;
+@@ -123,7 +126,7 @@
      processTasksForSingleProject(task, projectName, dependencyConfig, configuration, taskOverrides, overrides) {
          const selfProject = this.projectGraph.nodes[projectName];
          if ((0, project_graph_utils_1.projectHasTarget)(selfProject, dependencyConfig.target)) {
@@ -339,7 +427,7 @@ index 62109a16ab37a5ae1e5001fb8dc52458e342e9b9..b6e226fafd74bfdc46819da728c7964c
              const selfTaskId = (0, utils_1.createTaskId)(selfProject.name, dependencyConfig.target, resolvedConfiguration);
              if (!this.tasks[selfTaskId]) {
                  const newTask = this.createTask(selfTaskId, selfProject, dependencyConfig.target, resolvedConfiguration, taskOverrides);
-@@ -155,7 +155,7 @@ class ProcessTasks {
+@@ -155,7 +158,7 @@
              if (!depProject)
                  continue;
              if ((0, project_graph_utils_1.projectHasTarget)(depProject, dependencyConfig.target)) {
@@ -348,7 +436,7 @@ index 62109a16ab37a5ae1e5001fb8dc52458e342e9b9..b6e226fafd74bfdc46819da728c7964c
                  const depTargetId = (0, utils_1.createTaskId)(depProject.name, dependencyConfig.target, resolvedConfiguration);
                  const depTargetConfiguration = this.projectGraph.nodes[depProject.name].data.targets?.[dependencyConfig.target];
                  if (task.id !== depTargetId) {
-@@ -230,6 +230,7 @@ class ProcessTasks {
+@@ -230,6 +233,7 @@
              outputs: (0, utils_1.getOutputs)(this.projectGraph.nodes, qualifiedTarget, interpolatedOverrides),
              cache: targetConfiguration.cache ?? false,
              parallelism: targetConfiguration.parallelism ?? true,
@@ -356,6 +444,41 @@ index 62109a16ab37a5ae1e5001fb8dc52458e342e9b9..b6e226fafd74bfdc46819da728c7964c
              continuous: targetConfiguration.continuous ?? false,
              ultracache: targetConfiguration.ultracache,
          };
+@@ -247,12 +251,15 @@
+ }
+ exports.ProcessTasks = ProcessTasks;
+ function createTaskGraph(projectGraph, extraTargetDependencies, projectNames, targets, configuration, overrides, excludeTaskDependencies = false) {
++    return createTaskSelection(projectGraph, extraTargetDependencies, projectNames, targets, configuration, overrides, excludeTaskDependencies).taskGraph;
++}
++function createTaskSelection(projectGraph, extraTargetDependencies, projectNames, targets, configuration, overrides, excludeTaskDependencies = false) {
+     return buildTaskGraph(new ProcessTasks(extraTargetDependencies, projectGraph), projectNames, targets, configuration, overrides, excludeTaskDependencies);
+ }
+ /** `createTaskGraph`, plus the overrides each dependency edge would give. */
+ function createTaskGraphWithDependencyOverrides(projectGraph, extraTargetDependencies, projectNames, targets, configuration, overrides, excludeTaskDependencies = false) {
+     const p = new ProcessTasks(extraTargetDependencies, projectGraph, true);
+-    const taskGraph = buildTaskGraph(p, projectNames, targets, configuration, overrides, excludeTaskDependencies);
++    const { taskGraph, initiatingTaskIds } = buildTaskGraph(p, projectNames, targets, configuration, overrides, excludeTaskDependencies);
+-    return { taskGraph, dependencyOverrides: p.dependencyOverrides };
++    return { taskGraph, initiatingTaskIds, dependencyOverrides: p.dependencyOverrides };
+ }
+ /**
+@@ -287,13 +294,14 @@
+     return { ...pruned, tasks };
+ }
+ function buildTaskGraph(p, projectNames, targets, configuration, overrides, excludeTaskDependencies) {
+-    const roots = p.processTasks(projectNames, targets, configuration, overrides, excludeTaskDependencies);
+-    return {
++    const { roots, initiatingTaskIds } = p.processTasks(projectNames, targets, configuration, overrides, excludeTaskDependencies);
++    const taskGraph = {
+         roots,
+         tasks: p.tasks,
+         dependencies: p.dependencies,
+         continuousDependencies: p.continuousDependencies,
+     };
++    return { taskGraph, initiatingTaskIds };
+ }
+ function interpolateOverrides(args, projectName, project) {
+     const interpolatedArgs = { ...args };
 diff --git a/dist/src/tasks-runner/prune-task-graph.js b/dist/src/tasks-runner/prune-task-graph.js
 index 0fdcecb343af0c779a9752480ee7bae3e38787bb..b059a88227eb905b30d82bd1f58980a247cda3e1 100644
 --- a/dist/src/tasks-runner/prune-task-graph.js
@@ -368,11 +491,62 @@ index 0fdcecb343af0c779a9752480ee7bae3e38787bb..b059a88227eb905b30d82bd1f58980a2
      'hashDetails',
      'startTime',
      'endTime',
+diff --git a/dist/src/project-graph/plugins/public-api.d.ts b/dist/src/project-graph/plugins/public-api.d.ts
+--- a/dist/src/project-graph/plugins/public-api.d.ts
++++ b/dist/src/project-graph/plugins/public-api.d.ts
+@@ -3,6 +3,7 @@
+ import type { ProjectConfiguration } from '../../config/workspace-json-project-json';
+ import type { NxJsonConfiguration } from '../../config/nx-json';
+ import type { TaskResults } from '../../tasks-runner/life-cycle';
++import type { Task } from '../../config/task-graph';
+ import type { RawProjectGraphDependency } from '../project-graph-builder';
+ export interface CreateNodesContext {
+     readonly nxJsonConfiguration: NxJsonConfiguration;
+@@ -124,6 +125,12 @@ export type PostTasksExecutionContext = {
+     readonly id: string;
+     readonly workspaceRoot: string;
+     readonly nxJsonConfiguration: NxJsonConfiguration;
++    readonly selection?: readonly {
++        readonly id: string;
++        readonly target: Task['target'];
++        readonly named: boolean;
++        readonly dependencies: readonly string[];
++    }[];
+     readonly taskResults: TaskResults;
+     readonly argv: string[];
+     readonly startTime: number;
+diff --git a/dist/src/tasks-runner/run-command.d.ts b/dist/src/tasks-runner/run-command.d.ts
+--- a/dist/src/tasks-runner/run-command.d.ts
++++ b/dist/src/tasks-runner/run-command.d.ts
+@@ -47,6 +47,7 @@ export declare function runTasksForCommand(taskSelection: TaskSelection, current
+     loadDotEnvFiles: boolean;
+ }): Promise<{
+     taskResults: TaskResults;
++    selection: NonNullable<import('../project-graph/plugins/public-api').PostTasksExecutionContext['selection']>;
+     taskStatuses?: Record<string, TaskStatus>;
+     completed: boolean;
+ }>;
 diff --git a/dist/src/tasks-runner/run-command.js b/dist/src/tasks-runner/run-command.js
-index d6bdc6fb08afc5af31eeaacde60aecd59d720e9c..0f851f259e962dc4bcc0c2f625d5d0f8eddd99b0 100644
 --- a/dist/src/tasks-runner/run-command.js
 +++ b/dist/src/tasks-runner/run-command.js
-@@ -417,7 +417,26 @@ function runValidations(projectGraph, taskGraph, nxArgs) {
+@@ -381,15 +381,7 @@
+  * projects' targets and what they depend on, with those tasks initiating.
+  */
+ function selectTasksForProjects(projectGraph, projectNames, nxArgs, overrides, extraTargetDependencies, excludeTaskDependencies) {
+-    const targets = nxArgs.targets ?? [];
+-    const taskGraph = (0, create_task_graph_1.createTaskGraph)(projectGraph, extraTargetDependencies, projectNames, targets, nxArgs.configuration, overrides, excludeTaskDependencies);
+-    const projects = new Set(projectNames);
+-    return {
+-        taskGraph,
+-        initiatingTaskIds: Object.values(taskGraph.tasks)
+-            .filter((t) => projects.has(t.target.project) && targets.includes(t.target.target))
+-            .map((t) => t.id),
+-    };
++    return (0, create_task_graph_1.createTaskSelection)(projectGraph, extraTargetDependencies, projectNames, nxArgs.targets ?? [], nxArgs.configuration, overrides, excludeTaskDependencies);
+ }
+ function runValidations(projectGraph, taskGraph, nxArgs) {
+     (0, task_graph_utils_1.assertTaskGraphDoesNotContainInvalidTargets)(taskGraph);
+@@ -417,7 +409,26 @@ function runValidations(projectGraph, taskGraph, nxArgs) {
      }
      return taskGraph;
  }
@@ -400,7 +574,37 @@ index d6bdc6fb08afc5af31eeaacde60aecd59d720e9c..0f851f259e962dc4bcc0c2f625d5d0f8
      const status = await (0, handle_errors_1.handleErrors)(process.env.NX_VERBOSE_LOGGING === 'true', async () => {
          const id = (0, native_1.hashArray)([...process.argv, Date.now().toString()]);
          await (0, tasks_execution_hooks_1.runPreTasksExecution)({
-@@ -542,7 +561,7 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(projectGraph, nxJson, nxArgs,
+@@ -427,7 +438,7 @@ async function runCommand(taskSelection, currentProjectGraph, { nxJson }, nxArgs
+             argv: process.argv,
+         });
+         const startTime = Date.now();
+-        const { taskResults, taskStatuses, completed } = await runTasksForCommand(taskSelection, currentProjectGraph, { nxJson }, {
++        const { taskResults, taskStatuses, completed, selection } = await runTasksForCommand(taskSelection, currentProjectGraph, { nxJson }, {
+             ...nxArgs,
+             skipNxCache: nxArgs.skipNxCache ||
+                 process.env.NX_SKIP_NX_CACHE === 'true' ||
+@@ -438,6 +449,7 @@ async function runCommand(taskSelection, currentProjectGraph, { nxJson }, nxArgs
+         await (0, tasks_execution_hooks_1.runPostTasksExecution)({
+             id,
+             taskResults,
++            selection,
+             workspaceRoot: workspace_root_1.workspaceRoot,
+             nxJsonConfiguration: nxJson,
+             argv: process.argv,
+@@ -488,6 +500,12 @@ async function runTasksForCommand(taskSelection, currentProjectGraph, { nxJson }
+         }
+         await printConfigureAiAgentsDisclaimer();
+         return {
++            selection: initiatingTasks.map(({ id, target }) => ({
++                id,
++                target,
++                named: target.project === initiatingProject || (nxArgs.projects?.includes(target.project) ?? false),
++                dependencies: taskGraph.dependencies[id].map((edge) => edge.id),
++            })),
+             taskResults,
+             taskStatuses,
+             completed: (0, run_outcome_1.didCommandComplete)(tasks, taskResults, taskStatuses),
+@@ -542,7 +560,7 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(projectGraph, nxJson, nxArgs,
      const failedSyncGeneratorsFixMessageLines = (0, sync_generators_1.getFailedSyncGeneratorsFixMessageLines)(results, nxArgs.verbose ?? false);
      const outOfSyncTitle = 'The workspace is out of sync';
      const resultBodyLines = (0, sync_generators_1.getSyncGeneratorSuccessResultsMessageLines)(results);
@@ -409,7 +613,7 @@ index d6bdc6fb08afc5af31eeaacde60aecd59d720e9c..0f851f259e962dc4bcc0c2f625d5d0f8
          // If the user is running a non-TTY environment we
          // throw an error to stop the execution of the tasks.
          if (areAllResultsFailures) {
-@@ -722,6 +741,8 @@ async function confirmRunningTasksWithSyncFailures() {
+@@ -722,6 +740,8 @@ async function confirmRunningTasksWithSyncFailures() {
                  { value: 'no', label: `No, don't run the tasks` },
              ],
              onCancel: () => process.exit(1),

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::nonpoison::Mutex;
 use std::thread::{self, JoinHandle};
-use std::{env, io, panic, process};
+use std::{io, panic, process};
 
 use anstream::{AutoStream, ColorChoice};
 use bytesize::ByteSize;
@@ -28,7 +28,6 @@ use nonempty_collections::NEVec;
 use opentelemetry::context::FutureExt as _;
 use opentelemetry::propagation::{Extractor, TextMapCompositePropagator, TextMapPropagator};
 use opentelemetry::{Context, KeyValue, global};
-use opentelemetry_otlp::{OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT};
 use opentelemetry_sdk::propagation::{BaggagePropagator, TraceContextPropagator};
 use opentelemetry_semantic_conventions::attribute::{EXCEPTION_MESSAGE, EXCEPTION_STACKTRACE, EXCEPTION_TYPE, SERVICE_NAME, SERVICE_VERSION};
 use tokio::task;
@@ -181,16 +180,16 @@ pub struct Options {
     #[arg(long, global = true, add = Variable::Standard, env = "OTEL_PROPAGATORS", value_name = "PROPAGATORS", value_delimiter = ',', value_parser = Lenient(value_parser!(Propagator)))]
     #[arg(help = "Propagators injecting and extracting context, W3C trace context and baggage when unset")]
     propagators: Vec<Result<Option<Propagator>, Refusal>>,
-    #[arg(long, global = true, add = Variable::Standard, env = "OTEL_TRACES_EXPORTER", value_name = "EXPORTER", value_parser = Lenient(value_parser!(Exporter)))]
+    #[arg(long, global = true, add = Variable::Standard, env = Signal::Traces.exporter_variable(), value_name = "EXPORTER", value_parser = Lenient(value_parser!(Exporter)))]
     #[arg(help = "Exporter receiving spans, otlp when unset beside an OTLP endpoint")]
     traces_exporter: Option<Result<Option<Exporter>, Refusal>>,
-    #[arg(long, global = true, add = Variable::Standard, env = "OTEL_METRICS_EXPORTER", value_name = "EXPORTER", value_parser = Lenient(value_parser!(Exporter)))]
+    #[arg(long, global = true, add = Variable::Standard, env = Signal::Metrics.exporter_variable(), value_name = "EXPORTER", value_parser = Lenient(value_parser!(Exporter)))]
     #[arg(help = "Exporter receiving metrics, otlp when unset beside an OTLP endpoint")]
     metrics_exporter: Option<Result<Option<Exporter>, Refusal>>,
-    #[arg(long, global = true, add = Variable::Standard, env = "OTEL_LOGS_EXPORTER", value_name = "EXPORTER", value_parser = Lenient(value_parser!(Exporter)))]
+    #[arg(long, global = true, add = Variable::Standard, env = Signal::Logs.exporter_variable(), value_name = "EXPORTER", value_parser = Lenient(value_parser!(Exporter)))]
     #[arg(help = "Exporter receiving log records, otlp when unset beside an OTLP endpoint")]
     logs_exporter: Option<Result<Option<Exporter>, Refusal>>,
-    #[arg(long, global = true, add = Variable::Standard, env = "OTEL_SDK_DISABLED", value_name = "BOOL", value_parser = Lenient(|text: &str| text.to_ascii_lowercase().parse::<bool>()))]
+    #[arg(long, global = true, add = Variable::Standard, env = Signal::DISABLED, value_name = "BOOL", value_parser = Lenient(|text: &str| text.to_ascii_lowercase().parse::<bool>()))]
     #[arg(help = "Disable every signal's exporter")]
     sdk_disabled: Option<Result<Option<bool>, Refusal>>,
 
@@ -283,12 +282,8 @@ impl Options {
             })
             .collect();
         let enabled = stated(self.sdk_disabled, &mut refused) != Some(true);
-        let signals =
-            [(self.traces_exporter, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT), (self.metrics_exporter, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT), (self.logs_exporter, OTEL_EXPORTER_OTLP_LOGS_ENDPOINT)];
-        let exported = EnumMap::from_array(signals.map(|(exporter, endpoint)| {
-            let addressed = || [endpoint, OTEL_EXPORTER_OTLP_ENDPOINT].into_iter().filter_map(env::var_os).any(|url| !url.is_empty());
-            stated(exporter, &mut refused).map_or_else(addressed, |exporter| exporter == Exporter::Otlp) && enabled
-        }));
+        let exported = EnumMap::from_array([self.traces_exporter, self.metrics_exporter, self.logs_exporter])
+            .map(|signal: Signal, exporter| signal.selected(stated(exporter, &mut refused).map(|choice| choice == Exporter::Otlp)) && enabled);
         let described = [KeyValue::new(SERVICE_NAME, command.get_name().to_owned())];
         let versioned = command.get_version().map(|version| KeyValue::new(SERVICE_VERSION, version.to_owned()));
         let resource = export::resource(exported, iter::chain(described, versioned).chain(attributes)).with_attributes(self.service_name.map(|name| KeyValue::new(SERVICE_NAME, name))).build();

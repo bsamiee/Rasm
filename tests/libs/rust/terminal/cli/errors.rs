@@ -1,8 +1,6 @@
 use std::io;
 use std::process::Output;
 
-use nonempty_collections::NEVec;
-use rasm_cli::settings::LoadError;
 use tokio::time::error::Elapsed;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -11,8 +9,6 @@ use tokio::time::error::Elapsed;
 pub(crate) enum Failure {
     Io(io::Error),
     Timeout(Elapsed),
-    Process(rasm_cli::process::ProgramError),
-
     Csv(csv::Error),
     JsonField(serde_path_to_error::Error<serde_json::Error>),
     Json(serde_json::Error),
@@ -21,12 +17,6 @@ pub(crate) enum Failure {
 
     #[cfg(unix)]
     Signal(nix::errno::Errno),
-
-    #[display("settings refused: {_0:?}")]
-    Refused(#[error(not(source))] NEVec<LoadError>),
-    Decode(LoadError),
-    #[display("unexpectedly decoded out-of-range ports: {_0:?}")]
-    Accepted(#[error(not(source))] Vec<u16>),
 
     #[display("fixture failed: {_0:?}")]
     Exited(#[error(not(source))] Output),

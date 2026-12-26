@@ -20,13 +20,14 @@ use opentelemetry::global;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_cli::command::{Invocation, InvocationError, Operation};
 use rasm_mcp::http::ServeError;
+use rasm_processes::executable::Binary;
 use rasm_telemetry::metrics::{self, ProcessDetail};
 use serde::Serialize;
 use tokio::time::{self, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
-use crate::command::{Binary, Cli, Command, PORT, RequestError, Timeouts};
+use crate::command::{Cli, Command, PORT, RequestError, Timeouts};
 use crate::proxy::{Proxy, Status};
 
 // --- [TYPES] ---------------------------------------------------------------------------

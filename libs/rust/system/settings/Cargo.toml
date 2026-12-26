@@ -1,0 +1,46 @@
+cargo-features = ["public-dependency"]
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name                 = "rasm-settings"
+version              = "0.1.0"
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
+publish              = false
+description          = "Typed TOML settings with ordered overlays, source locations and atomic publication"
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
+
+# --- [FEATURES] -------------------------------------------------------------------------
+
+[features]
+async = ["dep:futures", "fs-err/tokio"]
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+annotate-snippets    = { workspace = true }
+fs-err               = { workspace = true }
+futures              = { workspace = true, optional = true }
+itertools            = { workspace = true }
+nonempty-collections = { workspace = true, public = true }
+rasm-files           = { workspace = true, public = true }
+serde_core           = { workspace = true, public = true }
+serde_path_to_error  = { workspace = true, public = true }
+sysexits             = { workspace = true, public = true }
+thiserror            = { workspace = true }
+toml                 = { workspace = true, public = true }
+yoke                 = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

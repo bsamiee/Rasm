@@ -36,6 +36,7 @@ const NxTable = Schema.Struct({
     tags: Strings,
     platforms: NxWorkspace.listOf(NxWorkspace.Platform),
     host: Schema.optionalKey(Schema.NonEmptyString),
+    releaseProfile: Schema.optionalKey(Schema.NonEmptyString),
     targets: Schema.Record(
         Schema.String,
         Schema.declare((row: unknown): row is TargetConfiguration => Predicate.isObject(row)),
@@ -238,7 +239,7 @@ const plugin = Plugin({
                 const benchmarks = targetsOf('bench').map((target) => ({ name: target.name, profile: Option.getOrElse(decodeProfile(target.name), () => 'timing' as const) }));
                 const usesHarness = benchmarks.some(({ profile: harness }) => harness !== 'timing') || crate.dependencies.has('criterion');
                 const installable = versioned && targetsOf('bin').length > 0;
-                const releaseProfile = installable && 'dist' in profile ? 'dist' : 'release';
+                const releaseProfile = nx.releaseProfile ?? (installable && 'dist' in profile ? 'dist' : 'release');
                 const reachableRoots = new Set(graph.reachable([root]));
                 const linkedCrates = crates.filter((other) => other !== crate && reachableRoots.has(other.root));
                 const bundle = Record.fromIterableWith([...linkedCrates, crate], (member) => [member.name, member.root]);

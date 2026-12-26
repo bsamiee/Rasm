@@ -248,7 +248,7 @@ Clang tooling:
 - `nx check <project>` runs configured clang-tidy groups and `custom-*` on translation units in the lint preset
 - `nx check--cpp-clangd rasm -- <path>` reports the first diagnostics publication per selected C-family file, including notices, hints and related locations. Omit the path for workspace scope
 - That target is part of `nx check rasm` and runs where the tree builds every member, as Linux lacks the SDK of Apple files
-- Setup step `clangd` configures `xcode-lint` on a Mac, so editors read a compile database in each checkout `dev-setup` prepared
+- Setup step `clangd` configures `xcode-lint` for editors on a Mac. Headless `run-on` checkouts skip this editor step. Nx configures the tree for targets that need it
 - `.clangd` reads `.cache/.build/cmake/lint` for libraries, suites, test support, and benchmarks on every host
 - Lint trees give file-set `.hpp` headers their target's flags through `database_headers`. In native trees, `.clangd` opens them as Objective-C++ headers with C++2d and ARC
 - `.clangd` uses `/usr/bin/clang` for standalone Apple sources and headers. `QueryDriver` and `-nobuiltininc` select its built-in headers once

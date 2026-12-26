@@ -1,4 +1,4 @@
-"""Drawing: each patch a kit lacks is one job for a Linux sandbox, sent and fetched through `boatparty` and kept by the content that forms it."""
+"""Drawing: each patch a kit lacks is one job for a Linux sandbox, sent and fetched through `navgan` and kept by the content that forms it."""
 
 from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -342,7 +342,7 @@ async def sent(root: Path, jobs: tuple[tuple[Job, Mapping[str, Path], Path], ...
         async with limiter:
             with tempfile.TemporaryFile(dir=CACHE) as pictures:
                 load = await to_thread.run_sync(packed)
-                await anyio.run_process(("boatparty", "run", "--sh", line), input=load, cwd=root, stdout=pictures, stderr=subprocess.PIPE)
+                await anyio.run_process(("navgan", "run", "--sh", line), input=load, cwd=root, stdout=pictures, stderr=subprocess.PIPE)
                 return await to_thread.run_sync(unpacked, pictures)
     except subprocess.CalledProcessError as error:
         return Error(Fault.of(Reason.FAILED, jobs[0][0].patch.frames[0].file, error.stderr.decode(errors="replace")[-1200:]))

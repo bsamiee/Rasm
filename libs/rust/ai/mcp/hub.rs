@@ -47,11 +47,9 @@ use tokio_util::task::{AbortOnDropHandle, TaskTracker};
 use tracing::Instrument as _;
 
 use crate::McpError;
-#[cfg(all(unix, feature = "stdio"))]
-use crate::errors::Attachment;
-#[cfg(feature = "stdio")]
-use crate::errors::StdioError;
 use crate::errors::refuse;
+#[cfg(feature = "stdio")]
+use crate::errors::{Attachment, StdioError};
 use crate::telemetry::{Instrumentation, Session, Target};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -250,13 +248,13 @@ where S: Publisher
     }
 
     #[cfg(feature = "stdio")]
-    pub async fn stdio(&self, stop: impl Future<Output = ()>) -> Result<(), StdioError> {
+    pub async fn stdio(&self, stop: impl Future) -> Result<(), StdioError> {
         let stopping = CancellationToken::new();
         let _stopping = stopping.drop_guard_ref();
         let mut serving = pin!(serve_stdio(self.connection(), stopping.clone()));
         let served = tokio::select! {
             biased;
-            () = stop => {
+            _ = stop => {
                 stopping.cancel();
                 serving.await
             }
@@ -531,14 +529,10 @@ fn http_config(bound: SocketAddr, mut config: StreamableHttpServerConfig) -> Str
 
 #[cfg(feature = "stdio")]
 async fn serve_stdio(connection: Connection, stopping: CancellationToken) -> Result<(), StdioError> {
-    let streams = cfg_select! {
-        unix => {{
-            let attached = |attachment| move |source| StdioError::Attachment { attachment, source };
-            rasm_cli::stdio::detach().map_err(attached(Attachment::Terminal))?;
-            rasm_cli::stdio::streams().map_err(attached(Attachment::Streams))?
-        }}
-        windows => rmcp::transport::stdio(),
-    };
+    let attached = |attachment| move |source| StdioError::Attachment { attachment, source };
+    #[cfg(unix)]
+    rasm_processes::stdio::detach().map_err(attached(Attachment::Terminal))?;
+    let streams = rasm_processes::stdio::streams().map_err(attached(Attachment::Streams))?;
     match Box::pin(rmcp::ServiceExt::serve_with_ct(connection, streams, stopping)).await {
         Ok(running) => match running.waiting().await {
             Err(source) | Ok(QuitReason::JoinError(source)) => Err(StdioError::Serve { source }),

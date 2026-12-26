@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Disconnect a local SSH fixture during a selected command phase."""
+
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+
+args = ["ssh", *sys.argv[1:]]
+mode = os.environ.get("SSH_DISCONNECT")
+marked = Path(os.environ["SANDBOX"]).with_suffix(".cut")
+os.environ["PATH"] = os.environ["PATH"].split(os.pathsep, 1)[1]
+remote = shlex.split(args[-1].partition("exec bash ")[2])
+operation = remote[1:2]
+match (mode, operation, marked.exists()):
+    case ("lost", ["reattach"], True):
+        sys.exit(98)
+    case ("mux", ["run"], False):
+        marked.touch()
+        os.write(2, b"mux_client_request_session: read from master failed\n")
+        sys.exit(255)
+    case ("lost" | "replay", ["run"], False):
+        stdout, stderr = {"lost": (1, 0), "replay": (73, 79)}[mode]
+    case _:
+        sys.exit(subprocess.run(args, close_fds=False).returncode)
+
+nonce = next(word.removeprefix("nonce=") for word in remote[3:] if word.startswith("nonce="))
+started = f"{nonce}!started\n".encode()
+with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, close_fds=False) as connection:
+    for line in connection.stderr:
+        sys.stderr.buffer.write(line)
+        if line == started:
+            break
+    else:
+        sys.exit(connection.wait())
+    sys.stdout.buffer.write(connection.stdout.read(stdout))
+    sys.stderr.buffer.write(connection.stderr.read(stderr))
+    sys.stdout.buffer.flush()
+    sys.stderr.buffer.flush()
+    marked.touch()
+    connection.kill()
+    sys.exit(255)

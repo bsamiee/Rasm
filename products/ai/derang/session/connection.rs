@@ -6,7 +6,6 @@ use core::time::Duration;
 use core::{future, mem};
 use std::error::Report;
 use std::io;
-use std::process::Stdio;
 use std::sync::{Arc, OnceLock, nonpoison};
 
 use camino::Utf8Path;
@@ -171,14 +170,11 @@ async fn connect(session: &Arc<Core>, transport: Transport) -> Result<(usize, Co
         Transport::Tcp(address) => Either::Left(address),
         Transport::Process { invocation, server } => {
             let environment = &session.adapter.environment;
-            let mut command = invocation.command(environment);
-            command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
             let refused = |source: io::Error| Fault::Tool { invocation: Box::new(invocation.clone()), folder: environment.folder.clone(), source };
-            let mut child = rasm_cli::process::Group::spawn(command, GRACE).map_err(refused)?;
-            let (pipes, stderr) = (child.stdin().take().zip(child.stdout().take()), child.stderr().take());
+            let (child, stdin, stdout, stderr) = rasm_processes::Group::piped(invocation.command(environment), GRACE).map_err(refused)?;
             let (owner, adapter) = (session.clone(), Origin { label: Some("adapter".to_owned()), quiet: true, .. });
             let record_stderr = move |line: &str| owner.state.send_modify(|held| held.output.record(adapter.clone(), &format!("{line}\n")));
-            let printing = OptionFuture::from(stderr.map(|stderr| rasm_cli::process::lines(stderr, 65_536, record_stderr)));
+            let printing = rasm_processes::streams::lines(stderr, 65_536, record_stderr);
             let (announcement, temporary) = server.unzip();
             let limit = announcement.map_or(GRACE, |_| Duration::ZERO);
             let reaped = child.reap(GRACE, session.quit.clone().cancelled_owned().map(move |()| limit), printing).map_ok(drop);
@@ -186,7 +182,6 @@ async fn connect(session: &Arc<Core>, transport: Transport) -> Result<(usize, Co
                 reaped.await.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "adapter unreaped"));
                 drop(temporary);
             }));
-            let (stdin, stdout) = pipes.ok_or_else(|| refused(io::ErrorKind::BrokenPipe.into()))?;
             match announcement {
                 None => Either::Right((stdout, stdin)),
                 Some(announcement) => {

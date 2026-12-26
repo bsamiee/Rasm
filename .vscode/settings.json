@@ -149,7 +149,6 @@
     "metal-analyzer.compiler.includePaths": ["libs/cpp", "libs/swift/graphics/Rendering/Metal", "libs/swift/macos/OverlayLayout", "libs/swift/macos/WindowControl/Metal", "libs/swift/ui/Effects/Metal"],
     "metal-analyzer.indexing.excludePaths": [".artifacts", ".cache", ".nx", "assets", "docs", "node_modules"],
     "metal-analyzer.serverPath": ".cache/editor-tools/bin/metal-analyzer",
-    "metal-analyzer.threadPool.workerThreads": 2,
 
     // --- [OXC] -------------------------------------------------------------------------
 

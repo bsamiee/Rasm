@@ -5,7 +5,7 @@ use core::pin::pin;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::process::{Output, Stdio};
-use std::{env, panic};
+use std::{env, io};
 
 use camino::{FromPathBufError, Utf8Path, Utf8PathBuf};
 use dap_types::ExceptionBreakpointsFilter;
@@ -18,7 +18,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tempfile::TempDir;
 use tokio::process::Command;
-use tokio::task;
 
 use self::target::{Launch, LaunchTarget, Target};
 use crate::dap::decoded;
@@ -139,16 +138,9 @@ impl Environment {
     }
 
     async fn program(&self, name: &'static str) -> Result<Utf8PathBuf, DerangError> {
-        let path = cfg_select! {
-            windows => self.variables.iter().find_map(|(key, value)| key.eq_ignore_ascii_case("PATH").then_some(value)),
-            _ => self.variables.get(OsStr::new("PATH")),
-        };
-        let (search, folder) = (path.cloned(), self.folder.clone());
-        let found = task::spawn_blocking(move || which::which_in(name, search, folder)).await.unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic())).map_err(|source| Fault::Missing {
-            name,
-            folder: self.folder.clone(),
-            source,
-        })?;
+        let (search, folder) = (rasm_processes::environment::search_path(&self.variables), self.folder.clone());
+        let found =
+            rasm_processes::blocking(move || which::which_in(name, search, folder)).await.map_err(io::Error::other)?.map_err(|source| Fault::Missing { name, folder: self.folder.clone(), source })?;
         Ok(Utf8PathBuf::try_from(found).map_err(FromPathBufError::into_io_error)?)
     }
 

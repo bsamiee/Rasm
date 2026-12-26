@@ -34,17 +34,15 @@ Workspace configuration and operations for Nx plugins.
 - Rows state the systems of a configuration only some run in `configurations`, written to `metadata.configurations.<name>.platforms`
 - Tasks naming such a configuration elsewhere end as kept rows do, in place of Nx's fall back to the default configuration
 - Runs fail only where every row a command names is one no system of that run takes, and each run lists rows it did not run
-- Commands naming a project end with `unchecked: <project>:<target> (<systems>)`, listing each row they name that their own system did not run
-- Rows handed to another machine run after that line, and a machine that gave no result has the call end with it again
+- `unchecked:` lists requested rows awaiting results from other systems. A final `unchecked:` identifies rows that still have no result
 - Rows whose effect belongs to the machine that called them state `local`, as `context.install` rows do
 - Sandbox runs read their caller's system from `CALLER_PLATFORM` and hand rows only that system can run back to it as their original call
 - `REMOTE_PLATFORMS` names systems the caller reaches with `run-on`, which takes rows of such a system that a call names by project and target
-- Matching projects with one configuration and targets run as one `run-on <system> nx run-many -t <targets> -p <projects>` with forwarded arguments
+- Named projects with the same target set and configuration on one remote system run as one `run-on <system> nx run-many -t <targets> -p <projects>` with forwarded arguments
 - Each of those calls runs, and the whole one ends with the status of a call that failed
 - Other rows of such a system are listed with the command that runs them, dependencies of a named target included
 - Calls whose own targets ran keep their status where the other machine gave no result, and take the status of a row that failed there
-- Nx processes drop `BOATPARTY_ROUTE` as `@rasm/nx/workspace` loads, so each tool they start runs on their own machine
-- Kept in place, each driver a plugin calls on an agent's host would go to a sandbox as a run of its own
+- `@rasm/nx/workspace` drops `BOATPARTY_ROUTE` so non-interactive child processes stay with Nx. See [Compute](Compute.md#021-linked_programs) for how the top-level call is placed
 - `install` of `@rasm/nx/delivery/install` hands a build output it places outside the checkout to a caller of the sandbox's own system
 - Executors of `local` rows pass `host` their effect on this machine and the command line a sandbox hands a caller of its own system
 - Handed-back commands run at the caller's checkout root, with each checkout path they name written under that root
@@ -107,6 +105,7 @@ Workspace configuration and operations for Nx plugins.
 ## [03]-[SELECTION]
 
 - `nx affected -t build check test` selects tasks whose inputs match the changes and runs their scheduled dependencies
+- `nx run-many -t <targets> -p <projects>` selects every listed target each listed project declares, with a shared configuration selection and arguments
 - Selection propagates to dependent tasks only through `dependentTasksOutputFiles` inputs, never through plain `dependsOn`
 - Aggregate targets a manifest states need the inputs of each tool. A checker with no outputs cannot pass changes through `dependentTasksOutputFiles`
 - Runtime and environment values change cache keys. Nx compares package and lockfile changes to find tasks that use the changed external dependencies
@@ -123,6 +122,12 @@ Workspace configuration and operations for Nx plugins.
 
 ## [04]-[EXECUTION]
 
+- On Ogden, start portable tasks and mixed-platform requests with the checkout's linked `nx` command. A named project can hand work to Darwin as described in [Compute](Compute.md)
+- Nx supplies the initiating tasks after sharding and sync. Only projects named explicitly can trigger remote work. An excluded project appearing as a dependency stays a dependency
+- For `nx affected` and wildcard selections, use `not run:` to identify outstanding Darwin targets. Group the outer targets with their original arguments and let Nx schedule their prerequisites
+- Give one agent the shared prerequisites for a source snapshot. Group compatible requests in one `nx run-many` graph, which schedules each shared task once
+- When Darwin consumers share build state but need different arguments, run them in dependency order in one `run-on darwin` shell. Concurrent calls can use separate checkouts and miss the same result. Independent graphs can run in parallel
+- The [surface baking](../tests/libs/python/blender/imaging/textures/test_surface_baking.py) and [Metal baking](../tests/libs/python/blender/imaging/textures/test_metal_baking.py) cases skip off Darwin. Surface baking also needs the library on disk. Until pytest hashes its outputs, keep the producer cached and run `run-on darwin sh -c 'nx build rasm-material-shaders -c xcode && nx test rasm-textures-tests --skip-nx-cache -- -rs'`
 - Nx runs without its daemon (`useDaemonProcess: false`) on every machine and loads plugins in-process (`NX_ISOLATE_PLUGINS=false`)
 - Run `nx sync` to write generated workspace configuration. Local tasks apply their own sync generators before Nx hashes the first task
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default

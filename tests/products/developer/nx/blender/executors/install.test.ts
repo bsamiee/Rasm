@@ -84,7 +84,7 @@ describe('Blender run', () => {
         vi.stubEnv('CALLER_PLATFORM', process.platform);
         vi.stubEnv('BOATPARTY_HAND_BACK', commands);
         await installer.run();
-        workspace.commands({ boatparty: 'touch "$3"' }).committed();
+        workspace.commands({ navgan: 'touch "$3"' }).committed();
 
         const { status, stdout } = spawnSync(...workspace.spawned('sh', [commands], { encoding: 'utf-8' }));
 

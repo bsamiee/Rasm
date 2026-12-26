@@ -2,6 +2,7 @@ use core::fmt;
 use core::num::NonZero;
 use core::ops::ControlFlow;
 use core::time::Duration;
+use std::env;
 use std::io::{self, IsTerminal as _};
 use std::process::{ExitCode, Termination as _};
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use futures_channel::mpsc::{SendError, UnboundedSender};
 use futures_core::Stream;
 use futures_core::stream::{BoxStream, LocalBoxStream};
 use nonempty_collections::NEVec;
+use rasm_processes::signals::Signal;
 use rasm_telemetry::process::Layer;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -26,7 +28,7 @@ use tracing_log::AsLog as _;
 use tui_logger::TuiTracingSubscriberLayer;
 
 use self::session::Held;
-use crate::command::{self, Failure, Invocation, Signal};
+use crate::command::{Application, Failure, Invocation};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -116,15 +118,12 @@ fn ended(signal: Option<Signal>) -> ExitCode { signal.map_or(ExitCode::SUCCESS, 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub fn run<A, L, P, S>(
-    telemetry: rasm_telemetry::process::Program,
-    layer: L,
-    runtime: impl FnOnce(&A) -> Builder,
+pub fn run<A, P, S>(
+    Application { telemetry, layer, executor }: Application<impl FnOnce(&A) -> Builder, impl Layer>,
     start: impl AsyncFnOnce(Invocation<A>) -> Result<(P, S), NEVec<P::Error>> + Send + 'static,
 ) -> ExitCode
 where
     A: CommandFactory + FromArgMatches + Send + 'static,
-    L: Layer,
     P: Program,
     S: Stream<Item = Result<P::Item, P::Error>>,
 {
@@ -145,8 +144,8 @@ where
         }
     };
 
-    command::run(telemetry, subscriber, TuiTracingSubscriberLayer.and_then(layer), runtime, async move |invocation, signals| {
-        crate::worker::blocking(move || interact(invocation, signals)).await.map_err(|source| NEVec::new(P::Error::from(ScreenError::Worker(source))))?
+    Application { telemetry, layer: TuiTracingSubscriberLayer.and_then(layer), executor }.dispatch(env::args_os(), subscriber, async move |invocation, signals| {
+        rasm_processes::blocking(move || interact(invocation, signals)).await.map_err(|source| NEVec::new(P::Error::from(ScreenError::Worker(source))))?
     })
 }
 

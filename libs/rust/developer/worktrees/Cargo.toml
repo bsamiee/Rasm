@@ -1,0 +1,39 @@
+cargo-features = ["public-dependency"]
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name                 = "rasm-worktrees"
+version              = "0.1.0"
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
+publish              = false
+description          = "Git worktree inspection, private snapshots, thin object packs, and patch application"
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+bstr                     = { workspace = true, features = ["std"] }
+etcetera.workspace       = true
+fs-err.workspace         = true
+itertools.workspace      = true
+rasm-files.workspace     = true
+rasm-processes.workspace = true
+serde.workspace          = true
+strum.workspace          = true
+tempfile                 = { workspace = true, public = true }
+thiserror.workspace      = true
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true
