@@ -30,7 +30,7 @@ impl Worktree {
                 let [root, git_dir, index, exclude] = [root, git_dir, index, exclude].map(|path| path.to_path_lossy().into_owned());
                 Ok(Self { root, head: text(head), branch: name.strip_prefix(b"refs/heads/").map(text), git_dir, index, exclude })
             }
-            (_, [root, _, ..]) => Err(GitError::NoCommit(root.to_path_lossy().into_owned())),
+            (_, [root, _, ..]) => Err(GitError::NoCommit { root: root.to_path_lossy().into_owned(), stderr: text(&output.stderr) }),
             _ => Err(GitError::NoWorktree(directory.to_owned())),
         }
     }
@@ -64,7 +64,10 @@ impl References {
     pub fn entries(&self) -> impl Iterator<Item = Reference<'_>> + Clone {
         self.0.lines().filter_map(|line| {
             let [object, name, symbolic] = line.splitn(3, |&byte| byte == b' ').collect_array()?;
-            Some(Reference { object: str::from_utf8(object).ok()?, name, symbolic: (!symbolic.is_empty()).then_some(symbolic) })
+            match str::from_utf8(object) {
+                Ok(object) => Some(Reference { object, name, symbolic: (!symbolic.is_empty()).then_some(symbolic) }),
+                Err(core::str::Utf8Error { .. }) => None,
+            }
         })
     }
 
@@ -89,19 +92,25 @@ pub fn root(directory: &Path) -> Result<Option<PathBuf>, GitError> {
 
 pub fn blob(root: &Path, revision: &str, path: &Path) -> Result<Option<Vec<u8>>, GitError> {
     let object = [OsStr::new(revision), OsStr::new(":"), path.as_os_str()].into_iter().collect::<OsString>();
-    capture(git(root, &["cat-file", "--", "blob"]).arg(object)).map(|output| output.status.success().then_some(output.stdout))
+    match run(git(root, &["cat-file", "--", "blob"]).arg(object)) {
+        Ok(content) => Ok(Some(content)),
+        Err(GitError::Rejected { .. }) if run(git(root, &["--literal-pathspecs", "ls-tree", "-z", revision, "--"]).arg(path))?.is_empty() => Ok(None),
+        Err(failure) => Err(failure),
+    }
 }
 
 pub fn remote_url(root: &Path, remote: &str) -> Result<Option<String>, GitError> { query(root, &["remote", "get-url", "--", remote]) }
 
-#[must_use]
-pub fn identity(root: &Path) -> [Option<String>; 2] {
+pub fn identity(root: &Path) -> Result<[Option<String>; 2], GitError> {
     let mut config = git(root, &["config", "get", "--null", "--all", "--show-names", "--regexp", r"^user\.(name|email)$"]);
     env::vars_os()
         .map(|(name, _)| name)
         .filter(|name| ["GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"].iter().any(|injected| name.as_encoded_bytes().starts_with(injected.as_bytes())))
         .for_each(|name| _ = config.env_remove(name));
-    let values = run(&mut config).unwrap_or_default();
-    [b"user.name".as_slice(), b"user.email"]
-        .map(|expected| values.split(|&byte| byte == 0).rev().find_map(|row| row.strip_prefix(expected)?.strip_prefix(b"\n").map(text)).filter(|value| !value.is_empty()))
+    let values = match run(&mut config) {
+        Err(GitError::Rejected { status, .. }) if status.code() == Some(1) => Vec::new(),
+        values => values?,
+    };
+    Ok([b"user.name".as_slice(), b"user.email"]
+        .map(|expected| values.split(|&byte| byte == 0).rev().find_map(|row| row.strip_prefix(expected)?.strip_prefix(b"\n").map(text)).filter(|value| !value.is_empty())))
 }

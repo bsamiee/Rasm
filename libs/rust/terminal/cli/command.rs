@@ -86,9 +86,8 @@ pub enum BaseDirectories {
 }
 
 impl BaseDirectories {
-    #[must_use]
     pub fn folders(self, program: &str) -> impl Fn(Folder) -> Option<Utf8PathBuf> {
-        let base = std::cell::LazyCell::new(move || -> Option<Box<dyn BaseStrategy>> {
+        let base = core::cell::LazyCell::new(move || -> Option<Box<dyn BaseStrategy>> {
             Some(match self {
                 Self::Native => Box::new(choose_native_strategy().ok()?),
                 Self::Xdg => Box::new(Xdg::new().ok()?),
@@ -358,7 +357,8 @@ impl<B, L: Layer> Application<B, L> {
             prefixed(command, &prefix)
         };
         let arguments = arguments.into_iter().map(Into::into).collect::<Vec<OsString>>();
-        let completed = CompleteEnv::with_factory(factory).try_complete(&arguments, env::current_dir().ok().as_deref());
+        let directory = fs_err::path::absolute(".");
+        let completed = CompleteEnv::with_factory(factory).try_complete(&arguments, directory.as_deref().ok());
         let manual = Arc::new(OnceLock::new());
         let mut command = factory().mut_arg(MANUAL, |arg| arg.value_parser(Manual(manual.clone())));
         let arguments = match arguments.as_slice() {
@@ -384,17 +384,17 @@ impl<B, L: Layer> Application<B, L> {
             command.try_get_matches_from_mut(arguments).map_err(|error| manual.get().cloned().map_or_else(|| Either::Right(exited(&error)), Either::Left))
         });
         let reported = |error: InvocationError| printed(&clap::Error::raw(ErrorKind::Io, format_args!("{}\n", Report::new(&error))).with_cmd(&command), status(error.into()));
-        let written = |directory: Utf8PathBuf| {
+        let written = |destination: Utf8PathBuf| {
             try bikeshed Result<(), InvocationError> {
-                fs_err::create_dir_all(&directory).map_err(InvocationError::File)?;
+                fs_err::create_dir_all(&destination).map_err(InvocationError::File)?;
                 let mut documented = factory().disable_help_subcommand(true);
                 documented.build();
                 let applets = documented.is_no_binary_name_set().then(|| documented.get_subcommands().cloned().collect());
                 applets
                     .unwrap_or_else(|| vec![documented])
                     .into_iter()
-                    .try_for_each(|page| clap_mangen::generate_to(page, &directory))
-                    .map_err(|source| InvocationError::Io { operation: Operation::Manual(directory), source })?
+                    .try_for_each(|page| clap_mangen::generate_to(page, &destination))
+                    .map_err(|source| InvocationError::Io { operation: Operation::Manual(destination), source })?
             }
             .map_or_else(reported, |()| ExitCode::SUCCESS)
         };

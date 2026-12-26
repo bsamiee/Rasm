@@ -1,4 +1,5 @@
 use core::panic::Location;
+use std::ffi::OsStr;
 use std::io;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -7,14 +8,14 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
 
-use super::boat::Boat;
-use super::{Failure, Scratch, repository, write};
+use super::boat::{Boat, ID};
+use super::{Failure, Scratch, decoded, repository, write};
 
 // --- [TYPES] ----------------------------------------------------------------------------
 
 pub(crate) struct Setup {
-    pub(crate) scratch: Scratch,
     pub(crate) boat: Boat,
+    pub(crate) scratch: Scratch,
     pub(crate) repo: PathBuf,
 }
 
@@ -22,9 +23,7 @@ impl Setup {
     pub(crate) fn new(definition: &str) -> Result<Self, Failure> {
         let scratch = Scratch::new()?;
         let repo = repository(&scratch.path("app"))?;
-        let disk = scratch.path("sandbox");
-        fs_err::create_dir(&disk)?;
-        let setup = Self { boat: Boat::new(disk)?, scratch, repo };
+        let setup = Self { boat: Boat::new(scratch.path("sandbox"))?, scratch, repo };
         write(&setup.repo.join("boatparty.toml"), format!("[project]\nname = \"app\"\n{definition}"))?;
         setup.account("machine = \"m\"", "acquire_wait_seconds = 10")?;
         Ok(setup)
@@ -39,16 +38,11 @@ impl Setup {
 
     pub(crate) fn account(&self, account: &str, defaults: &str) -> io::Result<()> { write(&self.scratch.path("engine/config/account.toml"), format!("[account]\n{account}\n[defaults]\n{defaults}\n")) }
 
-    pub(crate) fn sandbox(&self) -> PathBuf { self.scratch.path("sandbox/app") }
+    pub(crate) fn sandbox(&self) -> PathBuf { self.scratch.path("sandbox").join(ID).join("app") }
 
-    pub(crate) fn guest<'command>(&self, command: &'command mut Command, folder: &str) -> &'command mut Command {
-        let home = self.scratch.path(folder);
-        command.env("SANDBOX", &home).env("BOATPARTY_RUNNER_REPO", home.join("app")).env("BOATPARTY_RUNNER_STATE", home.join(".boatparty")).env("BOATPARTY_RUNNER_HOME", home)
-    }
-
-    pub(crate) fn command(&self, program: &str) -> io::Result<Command> {
+    pub(crate) fn command(&self, program: impl AsRef<OsStr>) -> io::Result<Command> {
         let mut command = self.scratch.command(program)?;
-        self.guest(&mut command, "sandbox")
+        command
             .current_dir(&self.repo)
             .envs([
                 ("BOATPARTY_BOAT_API_KEY", "boat_test_key"),
@@ -59,7 +53,7 @@ impl Setup {
                 ("OTEL_SDK_DISABLED", "true"),
             ])
             .envs(
-                [("BOATPARTY_HOME", "engine"), ("BOATPARTY_CONTROL_DIR", "control"), ("BOATPARTY_RUNNER_JOBS", "jobs"), ("BOATPARTY_RUNNER_CGROUP_ROOT", "cgroups"), ("CALLS", "calls")]
+                [("BOATPARTY_HOME", "engine"), ("BOATPARTY_CONTROL_DIR", "control"), ("SANDBOX", "sandbox"), ("BOATPARTY_RUNNER_CGROUP_ROOT", "cgroups"), ("CALLS", "calls")]
                     .map(|(name, path)| (name, self.scratch.path(path))),
             );
         Ok(command)
@@ -77,7 +71,8 @@ impl Setup {
 
     pub(crate) fn state_file(&self) -> PathBuf { self.scratch.path("engine/state/app-m/state.json") }
 
-    pub(crate) fn members<T: DeserializeOwned>(&self) -> Result<Vec<T>, Failure> {
+    pub(crate) fn members<T>(&self) -> Result<Vec<T>, Failure>
+    where T: DeserializeOwned {
         #[derive(Deserialize)]
         struct Status<T> {
             members: Vec<T>,
@@ -87,7 +82,8 @@ impl Setup {
     }
 
     #[track_caller]
-    pub(crate) fn record<T: DeserializeOwned>(&self) -> Result<T, Failure> {
+    pub(crate) fn record<T>(&self) -> Result<T, Failure>
+    where T: DeserializeOwned {
         #[derive(Deserialize)]
         #[serde(tag = "kind", rename_all = "snake_case")]
         enum Recorded<T> {
@@ -99,10 +95,10 @@ impl Setup {
         fs_err::read_to_string(self.scratch.path("engine/state/runs.jsonl"))?
             .lines()
             .rev()
-            .find_map(|line| match serde_json::from_str(line) {
+            .find_map(|line| match decoded(line.as_bytes()) {
                 Ok(Recorded::Run(record)) => Some(Ok(record)),
                 Ok(Recorded::Other) => None,
-                Err(error) => Some(Err(error.into())),
+                Err(error) => Some(Err(error)),
             })
             .ok_or(Location::caller())?
     }
@@ -111,7 +107,7 @@ impl Setup {
 pub(crate) struct Ran(pub(crate) Output);
 
 impl core::fmt::Debug for Ran {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { write!(formatter, "{}\n--- stdout\n{}\n--- stderr\n{}", self.0.status, self.stdout(), self.stderr()) }
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { write!(f, "{}\n--- stdout\n{}\n--- stderr\n{}", self.0.status, self.stdout(), self.stderr()) }
 }
 
 impl Ran {
@@ -146,8 +142,9 @@ impl Ran {
     }
 
     #[track_caller]
-    pub(crate) fn decode<'output, T: Deserialize<'output>>(&'output self) -> Result<T, Failure> {
+    pub(crate) fn decode<'output, T>(&'output self) -> Result<T, Failure>
+    where T: Deserialize<'output> {
         let final_frame = serde_json::Deserializer::from_slice(&self.0.stdout).into_iter::<&RawValue>().try_fold(None, |_, frame| frame.map(Some))?.ok_or(Location::caller())?;
-        Ok(serde_json::from_str(final_frame.get())?)
+        decoded(final_frame.get().as_bytes())
     }
 }

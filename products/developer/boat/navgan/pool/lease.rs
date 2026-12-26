@@ -1,7 +1,7 @@
+use core::fmt::Display;
 use core::mem;
 use core::time::Duration;
 use std::env;
-use std::os::unix::process::CommandExt as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -27,13 +27,13 @@ pub(super) fn stop_time(sandbox: &Sandbox, ttl_seconds: u64, now: u64) -> AutoSt
 pub(crate) fn set_ttl(provider: &Provider, store: &Store, id: &str, ttl_seconds: Option<u64>) -> Result<Sandbox, ProviderError> {
     provider.set_auto_stop(id, ttl_seconds).inspect(|sandbox| {
         let stop = ttl_seconds.map(|ttl| stop_time(sandbox, ttl, system::now_ms()));
-        drop(store.member(id, |member| member.auto_stop = stop));
+        store.member(id, |member| member.auto_stop = stop).map_or_else(|error| output::note(format_args!("could not record the stop time of {id}: {error}")), drop);
     })
 }
 
-pub(crate) fn mark_broken(store: &Store, id: &str, reason: &str) -> Result<(), PoolError> {
+pub(crate) fn mark_broken(store: &Store, id: &str, reason: impl Display) -> Result<(), PoolError> {
     store.member(id, |member| {
-        member.broken.get_or_insert_with(|| Broken { reason: reason.to_owned(), at: system::now_ms() });
+        member.broken.get_or_insert_with(|| Broken { reason: reason.to_string(), at: system::now_ms() });
     })?;
     Ok(())
 }
@@ -46,7 +46,7 @@ pub(crate) fn finish(pool: &Pool<'_>, key: &str, change: impl FnOnce(&mut Member
         change(member);
         Ok::<_, PoolError>(supply::is_due(state, &pool.project, system::now_ms()))
     })?;
-    due.then(|| supply::request(&pool.store, &pool.project.name));
+    due.then(|| supply::request(&pool.store, &pool.project));
     Ok(())
 }
 
@@ -55,9 +55,11 @@ pub(crate) fn record_run(store: &Store, key: &str, nonce: &str) -> Result<(), Po
 pub(crate) fn share(store: &Store, key: &str) -> Result<(), PoolError> { change_own(store, key, |lease| lease.shared = true) }
 
 fn change_own(store: &Store, key: &str, change: impl FnOnce(&mut Lease)) -> Result<(), PoolError> {
-    let pid = std::process::id();
-    store.member(key, |member| member.leases.iter_mut().find(|lease| lease.pid == pid).map(change))?;
-    Ok(())
+    store.try_update(|state| {
+        let lease = state.find_mut(key).ok_or(PoolError::NoLease).and_then(own)?;
+        change(lease);
+        Ok(())
+    })
 }
 
 pub(crate) fn check_ports(member: &Member, ports: &[u16]) -> Result<(), PoolError> {
@@ -95,18 +97,31 @@ pub(crate) fn set_started(store: &Store, key: &str, started: bool) -> Result<(),
 fn own(member: &mut Member) -> Result<&mut Lease, PoolError> { member.leases.iter_mut().find(|lease| lease.pid == std::process::id()).ok_or(PoolError::NoLease) }
 
 pub(crate) fn cancel_orphaned_runs(store: &Store, held: &Member, host: &Host, project: &str) -> Result<usize, AppError> {
-    let nonces = (!held.orphaned_runs.is_empty()).then(|| store.member(&held.create_key, |member| mem::take(&mut member.orphaned_runs))).transpose()?.flatten().unwrap_or_default();
-    nonces.iter().for_each(|nonce| drop(sync::invoke(host, &["cancel-run", project, &format!("nonce={nonce}")].map(str::to_owned), &[], Duration::from_mins(1))));
+    let id = held.id.as_deref().ok_or(PoolError::NoLease)?;
+    let nonces = (!held.orphaned_runs.is_empty()).then(|| store.member(id, |member| mem::take(&mut member.orphaned_runs))).transpose()?.flatten().unwrap_or_default();
+    nonces.iter().for_each(|nonce| {
+        sync::invoke(host, &["cancel-run", project, &format!("nonce={nonce}")].map(str::to_owned), &[], Duration::from_mins(1))
+            .map_or_else(|error| output::note(format_args!("could not cancel the orphaned command: {error}")), drop)
+    });
     Ok(nonces.len())
 }
 
-pub(crate) fn detach(task: &[&str]) {
+pub(crate) fn detach(task: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) {
     let spawned = system::own_executable().and_then(|program| {
-        let manager = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|folder| folder.join("systemd/private").exists()).and_then(|_| which::which("systemd-run").ok());
+        let manager =
+            env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).map(|folder| fs_err::exists(folder.join("systemd/private"))).transpose()?.filter(|&available| available).and_then(
+                |_| match which::which("systemd-run") {
+                    Ok(path) => Some(path),
+                    Err(error) => {
+                        output::note(format_args!("starting helper directly: {error}"));
+                        None
+                    }
+                },
+            );
         let mut command = Command::new(manager.as_ref().unwrap_or(&program));
         command.args(manager.iter().flat_map(|_| ["--user", "--scope", "--quiet", "--collect", "--"])).args(manager.as_ref().map(|_| &program));
-        command.arg(HELPER).args(task).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+        command.arg(HELPER).args(task).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         tokio::process::Command::from(command).spawn()
     });
-    drop(spawned.inspect_err(|error| output::note(format_args!("warning: cannot start a detached helper: {error}"))));
+    spawned.map_or_else(|error| output::note(format_args!("warning: cannot start a detached helper: {error}")), drop);
 }

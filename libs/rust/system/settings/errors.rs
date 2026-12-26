@@ -27,6 +27,15 @@ pub enum DocumentError {
     Write { path: PathBuf, source: io::Error },
 }
 
+impl From<DocumentError> for sysexits::ExitCode {
+    fn from(value: DocumentError) -> Self {
+        match value {
+            DocumentError::File(source) | DocumentError::Write { source, .. } => source.into(),
+            DocumentError::Parse { .. } | DocumentError::Decode { .. } | DocumentError::Encode { .. } => Self::Config,
+        }
+    }
+}
+
 impl DocumentError {
     pub(super) fn parse(document: &Document, mut source: de::Error) -> Self {
         source.set_input(None);

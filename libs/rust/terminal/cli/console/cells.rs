@@ -5,8 +5,8 @@ use comfy_table::{Cell, CellAlignment};
 use indexmap::IndexMap;
 use indexmap::map::raw_entry_v1::{RawEntryApiV1 as _, RawEntryMut};
 use itertools::{Either, Itertools as _};
-use serde::Serialize;
 use serde_content::{Data, Enum, Number, Serializer, Struct, Value};
+use serde_core::Serialize;
 
 use super::{EncodingError, OutputError};
 
@@ -100,7 +100,7 @@ impl Columns {
 
 impl Serialize for Columns {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where S: serde::Serializer {
+    where S: serde_core::Serializer {
         serializer.collect_seq((0..self.names.len()).map(|index| self.fields.get(index).and_then(Option::as_ref).map(|field| &field.text)))
     }
 }

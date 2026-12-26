@@ -1,10 +1,11 @@
 use rasm_boat::{Environment, Provider};
 
 use super::CommandError;
+use super::session::Connection;
 use crate::errors::AppError;
 use crate::pool::Pool;
-use crate::state::{Member, ProjectState, Store};
-use crate::{Context, provider};
+use crate::provider;
+use crate::state::ProjectState;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -19,25 +20,26 @@ pub(super) fn expected_version(pool: &Pool<'_>) -> Result<Option<u64>, AppError>
 }
 
 fn lookup(provider: &Provider, name: &str) -> Result<Environment, AppError> {
-    provider.environments()?.into_iter().find(|environment| environment.name == name).ok_or_else(|| CommandError::NoEnvironment(name.to_owned()).into())
+    provider.environments()?.into_iter().find(|environment| environment.name == name).ok_or_else(|| CommandError::NoEnvironment { environment: name.to_owned() }.into())
 }
 
-pub(super) fn renewed(ctx: &Context, project: &str, expected: Option<&str>, pool: &ProjectState, member: &Member) -> Option<String> {
+pub(super) fn renewed(connection: &Connection<'_>, state: &ProjectState) -> Option<String> {
+    let (member, id) = (&connection.taken.member, connection.taken.target.alias());
+    let Pool { provider, store, project, .. } = connection.pool;
     let pin = member.environment.as_ref()?;
-    let latest = expected.and_then(|name| pool.environment_versions.get(name).copied());
+    let expected = project.config.sandbox.environment.as_deref();
+    let latest = expected.and_then(|name| state.environment_versions.get(name).copied());
     let warning = provider::environment_warning(pin, expected, latest)?;
-    Some(match expected.filter(|name| pin.name.as_deref() == Some(*name)) {
-        Some(name) => upgrade(ctx, project, name, member.id.as_deref().unwrap_or_default())
-            .map_or_else(|error| format!("could not move to the newest version of environment {name}: {error}"), |version| format!("moved to version {version} of environment {name}")),
-        None => format!("{warning}; a sandbox keeps the environment it was created with, so `{} rm {}` and the next command replace it", env!("CARGO_PKG_NAME"), member.name),
+    let upgrade = |name| {
+        let environment = lookup(provider, name)?;
+        provider.upgrade_environment(&environment.id, id)?;
+        let current = provider.get(id)?.environment;
+        store.member(id, |held| held.environment = Some(current))?;
+        Ok::<_, AppError>(environment.version)
+    };
+    Some(match expected {
+        Some(name) if pin.name.as_deref() == Some(name) =>
+            upgrade(name).map_or_else(|error| format!("could not move to the newest version of environment {name}: {error}"), |version| format!("moved to version {version} of environment {name}")),
+        Some(_) | None => format!("{warning}; a sandbox keeps the environment it was created with, so `{} rm {}` and the next command replace it", env!("CARGO_PKG_NAME"), member.name),
     })
-}
-
-fn upgrade(ctx: &Context, project: &str, name: &str, id: &str) -> Result<u64, AppError> {
-    let provider = provider::connect()?;
-    let environment = lookup(&provider, name)?;
-    provider.upgrade_environment(&environment.id, id)?;
-    let pin = provider.get(id)?.environment;
-    Store::new(&ctx.paths, project).member(id, |member| member.environment = Some(pin))?;
-    Ok(environment.version)
 }

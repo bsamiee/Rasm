@@ -60,9 +60,9 @@ impl<'worktree> Patch<'worktree> {
     pub fn apply(self) -> Result<PatchOutcome, GitError> {
         let _lock = self.worktree.lock(self.namespace)?;
         let attempt = capture(&mut self.command(["--numstat", "-z", "--apply"]))?;
-        match attempt.status.success() {
-            true => Ok(PatchOutcome::Applied { files: names(&attempt.stdout) }),
-            false => self.apply_separately(),
+        match attempt.status.code() {
+            Some(0) => Ok(PatchOutcome::Applied { files: names(&attempt.stdout) }),
+            _ => self.apply_separately(),
         }
     }
 
@@ -73,18 +73,17 @@ impl<'worktree> Patch<'worktree> {
             let attempt = capture(&mut self.command([including(path)]))?;
             let present = attempt.status.success() || capture(&mut self.command([OsStr::new("--check"), OsStr::new("-R"), &including(reverse)]))?.status.success();
             let name = String::from_utf8_lossy(path).into_owned();
-            Ok::<_, GitError>(match present {
-                true => Ok(name),
-                false => Err((name, text(&attempt.stderr))),
-            })
+            Ok::<_, GitError>((name, (!present).then(|| text(&attempt.stderr))))
         });
-        let (applied, refused): (Vec<_>, Vec<_>) = outcomes.process_results(|results| results.partition_result())?;
-        match refused.is_empty() {
-            true => Ok(PatchOutcome::Applied { files: applied }),
-            false => {
-                let (files, reasons): (_, Vec<_>) = refused.into_iter().unzip();
-                Ok(PatchOutcome::Conflict { files, applied, kept: self.keep()?, reason: reasons.join("\n") })
-            }
+        let (applied, (files, reasons)): (Vec<_>, (Vec<_>, Vec<_>)) = outcomes.process_results(|results| {
+            results.partition_map(|(name, refusal)| match refusal {
+                Some(reason) => itertools::Either::Right((name, reason)),
+                None => itertools::Either::Left(name),
+            })
+        })?;
+        match &files {
+            [] => Ok(PatchOutcome::Applied { files: applied }),
+            _ => Ok(PatchOutcome::Conflict { files, applied, kept: self.keep()?, reason: reasons.join("\n") }),
         }
     }
 
@@ -104,6 +103,6 @@ fn paths(listed: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> { listed.split
 fn names(listed: &[u8]) -> Vec<String> { paths(listed).map(|path| String::from_utf8_lossy(path).into_owned()).collect() }
 
 fn including(path: &[u8]) -> OsString {
-    let escaped = path.iter().copied().flat_map(|byte| matches!(byte, b'\\' | b'[' | b'*' | b'?').then_some(b'\\').into_iter().chain([byte]));
+    let escaped = path.iter().copied().flat_map(|byte| core::iter::chain(matches!(byte, b'\\' | b'[' | b'*' | b'?').then_some(b'\\'), [byte]));
     b"--include=".iter().copied().chain(escaped).collect::<Vec<_>>().to_os_str_lossy().into_owned()
 }

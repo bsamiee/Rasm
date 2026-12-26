@@ -51,8 +51,7 @@ async fn tree() -> io::Result<ExitCode> {
     let mut lines = BufReader::new(child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?).lines();
     let ready = lines.next_line().await?.ok_or(io::ErrorKind::UnexpectedEof)?;
     let leaf = ready.parse::<NonZero<u32>>().map_err(io::Error::other)?;
-    let pids = serde_json::to_string(&[std::process::id(), leaf.get()]).map_err(io::Error::other)?;
-    report(&format!("{pids}\n")).await?;
+    report(&format!("{} {leaf}\n", std::process::id())).await?;
     child.wait().await?;
     Ok(ExitCode::from(93))
 }

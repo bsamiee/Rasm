@@ -1,17 +1,16 @@
 use core::time::Duration;
-use std::path::Path;
 
 use itertools::Itertools as _;
 use jiff::Timestamp;
 use rasm_boat::{Provider, ProviderError, SavedSnapshot, SnapshotStatus};
-use rasm_worktrees::{TreeChanges, Worktree, changes, commit, commits_between, default_branch};
+use rasm_worktrees::{GitError, TreeChanges, Worktree, changes, commit, commits_between};
 use serde::{Deserialize, Serialize};
 
 use crate::config;
 use crate::project::{DEFINITION, Definition};
 use crate::runner::{REMOTE_HOME, REMOTE_STATE_DIR};
 use crate::state::{BasePin, Member, Role};
-use crate::sync::{DEFAULT_BRANCHES, DEFAULT_REMOTE, Held};
+use crate::sync::Held;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -40,7 +39,7 @@ pub(crate) struct Recipe {
 
 impl Recipe {
     pub(crate) fn is_due(&self, saved: Option<&SavedSnapshot>, held: Option<&Self>, failed: Option<Timestamp>, max_age: Duration, now: Timestamp) -> bool {
-        let since = |at: Timestamp| Duration::try_from(now.duration_since(at)).unwrap_or_default();
+        let since = |at: Timestamp| now.duration_since(at.min(now)).unsigned_abs();
         let stale = match saved.map(|saved| (saved.status, saved.artifact.as_ref().and(saved.saved_at))) {
             None | Some((SnapshotStatus::Ready | SnapshotStatus::Failed, None)) => true,
             Some((SnapshotStatus::Saving, _)) => false,
@@ -62,27 +61,35 @@ impl BaseRecord {
         }
     }
 
-    pub(crate) fn stale_reasons(&self, info: &Worktree, settings: &config::Base, now: u64) -> Vec<String> {
+    pub(crate) fn stale_reasons(&self, info: &Worktree, settings: &config::Base, now: u64) -> Result<Vec<String>, GitError> {
         let age = Duration::from_millis(now.saturating_sub(self.built_at));
-        let held = commit(&info.root, &self.commit).ok().flatten().is_some();
-        let changes = held.then(|| changes(&info.root, &self.commit, &info.head, Some(&settings.stale_inputs)).unwrap_or_default());
-        let changed = changes.iter().flat_map(TreeChanges::paths).map(String::from_utf8_lossy).join(", ");
-        [
+        let held = commit(&info.root, &self.commit)?.is_some();
+        let delta = held.then(|| changes(&info.root, &self.commit, &info.head, Some(&settings.stale_inputs))).transpose()?;
+        let changed = delta.iter().flat_map(TreeChanges::paths).map(String::from_utf8_lossy).join(", ");
+        Ok([
             (!changed.is_empty()).then(|| format!("{changed} changed since the base")),
             (!held).then(|| "this repository does not have the base commit".to_owned()),
             (age >= max_age(settings)).then(|| format!("{} hours old", age.as_secs() / 3600)),
         ]
         .into_iter()
         .flatten()
-        .collect()
+        .collect())
     }
 
-    pub(crate) fn definition_warning(&self, info: &Worktree, project: &Definition) -> Option<String> {
-        let saved = self.recipe.as_ref()?;
-        let own = project.base_recipe(&info.root, &self.commit, &info.head).ok()?;
-        let behind = || commits_between(&info.root, &info.head, &self.commit).ok().flatten();
-        let lacking = (own.digest != saved.digest).then(behind).flatten().filter(|behind| *behind > 0)?;
-        Some(format!("this checkout is {lacking} behind commit {:.12}, where the base {} was saved, and its {DEFINITION} states other steps than that base holds", self.commit, self.snapshot))
+    pub(crate) fn definition_warning(&self, info: &Worktree, project: &Definition) -> Result<Option<String>, GitError> {
+        self.recipe
+            .as_ref()
+            .map(|saved| {
+                let own = project.base_recipe(&info.root, &self.commit, &info.head)?;
+                let distance = (own.digest != saved.digest).then(|| commits_between(&info.root, &info.head, &self.commit)).transpose()?.flatten();
+                Ok(distance.and_then(|behind| {
+                    (behind > 0).then(|| {
+                        format!("this checkout is {behind} behind commit {:.12}, where the base {} was saved, and its {DEFINITION} states other steps than that base holds", self.commit, self.snapshot)
+                    })
+                }))
+            })
+            .transpose()
+            .map(Option::flatten)
     }
 }
 
@@ -102,5 +109,3 @@ pub(crate) fn member_warning(member: &Member, current: Option<&str>) -> Option<S
     }
     .map(str::to_owned)
 }
-
-pub(crate) fn default_tip(root: &Path) -> Option<String> { default_branch(root, DEFAULT_REMOTE, DEFAULT_BRANCHES).ok().flatten().map(|(_, commit)| commit) }

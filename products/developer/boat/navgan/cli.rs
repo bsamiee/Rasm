@@ -1,9 +1,9 @@
-use std::error::Report;
+use std::borrow::Cow;
 use std::net::TcpListener;
 use std::path::PathBuf;
 
 use clap::builder::NonEmptyStringValueParser;
-use clap::{ArgGroup, Args, Parser, Subcommand};
+use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use rasm_ssh::forward::{Direction, Forward, parse_port};
 use serde::Serialize;
 
@@ -46,8 +46,10 @@ pub(crate) enum Command {
     Rm(RmArgs),
     #[command(name = HELPER, hide = true, about = "Internal: work a command leaves to a process of its own")]
     Helper {
-        #[command(subcommand)]
+        #[arg(value_enum)]
         task: Task,
+        project: String,
+        revision: Option<String>,
     },
 }
 
@@ -71,24 +73,26 @@ impl CommandLine {
             (Some(line), ..) => Invocation::Shell(line),
             (None, [], []) => Invocation::Sync,
             (None, [], arguments) => Invocation::Arguments(arguments),
-            (None, words, literal) => Invocation::Routed { words, literal },
+            (None, words, []) => Invocation::Routed(Cow::Borrowed(words)),
+            (None, words, literal) => Invocation::Routed(Cow::Owned([words, &["--".to_owned()], literal].concat())),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub(crate) enum Invocation<'line> {
     Sync,
     Shell(&'line str),
     Arguments(&'line [String]),
-    Routed { words: &'line [String], literal: &'line [String] },
+    Routed(Cow<'line, [String]>),
 }
 
-impl<'line> Invocation<'line> {
-    pub(crate) const fn words(self) -> Option<&'line [String]> {
+impl Invocation<'_> {
+    pub(crate) fn words(&self) -> Option<&[String]> {
         match self {
             Self::Sync | Self::Shell(_) => None,
-            Self::Arguments(words) | Self::Routed { words, .. } => Some(words),
+            Self::Arguments(words) => Some(words),
+            Self::Routed(words) => Some(words),
         }
     }
 }
@@ -123,11 +127,11 @@ pub(crate) struct ServeArgs {
     #[arg(long, help = "With --expose, relay to a service listening on localhost (127.0.0.1 or ::1) only")]
     #[serde(skip)]
     pub localhost: bool,
-    #[arg(long = "forward", value_name = "[BIND:]LOCAL:REMOTE", value_parser = |value: &str| Forward::parse(Direction::Local, value).map_err(|error| Report::new(error).to_string()))]
+    #[arg(long = "forward", value_name = "[BIND:]LOCAL:REMOTE", value_parser = |value: &str| Forward::parse(Direction::Local, value))]
     #[arg(help = "Forward LOCAL on this machine to REMOTE on the sandbox (repeatable). Use auto:REMOTE for a free port. \
                 Exports BOATPARTY_FORWARD_URL (first), BOATPARTY_FORWARD_URLS (space-separated) and BOATPARTY_FORWARD_<REMOTEPORT>_URL before [run.env]")]
     pub forwards: Vec<Forward>,
-    #[arg(long = "reverse", value_name = "[BIND:]REMOTE:LOCAL", value_parser = |value: &str| Forward::parse(Direction::Reverse, value).map_err(|error| Report::new(error).to_string()))]
+    #[arg(long = "reverse", value_name = "[BIND:]REMOTE:LOCAL", value_parser = |value: &str| Forward::parse(Direction::Reverse, value))]
     #[arg(help = "Forward REMOTE on the sandbox to LOCAL on this machine (repeatable)")]
     pub reverses: Vec<Forward>,
     #[arg(long, value_name = "PORT", value_parser = parse_port, help = "Log once and send the event `ready` when this sandbox port listens")]
@@ -142,16 +146,21 @@ pub(crate) struct ServeArgs {
     pub reserved: Vec<TcpListener>,
 }
 
-fn parse_minutes(value: &str) -> Result<f64, String> {
-    value.parse().ok().filter(|minutes: &f64| minutes.is_finite() && !minutes.is_sign_negative()).ok_or_else(|| format!("`{value}` is not a number of minutes (0 or more)"))
+#[derive(Debug, thiserror::Error)]
+#[error("`{0}` is not a number of minutes (0 or more)")]
+struct MinutesError(String);
+
+fn parse_minutes(value: &str) -> Result<f64, MinutesError> {
+    match value.parse::<f64>() {
+        Ok(minutes) if minutes.is_finite() && !minutes.is_sign_negative() => Ok(minutes),
+        Ok(_) | Err(_) => Err(MinutesError(value.to_owned())),
+    }
 }
 
-#[derive(Debug, Subcommand)]
+#[derive(Debug, Clone, Copy, ValueEnum)]
 pub(crate) enum Task {
-    #[command(about = "Build the base the checkout names when the provider holds none of its name, or an aged one")]
-    Base { project: String },
-    #[command(about = "Start each sandbox a waiting command or the spares need, and delete those no command can use")]
-    Supply { project: String },
+    Base,
+    Supply,
 }
 
 #[derive(Debug, Args)]

@@ -3,11 +3,12 @@ use core::mem::DropGuard;
 use core::time::Duration;
 use std::io::{self, Write as _};
 
-use rasm_worktrees::{Snapshot, Worktree};
+use rasm_worktrees::{Snapshot, Worktree, commit};
 
 use super::CommandError;
 use crate::errors::{AppError, Failure};
 use crate::pool::{Pool, PoolError, Taken, Want, lease};
+use crate::project::Workspace;
 use crate::runner::Spec;
 use crate::signals::Interrupts;
 use crate::state::{Lease, LeaseKind, Member, Start};
@@ -40,11 +41,12 @@ impl<'context> Connection<'context> {
     }
 
     pub(super) fn again(&mut self) -> Result<(), AppError> {
+        self.taken.renewed();
         let open = |want| Self::open(self.pool, want, self.lease.clone());
-        let next = open(Want::Named(self.taken.member.name.clone())).or_else(|error| match error.cause.as_ref() {
-            Failure::Pool(PoolError::NoMember { .. } | PoolError::Ended(_)) => open(self.want.clone()),
-            _ => Err(error),
-        })?;
+        let next = match open(Want::Named(self.taken.target.alias().to_owned())) {
+            Err(error) if let Failure::Pool(PoolError::NoMember { .. } | PoolError::Ended(_)) = error.cause.as_ref() => open(self.want.clone()),
+            attempt => attempt,
+        }?;
         self.taken =
             Taken { acquired: self.taken.acquired, warm: self.taken.warm, waited: self.taken.waited + next.taken.waited, connected: self.taken.connected + next.taken.connected, ..next.taken };
         self.start = next.start.or(self.start.take());
@@ -56,7 +58,8 @@ impl<'context> Connection<'context> {
         sync::MirrorRequest { project: &project.name, info, snapshot, history: project.config.sync.history, held: &self.taken.member.sync }
     }
 
-    pub(super) fn finish(self, change: impl FnOnce(&mut Member)) {
+    pub(super) fn finish(mut self, change: impl FnOnce(&mut Member)) {
+        self.taken.renewed();
         let changed = |member: &mut Member| {
             change(member);
             member.last_used_at = system::now_ms();
@@ -66,6 +69,14 @@ impl<'context> Connection<'context> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn source(workspace: &Workspace, revision: Option<&str>) -> Result<Worktree, AppError> {
+    let info = Worktree::read(&workspace.root)?;
+    match revision {
+        None => Ok(info),
+        Some(rev) => commit(&info.root, rev)?.map(|head| info.at_commit(head)).ok_or_else(|| CommandError::NoCommit { revision: rev.to_owned() }.into()),
+    }
+}
 
 pub(super) fn with_session<T>(
     pool: &Pool<'_>,
@@ -88,6 +99,6 @@ fn set_up(Connection { pool, taken, .. }: &Connection<'_>, label: &str) -> Resul
     let spec = Spec::new(&pool.project);
     let args = ["setup".to_owned(), pool.project.name.clone(), format!("spec={}", spec.hash)];
     let (ran, _) = sync::invoke(&pool.host(&taken.target, &taken.member, Some(spec), None), &args, &[], Duration::MAX)?;
-    drop(io::stderr().lock().write_all(&ran.stderr));
+    io::stderr().lock().write_all(&ran.stderr).map_err(crate::transport::TransferError::io("writing setup output"))?;
     Ok(ran.status.success().ok_or_else(|| CommandError::SetupFailed { member: taken.member.name.clone(), status: ran.status, label: label.to_owned() })?)
 }

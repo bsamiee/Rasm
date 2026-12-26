@@ -1,43 +1,58 @@
-use core::cell::Cell;
-use core::ops::ControlFlow;
+use core::ops::ControlFlow::{self, Break, Continue};
 use core::time::Duration;
-use std::rc::Rc;
-use std::time::Instant;
 use std::{env, thread};
 
-use backon::{BlockingRetryable as _, ConstantBuilder, ExponentialBuilder};
-use jiff::{SignedDuration, Unit};
-use rasm_boat::{BusyReason, ErrorKind, ProviderError};
+use backon::{BackoffBuilder as _, BlockingRetryable as _, ConstantBuilder, ExponentialBuilder};
+use jiff::SignedDuration;
+use rasm_boat::{ErrorKind, ProviderError};
+use tokio::time::Instant;
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const LONGEST_DELAY: Duration = Duration::from_secs(10);
+use crate::output;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn poll_interval() -> Duration { env::var("BOATPARTY_POLL_MS").ok().and_then(|value| value.trim().parse().ok()).map_or(Duration::from_secs(1), Duration::from_millis) }
-
-pub(super) fn seconds(duration: Duration) -> SignedDuration { SignedDuration::try_from(duration).map_or(SignedDuration::MAX, |duration| duration.round(Unit::Second).unwrap_or(duration)) }
-
-pub(crate) fn settle<S, T, E>(state: S, step: &mut impl FnMut(S) -> Result<ControlFlow<T, S>, E>) -> Result<T, E> {
-    match step(state)? {
-        ControlFlow::Break(ready) => Ok(ready),
-        ControlFlow::Continue(next) => become settle(next, step),
+pub(super) fn poll_interval() -> Duration {
+    let interval = env::var_os("BOATPARTY_POLL_MS").map(|value| u64::from_ascii_bytes(value.as_encoded_bytes().trim_ascii()).map(Duration::from_millis));
+    match interval {
+        Some(Ok(delay)) => delay,
+        Some(Err(error)) => {
+            output::note(format_args!("invalid BOATPARTY_POLL_MS ({error}), using one second"));
+            Duration::from_secs(1)
+        }
+        None => Duration::from_secs(1),
     }
 }
 
-pub(crate) fn retry_for<T>(limit: Duration, retryable: impl Fn(&ErrorKind) -> bool, call: impl FnMut() -> Result<T, ProviderError>) -> Result<T, ProviderError> {
+pub(super) const fn seconds(duration: Duration) -> SignedDuration {
+    let rounded = duration.saturating_add(Duration::from_millis(500)).as_secs();
+    SignedDuration::from_secs(rounded.saturating_cast())
+}
+
+pub(crate) fn settle<S, T, E>(state: S, step: &mut impl FnMut(S) -> Result<ControlFlow<T, S>, E>) -> Result<T, E> {
+    match step(state)? {
+        Break(ready) => Ok(ready),
+        Continue(next) => become settle(next, step),
+    }
+}
+
+pub(super) fn retry_with<S, T, E>(limit: Duration, initial: S, mut call: impl FnMut(&S) -> Result<T, E>, retry: impl Fn(S, &E) -> Option<(S, Option<Duration>)>) -> Result<T, E> {
+    const LONGEST: Duration = Duration::from_secs(10);
     let end = Instant::now() + limit;
     let shortest = poll_interval();
-    let stated = Rc::new(Cell::new(None));
-    let slept = Rc::clone(&stated);
-    call.retry(ExponentialBuilder::new().with_min_delay(shortest).with_max_delay(shortest.saturating_mul(16).min(LONGEST_DELAY)).without_max_times())
-        .when(|error: &ProviderError| {
-            stated.set(error.retry_after());
-            retryable(error.kind()) && Instant::now() + stated.get().unwrap_or_default().min(LONGEST_DELAY) < end
-        })
-        .sleep(move |delay| thread::sleep(slept.get().unwrap_or(delay).clamp(shortest.min(Duration::from_millis(100)), LONGEST_DELAY)))
-        .call()
+    let mut delays = ExponentialBuilder::new().with_min_delay(shortest).with_max_delay(shortest.saturating_mul(16).min(LONGEST)).without_max_times().build();
+    settle(initial, &mut |state| match call(&state) {
+        Ok(ready) => Ok(Break(ready)),
+        Err(error) => {
+            let retrying = retry(state, &error).zip(delays.next()).map(|((next, stated), delay)| (next, stated.unwrap_or(delay).clamp(shortest.min(Duration::from_millis(100)), LONGEST)));
+            let (next, delay) = retrying.filter(|&(_, delay)| Instant::now() + delay < end).ok_or(error)?;
+            thread::sleep(delay);
+            Ok(Continue(next))
+        }
+    })
+}
+
+pub(crate) fn retry_for<T>(limit: Duration, retryable: impl Fn(&ErrorKind) -> bool, mut call: impl FnMut() -> Result<T, ProviderError>) -> Result<T, ProviderError> {
+    retry_with(limit, (), |()| call(), |(), error| retryable(error.kind()).then(|| ((), error.retry_after())))
 }
 
 pub(crate) fn retry<T>(call: impl FnMut() -> Result<T, ProviderError>) -> Result<T, ProviderError> { retry_for(Duration::from_mins(1), transient, call) }
@@ -51,8 +66,28 @@ pub(crate) fn until<T, E>(limit: Duration, mut look: impl FnMut() -> Result<Opti
         .map_or_else(|failure| failure.map_or(Ok(None), Err), |found| Ok(Some(found)))
 }
 
-pub(crate) const fn transient(kind: &ErrorKind) -> bool { matches!(kind, ErrorKind::Transport | ErrorKind::Server | ErrorKind::RequestRateLimited) }
-
-pub(super) const fn ssh_not_ready(kind: &ErrorKind) -> bool {
-    transient(kind) || matches!(kind, ErrorKind::NotRunning | ErrorKind::Busy { reason: BusyReason::Preparing | BusyReason::Starting | BusyReason::Resuming })
+pub(crate) const fn transient(kind: &ErrorKind) -> bool {
+    match kind {
+        ErrorKind::Transport | ErrorKind::Server | ErrorKind::RequestRateLimited => true,
+        ErrorKind::RateLimited { .. }
+        | ErrorKind::AtCapacity
+        | ErrorKind::ConcurrencyLimit
+        | ErrorKind::MemberLimit
+        | ErrorKind::Billing
+        | ErrorKind::TrialLimit
+        | ErrorKind::MemberCap
+        | ErrorKind::NotFound
+        | ErrorKind::Busy { .. }
+        | ErrorKind::NotRunning
+        | ErrorKind::Unauthorized
+        | ErrorKind::ActionForbidden(_)
+        | ErrorKind::SandboxForbidden
+        | ErrorKind::KeyExpired
+        | ErrorKind::OrganizationForbidden
+        | ErrorKind::Forbidden
+        | ErrorKind::Conflict
+        | ErrorKind::InvalidRequest
+        | ErrorKind::InvalidResponse
+        | ErrorKind::Unknown => false,
+    }
 }

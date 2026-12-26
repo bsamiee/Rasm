@@ -3,17 +3,18 @@ use core::{future, iter};
 use std::env;
 use std::io::{self, Write};
 use std::process::{self, Stdio};
-use std::time::{Instant, SystemTime};
 
 use futures::future::join_all;
 use futures::{FutureExt as _, TryStreamExt as _};
 use itertools::Itertools as _;
+use jiff::Timestamp;
 use rasm_processes::Group;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, BufReader};
 use tokio::process::Command;
 use tokio::runtime::Handle;
+use tokio::time::Instant;
 use tokio_stream::wrappers::SplitStream;
 
 use super::route::READ_ENV;
@@ -49,13 +50,30 @@ struct Ended<'split> {
 struct Finished {
     kind: &'static str,
     exit_code: u8,
-    shards: Vec<Shard>,
+    shards: Vec<Outcome>,
 }
 
 #[derive(Serialize)]
-struct Shard {
+struct Outcome {
     shard: String,
     exit_code: Option<u8>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Frame {
+    r#type: Kind,
+    #[serde(flatten)]
+    body: Map<String, Value>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Stdout,
+    Stderr,
+    Event,
+    #[serde(rename(deserialize = "result"))]
+    Shard,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -73,7 +91,10 @@ pub(super) fn of(ctx: &Context, workspace: &Workspace, project: &Definition, wor
         Shards::Counted(list) => {
             let options = list.iter().filter(|held| held.starts_with('-')).map(|held| option(held));
             let is_part = words.iter().map(|word| option(word)).any(|word| options.clone().any(|held| held == word));
-            let records = (!is_part).then(|| runs::past(&ctx.paths, &project.name, |record| record.project.as_deref() == Some(&project.name)).ok()).flatten()?;
+            (!is_part).then_some(())?;
+            let records = runs::past(&ctx.paths, &project.name, |record| record.project.as_deref() == Some(&project.name))
+                .inspect_err(|error| output::note(format_args!("cannot estimate shards from run history: {error}")))
+                .ok()?;
             let count = counted(&records, &command, project.settings.max_sandboxes)?;
             let total = count.to_string();
             let part = |index: u32| {
@@ -93,79 +114,77 @@ fn counted(past: &[HistoryEntry], command: &str, limit: u32) -> Option<u32> {
     let work = last.command_duration()?;
     let split = runs::closest(past, command, HistoryEntry::is_split);
     let recent = split.map(|(_, ended)| ended);
-    let mut starts = past.iter().filter_map(HistoryEntry::start_duration).collect_vec();
-    let start = match starts.as_mut_slice() {
-        [] => None,
-        starts => Some(*starts.select_nth_unstable_by(starts.len() / 2, f64::total_cmp).1),
-    }?;
+    let mut starts = [HistoryEntry::cold_preparation, HistoryEntry::start_duration].into_iter().map(|duration| past.iter().filter_map(duration).collect_vec()).find(|samples| !samples.is_empty())?;
+    let middle = starts.len() / 2;
+    let start = *starts.select_nth_unstable_by(middle, f64::total_cmp).1;
     let repeated = recent.and_then(|ended| ended.command_seconds.zip(ended.shards)).map_or(0.0, |(summed, shards)| (summed - work).max(0.0) / (shards as f64 - 1.0));
     let whole = split.filter(|(then, _)| *then < at).and_then(|(_, ended)| ended.command_seconds).map_or(work, |summed| summed.min(work));
-    let count = parts(whole - repeated, start, limit);
+    let shared = whole - repeated;
+    let (count, _) = iter::successors(Some((1, limit)), |&(low, high)| {
+        (low < high).then(|| {
+            let mid = low.midpoint(high) + 1;
+            match f64::from(mid) * f64::from(mid - 1) * start {
+                cost if cost <= shared => (mid, high),
+                _ => (low, mid - 1),
+            }
+        })
+    })
+    .last()?;
     (count > 1 && recent.and_then(|ended| ended.seconds).is_none_or(|wall| wall < work)).then_some(count)
 }
 
-fn parts(shared: f64, start: f64, limit: u32) -> u32 {
-    let affordable = |count| f64::from(count) * f64::from(count - 1) * start <= shared;
-    let limit = limit.max(1);
-    match limit {
-        paid if affordable(paid) => paid,
-        _ => iter::successors(Some((1_u32, limit)), |&(low, high)| {
-            (low < high).then(|| {
-                let mid = low.midpoint(high) + 1;
-                match affordable(mid) {
-                    true => (mid, high),
-                    false => (low, mid - 1),
-                }
-            })
-        })
-        .last()
-        .map_or(1, |(count, _)| count),
-    }
-}
-
 pub(super) fn run(ctx: &Context, at: usize, split: &Split) -> Result<u8, AppError> {
-    let (started, began, since, lists) = (SystemTime::now(), Instant::now(), runs::rfc3339(system::now_ms()), &split.lists);
+    let (started, began, lists) = (Timestamp::now(), Instant::now(), &split.lists);
+    let since = runs::rfc3339(system::milliseconds(started));
     let argv = env::args_os().collect_vec();
     let (program, head, tail) = (&argv[0], &argv[1..at], &argv[at..]);
     let interrupts = crate::signals::install()?;
-    let attempt = async |shard: &str, list: &[String]| {
+    let spawn = |shard: &str, list: &[String]| {
         let mut command = Command::new(program);
         command.args(head).args(list).args(tail).env(SHARD_ENV, shard).env(READ_ENV, "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let ended = async {
-            let mut group = Group::spawn(command, Duration::ZERO)?;
-            let (stdout, stderr) = (group.stdout().take(), group.stderr().take());
-            let relayed = async { tokio::join!(relay(stdout, io::stdout(), shard, ctx.out.is_json()), relay(stderr, io::stderr(), shard, false)) };
-            group.reap(Duration::from_mins(10), interrupts.raised().map(|_| Duration::ZERO), relayed).await
-        };
-        let ended = ended.await.inspect_err(|error| output::note(format_args!("shard {shard}: {error}")));
-        ended.ok().and_then(|(status, _)| u8::try_from(status.code()?).ok()).filter(|code| *code != EXIT_TOOL_FAILURE)
+        Group::spawn(command, Duration::ZERO)
     };
-    let numbered = async |(index, list): (usize, &Vec<String>)| {
-        let shard = format!("{}/{}", index + 1, lists.len());
-        let exit_code = match attempt(&shard, list).await {
-            None if interrupts.exit_status().is_none() => {
-                output::note(format_args!("shard {shard} ended 125; running it again"));
-                attempt(&shard, list).await
+    let launch = async |shard: &str, list: &[String]| {
+        let mut group = match spawn(shard, list) {
+            Err(error) if interrupts.exit_status().is_none() => {
+                output::note(format_args!("could not start shard {shard} ({error}), trying again"));
+                spawn(shard, list)
             }
-            ended => ended,
-        };
-        Shard { shard, exit_code }
+            result => result,
+        }?;
+        let (stdout, stderr) = (group.stdout().take(), group.stderr().take());
+        let relayed = async { tokio::join!(relay(stdout, io::stdout(), shard, ctx.out.is_json()), relay(stderr, io::stderr(), shard, false)) };
+        group.reap(Duration::from_mins(10), interrupts.raised().map(|_| Duration::ZERO), relayed).await
     };
-    let shards = Handle::current().block_on(join_all(lists.iter().enumerate().map(numbered)));
+    let numbered = async |(index, list): (usize, &[String])| {
+        let shard = format!("{}/{}", index + 1, lists.len());
+        let exit_code = match launch(&shard, list).await {
+            Ok((status, relayed)) => {
+                relayed.into_iter().flat_map(<[_; 2]>::from).filter_map(Result::err).for_each(|error| output::note(format_args!("shard {shard} output: {error}")));
+                status.code().and_then(i32::checked_cast::<u8>)
+            }
+            Err(error) => {
+                output::note(format_args!("shard {shard}: {error}"));
+                None
+            }
+        };
+        Outcome { shard, exit_code }
+    };
+    let shards = Handle::current().block_on(join_all(lists.iter().map(Vec::as_slice).enumerate().map(numbered)));
     let highest = shards.iter().map(|shard| shard.exit_code).try_fold(0, |highest, exit_code| exit_code.map(|exit_code| exit_code.max(highest)));
     let exit_code = interrupts.exit_status().or(highest).unwrap_or(EXIT_TOOL_FAILURE);
     let parent = process::id();
     let written = runs::past(&ctx.paths, &format!("\"split\":{parent}"), |part| part.split == Some(parent) && part.exit_code.is_some() && part.at.as_deref() >= Some(since.as_str()));
-    let elapsed = Seconds::since(began);
+    let elapsed = began.elapsed();
     let command_seconds = written.as_ref().ok().and_then(|parts| {
         let ran = parts.iter().filter_map(HistoryEntry::command_duration).collect_vec();
         (ran.len() == shards.len()).then(|| ran.iter().sum::<f64>().into())
     });
     let recorded = written
         .map_err(TransferError::io("reading the shards' run records"))
-        .and_then(|_| runs::append(&ctx.paths, &Ended { at: since, call: &split.call, shards: shards.len(), command_seconds, exit_code, seconds: elapsed }));
+        .and_then(|_| runs::append(&ctx.paths, &Ended { at: since, call: &split.call, shards: shards.len(), command_seconds, exit_code, seconds: elapsed.into() }));
     recorded.unwrap_or_else(|error| output::note(format_args!("warning: could not record the split: {error}")));
-    telemetry::emit_shards(&split.call, shards.len(), command_seconds.map(Seconds::value), exit_code, elapsed.value(), started);
+    telemetry::emit_shards(&split.call, shards.len(), command_seconds.map(Seconds::value), exit_code, elapsed, started);
     let failed = shards.iter().filter(|ended| ended.exit_code != Some(0)).collect_vec();
     let listed = failed.iter().format_with(", ", |ended, print| match ended.exit_code {
         Some(code) => print(&format_args!("[{}] exit {code}", ended.shard)),
@@ -181,27 +200,23 @@ pub(super) fn run(ctx: &Context, at: usize, split: &Split) -> Result<u8, AppErro
 
 async fn relay(from: Option<impl AsyncRead + Unpin>, mut to: impl Write, shard: &str, json: bool) -> io::Result<()> {
     let lines = SplitStream::new(BufReader::new(from.ok_or(io::ErrorKind::BrokenPipe)?).split(b'\n'));
-    let mut output = format!("[{shard}] ").into_bytes();
-    let prefix = output.len();
-    lines
-        .try_for_each(|line| {
-            let frame = json.then(|| serde_json::from_slice::<Map<String, Value>>(&line).ok()).flatten().map(|mut frame| {
-                frame.get_mut("type").filter(|kind| **kind == "result").into_iter().for_each(|kind| *kind = "shard".into());
-                frame.insert("shard".to_owned(), shard.into());
-                format!("{}\n", Value::Object(frame))
-            });
-            future::ready(
-                match frame {
-                    Some(frame) => to.write_all(frame.as_bytes()),
-                    None => {
-                        output.truncate(prefix);
-                        output.extend_from_slice(&line);
-                        output.push(b'\n');
-                        to.write_all(&output)
-                    }
-                }
-                .and_then(|()| to.flush()),
-            )
-        })
-        .await
+    let prefix = format!("[{shard}] ");
+    let mut output = Vec::new();
+    let mut send = |line: &[u8]| -> io::Result<()> {
+        output.clear();
+        match json.then(|| output::decode::<Frame>(line)) {
+            Some(Ok(mut frame)) => {
+                frame.body.insert("shard".to_owned(), shard.into());
+                serde_json::to_writer(&mut output, &frame)?;
+            }
+            None | Some(Err(_)) => {
+                output.extend_from_slice(prefix.as_bytes());
+                output.extend_from_slice(line);
+            }
+        }
+        output.push(b'\n');
+        to.write_all(&output)?;
+        to.flush()
+    };
+    lines.try_for_each(|line| future::ready(send(&line))).await
 }

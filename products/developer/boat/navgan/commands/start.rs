@@ -31,11 +31,13 @@ pub(crate) fn run(ctx: &Context) -> Result<u8, AppError> {
     super::active(ctx)?.map_or(Ok(0), |(workspace, account)| {
         let project = workspace.load_with(account)?;
         let pool = Pool::of(ctx, workspace, project)?;
-        let workspace = pool.workspace.key();
-        let Taken { member, acquired, target, .. } = pool.acquire(&Want::Own, None)?;
+        let key = pool.workspace.key();
+        let mut taken = pool.acquire(&Want::Own, None)?;
+        taken.renewed();
+        let Taken { member, acquired, target, .. } = taken;
         let sandbox = pool.provider.get(target.alias())?;
-        let row = Member { status: MemberStatus::of(&ctx.paths, &member, Some(&sandbox), &workspace), acquired, start: member.start.as_ref().map_or_default(Started::from) };
-        ctx.out.report(Report { project: &pool.project.name, workspace: &workspace, member: row }, || {
+        let row = Member { status: MemberStatus::of(&ctx.paths, &member, Some(&sandbox), &key), acquired, start: member.start.as_ref().map_or_default(Started::from) };
+        ctx.out.report(Report { project: &pool.project.name, workspace: &key, member: row }, || {
             let stop = sandbox.auto_stop_at.map_or_else(|| "off".to_owned(), |at| at.to_string());
             output::text(format_args!("{} is ready ({acquired}); auto-stop {stop}", Named::from(&member)));
         });

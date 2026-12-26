@@ -1,11 +1,14 @@
 use core::cell::OnceCell;
+use core::convert::identity;
+use core::iter;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::env;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use itertools::Itertools as _;
-use rasm_settings::Document;
+use rasm_settings::{Document, DocumentError};
 use rasm_worktrees::{GitError, TreeChanges, Worktree, blob, changes, empty_tree, root};
 use xxhash_rust::xxh3::Xxh3Default;
 
@@ -30,16 +33,26 @@ pub(crate) struct Workspace {
 }
 
 impl Workspace {
-    pub(crate) fn current() -> Result<Self, AppError> { Self::containing(&env::current_dir().map_err(TransferError::io("reading the current directory"))?) }
-
-    pub(crate) fn defined() -> Option<Self> {
-        let folder = env::current_dir().ok()?;
-        folder.ancestors().any(|above| above.join(DEFINITION).is_file()).then(|| Self::containing(&folder))?.ok().filter(|workspace| workspace.root.join(DEFINITION).is_file())
+    pub(crate) fn current() -> Result<Self, AppError> {
+        let folder = current_directory()?;
+        Self::containing(&folder)?.ok_or_else(|| GitError::NoWorktree(folder).into())
     }
 
-    fn containing(folder: &Path) -> Result<Self, AppError> {
-        let resolved = root(folder)?.and_then(|path| fs_err::canonicalize(path).ok()).ok_or_else(|| GitError::NoWorktree(folder.to_owned()))?;
-        Ok(Self { root: resolved })
+    pub(crate) fn defined(folder: &Path) -> Result<Option<Self>, AppError> {
+        let declared = |dir: &Path| match fs_err::metadata(dir.join(DEFINITION)) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            metadata => metadata.map(|entry| entry.is_file()).map_err(TransferError::io("locating the project definition")),
+        };
+        let candidate = folder.ancestors().map(declared).process_results(|mut entries| entries.any(identity))?;
+        match candidate.then(|| Self::containing(folder)).transpose()?.flatten() {
+            Some(workspace) if declared(&workspace.root)? => Ok(Some(workspace)),
+            Some(_) | None => Ok(None),
+        }
+    }
+
+    fn containing(folder: &Path) -> Result<Option<Self>, AppError> {
+        let resolved = root(folder)?.map(fs_err::canonicalize).transpose().map_err(TransferError::io("resolving the Git root"))?;
+        Ok(resolved.map(|root| Self { root }))
     }
 
     pub(crate) fn key(&self) -> String { self.root.display().to_string() }
@@ -53,6 +66,7 @@ impl Workspace {
 pub(crate) struct Definition {
     pub(crate) name: String,
     pub(crate) checkout: String,
+    pub(crate) revision: Option<String>,
     pub(crate) config: Config,
     pub(crate) settings: Settings,
 }
@@ -61,28 +75,30 @@ impl Definition {
     fn load(root: &Path, committed: Option<Vec<u8>>, account: Account) -> Result<Self, SettingsError> {
         let path = root.join(DEFINITION);
         let config = match committed {
-            Some(bytes) => Document { path, text: String::from_utf8_lossy(&bytes).into() }.decode::<Config>()?,
-            None => Document::load(&path)?.ok_or(SettingsError::Missing(path))?,
-        };
+            Some(bytes) => Document { path, text: String::from_utf8(bytes).map_err(|source| DocumentError::File(std::io::Error::new(ErrorKind::InvalidData, source)))?.into() },
+            None => Document::read(path).map_err(DocumentError::from)?,
+        }
+        .decode::<Config>()?;
         let stated = &config.project.name;
         let (name, settings) = account.for_project(stated, config.sandbox.machine)?;
-        Ok(Self { name, checkout: format!("{REMOTE_HOME}/{stated}"), config, settings })
+        Ok(Self { name, checkout: format!("{REMOTE_HOME}/{stated}"), revision: None, config, settings })
     }
 
-    pub(crate) fn committed(paths: &Paths, info: &Worktree) -> Result<Self, AppError> { Ok(Self::load(&info.root, blob(&info.root, &info.head, Path::new(DEFINITION))?, account::load(paths)?)?) }
+    pub(crate) fn committed(paths: &Paths, info: &Worktree) -> Result<Self, AppError> { Self::at(paths, &info.root, &info.head) }
 
-    pub(crate) fn run_token_source(&self) -> TokenSource { self.config.run.github_token.then_some(TokenSource::Gh).unwrap_or(TokenSource::None) }
+    pub(crate) fn at(paths: &Paths, root: &Path, revision: &str) -> Result<Self, AppError> {
+        let content = blob(root, revision, Path::new(DEFINITION))?;
+        Ok(Self { revision: content.as_ref().map(|_| revision.to_owned()), ..Self::load(root, content, account::load(paths)?)? })
+    }
+
+    pub(crate) const fn run_token_source(&self) -> TokenSource { if self.config.run.github_token { TokenSource::Gh } else { TokenSource::None } }
 
     pub(crate) fn passed_env(&self) -> Vec<(String, String)> {
-        env::vars_os()
-            .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
-            .filter(|(name, _)| !name.starts_with("BOATPARTY") && self.config.run.passes(name) && exported(name))
-            .sorted()
-            .collect()
+        env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?))).filter(|(name, _)| self.config.run.passes(name)).sorted().collect()
     }
 
     pub(crate) fn routed_command(&self, words: &[String]) -> String {
-        self.config.run.script.as_deref().map(|script| Cow::Borrowed(script.trim())).into_iter().chain(words.iter().map(|word| shell_quote(word))).join(" ")
+        iter::chain(self.config.run.script.as_deref().map(|script| Cow::Borrowed(script.trim())), words.iter().map(|word| shell_quote(word))).join(" ")
     }
 
     pub(crate) fn base_name(&self) -> String { format!("bp-{}", self.config.project.name) }
@@ -91,14 +107,14 @@ impl Definition {
         let setup = self.config.setup.iter().map(|step| ("setup", step, None));
         let ensure = self.config.ensure.iter().map(|step| ("ensure", step, Some(step.key_files.as_slice())));
         setup.chain(ensure).map(|(phase, step, keys)| {
-            let paths = keys.map(|paths| paths.join("\n"));
-            let text = [phase, &step.name].into_iter().chain(paths.as_deref()).chain([step.check.as_deref().unwrap_or_default(), &step.run]).join("\0");
+            let files = keys.iter().format_with("", |paths, out| out(&format_args!("\0{}", paths.iter().format("\n"))));
+            let text = format!("{phase}\0{}{files}\0{}\0{}", step.name, step.check.iter().format(""), step.run);
             (text, keys.unwrap_or_default())
         })
     }
 
     pub(crate) fn base_recipe(&self, root: &Path, commit: &str, head: &str) -> Result<Recipe, GitError> {
-        let settings = [format!("warm\0{}", self.config.base.warm.as_deref().unwrap_or_default()), format!("history\0{}", self.config.sync.history)];
+        let settings = [format!("warm\0{}", self.config.base.warm.iter().format("")), format!("history\0{}", self.config.sync.history)];
         let text = self.step_sources().map(|(source, _)| source).chain(settings).join("\0\0");
         let inputs = self.config.base.stale_inputs.as_slice();
         let files = inputs.first().map(|_| changes(root, &empty_tree(root)?, commit, Some(inputs))).transpose()?;
@@ -118,12 +134,7 @@ impl Definition {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn exported(name: &str) -> bool {
-    match name.as_bytes() {
-        [b'a'..=b'z' | b'A'..=b'Z' | b'_', rest @ ..] => rest.iter().all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_'),
-        _ => false,
-    }
-}
+pub(crate) fn current_directory() -> Result<PathBuf, TransferError> { fs_err::canonicalize(".").map_err(TransferError::io("reading the current directory")) }
 
 fn digest(text: &str, changes: Option<&TreeChanges>) -> String {
     let mut hasher = Xxh3Default::new();

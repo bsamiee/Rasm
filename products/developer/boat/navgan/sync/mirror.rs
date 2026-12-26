@@ -1,6 +1,8 @@
+use core::iter;
 use core::time::Duration;
+use std::error::Report;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use itertools::Itertools as _;
 use rasm_worktrees::{History, References, Snapshot, Worktree, remote_url};
@@ -41,7 +43,7 @@ pub(crate) struct Outcome<T> {
     #[serde(skip)]
     pub(crate) end: T,
     #[serde(skip)]
-    pub(crate) nonce: String,
+    pub(crate) nonce: Uuid,
     pub(crate) pack_bytes: u64,
     pub(crate) full_retry: bool,
     #[serde(rename = "runner_installed")]
@@ -125,27 +127,25 @@ impl Session<'_> {
     fn send(&self, sink: &mut dyn Sink, sent: Outcome<()>, prepared: Option<Pack>) -> Result<(Exchange, Outcome<()>), AppError> {
         let MirrorRequest { history, held, .. } = *self.request;
         let listed = (sent.full_retry || held.refs_digest.as_ref() != Some(&self.digest)).then_some(self.listed.as_slice());
-        let sent = Outcome { nonce: Uuid::new_v4().simple().to_string(), ..sent };
         let (pack, sent) = match prepared {
             Some(pack) => (pack, sent),
-            None => self.pack(listed.is_some(), sent)?,
+            None => self.pack(listed.is_some(), Outcome { nonce: Uuid::new_v4(), ..sent })?,
         };
         let exchange = self.exchange(&sent, &pack, listed, sink)?;
         let sent = Outcome { cancelled: exchange.cancelled, ..sent };
         match exchange.trailer {
-            Some(Trailer::Done(_)) if exchange.beside => Ok((exchange, sent)),
-            Some(Trailer::Done(_)) => {
+            Some(Trailer::Done(_)) if !exchange.beside => {
                 let synced = Held { mode: history, known: self.kept.iter().copied().map(str::to_owned).collect(), refs_digest: Some(self.digest.clone()) };
                 Ok((exchange, Outcome { sync: synced, ..sent }))
             }
-            _ if exchange.cancelled => Ok((exchange, sent)),
-            None if exchange.runner_missing() && !sent.installed => {
+            None if !exchange.cancelled && exchange.runner_missing() && !sent.installed => {
                 self.host.install()?;
                 self.send(sink, Outcome { installed: true, ..sent }, Some(pack))
             }
+            Some(Trailer::NeedFull) if exchange.cancelled => Ok((exchange, sent)),
             Some(Trailer::NeedFull) if sent.full_retry => Err(TransferError::PackRefused.into()),
             Some(Trailer::NeedFull) => self.send(sink, Outcome { full_retry: true, ..sent }, None),
-            None => Ok((exchange, sent)),
+            Some(Trailer::Done(_)) | None => Ok((exchange, sent)),
         }
     }
 
@@ -157,8 +157,8 @@ impl Session<'_> {
             None => Ok((Pack::Empty, sent)),
             Some(file) => {
                 let bytes = file.as_file().metadata().map_err(TransferError::io("reading the pack"))?.len();
-                let name = format!("{}.pack", sent.nonce);
-                let upload = self.host.upload_threshold().filter(|threshold| bytes > *threshold).map(|_| self.host.upload(&name, file.path()));
+                let name = format!("{}.pack", sent.nonce.simple());
+                let upload = self.host.upload_threshold().filter(|&threshold| bytes > threshold).map(|_| self.host.upload(&name, file.path()));
                 let (pack, pack_route, upload_fallback) = match upload {
                     Some(Ok(())) => (Pack::Uploaded(name), PackRoute::SignedUrl, sent.upload_fallback),
                     refused => (Pack::OverSsh { file, bytes }, PackRoute::Ssh, refused.and_then(Result::err).map(|error| error.to_string()).or(sent.upload_fallback)),
@@ -179,11 +179,11 @@ impl Session<'_> {
                 let reconnect = reconnect.filter(|_| !input);
                 let window = reconnect.map(|reconnect| reconnect.window.as_secs().to_string());
                 let stated = vec![("window", window), ("directory", directory.clone()), ("input", flag(*input)), ("root", root.clone()), ("beside", flag(*beside))];
-                match (*input, reconnect) {
-                    (true, _) => ("attached-run", Stdin::Forwarded, exchange::CANCEL_GRACE, None, stated),
-                    (false, None) => ("attached-run", Stdin::Held, exchange::CANCEL_GRACE, None, stated),
-                    (false, Some(reconnect)) => ("run", Stdin::Held, exchange::CANCEL_GRACE, Some(reconnect), stated),
-                }
+                let stdin = match input {
+                    true => Stdin::Forwarded,
+                    false => Stdin::Held,
+                };
+                (reconnect.map_or("attached-run", |_| "run"), stdin, exchange::CANCEL_GRACE, reconnect, stated)
             }
         };
         let (pack, file) = match pack {
@@ -191,8 +191,9 @@ impl Session<'_> {
             Pack::OverSsh { file, bytes } => (bytes.to_string(), Some(file.reopen().map_err(TransferError::io("opening the pack"))?)),
             Pack::Uploaded(name) => (format!("@{name}"), None),
         };
+        let nonce = sent.nonce.simple().to_string();
         let named = [
-            ("nonce", Some(sent.nonce.clone())),
+            ("nonce", Some(nonce.clone())),
             ("wip", Some(snapshot.commit.clone())),
             ("head", Some(info.head.clone())),
             ("branch", info.branch.clone()),
@@ -206,11 +207,11 @@ impl Session<'_> {
         let added = snapshot.added().filter(|path| !path.contains(&b'\n')).flat_map(|path| line(b"new", path));
         let ignored = snapshot.excludes().flat_map(|rule| line(b"ignore", rule));
         let remote = self.remote.iter().flat_map(|url| line(b"remote", url.as_bytes()));
-        let credentials = run.map(|run| run.credentials.header()).unwrap_or_default();
+        let credentials = run.into_iter().flat_map(|run| run.credentials.header());
         let spec = Spec {
-            args: arguments(mode, project, named.into_iter().chain(stated)),
-            nonce: &sent.nonce,
-            header: credentials.into_iter().chain(refs.unwrap_or_default().iter().copied()).chain(added).chain(ignored).chain(remote).chain([b'\n']).collect(),
+            args: arguments(mode, project, iter::chain(named, stated)),
+            nonce: &nonce,
+            header: credentials.chain(refs.into_iter().flatten().copied()).chain(added).chain(ignored).chain(remote).chain(*b"\n").collect(),
             pack: file,
             sync_limit: Some(Duration::from_secs(600 + sent.pack_bytes.div_ceil(1_000_000))),
             stdin,
@@ -226,13 +227,13 @@ impl Session<'_> {
 pub(crate) struct LogSink<'run>(pub(crate) &'run mut dyn Write, pub(crate) Vec<Event>);
 
 impl Sink for LogSink<'_> {
-    fn stdout(&mut self, bytes: &[u8]) { drop(io::stderr().lock().write_all(bytes)); }
+    fn stdout(&mut self, bytes: &[u8]) { io::stderr().lock().write_all(bytes).unwrap_or_else(crate::output::note); }
 
-    fn stderr(&mut self, bytes: &[u8]) { drop(self.0.write_all(bytes).and_then(|()| self.0.flush())); }
+    fn stderr(&mut self, bytes: &[u8]) { self.0.write_all(bytes).and_then(|()| self.0.flush()).unwrap_or_else(crate::output::note); }
 
     fn event(&mut self, event: Event) { self.1.push(event); }
 
-    fn note(&mut self, message: &str) { self.stderr(format!("{SERVICE}: {message}\n").as_bytes()); }
+    fn note(&mut self, message: core::fmt::Arguments<'_>) { self.stderr(format!("{SERVICE}: {message}\n").as_bytes()); }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -241,7 +242,7 @@ pub(crate) fn mirror(host: &Host, request: &MirrorRequest<'_>, log: &mut dyn Wri
     let (exchange, sent) = session(host, request, None, &mut LogSink(log, Vec::new()), &NeverCancel)?;
     match exchange.trailer {
         Some(Trailer::Done(Finished { tree, .. })) => Ok(Outcome { end: tree, ..sent }),
-        _ => Err(failed(&exchange).into()),
+        Some(Trailer::NeedFull) | None => Err(failed(&exchange).into()),
     }
 }
 
@@ -249,8 +250,8 @@ pub(crate) fn run_command(host: &Host, request: &MirrorRequest<'_>, run: &RunInp
     let (exchange, sent) = session(host, request, Some(run), sink, cancel)?;
     match exchange.trailer {
         Some(Trailer::Done(finished)) => Ok(Outcome { end: RunEnd::Done(finished), ..sent }),
-        _ if exchange.runner_missing() => Err(failed(&exchange).into()),
-        _ => Ok(Outcome { end: RunEnd::Lost { status: exchange.status }, ..sent }),
+        None if exchange.runner_missing() => Err(failed(&exchange).into()),
+        Some(Trailer::NeedFull) | None => Ok(Outcome { end: RunEnd::Lost { status: exchange.status }, ..sent }),
     }
 }
 
@@ -262,22 +263,23 @@ fn failed(exchange: &Exchange) -> TransferError {
     }
 }
 
-pub(crate) fn fetch_patch(host: &Host, project: &str, nonce: &str, patch_bytes: u64) -> Result<FetchedPatch, AppError> {
+pub(crate) fn fetch_patch(host: &Host, project: &str, nonce: Uuid, patch_bytes: u64, directory: &Path) -> Result<FetchedPatch, AppError> {
+    let nonce = nonce.simple();
     let read = |discard: Option<&str>| {
-        let args = arguments("fetch-patch", project, [("nonce", Some(nonce.to_owned())), ("discard", discard.map(str::to_owned))]);
+        let args = arguments("fetch-patch", project, [("nonce", Some(nonce.to_string())), ("discard", discard.map(str::to_owned))]);
         let (ran, _) = invoke(host, &args, &[], Duration::MAX)?;
         ran.status.success().ok_or_else(|| TransferError::Ssh { step: "fetching the command's changes".to_owned(), status: ran.status, stderr: text(&ran.stderr) })?;
         Ok::<_, AppError>(ran.stdout)
     };
     let download = || {
-        let file = NamedTempFile::with_prefix(format!("{SERVICE}-patch-")).map_err(TransferError::io("creating the patch file"))?;
+        let file = NamedTempFile::with_prefix_in(format!("{SERVICE}-patch-"), directory).map_err(TransferError::io("creating the patch file"))?;
         host.download(&format!("{nonce}.patch"), file.path())?;
-        Ok::<_, AppError>(fs_err::read(file.path()).map_err(TransferError::io("reading the downloaded patch"))?)
+        Ok::<_, AppError>(fs_err::read(&file).map_err(TransferError::io("reading the downloaded patch"))?)
     };
     let fallback = |fallback| Ok(FetchedPatch { patch: read(None)?, route: PackRoute::Ssh, fallback });
-    match host.upload_threshold().filter(|threshold| patch_bytes > *threshold).map(|_| download()) {
+    match host.upload_threshold().filter(|&threshold| patch_bytes > threshold).map(|_| download()) {
         Some(Ok(patch)) if patch.len() as u64 == patch_bytes => {
-            drop(read(Some("1")));
+            read(Some("1")).map_or_else(|error| crate::output::note(format_args!("could not remove the downloaded patch from the sandbox: {error}")), drop);
             Ok(FetchedPatch { patch, route: PackRoute::SignedUrl, fallback: None })
         }
         Some(Ok(patch)) => fallback(Some(format!("the download held {} bytes, not {patch_bytes}", patch.len()))),
@@ -293,29 +295,32 @@ fn session(host: &Host, request: &MirrorRequest<'_>, run: Option<&RunInput<'_>>,
     };
     let default = refs.default_branch(DEFAULT_REMOTE, DEFAULT_BRANCHES);
     let listed: Vec<_> = refs.tags().chain(default).flat_map(|reference| line(reference.object.as_bytes(), reference.name)).collect();
-    let digest = content_hash(&[format!("{history} {}\n", info.branch.as_deref().unwrap_or_default()).as_bytes(), &listed].concat());
-    let kept = [snapshot.commit.as_str(), info.head.as_str()].into_iter().chain(default.map(|branch| branch.object)).unique().collect();
+    let digest = content_hash(&[format!("{history} {}\n", info.branch.iter().format("")).as_bytes(), &listed].concat());
+    let kept = iter::chain([snapshot.commit.as_str(), info.head.as_str()], default.map(|branch| branch.object)).unique().collect();
     let remote = remote_url(&info.root, DEFAULT_REMOTE)?.and_then(|url| origin_url(&url));
     Session { host, request, run, cancel, listed, digest, refs: &refs, kept, remote }.send(sink, Outcome { sync: held.clone(), ..Outcome::default() }, None)
 }
 
-fn line(key: &[u8], value: &[u8]) -> impl Iterator<Item = u8> { key.iter().copied().chain([b' ']).chain(value.iter().copied()).chain([b'\n']) }
+fn line<'field>(key: &'field [u8], value: &'field [u8]) -> impl Iterator<Item = u8> { iter::chain(key, b" ").chain(value).chain(b"\n").copied() }
 
 fn origin_url(raw: &str) -> Option<String> {
     let raw = raw.trim();
-    let url = match raw.split_once(':')? {
+    let parsed = match raw.split_once(':')? {
         (_, path) if path.starts_with("//") => Url::parse(raw),
         (authority, path) => Url::parse(&format!("ssh://{authority}/{path}")),
-    }
-    .ok()?;
-    match url.scheme() {
-        "https" | "http" | "ssh" | "git" | "git+ssh" => {
+    };
+    match parsed {
+        Ok(url) if matches!(url.scheme(), "https" | "http" | "ssh" | "git" | "git+ssh") => {
             let [owner, name] = url.path_segments()?.filter(|part| !part.is_empty()).collect_array()?;
             let name = name.strip_suffix(".git").unwrap_or(name);
             let valid = |part: &str| !part.is_empty() && !part.starts_with('.') && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte));
             let hosted = url.host_str().is_some_and(|host| ["github.com", "www.github.com"].iter().any(|github| host.eq_ignore_ascii_case(github)));
             (hosted && valid(owner) && valid(name)).then(|| format!("https://github.com/{owner}/{name}.git"))
         }
-        _ => None,
+        Ok(_) => None,
+        Err(source) => {
+            tracing::debug!(error = %Report::new(source), "cannot parse the origin URL");
+            None
+        }
     }
 }

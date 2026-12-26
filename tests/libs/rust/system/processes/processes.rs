@@ -29,7 +29,7 @@ enum Failure {
     Timeout(Elapsed),
     Process(ProgramError),
     #[cfg(any(target_vendor = "apple", target_os = "linux"))]
-    Json(serde_json::Error),
+    Pid(core::num::ParseIntError),
     #[display("missing expected value at {_0}")]
     Missing(#[error(not(source))] &'static core::panic::Location<'static>),
 }
@@ -40,7 +40,8 @@ enum Failure {
 async fn pids(stream: ChildStdout) -> Result<[NonZero<u32>; 2], Failure> {
     let mut line = String::new();
     timeout(BOUND, BufReader::new(stream).read_line(&mut line)).await??;
-    serde_json::from_str(&line).map_err(Failure::from)
+    let (parent, leaf) = line.trim_end().split_once(' ').ok_or(core::panic::Location::caller())?;
+    Ok([parent.parse()?, leaf.parse()?])
 }
 
 async fn ready_reader(stream: ChildStdout) -> Result<BufReader<ChildStdout>, Failure> {

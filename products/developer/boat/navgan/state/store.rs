@@ -7,10 +7,6 @@ use rasm_files::{Publication, lock, read_optional, try_lock, write_atomic};
 use super::{Member, ProjectState};
 use crate::paths::Paths;
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const DOCUMENT: &str = "state.json";
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error, strum::IntoStaticStr)]
@@ -21,6 +17,9 @@ pub(crate) enum StateError {
     #[strum(serialize = "config")]
     #[error("{} is not valid", path.display())]
     Invalid { path: PathBuf, source: serde_json::Error },
+    #[strum(serialize = "config")]
+    #[error("{} is not valid at {}", path.display(), source.path())]
+    Decode { path: PathBuf, source: serde_path_to_error::Error<serde_json::Error> },
 }
 
 impl StateError {
@@ -33,13 +32,19 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    pub(crate) fn new(paths: &Paths, project: &str) -> Self { Self { document: paths.state.join(project).join(DOCUMENT) } }
+    pub(crate) fn new(paths: &Paths, project: &str) -> Self { Self { document: paths.state.join(project).join("state.json") } }
 
     pub(crate) fn load(&self) -> Result<ProjectState, StateError> { self.read().map(|(state, _)| state) }
 
     fn read(&self) -> Result<(ProjectState, Option<Vec<u8>>), StateError> {
         let bytes = read_optional(&self.document).map_err(StateError::at(&self.document))?;
-        let state = bytes.as_deref().map(serde_json::from_slice).transpose().map_err(|source| StateError::Invalid { path: self.document.clone(), source })?;
+        let decode = |document: &[u8]| {
+            let mut input = serde_json::Deserializer::from_slice(document);
+            let state = serde_path_to_error::deserialize(&mut input).map_err(|source| StateError::Decode { path: self.document.clone(), source })?;
+            input.end().map_err(|source| StateError::Invalid { path: self.document.clone(), source })?;
+            Ok::<ProjectState, StateError>(state)
+        };
+        let state = bytes.as_deref().map(decode).transpose()?;
         Ok((state.unwrap_or_default(), bytes))
     }
 

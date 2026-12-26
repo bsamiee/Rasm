@@ -1,6 +1,6 @@
-use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
 
+use fs_err::os::unix::fs::symlink;
 use serde::Deserialize;
 
 use crate::support::Failure;

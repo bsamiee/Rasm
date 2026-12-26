@@ -125,7 +125,7 @@ fn rotation_shifts_surviving_backup_across_gap() -> Result<(), Failure> {
 }
 
 #[rstest]
-#[case::limited(Some(NonZero::MIN), &[&b"hit hit latest"[..], &b"hit preceding"[..]])]
+#[case::limited(Some(NonZero::<usize>::MIN), &[&b"hit hit latest"[..], &b"hit preceding"[..]])]
 #[case::unlimited(None, &[&b"hit hit latest"[..], &b"hit preceding"[..], &b"hit older"[..]])]
 fn matching_lines_read_the_open_generation_across_rotation(#[case] files: Option<NonZero<usize>>, #[case] expected: &[&[u8]]) -> Result<(), Failure> {
     let folder = directory()?;

@@ -55,20 +55,30 @@ fn prepare(pool: &Pool<'_>, up: &Provisioned, commit: &str, interrupts: &Interru
     (finished.exit_code == 0).ok_or_else(|| {
         let failed = log.1.iter().rev().find_map(|event| match event {
             Event::FailedStep(step) => Some(format!("the {step} step")),
-            _ => None,
+            Event::Synced
+            | Event::Launching(_)
+            | Event::Timing { .. }
+            | Event::Step { .. }
+            | Event::Started
+            | Event::Ready
+            | Event::Listening(_)
+            | Event::HandBack(_)
+            | Event::NoDirectory
+            | Event::Reattached
+            | Event::Other(_) => None,
         });
         CommandError::PrepareFailed { member: up.member.name.clone(), step: failed.unwrap_or_else(|| command.to_owned()), code: finished.exit_code }
     })?;
-    let (finished, _) = sync::invoke(&host, &settle, &[], Duration::MAX)?;
-    drop(stderr.lock().write_all(&finished.stderr));
-    (finished.status.success() && String::from_utf8_lossy(&finished.stdout).contains("settled")).ok_or(CommandError::Unsettled(finished.status))?;
+    let (settled, _) = sync::invoke(&host, &settle, &[], Duration::MAX)?;
+    stderr.lock().write_all(&settled.stderr).map_err(TransferError::io("writing settle output"))?;
+    (settled.status.success() && String::from_utf8_lossy(&settled.stdout).contains("settled")).ok_or(CommandError::Unsettled(settled.status))?;
     Ok(ran.sync)
 }
 
 fn saved(pool: &Pool<'_>, up: &Provisioned, sync: Held, commit: &str, recipe: Recipe, interrupts: &Interrupts) -> Result<BaseRecord, AppError> {
     let id = &up.sandbox.id;
-    let stated = BaseRecord { recipe: Some(recipe), snapshot: pool.project.base_name(), commit: commit.to_owned(), sync, built_at: system::now_ms(), builder_id: id.clone(), artifact: None };
-    let mut file = NamedTempFile::new().map_err(TransferError::io("writing the base's record"))?;
+    let stated = BaseRecord { snapshot: pool.project.base_name(), commit: commit.to_owned(), sync, built_at: system::now_ms(), builder_id: id.clone(), artifact: None, recipe: Some(recipe) };
+    let mut file = NamedTempFile::new_in(&pool.paths.state).map_err(TransferError::io("writing the base's record"))?;
     serde_json::to_writer(&mut file, &stated).map_err(|error| TransferError::io("writing the base's record")(error.into()))?;
     pool.provider.upload_file(id, &base::record_path(), file.path(), upload_timeout)?;
     output::note(format_args!("saving {} ({id}) as {}", up.member.name, stated.snapshot));
@@ -82,11 +92,11 @@ fn saved(pool: &Pool<'_>, up: &Provisioned, sync: Held, commit: &str, recipe: Re
 fn save(pool: &Pool<'_>, id: &str, name: &str, interrupts: &Interrupts) -> Result<Option<String>, AppError> {
     let provider = &pool.provider;
     let late = || CommandError::SaveTimeout { snapshot: name.to_owned(), waited: SAVE_LIMIT };
-    let previous = provider.saved_snapshot(name).ok().flatten().and_then(|snapshot| snapshot.artifact);
+    let previous = provider.saved_snapshot(name)?.and_then(|snapshot| snapshot.artifact);
     let announced = OnceCell::new();
     wait::until(SAVE_LIMIT, || match wait::retry(|| provider.save_snapshot(id, name, true)) {
         Err(error) if matches!(error.kind(), ErrorKind::Busy { reason: BusyReason::SaveInProgress }) => {
-            _ = announced.get_or_init(|| output::note(format_args!("another save of {name} is in progress; waiting for it to settle")));
+            let () = *announced.get_or_init(|| output::note(format_args!("another save of {name} is in progress; waiting for it to settle")));
             uninterrupted(interrupts)?;
             Ok::<_, AppError>(None)
         }

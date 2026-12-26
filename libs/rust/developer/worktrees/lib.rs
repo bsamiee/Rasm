@@ -1,4 +1,4 @@
-#![feature(mut_restriction)]
+#![feature(deref_patterns, mut_restriction)]
 
 // --- [MODULES] -------------------------------------------------------------------------
 

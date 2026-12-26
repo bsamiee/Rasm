@@ -1,12 +1,14 @@
 use core::time::Duration;
+use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::Instant;
 
+use camino::Utf8Path;
 use fs_err::File;
 use rasm_ssh::{Multiplexing, Target};
 use serde::Serialize;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::CommandError;
@@ -64,44 +66,42 @@ pub(crate) fn run(ctx: &Context, args: &FetchArgs) -> Result<u8, AppError> {
     })?;
     match interrupted {
         Some(status) => Ok(status),
-        None => copied.map(|(remote, fetched, member)| {
+        None => {
+            let (remote, fetched, member) = copied?;
             let seconds = Seconds::since(began);
             let document = Copied { member: Named::from(&member), remote_path: &remote, fetched: &fetched, seconds };
             let Fetched { local_path, files, bytes, route, download_fallback, .. } = &fetched;
             ctx.out.report(document, || {
                 download_fallback.iter().for_each(|reason| output::note(format_args!("the signed download failed ({reason}); fetched over SSH instead")));
-                output::text(format_args!(
-                    "fetched {remote} from {} to {local_path}: {files} file{}, {bytes} bytes, {seconds}{}",
-                    Named::from(&member),
-                    (*files != 1).then_some("s").unwrap_or_default(),
-                    (*route == PackRoute::SignedUrl).then_some(" by signed download").unwrap_or_default(),
-                ));
+                let unit = match files {
+                    1 => "file",
+                    _ => "files",
+                };
+                let via = match route {
+                    PackRoute::SignedUrl => " by signed download",
+                    PackRoute::None | PackRoute::Ssh => "",
+                };
+                output::text(format_args!("fetched {remote} from {} to {local_path}: {files} {unit}, {bytes} bytes, {seconds}{via}", Named::from(&member)));
             });
-            0
-        }),
+            Ok(0)
+        }
     }
 }
 
-fn pack_script(path: &str, archive: &str) -> String {
-    format!(
-        "p={}; a={}; [ -e \"$p\" ] || exit {EXIT_MISSING}; \
-         [ ! -d \"$p\" ] || p=$(cd \"$p\" && pwd -L) || exit 4; \
-         [ \"$p\" != / ] || {{ echo 'navgan: refusing to fetch /' >&2; exit 4; }}; \
-         mkdir -p \"$(dirname \"$a\")\" && cd \"$(dirname \"$p\")\" && \
-         tar -czhf \"$a\" -- \"$(basename \"$p\")\" && wc -c < \"$a\"",
-        shell_quote(path),
-        shell_quote(archive)
-    )
+fn existing(metadata: io::Result<Metadata>) -> io::Result<Option<Metadata>> {
+    match metadata {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        other => other.map(Some),
+    }
 }
 
 pub(super) fn send(target: &Target, paths: &[PathBuf]) -> Result<(), AppError> {
     let packing = || TransferError::io("packing with tar");
     paths.iter().filter_map(|path| Some((path, path.parent()?, path.file_name()?))).try_for_each(|(path, parent, name)| {
-        let parent_path = parent.to_string_lossy();
-        let folder = shell_quote(&parent_path);
+        let folder = shell_quote(Utf8Path::from_path(parent).ok_or_else(|| CommandError::SendFailed { local: path.clone() })?.as_str());
         let make = format!("{{ mkdir -p {folder} 2>/dev/null || {{ sudo -n mkdir -p {folder} && sudo -n chown \"$(id -u):$(id -g)\" {folder}; }}; }}");
-        let sent = match fs_err::metadata(path).is_ok_and(|metadata| metadata.is_file()) || measured(path).is_ok_and(|(_, bytes)| bytes <= FOLDER_LIMIT) {
-            true => {
+        let sent = match existing(fs_err::metadata(path)).map_err(packing())? {
+            Some(entry) if entry.is_file() || measured(path).map_err(packing())?.1 <= FOLDER_LIMIT => {
                 let mut pack = Command::new("tar")
                     .args(["-czhf", "-", "-C"])
                     .args([parent.as_os_str(), "--".as_ref(), name])
@@ -114,35 +114,56 @@ pub(super) fn send(target: &Target, paths: &[PathBuf]) -> Result<(), AppError> {
                 let packed = pack.wait().map_err(packing())?;
                 unpacked.map_err(TransferError::io("unpacking on the sandbox"))?.status.success() && packed.success()
             }
-            false => transport::run_quiet(target, &make)?.status.success(),
+            Some(_) | None => transport::run_quiet(target, &make)?.status.success(),
         };
-        sent.ok_or_else(|| CommandError::SendFailed(path.clone()).into())
+        sent.ok_or_else(|| CommandError::SendFailed { local: path.clone() }.into())
     })
 }
 
 pub(super) fn bring_back(target: &Target, paths: &[PathBuf]) -> Result<(), AppError> {
-    paths.iter().filter_map(|path| Some((path.to_string_lossy(), path.parent()?))).try_for_each(|(path, parent)| {
+    paths.iter().filter_map(|path| Some((path, path.parent()?))).try_for_each(|(path, parent)| {
+        let path = Utf8Path::from_path(path).ok_or_else(|| CommandError::SendFailed { local: path.clone() })?.as_str();
         let there =
-            transport::run_quiet(target, &format!("test -f {path} || {{ test -d {path} && test \"$(du -sb {path} | cut -f1)\" -le {FOLDER_LIMIT}; }}", path = shell_quote(&path)))?.status.success();
-        there.then(|| transfer(target, None, &path, parent, true)).transpose().map(drop)
+            transport::run_quiet(target, &format!("test -f {path} || {{ test -d {path} && test \"$(du -sb {path} | cut -f1)\" -le {FOLDER_LIMIT}; }}", path = shell_quote(path)))?.status.success();
+        there.then(|| transfer(target, None, path, parent, true)).transpose().map(drop)
     })
 }
 
 fn transfer(target: &Target, signed: Option<&SignedUpload>, source: &str, dest: &Path, merge: bool) -> Result<Fetched, AppError> {
-    let into_dir = fs_err::metadata(dest).is_ok_and(|metadata| metadata.is_dir());
-    let parent = match into_dir {
-        true => dest,
-        false => dest.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new(".")),
-    };
-    fs_err::metadata(parent).is_ok_and(|metadata| metadata.is_dir()).ok_or_else(|| CommandError::NoFolder(parent.to_owned()))?;
+    fn install(entry: &Path, local: &Path) -> io::Result<()> {
+        match fs_err::symlink_metadata(entry)? {
+            source if source.is_dir() && existing(fs_err::symlink_metadata(local))?.is_some_and(|held| held.is_dir()) =>
+                fs_err::read_dir(entry)?.try_for_each(|child| child.and_then(|child| install(&child.path(), &local.join(child.file_name())))),
+            _ => fs_err::rename(entry, local),
+        }
+    }
+    let inspect = || TransferError::io("reading the fetch destination");
+    let directory = existing(fs_err::metadata(dest)).map_err(inspect())?.filter(Metadata::is_dir);
+    let parent = directory.as_ref().map_or_else(|| dest.parent().filter(|parent| parent.components().next().is_some()).unwrap_or_else(|| Path::new(".")), |_| dest);
+    existing(fs_err::metadata(parent)).map_err(inspect())?.filter(Metadata::is_dir).ok_or_else(|| CommandError::NoFolder { parent: parent.to_owned() })?;
     let staging = tempfile::Builder::new().prefix(".boatparty-fetch-").tempdir_in(parent).map_err(TransferError::io("creating the staging folder"))?;
     let (local_archive, unpacked) = (staging.path().join("archive.tgz"), staging.path().join("entry"));
 
     let archive = format!("{REMOTE_STATE_DIR}/out/fetch-{}.tgz", Uuid::new_v4().simple());
-    let packed = transport::run(target, &pack_script(source, &archive), Stdio::piped(), &[], "packing on the sandbox", Duration::MAX)?;
-    (packed.status.code() != Some(EXIT_MISSING)).ok_or_else(|| CommandError::NoSource(source.to_owned()))?;
+    let script = format!(
+        "p={}; a={}; [ -e \"$p\" ] || exit {EXIT_MISSING}; \
+         [ ! -d \"$p\" ] || p=$(cd \"$p\" && pwd -L) || exit 4; \
+         [ \"$p\" != / ] || {{ echo 'navgan: refusing to fetch /' >&2; exit 4; }}; \
+         mkdir -p \"$(dirname \"$a\")\" && cd \"$(dirname \"$p\")\" && \
+         tar -czhf \"$a\" -- \"$(basename \"$p\")\" && wc -c < \"$a\"",
+        shell_quote(source),
+        shell_quote(&archive)
+    );
+    let packed = transport::run(target, &script, Stdio::piped(), &[], "packing on the sandbox", Duration::MAX)?;
+    (packed.status.code() != Some(EXIT_MISSING)).ok_or_else(|| CommandError::NoSource { path: source.to_owned() })?;
     let packed = succeeded(packed, || format!("packing {source} on the sandbox"))?;
-    let archive_bytes = String::from_utf8_lossy(&packed.stdout).trim().parse().unwrap_or(0);
+    let archive_bytes = match u64::from_ascii_bytes(packed.stdout.trim_ascii()) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::warn!(error = %std::error::Report::new(&error), "could not read the archive size");
+            0
+        }
+    };
     let quoted = shell_quote(&archive);
     let (route, download_fallback) = match signed.filter(|_| archive_bytes > upload_threshold()).map(|signed| signed.provider.download_file(&signed.sandbox_id, &archive, &local_archive)) {
         Some(Ok(())) => {
@@ -164,27 +185,19 @@ fn transfer(target: &Target, signed: Option<&SignedUpload>, source: &str, dest: 
     let entry = fs_err::read_dir(&unpacked)
         .and_then(|mut entries| entries.next().transpose())
         .map_err(TransferError::io("reading the staging folder"))?
-        .ok_or_else(|| CommandError::NoSource(source.to_owned()))?;
-    let local = into_dir.then(|| dest.join(entry.file_name())).unwrap_or_else(|| dest.to_owned());
-    let kind = entry.file_type().is_ok_and(|kind| kind.is_dir()).then_some(EntryKind::Directory).unwrap_or(EntryKind::File);
-    let held = fs_err::symlink_metadata(&local).ok().map(|held| held.is_dir());
-    match (held, &kind) {
-        (None, _) | (Some(false), EntryKind::File) => Ok(()),
-        (Some(true), EntryKind::Directory) if merge => Ok(()),
-        _ => Err(CommandError::Exists(local.clone())),
+        .ok_or_else(|| CommandError::NoSource { path: source.to_owned() })?;
+    let local = directory.map_or_else(|| dest.to_owned(), |_| dest.join(entry.file_name()));
+    let kind = if entry.file_type().map_err(inspect())?.is_dir() { EntryKind::Directory } else { EntryKind::File };
+    match (existing(fs_err::symlink_metadata(&local)).map_err(inspect())?, &kind) {
+        (None, _) => Ok(()),
+        (Some(held), EntryKind::File) if !held.is_dir() => Ok(()),
+        (Some(held), EntryKind::Directory) if merge && held.is_dir() => Ok(()),
+        (Some(_), EntryKind::File | EntryKind::Directory) => Err(CommandError::Exists { destination: local.clone() }),
     }?;
     let entry = entry.path();
     let (files, bytes) = measured(&entry).map_err(TransferError::io("reading the fetched copy"))?;
     install(&entry, &local).map_err(|error| TransferError::io(format!("moving the fetched copy to {}", local.display()))(error))?;
-    Ok(Fetched { local_path: fs_err::canonicalize(&local).unwrap_or(local).display().to_string(), kind, files, bytes, archive_bytes, route, download_fallback })
-}
-
-fn install(entry: &Path, local: &Path) -> io::Result<()> {
-    match fs_err::symlink_metadata(entry)? {
-        source if source.is_dir() && fs_err::symlink_metadata(local).is_ok_and(|existing| existing.is_dir()) =>
-            fs_err::read_dir(entry)?.try_for_each(|child| child.and_then(|child| install(&child.path(), &local.join(child.file_name())))),
-        _ => fs_err::rename(entry, local),
-    }
+    Ok(Fetched { local_path: fs_err::canonicalize(&local).map_err(inspect())?.display().to_string(), kind, files, bytes, archive_bytes, route, download_fallback })
 }
 
 fn measured(path: &Path) -> io::Result<(u64, u64)> {

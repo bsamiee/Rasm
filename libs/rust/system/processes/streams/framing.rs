@@ -14,15 +14,13 @@ impl BytePattern {
     pub fn new(bytes: &[u8]) -> Self { Self(Finder::new(bytes).into_owned()) }
 
     pub fn matches<'input>(&'input self, input: &'input [u8], mut accepts: impl FnMut(Option<u8>) -> bool) -> impl Iterator<Item = Range<usize>> {
-        let mut next = 0;
-        iter::from_fn(move || {
-            let start = next + self.0.find(input.get(next..)?)?;
+        iter::successors(Some((0, None)), move |(next, _)| {
+            let start = *next + self.0.find(input.get(*next..)?)?;
             let end = start + self.0.needle().len();
-            let accepted = accepts(input.get(end).copied());
-            next = start.saturating_add(1).max(accepted.then_some(end).unwrap_or_default());
-            Some(accepted.then_some(start..end))
+            let accepted = accepts(input.get(end).copied()).then_some(start..end);
+            Some((accepted.as_ref().map_or(start + 1, |span| span.end.max(start + 1)), accepted))
         })
-        .flatten()
+        .filter_map(|(_, accepted)| accepted)
     }
 
     #[must_use]
@@ -34,16 +32,12 @@ impl BytePattern {
     #[must_use]
     pub fn replace<'chunk>(&self, replacement: &[u8], mut accepts: impl FnMut(Option<u8>) -> bool, pending: &mut Vec<u8>, chunk: &'chunk [u8], finished: bool) -> Cow<'chunk, [u8]> {
         let input = prepend(pending, Cow::Borrowed(chunk));
-        let prefix_end = |from| match finished {
-            true => input.len(),
-            false => from + self.suffix_start(&input[from..]),
-        };
         let mut next = 0;
         let mut output = None;
-        self.matches(&input, |next| (finished || next.is_some()) && accepts(next))
+        self.matches(&input, |following| (finished || following.is_some()) && accepts(following))
             .flat_map(|span| [&input[mem::replace(&mut next, span.end)..span.start], replacement])
             .for_each(|part| output.get_or_insert_with(|| Vec::with_capacity(input.len())).extend_from_slice(part));
-        let end = prefix_end(next);
+        let end = input.get(next..).filter(|_| !finished).map_or(input.len(), |tail| next + self.suffix_start(tail));
         pending.extend_from_slice(&input[end..]);
         match output {
             None => truncate(input, end),
@@ -65,7 +59,9 @@ impl Utf8Chunks {
     #[must_use]
     pub fn push<'chunk>(&mut self, bytes: Cow<'chunk, [u8]>) -> Cow<'chunk, [u8]> {
         let input = prepend(&mut self.0, bytes);
-        let end = str::from_utf8(&input).err().filter(|error| error.error_len().is_none()).map_or(input.len(), |error| error.valid_up_to());
+        let tail = input.len().saturating_sub(char::MAX_LEN_UTF8 - 1);
+        let end =
+            input[tail..].iter().rposition(|&byte| byte >= 0xC2).map(|at| tail + at).filter(|&at| str::from_utf8(&input[at..]).is_err_and(|error| error.error_len().is_none())).unwrap_or(input.len());
         self.0.extend_from_slice(&input[end..]);
         truncate(input, end)
     }
@@ -77,7 +73,7 @@ impl Utf8Chunks {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn prepend<'input>(pending: &mut Vec<u8>, input: Cow<'input, [u8]>) -> Cow<'input, [u8]> {
-    match pending.as_slice() {
+    match pending {
         [] => input,
         _ => {
             let mut bytes = mem::take(pending);

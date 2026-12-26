@@ -16,11 +16,11 @@ pub(crate) fn now_ms() -> u64 { milliseconds(Timestamp::now()) }
 
 pub(crate) fn liveness() -> impl FnMut(u32, u64) -> bool {
     let mut processes = Processes::default();
-    move |pid, since| NonZero::new(pid).is_some_and(|pid| match processes.started_at(pid) {
-        Ok(start) => start.is_some_and(|start| start <= Duration::from_millis(since)),
+    move |pid, since| match NonZero::new(pid).map(|pid| processes.started_at(pid)).transpose() {
+        Ok(start) => start.flatten().is_some_and(|start| start <= Duration::from_millis(since)),
         Err(source) => {
-            tracing::warn!(pid, %source, "cannot determine process start time");
+            crate::output::note(format_args!("cannot determine start time of process {pid}: {source}"));
             true
         }
-    })
+    }
 }

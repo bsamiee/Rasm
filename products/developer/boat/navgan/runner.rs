@@ -137,7 +137,12 @@ impl Host {
 #[must_use]
 pub(crate) fn content_hash(bytes: &[u8]) -> String { format!("{:016x}", xxh3_64(bytes)) }
 
-pub(crate) fn upload_threshold() -> u64 { std::env::var("BOATPARTY_SIGNED_URL_MIN_BYTES").ok().and_then(|value| value.trim().parse().ok()).unwrap_or(512 * 1024) }
+pub(crate) fn upload_threshold() -> u64 {
+    match std::env::var_os("BOATPARTY_SIGNED_URL_MIN_BYTES").as_deref().and_then(std::ffi::OsStr::to_str).map(|value| value.trim().parse()) {
+        Some(Ok(bytes)) => bytes,
+        Some(Err(core::num::ParseIntError { .. })) | None => 512 * 1024,
+    }
+}
 
 pub(crate) fn remote_invocation(checkout: Option<&str>, member: Option<&str>, args: &[String]) -> String {
     let environment = [("BOATPARTY_RUNNER_REPO", checkout), (MEMBER_ENV, member)]

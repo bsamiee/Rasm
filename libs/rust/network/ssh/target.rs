@@ -3,6 +3,7 @@ use core::time::Duration;
 use core::{fmt, iter};
 use std::ffi::OsStr;
 use std::io::{self, Write as _};
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -75,30 +76,13 @@ impl Target {
         };
         let keepalive = fmt::from_fn(|formatter| keepalive.map_or(Ok(()), |(period, misses)| write!(formatter, "  ServerAliveInterval {}\n  ServerAliveCountMax {misses}\n", period.as_secs())));
         let timeout = fmt::from_fn(|formatter| connect_timeout.map_or(Ok(()), |limit| writeln!(formatter, "  ConnectTimeout {}", limit.as_secs())));
-        let config = format!(
-            "Host {}
-  HostName {}
-  Port {}
-  User {user}
-  IdentityFile {}
-  IdentitiesOnly yes
-  IdentityAgent none
-{host_keys}  BatchMode yes
-  ControlMaster auto
-  ControlPath {}
-  ControlPersist {}
-{keepalive}{timeout}  Compression no
-  LogLevel ERROR
-",
-            self.alias,
-            address.ip(),
-            address.port(),
-            quoted(identity)?,
-            quoted(&self.socket)?,
-            persist.as_secs(),
-        );
+        let mut config = format!("Host {}\n  HostName {}\n  Port {}\n  User {user}\n  IdentityFile \"", self.alias, address.ip(), address.port()).into_bytes();
+        config.extend(escaped(identity));
+        write!(config, "\"\n  IdentitiesOnly yes\n  IdentityAgent none\n{host_keys}  BatchMode yes\n  ControlMaster auto\n  ControlPath \"")?;
+        config.extend(escaped(&self.socket));
+        writeln!(config, "\"\n  ControlPersist {}\n{keepalive}{timeout}  Compression no\n  LogLevel ERROR", persist.as_secs())?;
         self.socket.parent().filter(|directory| !directory.is_empty()).map_or(Ok(()), fs_err::create_dir_all)?;
-        write_atomic(&self.config, Publication::Replace, |file| file.write_all(config.as_bytes()))
+        write_atomic(&self.config, Publication::Replace, |file| file.write_all(&config))
     }
 
     #[must_use]
@@ -126,26 +110,26 @@ impl Target {
     }
 
     #[must_use]
-    pub fn forward_command(&self, action: ForwardAction, forward: &Forward) -> Command {
-        self.command(Multiplexing::Shared, iter::chain(["-O".to_owned(), action.to_string()], forward.ssh_args()))
-    }
+    pub fn forward_command(&self, action: ForwardAction, forward: &Forward) -> Command { self.command(Multiplexing::Shared, iter::chain(["-O".to_owned(), action.to_string()], forward.ssh_args())) }
 
     #[must_use]
-    pub fn reachable(&self) -> bool { matches!(self.control("check"), Ok(Some(_))) }
+    pub fn reachable(&self) -> bool { fs_err::exists(&self.config).is_ok_and(|exists| exists && self.control("check").is_ok_and(|reply| reply.is_some())) }
 
     #[must_use]
-    pub fn close_master(&self) -> bool { self.control("exit").is_ok_and(|reply| reply.is_some()) }
+    pub fn close_master(&self) -> bool { fs_err::exists(&self.config).is_ok_and(|exists| !exists || self.control("exit").is_ok_and(|reply| reply.is_some())) }
 
     #[must_use]
     pub fn repair_master(&self) -> bool {
-        let identity = || fs_err::symlink_metadata(&self.socket).map(|meta| meta.file_type().is_socket().then(|| (meta.dev(), meta.ino())));
-        _ = identity().map(|held| held.into_iter().for_each(|held| {
-            let unchanged = || identity().is_ok_and(|socket| socket == Some(held));
-            let master = self.control("check");
-            _ = unchanged().then(|| self.close_master());
-            _ = master.map(|reply| reply.and_then(|answer| master_pid(&answer.stderr)).filter(|_| unchanged()).map(|pid| kill_process(pid, Signal::TERM)));
-            drop(unchanged().then(|| fs_err::remove_file(&self.socket)));
-        }));
+        let identity = || fs_err::symlink_metadata(&self.socket).map(|meta| (meta.file_type().is_socket(), meta.dev(), meta.ino()));
+        let held = identity();
+        let unchanged = || matches!((&held, identity()), (Ok(previous @ (true, ..)), Ok(current)) if *previous == current);
+        let master = match unchanged().then(|| self.control("check")) {
+            Some(Ok(Some(reply))) => master_pid(&reply.stderr),
+            Some(Ok(None) | Err(io::Error { .. })) | None => None,
+        };
+        _ = unchanged().then(|| self.close_master());
+        _ = master.filter(|_| unchanged()).map(|pid| kill_process(pid, Signal::TERM));
+        drop(unchanged().then(|| fs_err::remove_file(&self.socket)));
         self.answers()
     }
 
@@ -158,18 +142,21 @@ impl Target {
     pub fn remove_files(&self) -> bool { fs_err::remove_file(&self.config).is_ok() }
 
     fn control(&self, action: &str) -> io::Result<Option<Output>> {
-        fs_err::exists(&self.config)?
-            .then(|| capture(self.command(Multiplexing::Configured, ["-O", action]), Stdio::piped(), &[], self.control_timeout))
-            .transpose()
-            .map(|reply| reply.flatten().filter(|answer| answer.status.success()))
+        capture(self.command(Multiplexing::Configured, ["-O", action]), Stdio::piped(), &[], self.control_timeout).map(|reply| reply.filter(|answer| answer.status.success()))
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn quoted(path: &Path) -> io::Result<impl fmt::Display> {
-    let text = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
-    Ok(fmt::from_fn(move |formatter| write!(formatter, "\"{}\"", text.replace('%', "%%").replace('\\', r"\\").replace('"', r#"\""#))))
+fn escaped(path: &Path) -> impl Iterator<Item = u8> {
+    path.as_os_str().as_bytes().iter().flat_map(|&byte| {
+        let escape = match byte {
+            b'%' => Some(b'%'),
+            b'\\' | b'"' => Some(b'\\'),
+            _ => None,
+        };
+        iter::chain(escape, [byte])
+    })
 }
 
 fn master_pid(stderr: &[u8]) -> Option<Pid> {

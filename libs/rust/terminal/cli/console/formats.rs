@@ -16,7 +16,7 @@ use minus::Pager;
 use minus::hooks::Hook;
 use nonempty_collections::NEVec;
 use rasm_processes::signals::Signal;
-use serde::Serialize;
+use serde_core::Serialize;
 use serde_json::Serializer;
 use serde_json::ser::{Formatter as _, PrettyFormatter};
 use tracing_indicatif::{IndicatifWriter, suspend_tracing_indicatif, writer};
@@ -75,7 +75,7 @@ impl Options {
             ColorChoice::Never => Style::new(),
             ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => *styles.get_header(),
         };
-        Output { format, paging: self.paging, header, terminal, stop: stop.boxed().shared() }
+        Output { format, paging: self.paging, header, stop: stop.boxed().shared(), terminal }
     }
 }
 

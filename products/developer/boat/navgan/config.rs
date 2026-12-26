@@ -1,5 +1,6 @@
 use core::num::NonZero;
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use etcetera::HomeDirError;
@@ -8,7 +9,6 @@ use rasm_boat::MachineSize;
 use rasm_settings::DocumentError;
 use rasm_worktrees::History;
 use serde::{Deserialize, Serialize};
-use serde_with::DeserializeFromStr;
 
 use crate::paths::HOME;
 
@@ -18,12 +18,12 @@ const MAX_NAME_LENGTH: usize = 41;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[nutype(validate(with = named, error = NameError), derive(Debug, Clone, Display, FromStr), derive_unchecked(DeserializeFromStr))]
+#[nutype(validate(with = named, error = NameError), derive(Debug, Clone, Display, Deserialize))]
 pub(crate) struct ProjectName(String);
 
 #[derive(Debug, thiserror::Error)]
 #[error("project name `{_0}` is invalid: use 1 to {MAX_NAME_LENGTH} lowercase letters, digits and hyphens, starting with a letter or digit")]
-pub struct NameError(String);
+pub(crate) struct NameError(String);
 
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Config {
@@ -76,10 +76,12 @@ pub(crate) struct Run {
 
 impl Run {
     pub(super) fn passes(&self, name: &str) -> bool {
-        self.pass_env.iter().any(|selector| match selector {
-            EnvironmentSelector::Exact(stated) => name == stated,
-            EnvironmentSelector::Prefix(prefix) => name.starts_with(prefix),
-        })
+        !name.starts_with("BOATPARTY")
+            && matches!(name.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z' | b'_', rest @ ..] if rest.iter().all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_'))
+            && self.pass_env.iter().any(|selector| match selector {
+                EnvironmentSelector::Exact(stated) => name == stated,
+                EnvironmentSelector::Prefix(prefix) => name.starts_with(prefix),
+            })
     }
 }
 
@@ -141,8 +143,6 @@ pub(crate) enum SettingsError {
     NoHome(#[from] HomeDirError),
     #[error(transparent)]
     Document(#[from] DocumentError),
-    #[error("{} does not exist", _0.display())]
-    Missing(PathBuf),
     #[error("[account] machine `{machine}` cannot join the project name")]
     Machine { machine: String, source: NameError },
 }
@@ -150,8 +150,12 @@ pub(crate) enum SettingsError {
 impl From<&SettingsError> for &'static str {
     fn from(value: &SettingsError) -> Self {
         match value {
-            SettingsError::Document(DocumentError::File(_) | DocumentError::Write { .. }) => "io",
-            SettingsError::RelativeHome(_) | SettingsError::NoHome(_) | SettingsError::Document(_) | SettingsError::Missing(_) | SettingsError::Machine { .. } => "config",
+            SettingsError::Document(DocumentError::File(source)) if source.kind() != ErrorKind::NotFound => "io",
+            SettingsError::Document(DocumentError::Write { .. }) => "io",
+            SettingsError::RelativeHome(_)
+            | SettingsError::NoHome(_)
+            | SettingsError::Machine { .. }
+            | SettingsError::Document(DocumentError::File(_) | DocumentError::Parse { .. } | DocumentError::Decode { .. } | DocumentError::Encode { .. }) => "config",
         }
     }
 }

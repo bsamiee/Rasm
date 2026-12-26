@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-sandbox=${SANDBOX:?}
+export HOME=${SANDBOX:?}/${*: -2:1}
 printf 'ssh %s\n' "$*" >>"${CALLS:?}"
-case " $* " in
-*' -O check '*) [[ -e ${sandbox}.master ]] && exit ;;&
-*' -O exit '*) rm -f "${sandbox}.master" && exit ;;&
+remote=${!#}
+case " ${*:1:$#-1} " in
+*' -O check '*) [[ -e ${SANDBOX}/${remote}.master ]] && exit ;;&
+*' -O exit '*) rm -f "${SANDBOX}/${remote}.master" && exit ;;&
 *' -O '*) exit 1 ;;
 *' ControlMaster=no '*) ;;
-*) touch "${sandbox}.master" ;;
+*) : >"${HOME}.master" ;;
 esac
-remote=${*: -1}
+export BOATPARTY_RUNNER_REPO=${HOME}/app BOATPARTY_RUNNER_STATE=${HOME}/.boatparty BOATPARTY_RUNNER_JOBS=${HOME}/jobs
 case ${remote} in
 "python3 -c 'import hashlib,timeit;"*)
     printf '2048\n'
     exit
     ;;
 esac
-exec setsid -w sh -c "${remote//\/home\/user\//"${sandbox}/"}"
+exec setsid -w sh -c "${remote//\/home\/user\//"${HOME}/"}"

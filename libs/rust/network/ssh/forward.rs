@@ -188,4 +188,3 @@ pub struct PortInUse {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn parse_port(value: &str) -> Result<u16, ParseError> { value.parse().map(NonZero::get).map_err(|source| ParseError::Port { value: value.to_owned(), source }) }
-

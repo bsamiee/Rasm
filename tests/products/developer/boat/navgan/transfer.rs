@@ -36,7 +36,7 @@ fn fetch_preserves_bytes_and_keeps_signed_download_requests_separate_from_api_au
     let data = b"archive\x00\xff\n";
     let destination = setup.scratch.path("artifact");
     write(&setup.sandbox().join(source), data)?;
-    let ran = setup.run_with(&["--json", "fetch", "--member", ID, source, &destination.to_string_lossy()], |call| call.env("BOATPARTY_SIGNED_URL_MIN_BYTES", "1"))?.succeeded();
+    let ran = setup.run_with(&["--json", "fetch", "--member", ID, source], |call| call.arg(&destination).env("BOATPARTY_SIGNED_URL_MIN_BYTES", "1"))?.succeeded();
     let fetched = ran.decode::<Fetch>()?;
     assert_eq!((fetched.route.as_str(), fetched.files, fetched.bytes, fs_err::read(&destination)?), (route, 1, data.len(), data.to_vec()));
     assert_eq!(fetched.download_fallback.is_some(), refusal.is_some());

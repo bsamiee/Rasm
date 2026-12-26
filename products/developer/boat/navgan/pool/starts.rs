@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{PoolError, millis, wait};
 use crate::state::Store;
-use crate::system;
+use crate::{output, system};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ impl LimitsCache {
             day: starts.day,
             running: limits.active_sandboxes,
             max_running: limits.max_active_sandboxes,
-            next_start_mills: limits.next_start_dollars.filter(|dollars| dollars.is_finite() && *dollars >= 0.0).and_then(|dollars| num_traits::cast((dollars * 1000.0).round())),
+            next_start_mills: limits.next_start_dollars.and_then(|dollars| num_traits::cast((dollars * 1000.0).round())),
         }
     }
 }
@@ -43,27 +43,40 @@ impl LimitsCache {
 pub(super) fn start<T>(store: &Store, provider: &Provider, call: impl FnOnce() -> Result<T, ProviderError>) -> Result<(T, bool), PoolError> {
     let held = store.load()?.limits_cache.filter(|limits| system::now_ms().saturating_sub(limits.fetched_at) < millis(Duration::from_mins(3)));
     let paid = held.or_else(|| refresh(store, provider)).is_some_and(|limits| limits.next_start_mills > Some(0));
-    let started = call();
-    let now = Timestamp::now();
-    let delay = started.as_ref().err().and_then(|error| match error.kind() {
-        ErrorKind::RateLimited { next_start_at, .. } => Some(error.retry_after().or_else(|| next_start_at.and_then(|at| at.duration_since(now).try_into().ok())).unwrap_or(Duration::from_secs(30))),
-        _ => None,
-    });
-    let now_ms = now.as_millisecond().max(0).unsigned_abs();
-    store.update(|project| match (started.is_ok(), delay) {
-        (true, _) => project.starts_free_at = project.starts_free_at.filter(|&until| until > now_ms),
-        (false, Some(delay)) => project.starts_free_at = project.starts_free_at.max(Some(now_ms.saturating_add(millis(delay)))),
-        (false, None) => {}
-    })?;
-    started.map(|sandbox| (sandbox, paid)).map_err(|error| match delay {
-        Some(delay) => PoolError::StartsSpent { reason: error.to_string(), frees_in: wait::seconds(delay) },
-        None => error.into(),
-    })
+    match call() {
+        Err(reason) if let ErrorKind::RateLimited { next_start_at, .. } = *reason.kind() => {
+            let now = Timestamp::now();
+            let next = next_start_at.filter(|&at| at > now);
+            let delay = reason.retry_after().or_else(|| next.map(|at| at.duration_since(now).unsigned_abs())).unwrap_or(Duration::from_secs(30));
+            let until = system::milliseconds(now).saturating_add(millis(delay));
+            store.update(|project| project.starts_free_at = project.starts_free_at.max(Some(until)))?;
+            Err(PoolError::StartsSpent { reason, frees_in: wait::seconds(delay) })
+        }
+        result => result.map(|created| (created, paid)).map_err(PoolError::from),
+    }
 }
 
 pub(crate) fn refresh(store: &Store, provider: &Provider) -> Option<LimitsCache> {
     let requested_at = system::now_ms();
-    let cache = LimitsCache::new(provider.limits().ok()?, requested_at);
-    store.update(|pool| pool.limits_cache = pool.limits_cache.take().filter(|held| held.fetched_at > requested_at).or_else(|| Some(cache.clone()))).ok()?;
-    Some(cache)
+    match provider.limits() {
+        Ok(limits) => {
+            let cache = LimitsCache::new(limits, requested_at);
+            let updated = store.update(|pool| {
+                let current = pool.limits_cache.take().filter(|held| held.fetched_at > requested_at).unwrap_or(cache);
+                pool.limits_cache = Some(current.clone());
+                current
+            });
+            match updated {
+                Ok(current) => Some(current),
+                Err(error) => {
+                    output::note(format_args!("could not store the account limits: {error}"));
+                    None
+                }
+            }
+        }
+        Err(error) => {
+            output::note(format_args!("could not read the account limits: {error}"));
+            None
+        }
+    }
 }

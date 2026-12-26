@@ -1,3 +1,4 @@
+#![cfg_attr(all(unix, feature = "signals"), feature(const_trait_impl))]
 #![cfg_attr(any(feature = "streams", feature = "supervision"), feature(error_reporter))]
 #![cfg_attr(any(feature = "streams", feature = "supervision", all(unix, feature = "signals")), feature(integer_casts))]
 #![cfg_attr(feature = "identity", feature(once_cell_try))]

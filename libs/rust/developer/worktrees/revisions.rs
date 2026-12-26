@@ -41,5 +41,7 @@ pub fn tracked_matches(root: &Path, revision: &str) -> Result<bool, GitError> {
 }
 
 pub fn commits_between(root: &Path, before: &str, after: &str) -> Result<Option<u64>, GitError> {
-    query(root, &["rev-list", "--count", "--end-of-options", &format!("{before}..{after}"), "--"]).map(|count| count.and_then(|count| count.parse().ok()))
+    query(root, &["rev-list", "--count", "--end-of-options", &format!("{before}..{after}"), "--"])?
+        .map(|count| count.parse().map_err(std::io::Error::other).map_err(GitError::io("reading the commit count")))
+        .transpose()
 }

@@ -1,9 +1,9 @@
-use core::mem;
 use core::time::Duration;
+use std::error::Report;
 
 use backon::{BackoffBuilder as _, ExponentialBackoff, ExponentialBuilder};
 use rasm_processes::drive;
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, sleep};
 
 use super::arguments;
 use super::exchange::{self, CancelProbe, CancelState, Event, Exchange, Job, Sink, Spec, Stdin};
@@ -11,11 +11,6 @@ use super::mirror::Reconnect;
 use crate::errors::AppError;
 use crate::runner::Host;
 use crate::transport::{TransferError, output};
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const NOT_LAUNCHED: i32 = 97;
-const RECORD_LOST: i32 = 98;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -35,46 +30,49 @@ struct Follow<'run> {
 
 impl Follow<'_> {
     fn finish(&mut self, last: Exchange) -> Result<Exchange, AppError> {
-        match last {
-            last if !self.job.armed || !incomplete(&last) => {
+        const RECORD_LOST: i32 = 98;
+        self.cancel.failure().map_or(Ok(()), Err)?;
+        match last.status {
+            _ if !self.job.armed || !incomplete(&last) => {
                 self.attempted.then(|| self.sink.event(Event::Reattached));
                 Ok(Exchange { beside: self.beside, ..last })
             }
-            last => become self.resume(last),
+            _ if last.cancelled || self.cancel.state() != CancelState::None => {
+                let args = arguments("cancel-run", self.project, [("nonce", Some(self.nonce.to_owned()))]);
+                let step = "cancelling the run";
+                output(self.host.command(&args), &[], step, Duration::from_secs(30))
+                    .and_then(|ran| ran.status.success().ok_or_else(|| TransferError::Ssh { step: step.to_owned(), status: ran.status, stderr: crate::transport::text(&ran.stderr) }))
+                    .unwrap_or_else(|error| self.sink.note(format_args!("{}", Report::new(error))));
+                Ok(Exchange { cancelled: true, ..last })
+            }
+            Some(0 | RECORD_LOST) => Err(TransferError::CommandLost.into()),
+            _ if Instant::now() >= self.deadline => Err(TransferError::CommandLost.into()),
+            _ => become self.resume(last),
         }
     }
 
     fn resume(&mut self, last: Exchange) -> Result<Exchange, AppError> {
-        self.cancel.failure().map_or(Ok(()), Err)?;
-        match (self.cancel.state(), last.cancelled, last.status) {
-            (CancelState::Soft | CancelState::Hard, ..) | (_, true, _) => {
-                let args = arguments("cancel-run", self.project, [("nonce", Some(self.nonce.to_owned()))]);
-                drop(output(self.host.command(&args), &[], "cancelling the run", Duration::from_secs(30)));
-                Ok(Exchange { cancelled: true, ..last })
-            }
-            (_, _, Some(0 | RECORD_LOST)) => Err(TransferError::CommandLost.into()),
-            _ if Instant::now() >= self.deadline => Err(TransferError::CommandLost.into()),
+        const NOT_LAUNCHED: i32 = 97;
+        (!core::mem::replace(&mut self.attempted, true)).then(|| self.sink.note(format_args!("SSH disconnected; reconnecting to the running command")));
+        let next = match (self.reconnect.repair)()?.then(|| self.attach()).transpose()? {
+            Some(reply) => Exchange { trailer: last.trailer.or(reply.trailer), ..reply },
+            None => last,
+        };
+        match next.status {
+            Some(NOT_LAUNCHED) => Ok(Exchange { status: Some(255), ..next }),
             _ => {
-                (!mem::replace(&mut self.attempted, true)).then(|| self.sink.note("SSH disconnected; reconnecting to the running command"));
-                let reply = (self.reconnect.repair)()?.then(|| self.attach()).transpose()?;
-                match reply {
-                    Some(reply @ Exchange { status: Some(NOT_LAUNCHED), .. }) => Ok(Exchange { status: Some(255), ..reply }),
-                    reply => {
-                        let last = match reply {
-                            Some(reply) => Exchange { trailer: last.trailer.or(reply.trailer), ..reply },
-                            None => last,
-                        };
-                        incomplete(&last).then(|| self.pause());
-                        become self.finish(last)
-                    }
-                }
+                incomplete(&next).then(|| self.pause()).transpose()?;
+                become self.finish(next)
             }
         }
     }
 
-    fn pause(&mut self) {
+    fn pause(&mut self) -> Result<(), TransferError> {
         let delay = self.pauses.next().unwrap_or_default();
-        drop(drive(async { timeout(delay, exchange::cancelled(self.cancel)).await }));
+        drive(async {
+            tokio::select! { () = sleep(delay) => (), () = exchange::cancelled(self.cancel) => () }
+        })
+        .map_err(TransferError::io("waiting to reconnect"))
     }
 
     fn attach(&mut self) -> Result<Exchange, AppError> {

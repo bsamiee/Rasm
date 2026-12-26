@@ -1,7 +1,10 @@
+use core::iter;
 use core::time::Duration;
+use std::error::Report;
 use std::time::SystemTime;
 
 use enum_map::EnumMap;
+use jiff::Timestamp;
 use opentelemetry::metrics::{Meter, MeterProvider as _};
 use opentelemetry::{InstrumentationScope, KeyValue};
 use opentelemetry_sdk::Resource;
@@ -47,15 +50,6 @@ impl Outcome {
         }
     }
 
-    const fn run(record: &Record) -> Self {
-        match (&record.error, &record.end) {
-            (Some(_), _) => Self::EngineFailed,
-            (_, Some(end)) if end.outcome.failed_step.is_some() => Self::StepFailed,
-            (_, Some(end)) if end.outcome.cancelled => Self::Cancelled,
-            _ => Self::exit(record.exit_code),
-        }
-    }
-
     fn error(self) -> Option<&'static str> { (self != Self::Success).then_some(self.into_str()) }
 }
 
@@ -69,25 +63,29 @@ struct Event<'run> {
 }
 
 impl Event<'_> {
-    fn emit<const N: usize>(&self, providers: &Providers, started: SystemTime, elapsed: Duration, attributes: impl FnOnce() -> [Option<KeyValue>; N]) {
-        providers.record_span(scope(), self.name, started, elapsed, self.error.or_else(|| self.outcome.error()), || {
-            [
-                Some(KeyValue::new("boatparty.start", self.start)),
-                Some(KeyValue::new("boatparty.outcome", self.outcome.into_str())),
-                attribute!("project", self.project.map(str::to_owned)),
-                self.directory.map(|path| KeyValue::new(PROCESS_WORKING_DIRECTORY, path.to_owned())),
-                self.error.map(|value| KeyValue::new(ERROR_TYPE, value.to_owned())),
-            ]
-            .into_iter()
-            .chain(attributes())
-            .flatten()
-        });
+    fn emit<const N: usize>(&self, providers: &Providers, started: Timestamp, elapsed: Duration, attributes: impl FnOnce() -> [Option<KeyValue>; N]) {
+        match SystemTime::try_from(started) {
+            Err(error) => tracing::debug!(error = %Report::new(&error), "span start is outside the system clock range"),
+            Ok(at) => providers.record_span(scope(), self.name, at, elapsed, self.error.or_else(|| self.outcome.error()), || {
+                iter::chain(
+                    [
+                        Some(KeyValue::new("boatparty.start", self.start)),
+                        Some(KeyValue::new("boatparty.outcome", self.outcome.into_str())),
+                        attribute!("project", self.project.map(str::to_owned)),
+                        self.directory.map(|path| KeyValue::new(PROCESS_WORKING_DIRECTORY, path.to_owned())),
+                        self.error.map(|value| KeyValue::new(ERROR_TYPE, value.to_owned())),
+                    ],
+                    attributes(),
+                )
+                .flatten()
+            }),
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn emit_run(record: &Record, started: SystemTime, launched: Option<LeaseKind>, elapsed: Duration) {
+pub(crate) fn emit_run(record: &Record, started: Timestamp, launched: Option<LeaseKind>, elapsed: Duration) {
     let signals: &[Signal] = match launched {
         Some(LeaseKind::Run) => &[Signal::Traces, Signal::Metrics],
         Some(LeaseKind::Serve | LeaseKind::Session) | None => &[Signal::Traces],
@@ -95,7 +93,12 @@ pub(crate) fn emit_run(record: &Record, started: SystemTime, launched: Option<Le
     with_exporter(signals, |providers, meter| {
         let allocation = record.sandbox.as_ref();
         let cold = allocation.filter(|sandbox| sandbox.start.member);
-        let outcome = Outcome::run(record);
+        let outcome = match (&record.error, &record.end) {
+            (Some(_), _) => Outcome::EngineFailed,
+            (_, Some(end)) if end.outcome.failed_step.is_some() => Outcome::StepFailed,
+            (_, Some(end)) if end.outcome.cancelled => Outcome::Cancelled,
+            _ => Outcome::exit(record.exit_code),
+        };
         let event = Event {
             name: "boatparty.run",
             start: cold.map_or("running", |_| "waited"),
@@ -136,27 +139,30 @@ pub(crate) fn emit_run(record: &Record, started: SystemTime, launched: Option<Le
             ]
         });
         meter.into_iter().for_each(|meter| {
-            let duration = [Some(KeyValue::new("start", event.start)), slow.map(|value| KeyValue::new("slow_machine", value))].into_iter().flatten().collect::<Vec<_>>();
-            meter.f64_histogram("boatparty.run.duration").with_unit("s").build().record(elapsed.as_secs_f64(), &duration);
-            let labels =
+            let duration = [Some(KeyValue::new("start", event.start)), slow.map(|value| KeyValue::new("slow_machine", value))];
+            let dimensions =
                 [Some(KeyValue::new("outcome", outcome.into_str())), event.project.map(|value| KeyValue::new("project", value.to_owned())), acquired.map(|value| KeyValue::new("acquired", value))];
-            meter.u64_counter("boatparty.runs").with_unit("{run}").build().add(1, &duration.into_iter().chain(labels.into_iter().flatten()).collect::<Vec<_>>());
+            let mut labels = Vec::with_capacity(duration.len() + dimensions.len());
+            labels.extend(duration.into_iter().flatten());
+            meter.f64_histogram("boatparty.run.duration").with_unit("s").build().record(elapsed.as_secs_f64(), &labels);
+            labels.extend(dimensions.into_iter().flatten());
+            meter.u64_counter("boatparty.runs").with_unit("{run}").build().add(1, &labels);
         });
     });
 }
 
-pub(crate) fn emit_supply(supplied: &Supplied<'_>, started: SystemTime) {
+pub(crate) fn emit_supply(supplied: &Supplied<'_>, started: Timestamp, elapsed: Duration) {
     with_exporter(&[Signal::Traces, Signal::Metrics], |providers, meter| {
         let error = supplied.error.as_deref();
         Event {
             name: "boatparty.supply",
-            start: supplied.start.member.then_some("created").unwrap_or("none"),
+            start: if supplied.start.member { "created" } else { "none" },
             outcome: error.map_or(Outcome::Success, |_| Outcome::EngineFailed),
             project: Some(supplied.project),
             error,
             ..
         }
-        .emit(providers, started, Duration::try_from_secs_f64(supplied.seconds.value()).unwrap_or_default(), || {
+        .emit(providers, started, elapsed, || {
             [
                 Some(KeyValue::new("boatparty.member", supplied.member.to_owned())),
                 Some(KeyValue::new("boatparty.start_seconds", supplied.start.start_seconds.value())),
@@ -175,7 +181,7 @@ pub(crate) fn emit_supply(supplied: &Supplied<'_>, started: SystemTime) {
     });
 }
 
-pub(crate) fn emit_local(local: &Local, started: SystemTime) {
+pub(crate) fn emit_local(local: &Local, started: Timestamp, elapsed: Duration) {
     with_exporter(&[Signal::Traces], |providers, _| {
         Event {
             name: "boatparty.local",
@@ -185,16 +191,16 @@ pub(crate) fn emit_local(local: &Local, started: SystemTime) {
             directory: local.call.workspace.as_deref(),
             ..
         }
-        .emit(providers, started, Duration::try_from_secs_f64(local.seconds.value()).unwrap_or_default(), || [attribute!("exit_code", local.exit_code.map(i64::from))]);
+        .emit(providers, started, elapsed, || [attribute!("exit_code", local.exit_code.map(i64::from))]);
     });
 }
 
-pub(crate) fn emit_shards(call: &Call, shards: usize, command_seconds: Option<f64>, exit_code: u8, seconds: f64, started: SystemTime) {
+pub(crate) fn emit_shards(call: &Call, shards: usize, command_seconds: Option<f64>, exit_code: u8, elapsed: Duration, started: Timestamp) {
     with_exporter(&[Signal::Traces], |providers, _| {
         Event { name: "boatparty.shards", start: "split", outcome: Outcome::exit(Some(i32::from(exit_code))), project: call.project.as_deref(), directory: call.workspace.as_deref(), .. }.emit(
             providers,
             started,
-            Duration::try_from_secs_f64(seconds).unwrap_or_default(),
+            elapsed,
             || {
                 [
                     Some(KeyValue::new("boatparty.shards", i64::try_from(shards).unwrap_or(i64::MAX))),
@@ -209,7 +215,10 @@ pub(crate) fn emit_shards(call: &Call, shards: usize, command_seconds: Option<f6
 pub(crate) fn emit_removal(removed: &Removed<'_>) {
     with_exporter(&[Signal::Metrics], |_, meter| {
         meter.into_iter().for_each(|meter| {
-            let served = (removed.commands > 0).then_some("commands").unwrap_or("none");
+            let served = match removed.commands {
+                0 => "none",
+                _ => "commands",
+            };
             meter.u64_counter("boatparty.removals").with_unit("{sandbox}").build().add(1, &[
                 KeyValue::new("project", removed.project.to_owned()),
                 KeyValue::new("reason", removed.reason.into_str()),

@@ -34,7 +34,7 @@ pub(super) enum CopyBack {
 }
 
 impl CopyBack {
-    pub(super) fn unapplied(&self, committed: bool) -> bool {
+    pub(super) const fn unapplied(&self, committed: bool) -> bool {
         match self {
             Self::Returned { changes: PatchOutcome::Kept { .. }, .. } => !committed,
             Self::Returned { changes: PatchOutcome::Conflict { .. }, .. } | Self::Failed { .. } => true,
@@ -85,12 +85,16 @@ pub(super) fn copied_back(run: &mut Run<'_>, connection: &Connection<'_>, ran: &
     run.stream.close();
     match (ran.mirrored.end.as_ref(), ran.outcome.cancelled) {
         (Some(Finished { exit_code, patch_bytes: bytes @ 1.., resources, .. }), false) => {
-            let killed = killed(*exit_code, resources);
+            let killed = match (*exit_code, resources.oom_kills_since_last_run) {
+                (129..=192, _) => Some(format!("signal {}", exit_code - 128)),
+                (_, Some(kills @ 1..)) => Some(format!("{kills} out-of-memory kills")),
+                _ => None,
+            };
             let host = connection.pool.host(&connection.taken.target, &connection.taken.member, None, None);
-            let fetched = sync::fetch_patch(&host, &connection.pool.project.name, &ran.mirrored.nonce, *bytes).and_then(|FetchedPatch { patch, route, fallback }| {
+            let fetched = sync::fetch_patch(&host, &connection.pool.project.name, ran.mirrored.nonce, *bytes, &connection.pool.paths.state).and_then(|FetchedPatch { patch, route, fallback }| {
                 fallback.iter().for_each(|reason| run.stream.note(format_args!("the signed download of the command's changes failed ({reason}); fetched them over SSH instead")));
                 let patch = Patch::store(&ran.info, SERVICE, &patch)?;
-                let changes = match (run.commit, &killed) {
+                let changes = match (&run.record.commit, &killed) {
                     (None, None) => patch.apply(),
                     _ => patch.retain(),
                 }?;
@@ -117,14 +121,27 @@ pub(super) fn copied_back(run: &mut Run<'_>, connection: &Connection<'_>, ran: &
             }
             fetched.map_or_else(|error| CopyBack::Failed { error: error.message().to_owned() }, |(changes, route)| CopyBack::Returned { changes, route })
         }
+        (Some(Finished { tree, .. }), false) if tree == "-" && !run.record.caller.beside => {
+            let error = "the runner could not record the command's changes";
+            run.stream.note(format_args!("warning: {error}"));
+            CopyBack::Failed { error: error.to_owned() }
+        }
         _ => CopyBack::None,
     }
 }
 
 pub(super) fn report(run: &mut Run<'_>, member: &Member, ran: &Ran, exit_code: u8, copy_back: &CopyBack) {
     let (seconds, record, status) = (Seconds::since(run.began), &run.record, run.record.exit_code);
-    match run.stream.json {
-        true => run.stream.result(Report {
+    match run.ctx.out {
+        crate::output::Output::Text => {
+            let status = core::fmt::from_fn(|out| match (status, ran.outcome.cancelled) {
+                (Some(code), false) => write!(out, "exit {code}"),
+                (Some(code), true) => write!(out, "cancelled (command exit {code})"),
+                (None, _) => out.write_str("cancelled"),
+            });
+            run.stream.note(format_args!("{} {status} in {seconds} ({})", Named::from(member), details(record, ran).into_iter().flatten().format(", ")));
+        }
+        crate::output::Output::Json | crate::output::Output::Frames => run.stream.result(Report {
             call: &record.call,
             commit: run.serve.is_none().then_some(&record.commit),
             exit_code,
@@ -142,14 +159,6 @@ pub(super) fn report(run: &mut Run<'_>, member: &Member, ran: &Ran, exit_code: u
             serve: run.serve.as_ref(),
             exposed: run.serve.as_ref().map(|_| run.exposed.as_slice()),
         }),
-        false => {
-            let status = core::fmt::from_fn(|out| match (status, ran.outcome.cancelled) {
-                (Some(code), false) => write!(out, "exit {code}"),
-                (Some(code), true) => write!(out, "cancelled (command exit {code})"),
-                (None, _) => out.write_str("cancelled"),
-            });
-            run.stream.note(format_args!("{} {status} in {seconds} ({})", Named::from(member), details(record, ran).into_iter().flatten().format(", ")));
-        }
     }
 }
 
@@ -158,13 +167,13 @@ fn details(record: &Record, ran: &Ran) -> [Option<String>; 12] {
     let Resources { memory_peak_bytes, memory_total_bytes, oom_kills_since_last_run, disk_free_bytes, .. } = outcome.resources;
     let gigabytes = |bytes: u64| bytes as f64 / 1.0e9;
     let start = record.sandbox.as_ref().map(|sandbox| &sandbox.start).filter(|start| start.member);
-    let spent = |seconds| Some(seconds).filter(|seconds| *seconds != Seconds::default());
+    let spent = |seconds| Some(seconds).filter(|&seconds| seconds != Seconds::default());
     [
-        spent(record.phases.waited).filter(|waited| *waited >= Seconds::from(1.0)).map(|waited| format!("waited {waited} for a sandbox")),
+        spent(record.phases.waited).filter(|&waited| waited >= Seconds::from(1.0)).map(|waited| format!("waited {waited} for a sandbox")),
         outcome.prep_seconds.map(|prep| format!("prep {prep}")),
         outcome.cpu_steal_percent.map(|percent| format!("{percent}% CPU steal")),
         memory_peak_bytes.zip(memory_total_bytes).map(|(peak, total)| format!("mem peak {:.1}/{:.1} GB", gigabytes(peak), gigabytes(total))),
-        oom_kills_since_last_run.filter(|kills| *kills > 0).map(|kills| format!("{kills} OOM kills since last run")),
+        oom_kills_since_last_run.filter(|&kills| kills > 0).map(|kills| format!("{kills} OOM kills since last run")),
         disk_free_bytes.map(|free| format!("disk {:.1} GB free", gigabytes(free))),
         start.map(|_| "started the sandbox".to_owned()),
         outcome.retried.then(|| "ran again after a lost connection".to_owned()),
@@ -173,12 +182,4 @@ fn details(record: &Record, ran: &Ran) -> [Option<String>; 12] {
         outcome.failed_step.as_ref().map(|step| format!("the {step} step failed, so the command did not run")),
         outcome.served.as_ref().filter(|served| served.capped).map(|_| "stopped by the time cap".to_owned()),
     ]
-}
-
-fn killed(exit_code: i32, resources: &Resources) -> Option<String> {
-    match (exit_code, resources.oom_kills_since_last_run) {
-        (129..=192, _) => Some(format!("signal {}", exit_code - 128)),
-        (_, Some(kills @ 1..)) => Some(format!("{kills} out-of-memory kills")),
-        _ => None,
-    }
 }

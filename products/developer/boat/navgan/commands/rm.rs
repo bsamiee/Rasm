@@ -5,7 +5,7 @@ use crate::Context;
 use crate::cli::RmArgs;
 use crate::errors::AppError;
 use crate::output::{self, Named};
-use crate::pool::{Pool, check_idle, release_workspace, supply};
+use crate::pool::{Pool, release_workspace, supply};
 use crate::runs::Removal;
 use crate::state::Store;
 
@@ -39,7 +39,6 @@ pub(crate) fn run(ctx: &Context, args: &RmArgs) -> Result<u8, AppError> {
 fn remove(ctx: &Context, selected: Option<&str>) -> Result<u8, AppError> {
     let pool = Pool::open(ctx)?;
     let held = pool.resolve(selected)?;
-    check_idle(&held, "delete")?;
     let deletion = pool.discard(&held, Removal::Rm)?;
     let member = Named::from(&held);
     ctx.out.report(Removed { project: &pool.project.name, member, deleted: deletion.is_some(), deletion: deletion.as_ref() }, || match deletion {
@@ -52,14 +51,14 @@ fn remove(ctx: &Context, selected: Option<&str>) -> Result<u8, AppError> {
 pub(crate) fn release(ctx: &Context) -> Result<u8, AppError> {
     super::active(ctx)?
         .map(|(workspace, account)| {
-            let (project, key) = (workspace.load_with(account)?.name, workspace.key());
-            let store = Store::new(&ctx.paths, &project);
+            let (project, key) = (workspace.load_with(account)?, workspace.key());
+            let store = Store::new(&ctx.paths, &project.name);
             let released = store.try_update(|pool| release_workspace(pool, &key))?;
             supply::request(&store, &project);
             let member = released.as_ref().map(Named::from);
-            ctx.out.report(ReleaseReport { project: &project, workspace: &key, released: member.is_some(), member }, || match member {
+            ctx.out.report(ReleaseReport { project: &project.name, workspace: &key, released: member.is_some(), member }, || match member {
                 Some(member) => output::text(format_args!("released {member}; another workspace may use it now")),
-                None => output::text(format_args!("this workspace holds no sandbox of project {project}")),
+                None => output::text(format_args!("this workspace holds no sandbox of project {}", project.name)),
             });
             Ok::<_, AppError>(())
         })

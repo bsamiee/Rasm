@@ -104,7 +104,7 @@ async fn reading_and_parsing_failures_accumulate_with_source_paths() -> Result<(
         fs_err::tokio::write(&paths[1], "value = [").await?;
         let errors = Documents::read_async(paths.clone()).await.err().ok_or(Location::caller())?;
         let errors = errors.into_iter().collect::<Vec<_>>();
-        assert_matches!(&errors[..], [DocumentError::File(source), DocumentError::Parse { origin, .. }] if source.kind() == io::ErrorKind::NotFound && origin.document.path == paths[1]);
+        assert_matches!(&*errors, [DocumentError::File(source), DocumentError::Parse { origin, .. }] if source.kind() == io::ErrorKind::NotFound && origin.document.path == paths[1]);
         Ok(())
     })
     .await

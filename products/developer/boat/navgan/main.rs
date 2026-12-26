@@ -1,4 +1,4 @@
-#![feature(default_field_values, error_reporter, explicit_tail_calls, mut_restriction, normalize_lexically, once_cell_try, type_changing_struct_update)]
+#![feature(const_trait_impl, default_field_values, error_reporter, explicit_tail_calls, integer_casts, normalize_lexically, once_cell_try, type_changing_struct_update)]
 #![expect(incomplete_features, reason = "explicit_tail_calls lowers `become` through the incomplete tail-call backend")]
 
 use std::process::ExitCode;
@@ -68,9 +68,9 @@ fn main() -> ExitCode {
             let out = match (json, &command) {
                 (false, _) => Output::Text,
                 (true, Command::Run(_) | Command::Serve(_)) => Output::Frames,
-                (true, _) => Output::Json,
+                (true, Command::Start | Command::Fetch(_) | Command::Status | Command::Release | Command::Rm(_) | Command::Helper { .. }) => Output::Json,
             };
-            ExitCode::from(Paths::from_env().map_err(AppError::from).and_then(|paths| Context::within(out, paths, |context| context.dispatch(command))).unwrap_or_else(|error| {
+            ExitCode::from(Paths::from_env().map_err(AppError::from).and_then(|paths| Context::within(out, paths, |context| commands::dispatch(context, command))).unwrap_or_else(|error| {
                 out.error(&error);
                 EXIT_TOOL_FAILURE
             }))

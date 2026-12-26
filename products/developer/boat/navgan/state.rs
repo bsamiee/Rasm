@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::io;
 
 use rasm_boat::EnvironmentPin;
 use serde::{Deserialize, Serialize};
@@ -44,20 +44,16 @@ impl ProjectState {
 
     pub(crate) fn pool(&self) -> impl Iterator<Item = &Member> { self.members.iter().filter(|member| member.role == Role::Pool) }
 
-    pub(crate) fn waiting(&self, environment: Option<&str>, now: u64) -> usize {
-        let refused_at = self.refusal.as_ref().map_or(0, |refusal| refusal.at);
-        let mut covered = BTreeSet::new();
+    pub(crate) fn waiting(&self, environment: Option<&str>, now: u64) -> usize { self.demand_after(environment, now, None) }
+
+    pub(crate) fn requesting(&self, environment: Option<&str>, now: u64) -> usize { self.demand_after(environment, now, self.refusal.as_ref().map(|refusal| refusal.at)) }
+
+    fn demand_after(&self, environment: Option<&str>, now: u64, refused_at: Option<u64>) -> usize {
         let mut runs_since = system::liveness();
-        self.waiting
-            .iter()
-            .filter(|&(&pid, &since)| {
-                since > refused_at
-                    && runs_since(pid, since)
-                    && !self.waiting_workspaces.get(&pid).is_some_and(|workspace| {
-                        self.working_member(workspace, None).is_some_and(|member| member.is_usable(now) && !member.is_occupied() && member.serves(environment) && covered.insert(workspace))
-                    })
-            })
-            .count()
+        let requests = self.waiting.iter().filter(|&(&pid, &since)| Some(since) > refused_at && runs_since(pid, since)).map(|(pid, _)| self.waiting_workspaces.get(pid)).collect::<Vec<_>>();
+        let owners = requests.iter().flatten().collect::<BTreeSet<_>>();
+        let covered = owners.into_iter().filter_map(|workspace| self.working_member(workspace, None)).filter(|member| member.is_usable(now) && !member.is_occupied() && member.serves(environment));
+        requests.len() - covered.count()
     }
 
     pub(crate) fn has_no_start(&self, now: u64) -> bool { self.starts_free_at.is_some_and(|at| at > now) }
@@ -66,21 +62,39 @@ impl ProjectState {
 
     pub(crate) fn find(&self, key: &str) -> Option<&Member> { self.members.iter().find(|member| member.is(key)) }
 
-    pub(crate) fn find_mut(&mut self, key: &str) -> Option<&mut Member> { self.members.iter_mut().find(|member| member.is(key)) }
+    pub(crate) fn find_mut(&mut self, id: &str) -> Option<&mut Member> { self.members.iter_mut().find(|member| member.id.as_deref() == Some(id)) }
 
-    pub(crate) fn remove(&mut self, key: &str) -> Option<Member> { self.members.extract_if(.., |member| member.is(key)).next() }
+    pub(crate) fn claim_mut(&mut self, key: &Creation) -> Option<&mut Member> { self.members.iter_mut().find(|member| member.create_key == *key) }
+
+    pub(crate) fn remove(&mut self, member: &Member) -> Option<Member> {
+        self.members
+            .extract_if(.., |held| match &member.id {
+                Some(id) => held.id.as_ref() == Some(id),
+                None => held.create_key == member.create_key,
+            })
+            .next()
+    }
 
     pub(crate) fn drop_leases_of(&mut self, pid: u32) { self.members.iter_mut().for_each(|member| member.leases.retain(|lease| lease.pid != pid)); }
 
-    pub(crate) fn add(&mut self, name: String, role: Role, now: u64) -> &mut Member {
-        self.members.push_mut(Member { create_key: Uuid::new_v4().to_string(), name, role, created_at: now, ..Member::default() })
-    }
+    pub(crate) fn add(&mut self, name: String, role: Role, now: u64) -> &mut Member { self.members.push_mut(Member { name, role, created_at: now, ..Member::default() }) }
 
     pub(crate) fn vacancies(&self, project: &str, count: usize) -> Vec<String> {
         let prefix = format!("bp-{project}-");
-        let used: BTreeSet<_> = self.members.iter().filter_map(|member| member.name.strip_prefix(&prefix)?.parse::<usize>().ok()).collect();
-        (1..).filter(|index| !used.contains(index)).take(count).map(|index| format!("{prefix}{index}")).collect()
+        let used: BTreeSet<_> = self.members.iter().map(|member| member.name.as_str()).collect();
+        (1_usize..).map(|index| format!("{prefix}{index}")).filter(|name| !used.contains(name.as_str())).take(count).collect()
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Creation {
+    Request(Uuid),
+    Existing(String),
+}
+
+impl Default for Creation {
+    fn default() -> Self { Self::Request(Uuid::new_v4()) }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, strum::IntoStaticStr)]
@@ -97,7 +111,7 @@ pub(crate) enum Role {
 pub(crate) struct Member {
     pub(crate) environment: Option<EnvironmentPin>,
     pub(crate) id: Option<String>,
-    pub(crate) create_key: String,
+    pub(crate) create_key: Creation,
     pub(crate) name: String,
     pub(crate) role: Role,
     pub(crate) affinity: Option<String>,
@@ -117,13 +131,13 @@ pub(crate) struct Member {
     pub(crate) steps: Option<BTreeSet<String>>,
     pub(crate) start: Option<Start>,
     pub(crate) service_spec: Option<ServiceSpec>,
-    pub(crate) services: Vec<Value>,
+    pub(crate) services: Vec<ServiceState>,
     #[serde(flatten)]
     pub(crate) rest: Map<String, Value>,
 }
 
 impl Member {
-    pub(crate) fn is(&self, key: &str) -> bool { self.name == key || self.create_key == key || self.id.as_deref() == Some(key) }
+    pub(crate) fn is(&self, key: &str) -> bool { self.name == key || self.id.as_deref() == Some(key) }
 
     pub(crate) fn live_leases(&self) -> impl Iterator<Item = &Lease> {
         let mut runs_since = system::liveness();
@@ -137,21 +151,28 @@ impl Member {
         leases.chain(self.claimed().map(|claim| format!("pid {} (starting it)", claim.pid))).collect()
     }
 
-    pub(crate) fn is_unowned(&self) -> bool { self.affinity.as_ref().is_none_or(|workspace| !Path::new(workspace).is_dir()) }
+    pub(crate) fn is_unowned(&self) -> bool {
+        self.affinity.as_ref().is_none_or(|workspace| match fs_err::metadata(workspace) {
+            Ok(info) => !info.is_dir(),
+            Err(error) => error.kind() == io::ErrorKind::NotFound,
+        })
+    }
+
+    pub(crate) fn deleting(&self) -> bool { self.bringing_up.as_ref().is_some_and(|claim| claim.step == Step::Deleting) }
 
     pub(crate) fn busy(&self) -> bool { self.live_leases().next().is_some() || self.claimed().is_some() }
 
     pub(crate) fn is_occupied(&self) -> bool { self.live_leases().any(|lease| !lease.shared && lease.pid != std::process::id()) }
 
     pub(crate) fn is_usable(&self, now: u64) -> bool {
-        self.id.is_some() && self.broken.is_none() && self.claimed().is_none() && (self.auto_stop.is_none_or(|stop| stop.at_ms > now) || self.live_leases().next().is_some())
+        self.id.is_some() && self.broken.is_none() && !self.deleting() && self.claimed().is_none() && (self.auto_stop.is_none_or(|stop| stop.at_ms > now) || self.live_leases().next().is_some())
     }
 
     pub(crate) fn running(&self, now: u64) -> bool { self.id.is_some() && self.auto_stop.is_none_or(|stop| stop.at_ms > now) }
 
     pub(crate) fn is_overloaded(&self) -> bool { self.cpu_steal_percent.is_some_and(|percent| percent >= OVERLOADED_PERCENT) }
 
-    pub(crate) fn is_idle(&self, now: u64) -> bool { self.running(now) && self.broken.is_none() && !self.busy() }
+    pub(crate) fn is_idle(&self, now: u64) -> bool { self.running(now) && self.broken.is_none() && !self.deleting() && !self.busy() }
 
     pub(crate) fn is_ready_spare(&self, now: u64) -> bool { self.is_unowned() && self.is_idle(now) }
 
@@ -259,6 +280,13 @@ pub(crate) struct ServiceForward {
 pub(crate) enum ForwardKind {
     Serve,
     Forward,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ServiceState {
+    pub(crate) name: String,
+    pub(crate) running: bool,
+    pub(crate) ready: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

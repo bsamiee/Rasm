@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-#![feature(nonpoison_mutex, sync_nonpoison)]
+#![feature(deref_patterns, nonpoison_mutex, sync_nonpoison)]
 
 // --- [MODULES] -------------------------------------------------------------------------
 

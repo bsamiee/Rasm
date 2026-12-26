@@ -1,15 +1,16 @@
 use core::fmt;
 use std::io;
-use std::time::Instant;
 
 use bytesize::ByteSize;
 use rasm_worktrees::{History, Snapshot, Worktree};
 use serde::Serialize;
+use tokio::time::Instant;
 
-use super::session::Connection;
+use super::session::{Connection, source};
 use crate::errors::{AppError, Failure};
 use crate::output::{self, Named, Seconds};
 use crate::pool::{Pool, Want};
+use crate::project::{Definition, Workspace};
 use crate::runner::Spec;
 use crate::state::{Lease, LeaseKind};
 use crate::sync::{self, Held, PackRoute};
@@ -36,11 +37,16 @@ struct Synced<'sync> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn run(ctx: &Context) -> Result<u8, AppError> {
-    let (began, pool) = (Instant::now(), Pool::open(ctx)?);
-    Worktree::read(&pool.workspace.root)?;
-    let mut connection = Connection::open(&pool, Want::Own, Lease::new(LeaseKind::Session, "sync"))?;
-    let (status, sync) = match synced(ctx, &mut connection, began) {
+pub(super) fn run(ctx: &Context, revision: Option<&str>) -> Result<u8, AppError> {
+    let (began, workspace) = (Instant::now(), Workspace::current()?);
+    let info = source(&workspace, revision)?;
+    let (project, want) = match revision {
+        Some(_) => (Definition::committed(&ctx.paths, &info)?, Want::Spare),
+        None => (workspace.load_project(&ctx.paths)?, Want::Own),
+    };
+    let pool = Pool::of(ctx, workspace, project)?;
+    let mut connection = Connection::open(&pool, want, Lease::new(LeaseKind::Session, "sync"))?;
+    let (status, sync) = match synced(ctx, &mut connection, began, revision.map(|_| info)) {
         Ok(sync) => (Ok(0), Some(sync)),
         Err(error) => (Err(error), None),
     };
@@ -48,16 +54,26 @@ pub(crate) fn run(ctx: &Context) -> Result<u8, AppError> {
     status
 }
 
-fn synced(ctx: &Context, connection: &mut Connection<'_>, began: Instant) -> Result<Held, AppError> {
+fn synced(ctx: &Context, connection: &mut Connection<'_>, began: Instant, committed: Option<Worktree>) -> Result<Held, AppError> {
     let Pool { workspace, project, .. } = connection.pool;
-    let (info, history) = (Worktree::read(&workspace.root)?, project.config.sync.history);
-    let snapshot = Snapshot::capture(&info, SERVICE)?;
+    let history = project.config.sync.history;
+    let (info, snapshot) = match committed {
+        Some(info) => {
+            let snapshot = Snapshot::committed(&info)?;
+            (info, snapshot)
+        }
+        None => {
+            let info = Worktree::read(&workspace.root)?;
+            let snapshot = Snapshot::capture(&info, SERVICE)?;
+            (info, snapshot)
+        }
+    };
     let spec = Spec::new(project);
     let load = |held: &Connection<'_>| sync::mirror(&held.pool.host(&held.taken.target, &held.taken.member, Some(spec.clone()), None), &held.request(&info, &snapshot), &mut io::stderr());
     let outcome = match load(connection) {
         Err(error) if connection.taken.warm && matches!(error.cause.as_ref(), Failure::Transfer(TransferError::Connection)) => {
             output::note(format_args!("the connection to {} was stale; reconnecting", connection.taken.member.name));
-            connection.taken.target.close_master();
+            _ = connection.taken.target.close_master();
             connection.again()?;
             load(connection)
         }
@@ -91,7 +107,10 @@ fn synced(ctx: &Context, connection: &mut Connection<'_>, began: Instant) -> Res
                 info.head,
                 Named::from(member),
                 project.checkout,
-                (*pack_route == PackRoute::SignedUrl).then_some(" by signed upload").unwrap_or_default(),
+                match pack_route {
+                    PackRoute::SignedUrl => " by signed upload",
+                    PackRoute::None | PackRoute::Ssh => "",
+                },
             ));
             upload_fallback.iter().for_each(|reason| output::note(format_args!("the signed upload failed ({reason}); the pack went over SSH instead")));
             full_retry.then(|| output::note("the sandbox lacked objects it was thought to have, so a full pack was sent"));

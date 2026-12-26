@@ -5,7 +5,7 @@ use wiremock::ResponseTemplate;
 
 use crate::support::boat::ID;
 use crate::support::setup::Setup;
-use crate::support::{Failure, commit, git, write};
+use crate::support::{Failure, commit, decoded, git, write};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -85,14 +85,15 @@ fn a_day_window_refusal_stops_create_requests_until_the_provider_deadline() -> R
     let began = Timestamp::now();
     setup.run(&["--json", "start"])?.fails("start_timeout")?;
     assert!(setup.scratch.settled(), "the initial supply helper still runs");
-    let before = serde_json::from_slice::<StartWindow>(&fs_err::read(setup.state_file())?)?.starts_free_at;
+    let window = || decoded::<StartWindow>(&fs_err::read(setup.state_file())?);
+    let before = window()?.starts_free_at;
     let expected = ((began + delay).as_millisecond())..=((Timestamp::now() + delay).as_millisecond());
     assert!(expected.contains(&before), "deadline {before} outside {expected:?}");
 
     setup.run(&["--json", "start"])?.fails("start_timeout")?;
     assert!(setup.scratch.settled(), "a second supply helper still runs");
-    let after = serde_json::from_slice::<StartWindow>(&fs_err::read(setup.state_file())?)?.starts_free_at;
-    let creates = setup.boat.world().requests.iter().filter(|request| request.method.as_str() == "POST" && request.url.path() == "/sandboxes").count();
+    let after = window()?.starts_free_at;
+    let creates = setup.boat.world().creates().count();
     assert_eq!((creates, after), (1, before));
     Ok(())
 }
@@ -104,36 +105,33 @@ fn only_requested_workers_start_and_only_used_spares_survive_until_release() -> 
     write(&setup.repo.join("a.txt"), "ready\n")?;
     let idle_minutes = 7_u64;
     setup.account("machine = \"m\"", &format!("spares = 1\nidle_minutes = {idle_minutes}\nacquire_wait_seconds = 10"))?;
-    setup.run(&["run", "--", "true"])?.succeeded();
-    assert!(setup.scratch.settled(), "the initial supply helper still runs");
-    let creates = || {
-        setup
-            .boat
-            .world()
-            .requests
-            .iter()
-            .filter(|request| request.method.as_str() == "POST" && request.url.path() == "/sandboxes")
-            .map(wiremock::Request::body_json::<Creation>)
-            .collect::<Result<Vec<_>, _>>()
+    let run = |args: &[&str], exit| -> Result<(), Failure> {
+        setup.run(args)?.exits(exit);
+        assert!(setup.scratch.settled(), "a helper for {args:?} still runs");
+        Ok(())
     };
+    run(&["run", "--", "true"], 0)?;
+    let creates = || setup.boat.world().creates().map(wiremock::Request::body_json::<Creation>).collect::<Result<Vec<_>, _>>();
     let ttl_seconds = idle_minutes * 60;
     let creation = Creation { ttl_seconds, snapshots: false };
     assert_eq!(creates()?, [creation]);
-    let committed = |guest: &str, exit| -> Result<(), Failure> {
-        setup.run_with(&["run", "--commit", "HEAD", "--", "true"], |call| setup.guest(call, guest))?.exits(exit);
-        assert!(setup.scratch.settled(), "a helper for {guest} still runs");
-        Ok(())
-    };
+    let committed = ["run", "--commit", "HEAD", "--", "true"];
     let ids = || setup.boat.world().sandboxes.keys().cloned().collect::<Vec<_>>();
-    committed("failed", 1)?;
+    run(&committed, 1)?;
     assert_eq!(ids(), [ID]);
+    run(&["run", "--commit", "HEAD"], 0)?;
+    assert_eq!(ids(), [ID]);
+    let disks = setup.scratch.path("sandbox");
+    let synced = disks.join("bx_2");
+    assert_eq!((fs_err::read_to_string(synced.join("app/a.txt"))?, fs_err::exists(synced.join("prepared"))?), ("one\n".to_owned(), false));
     commit(&setup.repo, "satisfy the dependency")?;
-    committed("secondary", 0)?;
-    committed("secondary", 0)?;
-    assert_eq!(creates()?, [creation; 3]);
-    assert_eq!(fs_err::read_to_string(setup.scratch.path("home/prepared"))?, "ready\none\nready\n");
+    run(&committed, 0)?;
+    run(&committed, 0)?;
+    assert_eq!(creates()?, [creation; 4]);
+    let prepared = |id: &str| fs_err::read_to_string(disks.join(id).join("prepared"));
+    assert_eq!([prepared(ID)?, prepared("bx_1")?, prepared("bx_3")?], ["ready\n", "one\n", "ready\n"]);
     let ids = ids();
-    assert_eq!(ids, ["bx_2", ID]);
+    assert_eq!(ids, ["bx_3", ID]);
 
     let file = setup.state_file();
     let supply = |starts_free_at: Option<i64>, stop_time: Option<u64>, offset: usize| -> Result<usize, Failure> {
@@ -147,7 +145,7 @@ fn only_requested_workers_start_and_only_used_spares_survive_until_release() -> 
             .iter()
             .filter(|request| matches!(request.method.as_str(), "PATCH" | "DELETE") || (request.method.as_str(), request.url.path()) == ("POST", "/sandboxes"))
             .map(|request| {
-                let body = match request.body.as_slice() {
+                let body = match &request.body {
                     [] => Value::Null,
                     _ => request.body_json()?,
                 };
@@ -164,18 +162,17 @@ fn only_requested_workers_start_and_only_used_spares_survive_until_release() -> 
     let resumed_at = supply(Some(frozen), None, requests)?;
     supply(None, Some(ttl_seconds), resumed_at)?;
 
-    setup.run(&["release"])?.succeeded();
-    assert!(setup.scratch.settled(), "the release helper still runs");
+    run(&["release"], 0)?;
     assert!(setup.boat.world().sandboxes.is_empty());
     let mut removals = fs_err::read_to_string(setup.scratch.path("engine/state/runs.jsonl"))?
         .lines()
-        .filter_map(|line| match serde_json::from_str(line) {
+        .filter_map(|line| match decoded(line.as_bytes()) {
             Ok(Activity::Removal { sandbox, commands }) => Some(Ok((sandbox, commands))),
             Ok(Activity::Other) => None,
             Err(error) => Some(Err(error)),
         })
         .collect::<Result<Vec<_>, _>>()?;
     removals.sort_unstable();
-    assert_eq!(removals, [("bx_1".to_owned(), 0), ("bx_2".to_owned(), 2), (ID.to_owned(), 1)]);
+    assert_eq!(removals, [("bx_1".to_owned(), 0), ("bx_2".to_owned(), 0), ("bx_3".to_owned(), 2), (ID.to_owned(), 1)]);
     Ok(())
 }

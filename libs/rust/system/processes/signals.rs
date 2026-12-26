@@ -1,4 +1,5 @@
 use core::future::{pending, ready};
+use std::collections::HashSet;
 use std::io;
 #[cfg(windows)]
 use std::os::windows::process::ExitCodeExt as _;
@@ -17,7 +18,7 @@ use windows::Win32::Foundation::STATUS_CONTROL_C_EXIT;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, derive_more::Display, strum::VariantArray)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, derive_more::Display, strum::VariantArray)]
 #[display(rename_all = "lowercase")]
 pub enum Signal {
     Interrupt,
@@ -47,7 +48,7 @@ impl Signal {
     }
 
     #[cfg(unix)]
-    fn exit_status(self) -> u8 { self.status().saturating_cast() }
+    const fn exit_status(self) -> u8 { self.status().saturating_cast() }
 
     #[cfg(unix)]
     const fn kind(self) -> SignalKind {
@@ -113,7 +114,10 @@ impl Interrupts {
 
     pub async fn raised(&self) -> Signal {
         let mut received = self.received.clone();
-        let first = received.wait_for(Option::is_some).await.map_or_default(|seen| *seen);
+        let first = match received.wait_for(Option::is_some).await {
+            Ok(seen) => *seen,
+            Err(watch::error::RecvError { .. }) => None,
+        };
         match first {
             Some((signal, _)) => signal,
             None => pending().await,
@@ -131,5 +135,6 @@ impl Drop for Interrupts {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn subscribe(signals: impl IntoIterator<Item = Signal>) -> io::Result<BoxStream<'static, Signal>> {
-    signals.into_iter().map(Signal::arrivals).collect::<Result<stream::SelectAll<_>, _>>().map(StreamExt::boxed)
+    let mut subscribed = HashSet::new();
+    signals.into_iter().filter(|&signal| subscribed.insert(signal)).map(Signal::arrivals).collect::<Result<stream::SelectAll<_>, _>>().map(StreamExt::boxed)
 }

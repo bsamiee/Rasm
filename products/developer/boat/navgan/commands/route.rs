@@ -1,26 +1,33 @@
+use core::future::ready;
 use core::iter;
+use core::time::Duration;
 use std::ffi::{OsStr, OsString};
 use std::io::IsTerminal as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::time::{Instant, SystemTime};
 use std::{env, io};
 
+use clap_lex::{ArgCursor, RawArgs};
+use futures::FutureExt as _;
 use itertools::Itertools as _;
-use rasm_processes::{executable, stdio};
+use jiff::Timestamp;
+use rasm_processes::{Group, executable, stdio};
 use rustix::process::getuid;
+use tokio::runtime::Handle;
+use tokio::time::Instant;
 
 use super::{CommandError, shards};
-use crate::cli::{CommandLine, RunArgs};
-use crate::errors::{AppError, EXIT_TOOL_FAILURE, Failure};
-use crate::output::{self, Output, Seconds};
+use crate::cli::CommandLine;
+use crate::errors::{AppError, EXIT_TOOL_FAILURE};
+use crate::output::{self, Output};
 use crate::paths::Paths;
-use crate::project::{Definition, Workspace};
+use crate::project::{Definition, Workspace, current_directory};
 use crate::runner::MEMBER_ENV;
 use crate::runs::{self, Call, Local, Record};
 use crate::sync::Caller;
+use crate::transport::TransferError;
 use crate::{Context, account, system, telemetry};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -28,80 +35,94 @@ use crate::{Context, account, system, telemetry};
 const LOCAL_ENV: &str = "BOATPARTY";
 pub(crate) const HELPER: &str = "__helper";
 pub(super) const READ_ENV: &str = "BOATPARTY_ROUTE";
-const OWN_TOOLS: [&str; 5] = ["git", "ssh", "sh", "bash", "nix"];
-const EXIT_NOT_FOUND: u8 = 127;
-const EXIT_NOT_STARTED: u8 = 126;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 pub(crate) struct Linked {
     name: OsString,
     executable: PathBuf,
+    arguments: RawArgs,
+    cursor: ArgCursor,
 }
 
 impl Linked {
     pub(crate) fn called() -> Option<Self> {
-        let (called, executable) = (env::args_os().next()?, system::own_executable().ok()?);
-        let name = Path::new(&called).file_name()?;
-        (executable.file_name() != Some(name)).then(|| Self { name: name.to_owned(), executable })
+        let arguments = RawArgs::from_args();
+        let mut cursor = arguments.cursor();
+        let name = Path::new(arguments.next_os(&mut cursor)?).file_name()?.to_owned();
+        let executable = system::own_executable().inspect_err(|error| output::note(format_args!("cannot resolve executable: {error}"))).ok()?;
+        (executable.file_name() != Some(&name)).then_some(Self { name, executable, arguments, cursor })
     }
 
-    pub(crate) fn run(&self) -> ExitCode {
-        let args = env::args_os().skip(1).collect_vec();
+    pub(crate) fn run(mut self) -> ExitCode {
         let out = Output::default();
+        let args = self.arguments.remaining(&mut self.cursor).collect_vec();
         ExitCode::from(self.route(out, &args).unwrap_or_else(|error| {
             out.error(&error);
-            match error.cause.as_ref() {
-                Failure::Command(CommandError::NoProgram(_)) => EXIT_NOT_FOUND,
-                Failure::Command(CommandError::NotStarted { .. }) => EXIT_NOT_STARTED,
-                _ => EXIT_TOOL_FAILURE,
-            }
+            EXIT_TOOL_FAILURE
         }))
     }
 
-    fn route(&self, out: Output, args: &[OsString]) -> Result<u8, AppError> {
+    fn route(&self, out: Output, args: &[&OsStr]) -> Result<u8, AppError> {
         let local = env::var_os(LOCAL_ENV).is_some();
-        let eligible = !OWN_TOOLS.iter().any(|tool| self.name == *tool)
-            && !(local && env::var_os(MEMBER_ENV).is_some())
-            && (env::var_os(READ_ENV).is_some() || io::stdin().is_terminal() || io::stdout().is_terminal() || io::stderr().is_terminal());
-        let selected = eligible.then(|| Paths::from_env().ok()).flatten().map(|paths| account::load(&paths).map(|account| (paths, account)));
-        let connected = match selected {
+        let cwd = current_directory()?;
+        let excluded = matches!(self.name.to_str(), Some("git" | "ssh" | "sh" | "bash" | "nix")) || local && env::var_os(MEMBER_ENV).is_some();
+        let read = env::var_os(READ_ENV).is_some() || io::stdin().is_terminal() || io::stdout().is_terminal() || io::stderr().is_terminal();
+        let selected = (read && !excluded)
+            .then(|| Paths::from_env().inspect_err(|error| output::note(format_args!("cannot locate account settings: {error}"))).ok())
+            .flatten()
+            .map(|paths| account::load(&paths).map(|account| (paths, account)));
+        let active = match selected {
             Some(Err(_)) if local => None,
             loaded => loaded.transpose()?,
         }
-        .filter(|(_, account)| account.has_machine())
-        .and_then(|(paths, account)| Some((paths, Workspace::defined()?, env::current_dir().and_then(fs_err::canonicalize).ok()?, account)));
-        let absent = || CommandError::NoProgram(self.name.to_string_lossy().into_owned()).into();
+        .filter(|(_, account)| account.has_machine());
+        let connected = match active {
+            Some((paths, account)) => Workspace::defined(&cwd)?.map(|workspace| (paths, workspace, account)),
+            None => None,
+        };
         match connected {
-            None => Err(env::current_dir().ok().and_then(|cwd| self.next(&cwd)).map_or_else(absent, |(program, _)| exec(program, args, None))),
-            Some((_, _, cwd, _)) if local => Err(self.next(&cwd).map_or_else(absent, |(program, path)| exec(program, args, Some(path)))),
-            Some((paths, workspace, cwd, account)) => {
+            Some((paths, workspace, account)) if !local => {
                 let project = workspace.load_with(account)?;
-                let words = iter::once(&self.name).chain(args).map(|word| word.to_string_lossy().into_owned()).collect_vec();
+                let words = iter::once(self.name.as_os_str())
+                    .chain(args.iter().copied())
+                    .map(|word| word.to_str().map(str::to_owned).ok_or_else(|| TransferError::io("decoding command arguments as UTF-8")(io::ErrorKind::InvalidData.into())))
+                    .collect::<Result<Vec<_>, _>>()?;
                 match project.config.run.local.iter().any(|row| opens_with(&words, row)).then(|| self.next(&cwd)).flatten() {
-                    Some((program, path)) => Err(exec(program, args, Some(path))),
-                    None => Context::within(out, paths, |ctx| self.sandboxed(ctx, workspace, project, &cwd, words, args)),
+                    Some((program, path)) => Ok(exec(out, program, args, Some(path))),
+                    None => Context::within(out, paths, |ctx| self.sandboxed(ctx, workspace, project, &cwd, words)),
                 }
             }
+            fallback => match self.next(&cwd) {
+                Some((program, path)) => Ok(exec(out, program, args, fallback.map(|_| path))),
+                None => {
+                    out.error(&CommandError::NoProgram { program: self.name.clone() }.into());
+                    Ok(127)
+                }
+            },
         }
     }
 
-    fn sandboxed(&self, ctx: &Context, workspace: Workspace, project: Definition, cwd: &Path, words: Vec<String>, original: &[OsString]) -> Result<u8, AppError> {
+    fn sandboxed(&self, ctx: &Context, workspace: Workspace, project: Definition, cwd: &Path, words: Vec<String>) -> Result<u8, AppError> {
         match shards::of(ctx, &workspace, &project, &words) {
             Some(split) => shards::run(ctx, split.length, &split),
             None => {
-                let args = RunArgs { commit: None, line: CommandLine::routed(words) };
-                let below = cwd.strip_prefix(&workspace.root).ok().filter(|below| !below.as_os_str().is_empty());
+                let below = cwd.strip_prefix(&workspace.root).ok().filter(|below| !below.is_empty());
                 let caller = Caller {
-                    directory: below.map(|below| below.to_string_lossy().into_owned()),
-                    input: stdio::is_file_or_pipe(io::stdin()).unwrap_or_default(),
-                    root: Some(workspace.root.to_string_lossy().into_owned()),
-                    paths: outside(original, &workspace.root, cwd),
+                    directory: below.map(|below| below.display().to_string()),
+                    input: stdio::is_file_or_pipe(io::stdin()).map_err(TransferError::io("reading standard input"))?,
+                    root: Some(workspace.key()),
+                    paths: outside(&words[1..], &workspace.root, cwd),
                     ..Caller::default()
                 };
-                let (status, Record { end, sandbox, call, .. }) = super::run::execute(ctx, &args, None, caller, Some((workspace, project)));
-                let handed = end.filter(|end| !end.outcome.cancelled).and_then(|end| end.hand_back).zip(sandbox);
-                let handed = handed.map(|(line, sandbox)| self.hand_back(ctx, cwd, &sandbox.member, Call { kind: "local", command: line, ..call }));
+                let routed = CommandLine::routed(words);
+                let (status, Record { end, hand_back, sandbox, call, exit_code, .. }) = super::run::execute(ctx, &routed.invocation(), None, caller, Ok((workspace, project, None)));
+                let handed = end
+                    .filter(|finished| !finished.outcome.cancelled)
+                    .and(exit_code)
+                    .and(hand_back)
+                    .zip(sandbox)
+                    .map(|(line, remote)| self.hand_back(ctx, cwd, &remote.member, Call { kind: "local", command: line, ..call }));
                 Ok(handed.filter(|_| status == 0).unwrap_or(status))
             }
         }
@@ -110,71 +131,94 @@ impl Linked {
     fn hand_back(&self, ctx: &Context, cwd: &Path, member: &str, call: Call) -> u8 {
         let line = &call.command;
         output::note(format_args!("the command handed `{line}` back to this machine; running it here"));
-        let (started, at, began) = (SystemTime::now(), runs::rfc3339(system::now_ms()), Instant::now());
+        let (started, began) = (Timestamp::now(), Instant::now());
         let path = self.search_path(cwd).map(|path| ("PATH", path));
-        let handed = match Command::new("sh").args(["-c", line]).env(LOCAL_ENV, "1").env(MEMBER_ENV, member).envs(path).status() {
-            Ok(finished) => finished.code().or_else(|| finished.signal().map(|signal| 128 + signal)).and_then(|code| u8::try_from(code).ok()).unwrap_or(EXIT_TOOL_FAILURE),
-            Err(source) => {
-                ctx.out.error(&CommandError::NotStarted { program: "sh".into(), source }.into());
-                EXIT_NOT_STARTED
-            }
-        };
-        let local = Local { at, call, exit_code: Some(handed), seconds: Seconds::since(began) };
-        drop(runs::append(&ctx.paths, &local));
-        telemetry::emit_local(&local, started);
+        let mut command = Command::new("sh");
+        command.args(["-c", line]).env(LOCAL_ENV, "1").env(MEMBER_ENV, member).envs(path);
+        let handed = crate::signals::install()
+            .and_then(|interrupts| {
+                let grace = Duration::from_secs(2);
+                match Group::spawn(command.into(), grace) {
+                    Ok(group) => {
+                        let stopped = interrupts.raised().map(|_| Duration::ZERO);
+                        let (finished, _) = Handle::current().block_on(group.reap(grace, stopped, ready(()))).map_err(TransferError::io("waiting for the local command"))?;
+                        let status = finished.code().or(finished.signal().map(|signal| 128 + signal)).and_then(i32::checked_cast::<u8>);
+                        Ok(interrupts.exit_status().or(status).unwrap_or(EXIT_TOOL_FAILURE))
+                    }
+                    Err(source) => Ok(not_started(ctx.out, "sh".into(), source)),
+                }
+            })
+            .unwrap_or_else(|error| {
+                ctx.out.error(&error.into());
+                EXIT_TOOL_FAILURE
+            });
+        let elapsed = began.elapsed();
+        let local = Local { at: runs::rfc3339(system::milliseconds(started)), call, exit_code: Some(handed), seconds: elapsed.into() };
+        runs::append(&ctx.paths, &local).unwrap_or_else(|error| output::note(format_args!("could not record the local run: {error}")));
+        telemetry::emit_local(&local, started, elapsed);
         handed
     }
 
     fn search_path(&self, cwd: &Path) -> Option<OsString> {
         let configured = env::var_os("PATH")?;
-        let mut paths = executable::paths_excluding(&configured, cwd, &self.name, &self.executable).ok()?.peekable();
+        let mut paths =
+            executable::paths_excluding(&configured, cwd, &self.name, &self.executable).inspect_err(|error| output::note(format_args!("cannot resolve linked paths: {error}"))).ok()?.peekable();
         paths.peek()?;
-        env::join_paths(paths).ok()
+        env::join_paths(paths).inspect_err(|error| output::note(format_args!("cannot rebuild PATH: {error}"))).ok()
     }
 
     fn next(&self, cwd: &Path) -> Option<(PathBuf, OsString)> {
         let search = self.search_path(cwd)?;
-        Some((which::which_in(&self.name, Some(&search), cwd).ok()?, search))
+        match which::which_in(&self.name, Some(&search), cwd) {
+            Ok(program) => Some((program, search)),
+            Err(which::Error::CannotFindBinaryPath) => None,
+            Err(error) => {
+                output::note(format_args!("cannot locate {}: {error}", self.name.display()));
+                None
+            }
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn exec(program: PathBuf, args: &[OsString], local_path: Option<OsString>) -> AppError {
+fn exec(out: Output, program: PathBuf, args: &[&OsStr], local_path: Option<OsString>) -> u8 {
     let environment = local_path.map(|path| [(LOCAL_ENV, OsString::from("1")), ("PATH", path)]);
     let source = Command::new(&program).args(args).envs(environment.into_iter().flatten()).exec();
-    CommandError::NotStarted { program, source }.into()
+    not_started(out, program, source)
+}
+
+fn not_started(out: Output, program: PathBuf, source: io::Error) -> u8 {
+    out.error(&CommandError::NotStarted { program, source }.into());
+    126
 }
 
 pub(super) fn opens_with(words: &[String], row: &str) -> bool {
-    let valued = |word: &String| word.starts_with('-') && !word.contains('=');
-    let mut words = iter::once(None).chain(words.iter().map(Some)).zip(words);
+    let valued = |word: &str| word.starts_with('-') && !word.contains('=');
+    let mut words = iter::once(None).chain(words.iter().map(|word| Some(word.as_str()))).zip(words);
     row.split_whitespace().all(|stated| {
-        let found = words.find(|(before, word)| *word == stated || !(word.starts_with('-') || before.is_some_and(valued)));
+        let found = words.find(|&(before, word)| word == stated || !(word.starts_with('-') || before.is_some_and(valued)));
         found.is_some_and(|(_, word)| word == stated)
     })
 }
 
-fn outside(args: &[OsString], root: &Path, cwd: &Path) -> Vec<PathBuf> {
+fn outside(args: &[String], root: &Path, cwd: &Path) -> Vec<PathBuf> {
     let user = getuid().as_raw();
+    let writable = |folder: std::fs::Metadata| folder.is_dir() && ((folder.uid() == user && folder.mode() & 0o200 != 0) || folder.mode() & 0o002 != 0);
+    let owned = |path: &Path| match fs_err::metadata(path) {
+        Ok(found) => found.uid() == user,
+        Err(_) => path.parent().is_some_and(|parent| fs_err::metadata(parent).is_ok_and(writable)),
+    };
     args.iter()
-        .flat_map(|arg| [Some(PathBuf::from(arg)), arg.to_string_lossy().split_once('=').map(|(_, value)| value.into())])
-        .flatten()
-        .filter(|word| !word.as_os_str().is_empty())
+        .flat_map(|arg| iter::once(arg.as_str()).chain(arg.split_once('=').map(|(_, value)| value)))
+        .filter(|word| !word.is_empty())
         .map(|word| {
             let path = cwd.join(word);
-            path.normalize_lexically().unwrap_or(path)
+            match path.normalize_lexically() {
+                Ok(normalized) => normalized,
+                Err(_) => path,
+            }
         })
-        .filter(|path| !path.starts_with(root) && is_owned(path, user))
+        .filter(|path| !path.starts_with(root) && owned(path))
         .collect()
-}
-
-fn is_owned(path: &Path, user: u32) -> bool {
-    match fs_err::metadata(path) {
-        Ok(found) => found.uid() == user,
-        Err(_) => path.parent().and_then(|parent| fs_err::metadata(parent).ok()).is_some_and(|folder| {
-            let mode = folder.mode();
-            folder.is_dir() && ((folder.uid() == user && mode & 0o200 != 0) || mode & 0o002 != 0)
-        }),
-    }
 }

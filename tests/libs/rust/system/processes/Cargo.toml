@@ -26,7 +26,6 @@ path = "processes.rs"
 [dependencies]
 clap           = { workspace = true }
 rasm-processes = { workspace = true, features = ["capture", "stdio", "streams", "supervision"] }
-serde_json     = { workspace = true }
 tokio          = { workspace = true, public = true, features = ["io-std", "io-util", "macros", "process", "rt", "signal", "time"] }
 
 [dev-dependencies]

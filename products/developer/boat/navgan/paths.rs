@@ -23,13 +23,13 @@ impl Paths {
     pub(crate) fn from_env() -> Result<Self, SettingsError> {
         let stated = |name| env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
         let (config, state) = match stated(HOME) {
-            Some(home) if home.is_absolute() => (home.join("config"), home.join("state")),
-            Some(home) => Err(SettingsError::RelativeHome(home))?,
+            Some(home) if home.is_absolute() => Ok((home.join("config"), home.join("state"))),
+            Some(home) => Err(SettingsError::RelativeHome(home)),
             None => {
                 let folders = Xdg::new()?;
-                (folders.config_dir().join(SERVICE), folders.state_dir().unwrap_or_else(|| folders.data_dir()).join(SERVICE))
+                Ok((folders.config_dir().join(SERVICE), folders.state_dir().unwrap_or_else(|| folders.data_dir()).join(SERVICE)))
             }
-        };
+        }?;
         Ok(Self { config, state, control: stated("BOATPARTY_CONTROL_DIR").filter(|folder| folder.is_absolute()).unwrap_or_else(|| format!("/tmp/{SERVICE}-{}", rustix::process::getuid()).into()) })
     }
 

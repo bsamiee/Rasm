@@ -5,13 +5,14 @@ use std::fs::{Permissions, TryLockError};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Instant;
 use std::{env, io, thread};
 
 use backon::{BlockingRetryable as _, ConstantBuilder};
 use fs_err::File;
 use rasm_testing::process::isolated_sync;
+use serde::Deserialize;
 use tempfile::TempDir;
+use tokio::time::Instant;
 
 // --- [MODULES] --------------------------------------------------------------------------
 
@@ -26,6 +27,8 @@ pub(crate) enum Failure {
     Io(io::Error),
     #[error(transparent)]
     Json(serde_json::Error),
+    #[error(transparent)]
+    Decode(serde_path_to_error::Error<serde_json::Error>),
     #[error("no value at {0}")]
     Absent(&'static Location<'static>),
     #[from(ignore)]
@@ -38,7 +41,7 @@ pub(crate) struct Scratch(TempDir);
 impl Scratch {
     fn new() -> io::Result<Self> {
         let scratch = TempDir::with_prefix_in("navgan-", "/tmp")?;
-        ["home", "tmp", "shm", "bin", "hold"].into_iter().try_for_each(|folder| fs_err::create_dir(scratch.path().join(folder)))?;
+        ["home", "tmp", "shm", "bin", "hold", "sandbox"].into_iter().try_for_each(|folder| fs_err::create_dir(scratch.path().join(folder)))?;
         Ok(Self(scratch))
     }
 
@@ -88,6 +91,14 @@ impl Drop for Scratch {
 }
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
+
+pub(crate) fn decoded<'input, T>(bytes: &'input [u8]) -> Result<T, Failure>
+where T: Deserialize<'input> {
+    let mut input = serde_json::Deserializer::from_slice(bytes);
+    let value = serde_path_to_error::deserialize(&mut input)?;
+    input.end()?;
+    Ok(value)
+}
 
 pub(crate) fn write(file: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> { file.parent().map_or(Ok(()), fs_err::create_dir_all).and_then(|()| fs_err::write(file, bytes)) }
 

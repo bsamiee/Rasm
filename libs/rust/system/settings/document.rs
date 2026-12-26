@@ -32,10 +32,10 @@ impl Document {
         Self::load(path)?.map_or_else(
             || {
                 let value = initial();
-                match Self::write(path, Publication::Create, &value) {
-                    Err(DocumentError::Write { source, .. }) if source.kind() == io::ErrorKind::AlreadyExists => Self::read(path.to_owned())?.decode(),
-                    published => published.map(|()| value),
-                }
+                Self::write(path, Publication::Create, &value).map(|()| value).or_else(|error| match &error {
+                    DocumentError::Write { source, .. } if source.kind() == io::ErrorKind::AlreadyExists => Self::read(path.to_owned())?.decode(),
+                    DocumentError::File(_) | DocumentError::Write { .. } | DocumentError::Encode { .. } | DocumentError::Parse { .. } | DocumentError::Decode { .. } => Err(error),
+                })
             },
             Ok,
         )
@@ -67,7 +67,7 @@ pub struct Origin {
 impl Origin {
     #[must_use]
     pub fn excerpt(&self, title: &str) -> String {
-        let path = self.document.path.to_string_lossy();
+        let path = self.document.path.display().to_string();
         let text = &*self.document.text;
         Renderer::plain().render(&[Level::ERROR.no_name().primary_title(title).element(match &self.span {
             Some(span) if span.start <= span.end && span.end <= text.len() =>

@@ -1,5 +1,5 @@
+use core::fmt;
 use core::time::Duration;
-use std::sync::OnceLock;
 
 use clap::Parser as _;
 use rasm_boat::{ENDPOINT, EnvironmentPin, Provider, ProviderError};
@@ -35,21 +35,27 @@ pub(crate) enum ConnectionError {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn connect() -> Result<Provider, AppError> {
-    static HTTP: OnceLock<Client> = OnceLock::new();
     let Connection { api, key } = Connection::try_parse_from([env!("CARGO_PKG_NAME")]).map_err(|source| ConnectionError::InvalidRequest(Box::new(source)))?;
     let key = key.filter(|key| !key.is_empty()).ok_or(ConnectionError::Credentials)?;
-    let client = HTTP
-        .get_or_try_init(|| {
-            Client::builder().user_agent(concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"))).http1_only().connect_timeout(Duration::from_secs(10)).timeout(HTTP_TIMEOUT).build()
-        })
+    let client = Client::builder()
+        .user_agent(concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION")))
+        .http1_only()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(HTTP_TIMEOUT)
+        .build()
         .map_err(ProviderError::from)?;
-    Ok(Provider::new(client.clone(), api, key.into()))
+    Ok(Provider::new(client, api, key.into()))
 }
 
 pub(crate) fn upload_timeout(bytes: u64) -> Duration { HTTP_TIMEOUT + Duration::from_secs(bytes / (16 * 1024)) }
 
 pub(crate) fn environment_warning(pin: &EnvironmentPin, expected: Option<&str>, version: Option<u64>) -> Option<String> {
-    let label = |name: Option<&str>, pin: Option<u64>| format!("{}{}", name.unwrap_or("none"), pin.map_or_default(|version| format!(" v{version}")));
+    fn label(name: Option<&str>, revision: Option<u64>) -> impl fmt::Display {
+        fmt::from_fn(move |formatter| {
+            formatter.write_str(name.unwrap_or("none"))?;
+            revision.map_or(Ok(()), |number| write!(formatter, " v{number}"))
+        })
+    }
     let held = pin.name.as_deref();
     let fits = pin.matches(expected, version) || expected.is_none() && (held, pin.version) == (Some("base"), Some(1));
     (!fits).then(|| format!("env: {} (expected {})", label(held, pin.version), label(expected, version)))

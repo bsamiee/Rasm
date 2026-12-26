@@ -1,3 +1,4 @@
+use core::num::ParseIntError;
 use core::str;
 use std::io;
 
@@ -34,21 +35,25 @@ pub(crate) enum Trailer {
 
 impl Trailer {
     fn parse(line: &[u8]) -> Option<Self> {
-        let mut fields = str::from_utf8(line).ok()?.split_ascii_whitespace();
+        let mut fields = line.split(u8::is_ascii_whitespace).filter(|part| !part.is_empty());
         match fields.next()? {
-            "needfull" => Some(Self::NeedFull),
-            code => {
-                let exit_code = code.parse::<u8>().ok()?.into();
-                let tree = fields.next()?.into();
-                let [patch, steal, peak, total, kills, free, cpu] = [(); 7].map(|()| fields.next().and_then(|field| field.parse::<u64>().ok()));
+            b"needfull" => Some(Self::NeedFull),
+            code if let Ok(exit_code) = u8::from_ascii_bytes(code)
+                && let Ok(tree) = str::from_utf8(fields.next()?) =>
+            {
+                let [patch, steal, peak, total, kills, free, cpu] = [(); 7].map(|()| match fields.next().map(u64::from_ascii_bytes) {
+                    Some(Ok(value)) => Some(value),
+                    Some(Err(ParseIntError { .. })) | None => None,
+                });
                 Some(Self::Done(Finished {
-                    exit_code,
-                    tree,
+                    exit_code: exit_code.into(),
+                    tree: tree.to_owned(),
                     patch_bytes: patch.unwrap_or(0),
                     resources: Resources { memory_peak_bytes: peak, memory_total_bytes: total, oom_kills_since_last_run: kills, disk_free_bytes: free, cpu_usage_usec: cpu },
                     cpu_steal_percent: steal.and_then(|percent| u8::try_from(percent).ok()),
                 }))
             }
+            _ => None,
         }
     }
 }

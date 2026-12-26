@@ -13,7 +13,8 @@ use crate::paths::Paths;
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct Account {
-    account: Identity,
+    #[serde(rename = "account")]
+    identity: Identity,
     defaults: Settings,
 }
 
@@ -24,11 +25,11 @@ struct Identity {
 }
 
 impl Account {
-    pub(crate) const fn has_machine(&self) -> bool { self.account.machine.is_some() }
+    pub(crate) const fn has_machine(&self) -> bool { self.identity.machine.is_some() }
 
     pub(crate) fn for_project(self, name: &ProjectName, size: Option<MachineSize>) -> Result<(String, Settings), SettingsError> {
-        let name = match self.account.machine {
-            Some(machine) => format!("{name}-{machine}").parse::<ProjectName>().map_err(|source| SettingsError::Machine { machine, source })?.into_inner(),
+        let name = match self.identity.machine {
+            Some(machine) => ProjectName::try_new(format!("{name}-{machine}")).map_err(|source| SettingsError::Machine { machine, source })?.into_inner(),
             None => name.to_string(),
         };
         Ok((name, Settings { machine: size.unwrap_or(self.defaults.machine), ..self.defaults }))

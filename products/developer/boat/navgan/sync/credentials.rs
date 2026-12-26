@@ -1,4 +1,5 @@
 use core::time::Duration;
+use std::error::Report;
 use std::path::Path;
 use std::process::Command;
 
@@ -24,7 +25,13 @@ impl TokenSource {
             Self::Gh => {
                 let mut gh = Command::new("gh");
                 gh.args(["auth", "token", "--hostname", "github.com"]);
-                output(gh, &[], "reading the GitHub token", Duration::from_secs(10)).ok().filter(|ran| ran.status.success()).map(|ran| text(&ran.stdout))
+                match output(gh, &[], "reading the GitHub token", Duration::from_secs(10)) {
+                    Ok(ran) => ran.status.success().then(|| text(&ran.stdout)),
+                    Err(error) => {
+                        tracing::debug!(error = %Report::new(&error), "GitHub credentials unavailable");
+                        None
+                    }
+                }
             }
         }
         .filter(|token| usable(token))
@@ -42,7 +49,10 @@ pub(crate) struct RunCredentials {
 impl RunCredentials {
     #[must_use]
     pub(crate) fn gather(root: &Path, token: TokenSource, passed: Vec<(String, String)>) -> Self {
-        let [git_name, git_email] = identity(root);
+        let [git_name, git_email] = identity(root).unwrap_or_else(|error| {
+            tracing::debug!(error = %Report::new(&error), "Git identity unavailable");
+            [None, None]
+        });
         Self { git_name, git_email, github_token: token.fetch(), passed }
     }
 

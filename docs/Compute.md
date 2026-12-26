@@ -18,6 +18,8 @@ The workspace builds `navgan`. The Forge package currently installs `boatparty` 
 
 ## [02]-[COMMANDS]
 
+Build with `nx build navgan --configuration=release`. The `dist_fat_lto` profile keeps full link-time optimization for the executable that linked tools start on every call. `nx install navgan` installs that release in the Cargo bin directory.
+
 | [INDEX] | [CALL]                                        | [EFFECT]                                                                                       |
 | :-----: | :-------------------------------------------- | :--------------------------------------------------------------------------------------------- |
 |  [01]   | `navgan start`                                | Wait for this checkout's sandbox and its SSH connection                                       |
@@ -109,7 +111,7 @@ Provide Boat access through `BOATPARTY_BOAT_API_KEY`. For linked commands and `s
 account.machine = "laptop"
 ```
 
-The default account file is `~/.config/boatparty/account.toml`. State lives under `~/.local/state/boatparty`. XDG directory overrides apply. Set an absolute `BOATPARTY_HOME` to use its `config` and `state` directories. The machine suffix keeps pools and records distinct on the same Boat account. The sandbox checkout path stays `/home/user/<project>` on every caller.
+The default account file is `~/.config/boatparty/account.toml`. State lives under `~/.local/state/boatparty`. XDG directory overrides apply. Set an absolute `BOATPARTY_HOME` to use its `config` and `state` directories. Leases and helper locks use the same state directory across terminal, service and agent sessions. Finish and release existing sessions before switching a host from a build using runtime-directory locks. The machine suffix keeps pools and records distinct on the same Boat account. The sandbox checkout path stays `/home/user/<project>` on every caller.
 
 | [INDEX] | [KEY UNDER DEFAULTS]         | [WITHOUT AN ACCOUNT OVERRIDE] | [EFFECT]                                               |
 | :-----: | :--------------------------- | :--------------------------- | :----------------------------------------------------- |
@@ -130,7 +132,7 @@ Forge writes the account file from the host's `sandboxes` row and derives the ha
 - Boat limits active sandboxes and starts across the entire account. During known start exhaustion, the pool can lend idle sandboxes from other checkouts, preserve useful capacity by clearing auto-stop and restore auto-stop when starts return. Cleanup of broken and stopped sandboxes can still proceed.
 - Ordinary sandboxes use Boat's native auto-stop with snapshots disabled. The engine renews the deadline when it acquires a sandbox that needs more time, and continues renewal after the command starts. An idle sandbox can stop when its caller is offline. The helper can delete surplus spares earlier.
 - A ready SSH connection can serve a restore while Boat fetches remaining files. Forge mounts overlays under `/run` and links package and output paths there so retiring a restore mount leaves those overlays available.
-- Each acquisition runs on one sandbox. A `[run.shards]` row can instead send a command's parts to separate sandboxes. A list of argument lists fixes the split. A single argument list with `<index>` and `<count>` uses measured command durations and startup cost to size the split within `max_sandboxes`. Setting `spares` to zero still permits profitable splits. The output identifies each shard and the overall exit code is the highest result.
+- Each acquisition runs on one sandbox. A `[run.shards]` row can instead send a command's parts to separate sandboxes. A list of argument lists fixes the split. A single argument list with `<index>` and `<count>` uses measured command durations and startup cost to size the split within `max_sandboxes`. The estimate uses observed cold preparation, including runs that exited unsuccessfully, and falls back to provisioning history when those samples are absent. Setting `spares` to zero still permits profitable splits. The output identifies each shard and the overall exit code is the highest result. Only a failure to start the child process permits another attempt. A command that returns 125 runs once.
 
 ### [04.1]-[BASES_AND_ENVIRONMENTS]
 

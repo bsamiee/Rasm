@@ -1,20 +1,22 @@
+use core::iter;
 use core::time::Duration;
-use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::process;
 
-use jiff::{SignedDuration, Timestamp};
+use fs_err::OpenOptions;
+use jiff::Timestamp;
 use rasm_boat::{Sandbox, SandboxState};
-use rasm_worktrees::{GitError, Worktree, commit, is_ancestor, tracked_matches};
+use rasm_worktrees::{GitError, Worktree, commit, default_branch, is_ancestor, tracked_matches};
 use serde::Serialize;
 
 use super::build::build;
-use crate::base::{BaseRecord, Recipe, default_tip, max_age};
+use crate::base::{BaseRecord, Recipe, max_age};
 use crate::errors::{AppError, Failure};
 use crate::pool::lease::detach;
-use crate::pool::{LABEL_ROLE, Pool, PoolError, START_LIMIT};
+use crate::pool::{LABEL_ROLE, Pool, PoolError, stale_start, supply};
 use crate::runs::rfc3339;
 use crate::state::{ProjectState, Refresh, Role};
+use crate::sync::{DEFAULT_BRANCHES, DEFAULT_REMOTE};
 use crate::transport::TransferError;
 use crate::{Context, output, system};
 
@@ -44,32 +46,27 @@ impl Progress {
     }
 
     pub(in crate::commands) fn lines(&self) -> impl Iterator<Item = String> {
-        self.refreshing
-            .then(|| "refreshing the base in the background".to_owned())
-            .into_iter()
-            .chain(self.refresh_detail.as_ref().map(|detail| format!("last background base refresh failed ({detail})")))
+        iter::chain(self.refreshing.then(|| "refreshing the base in the background".to_owned()), self.refresh_detail.as_ref().map(|detail| format!("last background base refresh failed ({detail})")))
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(in crate::commands) fn start(pool: &Pool<'_>) -> Result<(), AppError> {
-    due(pool)?.into_iter().for_each(|_| detach(&["base", &pool.project.name]));
+    let state = pool.store.load()?;
+    let now = system::now_ms();
+    let active = state.requesting(pool.project.config.sandbox.environment.as_deref(), now) > 0 || supply::active(&state, &pool.project, now).contains(pool.workspace.key().as_str());
+    (active && due(pool)?.is_some()).then(|| detach(["base", &pool.project.name]));
     Ok(())
 }
 
 fn due(pool: &Pool<'_>) -> Result<Option<(String, Recipe)>, AppError> {
-    (!pool.store.load()?.has_no_start(system::now_ms()))
-        .then(|| {
-            let info = Worktree::read(&pool.workspace.root)?;
-            let current = default_tip(&info.root).filter(|tip| *tip == info.head).map(|_| tracked_matches(&info.root, "HEAD")).transpose()?;
-            match current {
-                Some(true) => due_at_head(pool, &info).map(|recipe| recipe.map(|recipe| (info.head, recipe))),
-                Some(false) | None => Ok(None),
-            }
-        })
-        .transpose()
-        .map(Option::flatten)
+    let info = (!pool.store.load()?.has_no_start(system::now_ms())).then(|| Worktree::read(&pool.workspace.root)).transpose()?;
+    match info {
+        Some(info) if default_branch(&info.root, DEFAULT_REMOTE, DEFAULT_BRANCHES)?.is_some_and(|(_, tip)| tip == info.head) && tracked_matches(&info.root, "HEAD")? =>
+            due_at_head(pool, &info).map(|recipe| recipe.map(|recipe| (info.head, recipe))),
+        Some(_) | None => Ok(None),
+    }
 }
 
 fn due_at_head(pool: &Pool<'_>, info: &Worktree) -> Result<Option<Recipe>, AppError> {
@@ -84,7 +81,7 @@ fn due_at_head(pool: &Pool<'_>, info: &Worktree) -> Result<Option<Recipe>, AppEr
     let later = commits
         .into_iter()
         .flatten()
-        .map(|stored| Ok(stored != head && (commit(root, stored).ok().flatten().is_none() || is_ancestor(root, head, stored)?)))
+        .map(|stored| Ok(stored != head && (commit(root, stored)?.is_none() || is_ancestor(root, head, stored)?)))
         .try_fold(false, |later, next: Result<bool, GitError>| next.map(|next| later || next))?;
     let failed = match refresh {
         Some(Refresh::Failed { at, .. }) => Timestamp::from_millisecond(at.cast_signed()).ok(),
@@ -103,16 +100,16 @@ fn due_at_head(pool: &Pool<'_>, info: &Worktree) -> Result<Option<Recipe>, AppEr
 fn active_builder(pool: &Pool<'_>, name: &str) -> Result<Option<Sandbox>, rasm_boat::ProviderError> {
     let role = Role::Builder.into_str();
     let prefix = format!("{name}-");
-    let in_progress = |sandbox: &Sandbox, now: Timestamp, limit: SignedDuration| match sandbox.state {
+    let in_progress = |sandbox: &Sandbox, now| match sandbox.state {
         SandboxState::Running => true,
-        SandboxState::Starting => sandbox.created_at.is_none_or(|at| now.duration_since(at) < limit),
+        SandboxState::Starting => !stale_start(sandbox, now),
         SandboxState::Stopping | SandboxState::Stopped | SandboxState::Error | SandboxState::Gone => false,
     };
     let listed = pool.provider.list(Some((LABEL_ROLE, role)))?;
-    let (now, limit) = (Timestamp::now(), START_LIMIT.try_into().unwrap_or_default());
-    Ok(listed
-        .into_iter()
-        .find(|sandbox| sandbox.labels.get(LABEL_ROLE).is_some_and(|label| label == role) && sandbox.name.as_ref().is_some_and(|name| name.starts_with(&prefix)) && in_progress(sandbox, now, limit)))
+    let now = system::now_ms();
+    Ok(listed.into_iter().find(|sandbox| {
+        sandbox.labels.get(LABEL_ROLE).is_some_and(|label| label == role) && sandbox.name.as_ref().is_some_and(|candidate| candidate.starts_with(&prefix)) && in_progress(sandbox, now)
+    }))
 }
 
 pub(crate) fn run(ctx: &Context, project: &str) -> Result<u8, AppError> {
@@ -124,7 +121,7 @@ pub(crate) fn run(ctx: &Context, project: &str) -> Result<u8, AppError> {
         record(Some(Refresh::Running { pid: process::id(), at: system::now_ms() }))?;
         let built = logged(&pool, &commit, recipe);
         let failure = built.as_ref().err().filter(|error| !matches!(error.cause.as_ref(), Failure::Pool(PoolError::StartsSpent { .. })));
-        record(failure.map(|error| Refresh::Failed { code: error.code().to_owned(), message: error.to_string(), at: system::now_ms() }))?;
+        record(failure.map(|error| Refresh::Failed { code: error.code().to_owned(), message: error.message().to_owned(), at: system::now_ms() }))?;
         built.map(|()| 0)
     })
 }

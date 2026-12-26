@@ -32,7 +32,7 @@ pub(crate) enum TransferError {
     #[error("the sandbox could not take in a full pack of this repository")]
     #[strum(serialize = "sync_failed")]
     PackRefused,
-    #[error("the runner ended without reporting a result{}", status.map_or_else(String::new, |code| format!(" (exit {code})")))]
+    #[error("the runner ended without reporting a result{}", fmt::from_fn(|out| status.map_or(Ok(()), |code| write!(out, " (exit {code})"))))]
     #[strum(serialize = "sync_failed")]
     NoResult { status: Option<i32> },
     #[error("command exited with status {code}, but the runner did not finish cleanup within {}s", limit.as_secs())]
@@ -107,4 +107,13 @@ pub(crate) fn forwarding(forward: &Forward) -> impl fmt::Display {
 
 pub(crate) fn text(bytes: &[u8]) -> String { String::from_utf8_lossy(bytes).trim().to_owned() }
 
-pub(crate) fn shell_quote(value: &str) -> Cow<'_, str> { shlex::try_quote(value).unwrap_or_else(|_| Cow::Owned(value.replace('\0', ""))) }
+pub(crate) fn shell_quote(value: &str) -> Cow<'_, str> {
+    match shlex::try_quote(value) {
+        Ok(quoted) => quoted,
+        Err(shlex::QuoteError::Nul) => Cow::Owned(shell_quote(&value.replace('\0', "")).into_owned()),
+        Err(error) => {
+            crate::output::note(error);
+            Cow::Borrowed("''")
+        }
+    }
+}

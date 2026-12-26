@@ -1,5 +1,8 @@
+use core::future::ready;
+use core::num::ParseIntError;
 use core::pin::pin;
 use core::time::Duration;
+use std::error::Report;
 use std::fs::File;
 use std::{env, io};
 
@@ -61,26 +64,29 @@ pub(crate) enum Event {
 }
 
 impl From<String> for Event {
-    fn from(text: String) -> Self {
-        match text.split_once(' ').unwrap_or((&text, "")) {
-            ("synced", "") => Self::Synced,
-            ("started", "") => Self::Started,
-            ("ready", "") => Self::Ready,
-            ("no-directory", "") => Self::NoDirectory,
-            ("hand-back", line) => Self::HandBack(line.to_owned()),
-            ("failed-step", step) => Self::FailedStep(step.to_owned()),
-            ("listening", port) if let Ok(port) = port.parse() => Self::Listening(port),
-            ("step", fields)
+    fn from(value: String) -> Self {
+        match (value.as_str(), value.split_once(' ')) {
+            ("synced", _) => Self::Synced,
+            ("started", _) => Self::Started,
+            ("ready", _) => Self::Ready,
+            ("no-directory", _) => Self::NoDirectory,
+            (_, Some(("hand-back", line))) => Self::HandBack(line.to_owned()),
+            (_, Some(("failed-step", step))) => Self::FailedStep(step.to_owned()),
+            (_, Some(("listening", port))) if let Ok(port) = port.parse() => Self::Listening(port),
+            (_, Some(("step", fields)))
                 if let Some((name, measured)) = fields.split_once(' ')
                     && let (seconds, why) = measured.split_once(' ').map_or((measured, None), |(seconds, why)| (seconds, Some(why)))
                     && let Ok(seconds) = seconds.parse() =>
                 Self::Step { name: name.to_owned(), seconds, why: why.map(str::to_owned) },
-            ("timing", fields) => {
+            (_, Some(("timing", fields))) => {
                 let mut fields = fields.splitn(4, ' ');
-                let [blocked, apply, steps] = [(); 3].map(|()| fields.next().and_then(|field| Duration::try_from_secs_f64(field.parse().ok()?).ok()).unwrap_or_default());
+                let [blocked, apply, steps] = [(); 3].map(|()| match fields.next().map(|field| field.parse().map(Duration::try_from_secs_f64)) {
+                    Some(Ok(Ok(elapsed))) => elapsed,
+                    Some(Ok(Err(core::time::TryFromFloatSecsError { .. })) | Err(core::num::ParseFloatError { .. })) | None => Duration::ZERO,
+                });
                 Self::Timing { timing: Timing { blocked, apply, steps }, cpu_model: fields.next().map(str::to_owned) }
             }
-            _ => Self::Other(text),
+            _ => Self::Other(value),
         }
     }
 }
@@ -89,7 +95,7 @@ pub(crate) trait Sink {
     fn stdout(&mut self, bytes: &[u8]);
     fn stderr(&mut self, bytes: &[u8]);
     fn event(&mut self, _event: Event) {}
-    fn note(&mut self, _message: &str) {}
+    fn note(&mut self, _message: core::fmt::Arguments<'_>) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,7 +117,7 @@ impl CancelProbe for NeverCancel {
     fn state(&self) -> CancelState { CancelState::None }
 }
 
-pub(super) async fn cancelled(cancel: &dyn CancelProbe) { _ = IntervalStream::new(interval(TICK)).filter(|_| future::ready(cancel.state() != CancelState::None)).next().await; }
+pub(super) async fn cancelled(cancel: &dyn CancelProbe) { _ = IntervalStream::new(interval(TICK)).filter(|_| ready(cancel.state() != CancelState::None)).next().await; }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stdin {
@@ -156,7 +162,10 @@ pub(super) fn run(host: &Host, spec: Spec<'_>, job: Option<&mut Job>, sink: &mut
     let mut watch = Watch {
         control: (spec.stdin != Stdin::Closed).then_some(control),
         sync: spec.sync_limit.map(|limit| (Instant::now(), limit)),
-        cleanup: env::var("BOATPARTY_TEST_CLEANUP_SECONDS").ok().and_then(|seconds| seconds.parse().ok()).map_or(CLEANUP_LIMIT, Duration::from_secs).min(CLEANUP_LIMIT),
+        cleanup: match env::var_os("BOATPARTY_TEST_CLEANUP_SECONDS").as_deref().and_then(std::ffi::OsStr::to_str).map(str::parse) {
+            Some(Ok(seconds)) => Duration::from_secs(seconds).min(CLEANUP_LIMIT),
+            Some(Err(ParseIntError { .. })) | None => CLEANUP_LIMIT,
+        },
         job,
         sink,
         cancel,
@@ -171,13 +180,15 @@ pub(super) fn run(host: &Host, spec: Spec<'_>, job: Option<&mut Job>, sink: &mut
     .flatten()
     .map_err(TransferError::io("starting the runner"))?;
 
+    let status = match ended {
+        Ok((status, limit)) => status.code().filter(|_| limit != Some(Duration::ZERO)),
+        Err(error) => {
+            watch.disconnected(TransferError::io("waiting for the runner")(error));
+            None
+        }
+    };
     watch.failure.map(|failure| host.explain_timeout(failure.into())).or_else(|| cancel.failure()).map_or(Ok(()), Err)?;
-    Ok(Exchange {
-        status: ended.ok().filter(|(_, limit)| *limit != Some(Duration::ZERO)).and_then(|(status, _)| status.code()),
-        trailer: watch.trailer,
-        cancelled: watch.cancelled.is_some(),
-        beside: watch.beside,
-    })
+    Ok(Exchange { status, trailer: watch.trailer, cancelled: watch.cancelled.is_some(), beside: watch.beside })
 }
 
 async fn feed(mut stdin: ChildStdin, header: Vec<u8>, pack: Option<File>, mode: Stdin, mut controls: UnboundedReceiver<&'static [u8]>) -> io::Result<()> {
@@ -186,21 +197,20 @@ async fn feed(mut stdin: ChildStdin, header: Vec<u8>, pack: Option<File>, mode: 
     future::OptionFuture::from(pack.map(async |file| tokio::io::copy(&mut tokio::fs::File::from_std(file), &mut stdin).await)).await.transpose()?;
     stdin.flush().await?;
     match mode {
-        Stdin::Closed => Ok(()),
         Stdin::Held => UnboundedReceiverStream::new(controls)
             .map(Ok)
-            .try_fold(stdin, async |mut stdin, bytes| {
-                stdin.write_all(bytes).await?;
-                stdin.flush().await.map(|()| stdin)
+            .try_fold(stdin, async |mut pipe, bytes| {
+                pipe.write_all(bytes).await?;
+                pipe.flush().await.map(|()| pipe)
             })
             .await
             .map(drop),
         Stdin::Forwarded if controls.recv().await.is_some() => {
-            let input = ReaderStream::with_capacity(stdio::stdin()?, FRAME).chain(stream::once(future::ready(Ok(Bytes::new()))));
-            let forwarded = input.try_fold(stdin, async |mut stdin, piece| {
-                stdin.write_all(format!("{}\n", piece.len()).as_bytes()).await?;
-                stdin.write_all(&piece).await?;
-                stdin.flush().await.map(|()| stdin)
+            let input = ReaderStream::with_capacity(stdio::stdin()?, FRAME).chain(stream::once(ready(Ok(Bytes::new()))));
+            let forwarded = input.try_fold(stdin, async |mut pipe, piece| {
+                pipe.write_all(format!("{}\n", piece.len()).as_bytes()).await?;
+                pipe.write_all(&piece).await?;
+                pipe.flush().await.map(|()| pipe)
             });
             select! {
                 sent = forwarded => {
@@ -211,7 +221,7 @@ async fn feed(mut stdin: ChildStdin, header: Vec<u8>, pack: Option<File>, mode: 
                 _ = controls.recv() => Ok(()),
             }
         }
-        Stdin::Forwarded => Ok(()),
+        Stdin::Closed | Stdin::Forwarded => Ok(()),
     }
 }
 
@@ -233,28 +243,49 @@ struct Watch<'run> {
 impl Watch<'_> {
     async fn read(&mut self, output: impl stream::Stream<Item = io::Result<Piece>>, fed: impl Future<Output = io::Result<()>>) -> Duration {
         let state = (self, pin!(output), pin!(fed.fuse()), interval(TICK), interval(Duration::from_millis(500)));
-        let ticks = stream::unfold(state, async |(watch, mut output, mut fed, mut tick, mut renewal)| {
-            let end = select! {
-                chunk = output.next() => match chunk {
-                    None => Some(EXIT_LIMIT),
-                    Some(piece) => {
-                        piece.into_iter().for_each(|piece| watch.receive(piece));
-                        None
+        let ticks = stream::unfold(state, async |(watch, mut chunks, mut sending, mut tick, mut renewal)| {
+            let received = select! {
+                chunk = chunks.next() => match chunk {
+                    Some(Ok(piece)) => {
+                        watch.receive(piece);
+                        Some(Ok(()))
                     }
+                    Some(Err(error)) => Some(Err(error)),
+                    None => None,
                 },
-                _ = &mut fed => None,
+                sent = &mut sending => Some(match sent {
+                    Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+                    outcome => outcome,
+                }),
                 _ = renewal.tick(), if watch.cancelled.is_none() && watch.job.as_ref().is_some_and(|job| job.armed) => {
                     watch.control(b"H");
-                    None
-                }
-                _ = tick.tick() => None
+                    Some(Ok(()))
+                },
+                _ = tick.tick() => Some(Ok(())),
             };
-            Some((end.or_else(|| watch.overdue().then_some(Duration::ZERO)), (watch, output, fed, tick, renewal)))
+            let end = match received {
+                None => Some(EXIT_LIMIT),
+                Some(Ok(())) => watch.overdue().then_some(Duration::ZERO),
+                Some(Err(error)) => {
+                    watch.disconnected(TransferError::io("streaming the runner's input and output")(error));
+                    Some(Duration::ZERO)
+                }
+            };
+            Some((end, (watch, chunks, sending, tick, renewal)))
         });
-        pin!(ticks.filter_map(future::ready)).next().await.unwrap_or(EXIT_LIMIT)
+        pin!(ticks.filter_map(ready)).next().await.unwrap_or(EXIT_LIMIT)
     }
 
-    fn control(&self, bytes: &'static [u8]) { _ = self.control.as_ref().map(|control| control.send(bytes)); }
+    fn disconnected(&mut self, error: TransferError) {
+        match self.job {
+            Some(Job { armed: true, .. }) => self.sink.note(format_args!("{}", Report::new(error))),
+            _ => _ = self.failure.get_or_insert(error),
+        }
+    }
+
+    fn control(&self, bytes: &'static [u8]) {
+        self.control.iter().for_each(|control| control.send(bytes).unwrap_or_else(|source| tracing::debug!(error = %Report::new(source), "runner input closed")));
+    }
 
     fn receive(&mut self, piece: Piece) {
         let attached = self.job.as_mut().filter(|job| job.attached);
@@ -283,17 +314,20 @@ impl Watch<'_> {
     }
 
     fn event(&mut self, text: String) {
-        match (text.split_once(' ').unwrap_or((&text, "")), &mut self.job) {
-            (("exited", code), _) if let Ok(code) = code.parse() => _ = self.exited.get_or_insert((code, Instant::now())),
-            (("beside", _), _) => self.beside = true,
-            (("boot", boot), Some(job)) => job.boot = Some(boot.to_owned()),
-            (("attached", _), Some(job)) => job.attached = true,
-            (("armed", _), Some(job)) => {
+        match (text.as_str(), &mut self.job) {
+            (line, _)
+                if let Some(code) = line.strip_prefix("exited ")
+                    && let Ok(code) = code.parse() =>
+                _ = self.exited.get_or_insert((code, Instant::now())),
+            ("beside", _) => self.beside = true,
+            (line, Some(job)) if let Some(boot) = line.strip_prefix("boot ") => job.boot = Some(boot.to_owned()),
+            ("attached", Some(job)) => job.attached = true,
+            ("armed", Some(job)) => {
                 job.armed = true;
                 self.sync = None;
                 self.sink.event(Event::Synced);
             }
-            (("synced" | "started", _), _) => {
+            ("synced" | "started", _) => {
                 self.sync = None;
                 (text == "started").then(|| self.control(b""));
                 self.sink.event(text.into());
@@ -313,26 +347,23 @@ impl Watch<'_> {
     fn overdue(&mut self) -> bool {
         let now = Instant::now();
         let past = |at: Option<Instant>, limit| at.is_some_and(|at| now.duration_since(at) > limit);
-        match (self.cancel.state(), self.cancelled) {
-            (CancelState::Hard, held) => {
-                self.cancelled = held.or(Some(now));
+        let state = self.cancel.state();
+        (state == CancelState::Soft && self.cancelled.is_none()).then(|| self.cancel(now));
+        match self.sync {
+            _ if state == CancelState::Hard => {
+                self.cancelled.get_or_insert(now);
                 true
             }
-            cancellation => {
-                (cancellation == (CancelState::Soft, None)).then(|| self.cancel(now));
-                match self.sync.filter(|(began, limit)| now.duration_since(*began) > *limit) {
-                    Some((_, limit)) => {
-                        self.failure = Some(TransferError::StepTimeout { step: "sync before command start".to_owned(), limit });
-                        true
-                    }
-                    None => {
-                        self.exited.filter(|(_, at)| self.cancelled.is_none() && now.duration_since(*at) >= self.cleanup).into_iter().for_each(|(code, _)| {
-                            self.failure = Some(TransferError::Cleanup { code, limit: self.cleanup });
-                            self.cancel(now);
-                        });
-                        past(self.trailed, EXIT_LIMIT) || past(self.cancelled, CANCEL_GRACE)
-                    }
-                }
+            Some((began, limit)) if now.duration_since(began) > limit => {
+                self.failure = Some(TransferError::StepTimeout { step: "sync before command start".to_owned(), limit });
+                true
+            }
+            _ => {
+                self.exited.filter(|&(_, at)| self.cancelled.is_none() && now.duration_since(at) >= self.cleanup).into_iter().for_each(|(code, _)| {
+                    self.failure = Some(TransferError::Cleanup { code, limit: self.cleanup });
+                    self.cancel(now);
+                });
+                past(self.trailed, EXIT_LIMIT) || past(self.cancelled, CANCEL_GRACE)
             }
         }
     }

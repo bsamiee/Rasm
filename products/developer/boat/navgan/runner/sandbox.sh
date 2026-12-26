@@ -221,7 +221,7 @@ apply_checkout() {
 receive() {
     local began=${EPOCHREALTIME} row remote='' origin installed added=() ignored=()
     local -A mirrored=()
-    until ! IFS= read -r row || [[ -z ${row} ]]; do
+    until { IFS= read -r row || return; } && [[ -z ${row} ]]; do
         case ${row} in
             'new '*) added+=("${row#new }") ;;
             'ignore '*) ignored+=("${row#ignore }") ;;
@@ -297,7 +297,7 @@ Mode.settle() {
 
 read_credentials() {
     local key value name bytes
-    until ! read -r key value || [[ -z ${key} ]]; do
+    until { read -r key value || return; } && [[ -z ${key} ]]; do
         case ${key} in
             github-token) token=${value} ;;
             env)
@@ -549,17 +549,21 @@ probe_steps() {
 ensure_attempt() {
     local report
     BOATPARTY_ENSURE_REPAIR=$1 run_step "$2" || return
-    [[ -z ${step[check]} ]] || report=$(step_shell "${step[check]}" 2>&1) || {
-        ! expired || return 124
-        [[ $1 == 1 ]] || {
-            ensure_attempt 1 'its check failed after the run'
-            return
-        }
-        [[ -z ${report} ]] || printf '%s\n' "${report}" >&2
-        say "ensure step ${step[name]} ran, but its check still fails; the command did not run"
-        failed=ensure.${step[name]}
-        return 1
-    }
+    case ${step[check]} in
+        ?*)
+            report=$(step_shell "${step[check]}" 2>&1) || {
+                ! expired || return 124
+                [[ $1 == 1 ]] || {
+                    ensure_attempt 1 'its check failed after the run'
+                    return
+                }
+                [[ -z ${report} ]] || printf '%s\n' "${report}" >&2
+                say "ensure step ${step[name]} ran, but its check still fails; the command did not run"
+                failed=ensure.${step[name]}
+                return 1
+            }
+            ;;
+    esac
     ensure_key && stamp "${key}" "${REPLY}"
 }
 
@@ -719,7 +723,7 @@ watch_client() {
         head -c "${size}" || break
     done 2>/dev/null
     exec >/dev/null || return
-    cat || return
+    cat
     until read_session; do
         kill -0 $$ 2>/dev/null || return 0
         pause .05
@@ -728,15 +732,30 @@ watch_client() {
     stop_session "${REPLY}"
 }
 
+stop_watchers() {
+    [[ -z ${client} || -e ${state}/out/${nonce}.cancelled ]] || {
+        watchers+=("${client}")
+        pgrep -P "${client}" | mapfile -t -O "${#watchers[@]}" watchers || case $? in
+            1) ;;
+            *) say 'could not list the client watcher children' ;;
+        esac
+    }
+    ((${#watchers[@]} == 0)) || {
+        kill -KILL "${watchers[@]}"
+        wait "${watchers[@]}"
+    } 2>/dev/null || :
+    [[ -z ${client} || ! -e ${state}/out/${nonce}.cancelled ]] || { wait "${client}"; } 2>/dev/null || :
+}
+
 record_changes() {
-    local base revisions written patch=${state}/out/${nonce}.patch
+    local base revisions written size patch=${state}/out/${nonce}.patch
     revisions=$(git rev-parse refs/boatparty/wip{,'^{tree}'}) || return
     base=${revisions%%$'\n'*}
     [[ ${base} == "${wip}" ]] || say 'note: the checkout was re-synced while this command ran; its result may mix old and new files'
     stage && written=$(staged write-tree) || return
+    [[ -e ${state}/out/${nonce}.cancelled || ${written} == "${revisions#*$'\n'}" ]] ||
+        { git diff --binary --full-index "${base}" "${written}" >"${patch}" && size=$(stat -c %s "${patch}") && bytes=${size}; } || return
     tree=${written}
-    [[ -e ${state}/out/${nonce}.cancelled || ${tree} == "${revisions#*$'\n'}" ]] && return
-    git diff --binary --full-index "${base}" "${tree}" >"${patch}" && written=$(stat -c %s "${patch}") && bytes=${written}
 }
 
 conclude() {
@@ -751,7 +770,7 @@ conclude() {
 }
 
 execute() {
-    local status=0 began client='' watchers=() session hand_back=/dev/null handed='' source=/dev/null ticks measures=() cgroup processor open_files
+    local status=0 began client='' watchers=() session hand_back=/dev/null handed='' ticks measures=() cgroup processor open_files
     local cgroup_root=${BOATPARTY_RUNNER_CGROUP_ROOT:-/sys/fs/cgroup}
     set +m
     trap release_token EXIT
@@ -786,22 +805,25 @@ execute() {
     [[ ${mode} != serve ]] || export BOATPARTY_SERVER_SESSION=${nonce} || return
     cpu_ticks || return
     ticks=${REPLY}
-    enter_cgroup && event started || return
+    enter_cgroup && exec 7</dev/null && event started || return
     [[ ${mode} == run ]] || {
         exec 8<&0 || return
         coproc { watch_client <&8; }
         client=$!
-        exec 7<&"${COPROC[0]}"- || return
-        case ${input} in ?*) source=/dev/fd/7 ;; esac
+        [[ -z ${input} ]] || exec 7<&"${COPROC[0]}"- || return
     }
-    setsid env "${passed[@]}" bash -c "${command}" <"${source}" 4>&- 7<&- 8<&- &
+    setsid env "${passed[@]}" bash -c "${command}" <&7 4>&- 7<&- 8<&- &
     session=$!
     exec 7<&- 8<&-
-    record_session "${session}" || return
+    record_session "${session}" || {
+        stop_watchers
+        return 1
+    }
     case ${mode}:${root} in
         serve:*)
             mark_server "${session}" || {
                 stop_session "${session}"
+                stop_watchers
                 return 1
             }
             [[ -z ${ready} ]] || {
@@ -819,20 +841,9 @@ execute() {
     [[ -e ${state}/out/${nonce}.cancelled ]] || {
         read -r handed <"${hand_back}" || :
         [[ -z ${handed} ]] || event "hand-back ${handed}"
-        [[ -z ${client} ]] || {
-            watchers+=("${client}")
-            pgrep -P "${client}" | mapfile -t -O "${#watchers[@]}" watchers || case $? in
-                1) ;;
-                *) say 'could not list the client watcher children' ;;
-            esac
-        }
     }
     event "exited ${status}"
-    ((${#watchers[@]} == 0)) || {
-        kill -KILL "${watchers[@]}"
-        wait "${watchers[@]}"
-    } 2>/dev/null || :
-    [[ -z ${client} ]] || { wait "${client}"; } 2>/dev/null || :
+    stop_watchers
     measure
     conclude "${status}"
 }
@@ -873,7 +884,7 @@ supervise() {
         pause .05
     done
     { wait "${runner}"; } 2>/dev/null || :
-    rm "${job}/pid"
+    mv "${job}"/{pid,done}
 }
 
 follow() {
@@ -892,7 +903,10 @@ follow() {
         done
         kill "${streams[@]}"
     } <&8 2>/dev/null &
-    { wait "${streams[0]}" && wait "${streams[1]}"; } 2>/dev/null || status=255
+    { wait "${streams[0]}" && wait "${streams[1]}"; } 2>/dev/null || {
+        status=255
+        kill "${streams[@]}" 2>/dev/null || :
+    }
     kill -KILL $! 2>/dev/null || :
     exit "${status}"
 }
@@ -915,7 +929,7 @@ Mode.reattach() {
     local supervisor=''
     [[ -d ${job} || ${boot} != "${boot_id}" ]] || exit 97
     stamped "${job}/boot" "${boot_id}" || exit 98
-    read -r supervisor 2>/dev/null <"${job}/pid" || :
+    read -r supervisor 2>/dev/null <"${job}/pid" || [[ -f ${job}/done ]] || exit 255
     follow "${supervisor}"
 }
 

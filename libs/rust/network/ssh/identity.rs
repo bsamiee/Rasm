@@ -29,10 +29,12 @@ pub fn ed25519(private: &Path, label: &str, limit: Duration) -> Result<String, K
     let bytes = match read_optional(&public).map_err(unread)? {
         Some(bytes) => bytes,
         None => {
-            (fs_err::exists(private)? || !generate(private, &public, label, limit)?).then(|| {
-                let key = keygen(["-y", "-P", "", "-f"], private, limit)?;
-                keep_first(write_atomic(&public, Publication::Create, |file| file.write_all(&key)))
-            }).transpose()?;
+            (fs_err::exists(private)? || !generate(private, &public, label, limit)?)
+                .then(|| {
+                    let key = keygen(["-y", "-P", "", "-f"], private, limit)?;
+                    keep_first(write_atomic(&public, Publication::Create, |file| file.write_all(&key)))
+                })
+                .transpose()?;
             fs_err::read(&public).map_err(unread)?
         }
     };

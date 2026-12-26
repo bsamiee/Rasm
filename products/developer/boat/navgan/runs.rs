@@ -2,6 +2,7 @@ use core::num::NonZero;
 use core::time::Duration;
 use std::collections::{BTreeMap, HashSet};
 use std::env;
+use std::error::Report;
 use std::io::{self, Write as _};
 use std::os::unix::process::parent_id;
 
@@ -78,6 +79,8 @@ pub(crate) struct Record {
     pub(crate) sandbox: Option<Allocation>,
     #[serde(flatten)]
     pub(crate) end: Option<End>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) hand_back: Option<String>,
     pub(crate) exit_code: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) error: Option<&'static str>,
@@ -122,13 +125,13 @@ pub(crate) struct Started {
 }
 
 impl From<&Start> for Started {
-    fn from(start: &Start) -> Self {
+    fn from(value: &Start) -> Self {
         Self {
             member: true,
-            paid_start: start.paid,
-            start_seconds: Duration::from_millis(start.starting_ms).into(),
-            open_seconds: Duration::from_millis(start.connecting_ms).into(),
-            prepare_seconds: Duration::from_millis(start.preparing_ms).into(),
+            paid_start: value.paid,
+            start_seconds: Duration::from_millis(value.starting_ms).into(),
+            open_seconds: Duration::from_millis(value.connecting_ms).into(),
+            prepare_seconds: Duration::from_millis(value.preparing_ms).into(),
         }
     }
 }
@@ -218,7 +221,6 @@ pub(crate) struct End {
     pub(crate) pack_bytes: u64,
     pub(crate) pack_route: PackRoute,
     pub(crate) copy_back: &'static str,
-    pub(crate) hand_back: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -242,9 +244,15 @@ pub(crate) struct Served {
 }
 
 impl Record {
-    pub(crate) fn count_repeats(&self, paths: &Paths) -> Option<usize> {
-        let (tree, workspace) = (self.tree.as_deref()?, self.call.workspace.as_deref()?);
-        Some(past(paths, tree, |record| record.tree.as_deref() == Some(tree) && record.workspace.as_deref() == Some(workspace) && record.command.as_ref() == Some(&self.call.command)).ok()?.len())
+    pub(crate) fn count_repeats(&self, paths: &Paths) -> io::Result<Option<usize>> {
+        self.tree
+            .as_deref()
+            .zip(self.call.workspace.as_deref())
+            .map(|(tree, workspace)| {
+                past(paths, tree, |record| record.tree.as_deref() == Some(tree) && record.workspace.as_deref() == Some(workspace) && record.command.as_ref() == Some(&self.call.command))
+                    .map(|records| records.len())
+            })
+            .transpose()
     }
 }
 
@@ -255,6 +263,7 @@ enum Kind {
     Serve,
     Shards,
     Supply,
+    Removal,
     #[serde(other)]
     Other,
 }
@@ -270,7 +279,7 @@ pub(crate) struct HistoryEntry {
     pub(crate) command_seconds: Option<f64>,
     pub(crate) shards: Option<u64>,
     command: Option<String>,
-    workspace: Option<String>,
+    pub(crate) workspace: Option<String>,
     tree: Option<String>,
     kind: Kind,
     sandbox: Option<String>,
@@ -284,13 +293,24 @@ pub(crate) struct HistoryEntry {
 }
 
 impl HistoryEntry {
-    pub(crate) fn ran_on(&self, id: &str) -> bool { matches!(self.kind, Kind::Run | Kind::Serve) && self.sandbox.as_deref() == Some(id) && self.prep_seconds.is_some() }
+    pub(crate) fn ran_on(&self, id: &str) -> bool {
+        match self.kind {
+            Kind::Run | Kind::Serve => self.sandbox.as_deref() == Some(id) && self.prep_seconds.is_some(),
+            Kind::Shards | Kind::Supply | Kind::Removal | Kind::Other => false,
+        }
+    }
+
+    pub(crate) fn removed(&self, id: &str) -> bool { self.kind == Kind::Removal && self.sandbox.as_deref() == Some(id) }
 
     pub(crate) fn is_whole(&self) -> bool { self.kind == Kind::Run && self.shard.is_none() && self.cancelled == Some(false) && self.exit_code.is_some() }
 
     pub(crate) fn is_split(&self) -> bool { self.kind == Kind::Shards && self.shards > Some(1) }
 
     pub(crate) fn command_duration(&self) -> Option<f64> { Some(self.seconds? - self.prep_seconds?) }
+
+    pub(crate) fn cold_preparation(&self) -> Option<f64> {
+        self.prep_seconds.filter(|_| self.kind == Kind::Run && self.started_member == Some(true) && self.cancelled == Some(false) && self.exit_code.is_some() && self.error.is_none())
+    }
 
     pub(crate) fn start_duration(&self) -> Option<f64> {
         (self.kind == Kind::Supply && self.started_member == Some(true) && self.error.is_none()).then_some(())?;
@@ -302,8 +322,9 @@ impl HistoryEntry {
 
 pub(crate) fn append(paths: &Paths, record: &impl Serialize) -> Result<(), TransferError> {
     let written = || {
-        let shard = env::var_os(SHARD_ENV).and_then(|value| value.into_string().ok());
-        let mut line = serde_json::to_vec(&Line { record, split: shard.as_ref().map(|_| parent_id()), shard })?;
+        let shard = env::var_os(SHARD_ENV).map(|value| value.into_string().map_err(|value| io::Error::new(io::ErrorKind::InvalidData, value.display().to_string()))).transpose()?;
+        let split = shard.as_ref().map(|_| parent_id());
+        let mut line = serde_json::to_vec(&Line { record, shard, split })?;
         line.push(b'\n');
         RotatingFile::open(paths.runs_file().try_into().map_err(io::Error::other)?, KEPT)?.write_all(&line)
     };
@@ -311,7 +332,13 @@ pub(crate) fn append(paths: &Paths, record: &impl Serialize) -> Result<(), Trans
 }
 
 pub(crate) fn past(paths: &Paths, naming: &str, same: impl Fn(&HistoryEntry) -> bool) -> io::Result<Vec<HistoryEntry>> {
-    KEPT.matching_lines(&paths.runs_file(), naming.as_bytes(), |line| serde_json::from_slice(line).ok().filter(&same))
+    KEPT.matching_lines(&paths.runs_file(), naming.as_bytes(), |line| match crate::output::decode(line) {
+        Ok(record) => same(&record).then_some(record),
+        Err(error) => {
+            tracing::debug!(error = %Report::new(&error), "skipping an unreadable run record");
+            None
+        }
+    })
 }
 
 pub(crate) fn closest<'past>(past: &'past [HistoryEntry], command: &str, kept: impl Fn(&HistoryEntry) -> bool) -> Option<(usize, &'past HistoryEntry)> {
@@ -332,4 +359,10 @@ fn overlap(words: &HashSet<String>, held: &HashSet<String>) -> Option<(u128, u12
     (shared * 5 >= all * 4).then_some((shared, all))
 }
 
-pub(crate) fn rfc3339(ms: u64) -> String { format!("{:.0}", Timestamp::from_millisecond(ms.cast_signed()).unwrap_or(Timestamp::MAX)) }
+pub(crate) fn rfc3339(ms: u64) -> String {
+    let at = Timestamp::UNIX_EPOCH.checked_add(Duration::from_millis(ms)).unwrap_or_else(|error| {
+        tracing::debug!(error = %Report::new(&error), ms, "timestamp exceeds the supported range");
+        Timestamp::MAX
+    });
+    format!("{at:.0}")
+}

@@ -90,7 +90,7 @@ pub async fn capture_async(mut command: tokio::process::Command, stdout: Stdio, 
     let mut stdin = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let feeding = async move { stdin.write_all(input).await };
     match timeout(limit, future::join(child.wait_with_output(), feeding)).await {
-        Ok((output, input)) => captured(output, input).map(Some),
+        Ok((output, written)) => captured(output, written).map(Some),
         Err(Elapsed { .. }) => Ok(None),
     }
 }

@@ -1,4 +1,4 @@
-use rasm_worktrees::Worktree;
+use rasm_worktrees::{GitError, Worktree};
 use refresh::Progress;
 use serde::Serialize;
 
@@ -38,7 +38,7 @@ struct Saved {
 }
 
 #[derive(Serialize)]
-struct Removed<'pool> {
+struct RemovalReport<'pool> {
     project: &'pool str,
     #[serde(rename = "snapshots_deleted")]
     snapshots: &'pool [&'pool str],
@@ -54,7 +54,7 @@ fn lock_name(project: &str) -> String { format!("base-{project}") }
 pub(super) fn remove(ctx: &Context) -> Result<u8, AppError> {
     let pool = Pool::open(ctx)?;
     let project = pool.project.name.as_str();
-    let _lock = pool.store.try_lock(&lock_name(project))?.ok_or_else(|| CommandError::BaseBusy(project.to_owned()))?;
+    let _lock = pool.store.try_lock(&lock_name(project))?.ok_or_else(|| CommandError::BaseBusy { project: project.to_owned() })?;
     let held = pool.store.load()?;
     held.builder().map_or(Ok(()), |builder| check_idle(builder, "remove the base while a build uses"))?;
     let name = pool.project.base_name();
@@ -62,7 +62,7 @@ pub(super) fn remove(ctx: &Context) -> Result<u8, AppError> {
     pool.store.update(|state| (state.base, state.base_chosen) = (None, None))?;
     let builder = held.builder();
     builder.map(|builder| pool.discard(builder, Removal::Builder)).transpose()?;
-    let removed = Removed { project, snapshots: deleted.as_slice(), record_removed: held.base.is_some(), builder: builder.map(Named::from) };
+    let removed = RemovalReport { project, snapshots: deleted.as_slice(), record_removed: held.base.is_some(), builder: builder.map(Named::from) };
     ctx.out.report(removed, || {
         output::text(deleted.map_or_else(|| format!("the provider held no base of {project}"), |gone| format!("deleted the saved snapshot {gone}")));
         builder.into_iter().for_each(|builder| output::text(format_args!("deleted the builder {}", builder.name)));
@@ -71,15 +71,14 @@ pub(super) fn remove(ctx: &Context) -> Result<u8, AppError> {
     Ok(0)
 }
 
-pub(super) fn summary(project: &Definition, workspace: &Workspace, held: &ProjectState) -> (Summary, Option<String>) {
+pub(super) fn summary(project: &Definition, workspace: &Workspace, held: &ProjectState) -> Result<(Summary, Option<String>), GitError> {
     let (name, config, refresh) = (&project.name, &project.config, Progress::of(held));
-    match &held.base {
+    Ok(match &held.base {
         Some(record) => {
-            let info = Worktree::read(&workspace.root).ok();
-            let reasons = info.as_ref().map(|info| record.stale_reasons(info, &config.base, system::now_ms()));
-            let definition_warning = info.as_ref().and_then(|info| record.definition_warning(info, project));
-            let stale = reasons.as_ref().map(|reasons| !reasons.is_empty());
-            let reasons = reasons.unwrap_or_default();
+            let info = Worktree::read(&workspace.root)?;
+            let reasons = record.stale_reasons(&info, &config.base, system::now_ms())?;
+            let definition_warning = record.definition_warning(&info, project)?;
+            let stale = Some(!reasons.is_empty());
             let note = (stale == Some(true)).then(|| format!("the base {} is stale ({}); the next command of a checkout on the default branch saves it again", record.snapshot, reasons.join("; ")));
             let saved = Saved { snapshot: record.snapshot.clone(), commit: record.commit.clone(), built_at: rfc3339(record.built_at) };
             (Summary { present: true, stale, reasons, definition_warning, saved: Some(saved), refresh }, note)
@@ -89,5 +88,5 @@ pub(super) fn summary(project: &Definition, workspace: &Workspace, held: &Projec
                 .then(|| format!("project {name} has no base, so each new sandbox builds its dependencies first; a command in a checkout builds one from a commit the default remote branch holds"));
             (Summary { refresh, ..Summary::default() }, note)
         }
-    }
+    })
 }

@@ -1,9 +1,10 @@
 use core::fmt::Display;
 use core::ops::AddAssign;
 use core::time::Duration;
+use std::error::Report;
 use std::io::{self, Write as _};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
 use crate::errors::AppError;
@@ -68,11 +69,11 @@ impl AddAssign<Duration> for Seconds {
 }
 
 impl From<f64> for Seconds {
-    fn from(seconds: f64) -> Self { Self((seconds * 1000.0).round() / 1000.0) }
+    fn from(value: f64) -> Self { Self((value * 1000.0).round() / 1000.0) }
 }
 
 impl From<Duration> for Seconds {
-    fn from(duration: Duration) -> Self { duration.as_secs_f64().into() }
+    fn from(value: Duration) -> Self { value.as_secs_f64().into() }
 }
 
 #[derive(Clone, Copy, Serialize, derive_more::Display)]
@@ -83,13 +84,22 @@ pub(crate) struct Named<'member> {
 }
 
 impl<'member> From<&'member Member> for Named<'member> {
-    fn from(member: &'member Member) -> Self { Self { name: &member.name, id: member.id.as_deref() } }
+    fn from(value: &'member Member) -> Self { Self { name: &value.name, id: value.id.as_deref() } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn note(message: impl Display) { drop(writeln!(io::stderr().lock(), "{}: {message}", env!("CARGO_PKG_NAME"))); }
+pub(crate) fn decode<'input, T>(input: &'input [u8]) -> Result<T, serde_path_to_error::Error<serde_json::Error>>
+where T: Deserialize<'input> {
+    let mut decoder = serde_json::Deserializer::from_slice(input);
+    let value = serde_path_to_error::deserialize(&mut decoder)?;
+    decoder.end().map(|()| value).map_err(|source| serde_path_to_error::Error::new(serde_path_to_error::Track::new().path(), source))
+}
 
-pub(crate) fn text(text: impl Display) { drop(writeln!(io::stdout().lock(), "{text}")); }
+pub(crate) fn note(message: impl Display) {
+    writeln!(io::stderr().lock(), "{}: {message}", env!("CARGO_PKG_NAME")).unwrap_or_else(|source| tracing::debug!(error = %Report::new(&source), "cannot write diagnostics"));
+}
 
-fn print(document: &impl Serialize) { drop(serde_json::to_string_pretty(document).map(|text| writeln!(io::stdout().lock(), "{text}"))); }
+pub(crate) fn text(text: impl Display) { writeln!(io::stdout().lock(), "{text}").unwrap_or_else(|source| tracing::debug!(error = %Report::new(&source), "cannot write output")); }
+
+fn print(document: &impl Serialize) { serde_json::to_string_pretty(document).map_or_else(note, text); }

@@ -1,3 +1,4 @@
+use core::iter;
 use core::time::Duration;
 use std::process::Output;
 
@@ -33,7 +34,7 @@ pub(crate) struct Held {
 
 fn arguments(mode: &str, project: &str, named: impl IntoIterator<Item = (&'static str, Option<String>)>) -> Vec<String> {
     let named = named.into_iter().filter_map(|(name, value)| Some(format!("{name}={}", value?)));
-    [mode, project].map(str::to_owned).into_iter().chain(named).collect()
+    iter::chain([mode, project].map(str::to_owned), named).collect()
 }
 
 pub(crate) fn invoke(host: &Host, args: &[String], input: &[u8], limit: Duration) -> Result<(Output, bool), AppError> {

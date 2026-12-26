@@ -3,7 +3,6 @@ use core::ops::ControlFlow::{self, Break, Continue};
 use core::time::Duration;
 use std::io;
 use std::process::{ExitStatus, Stdio};
-use std::time::Instant;
 
 use backon::{BackoffBuilder as _, ExponentialBuilder};
 use rasm_boat::{BusyReason, ErrorKind, HostedPort};
@@ -13,6 +12,7 @@ use serde::Serialize;
 use tokio::process::Command;
 use tokio::runtime::Handle;
 use tokio::time;
+use tokio::time::Instant;
 
 use super::CommandError;
 use super::serve::CapProbe;
@@ -41,10 +41,10 @@ struct Holding<'held> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn hold(ctx: &Context, pool: Pool<'_>, mut serve: ServeArgs) -> Result<u8, AppError> {
+pub(super) fn hold(ctx: &Context, pool: &Pool<'_>, mut serve: ServeArgs) -> Result<u8, AppError> {
     let began = Instant::now();
     let reserved = mem::take(&mut serve.reserved);
-    let (interrupted, held) = with_session(&pool, None, "serve", |held, interrupts| {
+    let (interrupted, held) = with_session(pool, None, "serve", |held, interrupts| {
         held.taken.member.id.as_ref().ok_or(CommandError::MemberPending)?;
         let exposed = serve.exposed(held)?;
         let desktop_url = serve.desktop.then(|| desktop_link(held)).transpose()?;
@@ -63,7 +63,7 @@ pub(super) fn hold(ctx: &Context, pool: Pool<'_>, mut serve: ServeArgs) -> Resul
 }
 
 pub(super) fn desktop_link(held: &Connection<'_>) -> Result<String, AppError> {
-    let starting = |kind: &ErrorKind| wait::transient(kind) || matches!(kind, ErrorKind::NotRunning | ErrorKind::Busy { reason: BusyReason::Starting, .. });
+    let starting = |kind: &ErrorKind| wait::transient(kind) || [ErrorKind::NotRunning, ErrorKind::Busy { reason: BusyReason::Starting }].contains(kind);
     let url = wait::retry_for(Duration::from_mins(3), starting, || held.pool.provider.desktop_link(held.taken.target.alias()))?;
     output::note(format_args!("the desktop of {} is open at its signed link", Named::from(&held.taken.member)));
     Ok(url)
@@ -72,18 +72,18 @@ pub(super) fn desktop_link(held: &Connection<'_>) -> Result<String, AppError> {
 fn announce(ctx: &Context, held: &Connection<'_>, serve: &ServeArgs, exposed: &[HostedPort], desktop_url: Option<&str>, began: Instant) {
     let member = &held.taken.member;
     let holding = Holding { project: &held.pool.project.name, member: Named::from(member), urls: serve.urls(), exposed, desktop_url, ready_seconds: Seconds::since(began), serve };
-    ctx.out.report(holding, || exposed.iter().map(|hosted| hosted.url.as_str()).chain(desktop_url).for_each(|url| output::text(url)));
+    ctx.out.report(holding, || exposed.iter().map(|hosted| hosted.url.as_str()).chain(desktop_url).for_each(output::text));
     serve.forwards.iter().for_each(|forward| output::note(format_args!("forwarding {} on {}; here at {}; Ctrl-C to stop", forwarding(forward), Named::from(member), forward_url(forward))));
 }
 
-fn hold_forwards(ctx: &Context, held: &Connection<'_>, interrupts: &Interrupts, serve: &ServeArgs, announce: impl FnOnce()) -> Result<u8, AppError> {
+fn hold_forwards(ctx: &Context, held: &Connection<'_>, interrupts: &Interrupts, serve: &ServeArgs, first: impl FnOnce()) -> Result<u8, AppError> {
     let pauses = || ExponentialBuilder::new().with_min_delay(Duration::from_millis(500)).with_max_delay(Duration::from_secs(20)).without_max_times().build().enumerate();
-    let (store, key, name) = (&held.pool.store, &held.taken.member.create_key, &held.taken.member.name);
+    let (store, key, name) = (&held.pool.store, held.taken.target.alias(), &held.taken.member.name);
     let published = |started| lease::set_started(store, key, started);
     lease::serve(store, key, serve.service())?;
     let probe = CapProbe::new(interrupts, None);
     let executor = Handle::current();
-    wait::settle((Some(announce), pauses(), Instant::now()), &mut |(mut announce, attempts, lost_at)| {
+    wait::settle((Some(first), pauses(), Instant::now()), &mut |(mut announce, attempts, lost_at)| {
         let (ready, end) = executor.block_on(connect(held, interrupts, serve, || {
             published(true)?;
             probe.arm(held);
@@ -100,21 +100,24 @@ fn hold_forwards(ctx: &Context, held: &Connection<'_>, interrupts: &Interrupts, 
                 announce.is_some().then(|| ctx.out.error(&CommandError::ForwardCancelled.into()));
                 Ok(Break(status))
             }
-            Continue(_) if announce.is_some() => Err(CommandError::ForwardLost { member: name.clone(), end: ended.to_string() }.into()),
+            Continue(status) if announce.is_some() => Err(CommandError::ForwardLost { member: name.clone(), end: status }.into()),
             Continue(_) if !ready && lost_at.elapsed() >= RECONNECT_FOR => {
                 output::note(format_args!("error: could not reconnect to {name} for {}s ({ended}); the forward is closed", RECONNECT_FOR.as_secs()));
                 Ok(Break(EXIT_TOOL_FAILURE))
             }
             Continue(_) => {
-                let (mut attempts, lost_at) = ready
-                    .then(|| {
-                        output::note(format_args!("the forward's SSH connection to {name} ended ({ended}); reconnecting"));
-                        (pauses(), Instant::now())
-                    })
-                    .unwrap_or((attempts, lost_at));
+                let (mut attempts, lost_at) = if ready {
+                    output::note(format_args!("the forward's SSH connection to {name} ended ({ended}); reconnecting"));
+                    (pauses(), Instant::now())
+                } else {
+                    (attempts, lost_at)
+                };
                 let (failures, pause) = attempts.next().unwrap_or_default();
                 (failures > 0 && failures.is_multiple_of(3)).then(|| bring_up_again(held)).transpose()?;
-                Ok(executor.block_on(time::timeout(pause, interrupts.raised_status())).map_or(Continue((announce, attempts, lost_at)), Break))
+                Ok(match executor.block_on(time::timeout(pause, interrupts.raised_status())) {
+                    Ok(status) => Break(status),
+                    Err(time::error::Elapsed { .. }) => Continue((announce, attempts, lost_at)),
+                })
             }
         }
     })
@@ -143,7 +146,10 @@ async fn connect(held: &Connection<'_>, interrupts: &Interrupts, serve: &ServeAr
         biased;
         status = interrupts.raised_status() => {
             drop(stdin);
-            drop(time::timeout(Duration::from_secs(5), group.wait()).await);
+            tokio::select! {
+                outcome = group.wait() => { outcome.map_err(failed())?; }
+                () = time::sleep(Duration::from_secs(5)) => group.start_kill().map_err(failed())?,
+            }
             Ok((ready, Break(status)))
         }
         exited = group.wait() => Ok((ready, Continue(exited.map_err(failed())?))),

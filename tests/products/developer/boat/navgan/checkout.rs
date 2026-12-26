@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
 
 use fs_err::File;
@@ -27,7 +26,7 @@ struct Completion {
 #[derive(Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 enum CopyBack {
-    Conflict { files: [String; 2], applied: [String; 1], patch: PathBuf },
+    Conflict { files: [String; 2], applied: [String; 1], patch: String },
 }
 
 // --- [TESTS] ----------------------------------------------------------------------------
@@ -53,7 +52,7 @@ fn warm_sync_appends_objects_and_preserves_untouched_paths_and_the_callers_index
     assert!((1..cold.pack_bytes).contains(&warm.pack_bytes), "sent {} bytes after {}", warm.pack_bytes, cold.pack_bytes);
     assert_eq!((fs_err::read(&index)?, resolve(&sandbox)?, fs_err::metadata(&untouched)?.modified()?), (staged, resolve(repo)?, UNIX_EPOCH));
     assert_eq!(fs_err::read_to_string(sandbox.join("a.txt"))?, "after\n");
-    assert!(!sandbox.join("ignored/big.bin").exists());
+    assert!(!fs_err::exists(sandbox.join("ignored/big.bin"))?);
     Ok(())
 }
 
@@ -75,6 +74,6 @@ fn hand_back_retains_binary_and_rename_conflicts_and_applies_the_independent_pat
     assert_eq!((fs_err::read(binary)?, fs_err::read_to_string(setup.repo.join("a.txt"))?), (b"\0local".to_vec(), "remote text\n".to_owned()));
     assert_eq!(fs_err::read_to_string(destination)?, "local destination\n");
     assert_eq!(fs_err::read_to_string(setup.repo.join("dir/b.txt"))?, "two\n");
-    git(&setup.sandbox(), &["apply", "--reverse", "--check", &patch.to_string_lossy()])?;
+    git(&setup.sandbox(), &["apply", "--reverse", "--check", &patch])?;
     Ok(())
 }

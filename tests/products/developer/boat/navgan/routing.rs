@@ -1,7 +1,7 @@
 use std::io;
-use std::os::unix::fs::symlink;
 use std::process::Command;
 
+use fs_err::os::unix::fs::symlink;
 use rstest::rstest;
 
 use crate::support::Failure;
@@ -15,7 +15,7 @@ fn linked(setup: &Setup, name: &str, script: &str) -> io::Result<Command> {
     setup.scratch.tool(name, script)?;
     fs_err::create_dir(&links)?;
     symlink(env!("CARGO_BIN_FILE_NAVGAN"), &called)?;
-    let mut command = setup.command(&called.to_string_lossy())?;
+    let mut command = setup.command(called)?;
     command.env("PATH", setup.scratch.search(Some(&links))?).env("BOATPARTY_ROUTE", "1");
     Ok(command)
 }

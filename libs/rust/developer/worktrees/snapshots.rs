@@ -38,9 +38,9 @@ impl Snapshot {
         let tree = text(&staged(&["write-tree"])?);
         let added = run(&mut git(root, &["--no-optional-locks", "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", &worktree.head, "--"]))?;
         let commit = record(worktree, namespace, &tree)?;
-        let global =
-            query(root, &["config", "--type=path", "--get", "core.excludesFile"]).ok().flatten().map(|path| root.join(path)).or_else(|| Some(Xdg::new().ok()?.config_dir().join("git/ignore")));
-        let excludes = [global.as_ref(), Some(&worktree.exclude)].map(|file| file.and_then(|file| fs_err::read(file).ok()).unwrap_or_default());
+        let global = query(root, &["config", "--type=path", "--get", "core.excludesFile"])?.map(|path| root.join(path)).or_else(|| Some(Xdg::new().ok()?.config_dir().join("git/ignore")));
+        let read = |file: &std::path::Path| rasm_files::read_optional(file).map(Option::unwrap_or_default).map_err(GitError::io(format!("reading {}", file.display())));
+        let excludes = [global.as_deref().map(read).transpose()?.unwrap_or_default(), read(&worktree.exclude)?];
         Ok(Self { tree, commit, added, excludes })
     }
 

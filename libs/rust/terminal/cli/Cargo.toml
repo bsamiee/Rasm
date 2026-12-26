@@ -60,7 +60,6 @@ console = [
     "dep:indexmap",
     "dep:inquire",
     "dep:minus",
-    "dep:serde",
     "dep:serde-content",
     "dep:serde_core",
     "dep:serde_json",
