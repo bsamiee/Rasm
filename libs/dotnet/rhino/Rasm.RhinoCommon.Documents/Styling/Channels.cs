@@ -244,7 +244,7 @@ public closed record MaterialLink {
             ByParent => Set(ObjectMaterialSource.MaterialFromParent),
             TableIndex table => Fault.Unless(table.Index >= -1, RhinoReason.OutOfRange, table.Index).Map(_ => Set(ObjectMaterialSource.MaterialFromObject, table.Index)),
             RenderMaterial render => Conversions.Required(doc.RenderMaterials.Find(render.Id), subject: render.Id).Bind(material =>
-                toSeq(doc.Materials).Find(row => !row.IsDeleted && row.RenderMaterialInstanceId == render.Id).Match<Fin<Unit>>(
+                toSeq(doc.Materials).Find(row => !row.IsDeleted && row.RenderMaterialInstanceId == render.Id).Match(
                     Some: row => Set(ObjectMaterialSource.MaterialFromObject, row.Index),
                     None: () => {
                         staged.MaterialIndex = -1;
