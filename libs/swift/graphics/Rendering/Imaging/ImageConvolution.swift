@@ -105,9 +105,8 @@ public struct ImageConvolution: Sendable {
     public static func adaptiveSharpen(
         _ source: any MTLTexture, into target: any MTLTexture, luminance: SIMD3<Float>, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85
     ) throws(RenderingError) -> [Pass] {
-        try AdaptiveSharpenParameters(
-            luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound
-        ).passes(from: source, into: target)
+        try AdaptiveSharpenParameters(luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
+            .passes(from: source, into: target)
     }
 }
 

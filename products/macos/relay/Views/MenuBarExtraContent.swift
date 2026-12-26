@@ -138,14 +138,13 @@ private struct StatusRow: View {
     }
 
     @ContentBuilder private func status(of attempt: SignInAttempt) -> some View {
-        let description = description(of: attempt)
         let (help, close): (LocalizedStringKey, () -> Void) = attempt.isRunning ? ("Cancel sign-in", store.cancelSignIn) : ("Dismiss", store.dismissSignIn)
         switch attempt.phase {
         case .pending, .cancelling: ProgressView().controlSize(.small).accessibilityHidden(true)
         case .refused: Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
         case .connected: Image(systemName: "checkmark.circle").accessibilityHidden(true)
         }
-        Text(description).fixedSize(horizontal: false, vertical: true).onChange(of: description, initial: true) { AccessibilityNotification.Announcement(description).post() }
+        Text(description(of: attempt)).fixedSize(horizontal: false, vertical: true)
         Button(action: close) { Image(systemName: "xmark").accessibilityHidden(true) }.buttonStyle(.surface).disabled(attempt.phase.is(\.cancelling)).accessibilityLabel(Text(help)).help(Text(help))
     }
 
@@ -193,8 +192,6 @@ struct AccountCards: View {
 }
 
 struct AccountCard: View {
-    private static let warnings: KeyValuePairs<SolvedColorScheme.Role, Double> = [.warning: UsageLevel.warning.rawValue, .destructive: UsageLevel.critical.rawValue]
-
     @Environment(\.buttonMetrics) private var metrics
     @Environment(\.controlSize) private var controlSize
     @Environment(\.locale) private var locale
@@ -250,7 +247,6 @@ struct AccountCard: View {
                     Text([model.provider.name, model.account.planLabel].compactMap(\.self).joined(separator: readingSeparator)).font(theme.typography.callout).foregroundStyle(theme.colors.secondary)
                         .layoutPriority(1)
                 }.lineLimit(1).allowsTightening(true).accessibilityElement(children: .ignore).accessibilityLabel(accountLabel).accessibilityAddTraits(.isHeader).help(accountLabel)
-                (model.isActive ? Badge("Active", tone: .accent) : nil).fixedSize()
                 Spacer(minLength: 0)
                 signIn.expiresAt.map { expiry in
                     let tooltip = Text("Sign-in expires \(expiry, format: .detail)")
@@ -301,23 +297,20 @@ struct AccountCard: View {
         let store = menuBar.store
         let extent = metrics.minimumDimension
         let size = max(0, extent - 2 * metrics.padding.height)
-        let (title, isEnabled, act): (LocalizedStringKey, Bool, (AccountModel) -> Void) =
-            switch signIn {
-            case .some: ("Sign in", store.canSignIn(model), store.signIn)
-            case nil: (model.isActive ? "Active account" : "Switch account", store.canActivate(model), store.activate)
-            }
-        let mark = Group {
-            switch signIn {
-            case .some: Image(systemName: "person.crop.circle").resizable()
-            case nil: Image(model.provider.symbol).resizable()
-            }
-        }.scaledToFit().accessibilityHidden(true).frame(width: size, height: size)
         return ZStack {
             switch (signIn, model.isActive) {
-            case (nil, true): mark.frame(width: extent, height: extent).surface(.accent(), in: Circle()).help(Text(title)).accessibilityElement(children: .ignore).accessibilityLabel(Text(title))
+            case (nil, true):
+                let title = Text("Active account")
+                Glyph(model.provider.icon, size: size, label: title).foregroundStyle(theme.colors.accent).frame(width: extent, height: extent).help(title)
             case (nil, false), (.some, _):
-                Button(action: { act(model) }) { mark }.buttonStyle(.surface).pointerStyle(isEnabled ? .link : nil).disabled(!isEnabled).accessibilityLabel(Text("\(Text(title)) for \(accountLabel)"))
-                    .accessibilityValue(operationStatus ?? Text(""), isEnabled: operationStatus != nil).help(Text(title))
+                let (icon, title, isEnabled, act): (SymbolSource, Text, Bool, (AccountModel) -> Void) =
+                    switch signIn {
+                    case .some: (.system("person.crop.circle"), Text("Sign in"), store.canSignIn(model), store.signIn)
+                    case nil: (model.provider.icon, Text("Switch account"), store.canActivate(model), store.activate)
+                    }
+                Button(action: { act(model) }) { Glyph(icon, size: size) }.buttonStyle(.surface).pointerStyle(isEnabled ? .link : nil).disabled(!isEnabled).accessibilityLabel(
+                    Text("\(title) for \(accountLabel)")
+                ).accessibilityValue(operationStatus ?? Text(""), isEnabled: operationStatus != nil).help(title)
             }
             operationStatus.map { _ in ProgressView().controlSize(.mini).allowsHitTesting(false).accessibilityHidden(true) }
         }.frame(width: extent, height: extent)
@@ -340,8 +333,8 @@ struct AccountCard: View {
 
     private func gauge(_ window: RateLimitWindow, isFresh: Bool) -> some View {
         let (hasReset, readAt) = isFresh ? (window.hasReset(at: now), now) : (false, nil)
-        let (label, value, tone, thresholds): (SolvedColorScheme.Role, SolvedColorScheme.Role, SolvedColorScheme.Role, KeyValuePairs<SolvedColorScheme.Role, Double>) =
-            isFresh && !hasReset ? (.primary, .secondary, .accent, Self.warnings) : (.secondary, .muted, .muted, [:])
+        let isCurrent = isFresh && !hasReset
+        let tint = isCurrent ? UsageEntry.Meter.tint(for: window.fraction, accent: theme.colors.accent.swiftUIColor) : theme.colors.muted.swiftUIColor
         let reset: Text =
             switch (isFresh, window.resetsAt) {
             case (false, _): Text("Read \(window.observedAt, format: .relative(presentation: .named))")
@@ -349,10 +342,11 @@ struct AccountCard: View {
             case (true, let time?): Text("\(Text(hasReset ? "Reset" : "Resets")) \(time, format: .detail)")
             }
         return Gauge(value: hasReset ? 0 : window.fraction) {
-            Text(window.name).foregroundStyle(theme.colors[label]).fixedSize(horizontal: false, vertical: true)
+            Text(window.name).foregroundStyle(isCurrent ? theme.colors.primary : theme.colors.secondary).fixedSize(horizontal: false, vertical: true)
         } currentValueLabel: {
-            Text(window.reading(at: readAt, in: locale, timeZone: timeZone)).foregroundStyle(theme.colors[value]).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
-        }.gaugeStyle(.meter(.init(tint: tone, thresholds: thresholds))).frame(maxWidth: .infinity, alignment: .leading).help(reset).accessibilityHint(reset)
+            Text(window.reading(at: readAt, in: locale, timeZone: timeZone)).foregroundStyle(isCurrent ? theme.colors.secondary : theme.colors.muted).fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+        }.gaugeStyle(.meter(.init(tint: tint))).frame(maxWidth: .infinity, alignment: .leading).help(reset).accessibilityHint(reset)
     }
 }
 

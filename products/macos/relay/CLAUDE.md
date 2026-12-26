@@ -34,10 +34,11 @@ One store owns every trigger and account state change, views call it and provide
 - Launches under a moved accounts directory rename Claude Keychain items before any read and record the directory in `accounts.json` after all succeed
 - Opening the menu reads healthy accounts last checked at least a minute ago, including inactive accounts
 - Hidden accounts follow the menu schedule. Active accounts are due after 3 minutes, and failed reads wait at least 3 minutes
-- Each account keeps its earliest current window reset after its last attempt. A missed reset is due when the account can read again, even after a failed active store read
+- Each account keeps its earliest current window reset after its last attempt
+- Missed resets are due when the account can read again, even after a failed active store read
 - Timeouts, replies without rate limits, and Codex internal errors are due again after 3 minutes, and a second one in a row dims the reading
 - Scheduled reads run while a display is awake and the network is reachable, and one read of due accounts follows once both hold again
-- Two accounts read usage at a time, and a saved account's `codex app-server` ends with its read
+- Relay reads usage for up to 2 accounts at a time and stops each saved account's `codex app-server` after its read
 - Store watches compare the login before taking a turn and skip Relay's own file writes
 - Saves write `accounts.json` once after a group of usage reads, and only when its content changed
 - Refresh checks run on menu open and every 3 minutes while visible, then every 5 minutes within 15 minutes of opening
@@ -95,19 +96,21 @@ Claude stores are Claude Code config directories, each with an account file and 
 Relay drives `codex app-server` over JSON lines on stdio, one server per `CODEX_HOME`:
 - `codex` resolves from the login shell's `PATH`, then from the Codex desktop app's bundled `codex-cli`
 - Active account uses the active `CODEX_HOME`, every other account a private home under `Accounts/<id>/Codex`
-- Switch requires `config/read` to report `cli_auth_credentials_store` unset or `file`, where `auth.json` holds the login whatever the desktop app's `secret_auth_storage` flag, and `forced_chatgpt_workspace_id` unset
+- Switches require `config/read` to report `cli_auth_credentials_store` unset or `file` and `forced_chatgpt_workspace_id` unset
+- In both modes, `auth.json` holds the login regardless of the desktop app's `secret_auth_storage` flag
 - Switches hold Codex's exclusive locks, `auth.lock` then `auth.json.lock`, as a sign-in or sign-out commits under the second alone
 - Switches save the active `auth.json` into the outgoing home, then write the incoming file byte for byte
 - Codex refreshes tokens by compare-and-swap on `auth.json`, so a running session keeps its account and never overwrites a switch
-- Codex refreshes outside its file locks, once its access token expires within 5 minutes, or its last refresh is 8 days old where the token states no expiry
-- Codex rereads `auth.json` before a refresh and skips one for another account, so only a refresh begun before the write spends the saved refresh token
-- Codex clients are the user's `codex` processes whose `CODEX_HOME`, or `HOME`'s `.codex`, resolves to the active home, `codex app-server` children of Skydive and IDE extensions included
+- Codex refreshes outside file locks within 5 minutes of access token expiry, or 8 days after its last refresh for tokens without an expiry
+- Codex rereads `auth.json` and skips refresh for another account. Only a refresh begun before the write spends a saved refresh token
+- Codex clients are user-owned `codex` processes with `CODEX_HOME` or `$HOME/.codex` resolving to the active home
+- Clients include `codex app-server` children of Skydive and IDE extensions
 - SkydiveHelper and the ChatGPT for Chrome extension host open no Codex store, as each reaches Codex over a socket
 - Switches saving a login due for refresh refuse while a Codex client runs, naming each pid and terminal, and never signal a client
 - Running sessions keep their account until they restart: CLI sessions on their next start, IDE extensions on a window reload
 - Shared `codex app-server` daemons stop and start around a write only while `daemon version` answers, since `start` starts an absent one
-- Daemons start again with the `featureOverrides` of their `app-server-daemon/settings.json`, since a fresh `start` replaces saved overrides with its own
-- Terminal `codex` sessions use the shared daemon by default, so a switch refuses while the daemon runs beside a `codex` process with a terminal, naming them
+- Daemons restart with `featureOverrides` from `app-server-daemon/settings.json` because `start` replaces saved overrides
+- Terminal `codex` sessions use the shared daemon by default. Relay refuses a switch and names both when a daemon and terminal client run together
 - After a write, `account/read` on the active home must name the incoming account, else the switch fails on its card
 - `codex login` and a sign-out revoke the login their home holds at OpenAI, ending every saved copy, so accounts are added and renewed through Relay
 - Usage reads refused with an internal error ask `account/read` to refresh, and no account beside `requiresOpenaiAuth` marks the login as ended
@@ -143,8 +146,9 @@ Relay drives `agy` through one-shot commands, each inactive account under its ow
 Relay drives `colab` through one-shot commands using standard Google ADC files:
 - Active login reads and writes `$XDG_STATE_HOME/colab/adc.json` (`~/.local/state/colab/adc.json`)
 - Every inactive account keeps its ADC file at `Accounts/<id>/Colab/adc.json`
-- Sign-in runs `gcloud auth application-default login` in a temporary `CLOUDSDK_CONFIG` directory with the `colaboratory` scope and copies the resulting ADC file into the account store
-- `colab --auth adc usage` with `GOOGLE_APPLICATION_CREDENTIALS` pointed at the account's ADC file reports remaining compute units, hourly burn rate, and active assignment count
+- Sign-in runs `gcloud auth application-default login` with scope `colaboratory` in a temporary `CLOUDSDK_CONFIG` directory
+- Relay copies the ADC file into account storage and sets `GOOGLE_APPLICATION_CREDENTIALS` to its path for usage reads
+- `colab --auth adc usage` reports remaining compute units, hourly burn rate and active assignment count
 - `invalid_grant` or `RefreshError` on standard error marks the login as ended
 - Removing the active account deletes the active ADC file without revoking shared Google Cloud grants
 - Relay sends no request to Google and calls no Colab endpoint directly
@@ -167,9 +171,10 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Hidden menus lay out at launch and after each account change, so opening shows a finished window
 - Provider tabs (`TabRow`) list one provider's accounts at a time, and defaults key `provider` holds the selected tab
 - Tab switches keep the tab row and footer in place, replace the cards, and return the scroll position to the top
-- Cards name their provider and plan after the email, and the active one shows an Active badge
+- Cards name their provider and plan after the email and tint the active provider glyph with the system accent
 - Providers without an account show an empty state with Add Account
-- Meters change tone at 80% and 95%, and the status dot shows once the active account passes defaults key `usage.alert` (0.95)
+- Menu and widget meters use the system accent below 90%, yellow from 90% and red at 100%, with lighter tints in dark mode
+- Active accounts show a status dot at the threshold in `usage.alert` (0.95)
 - Tool tip and accessibility value of the status item name the active account with the highest current use, or what needs attention
 - Check All Usage Now (Command-R) and a pull on the cards read usage whatever its age
 - Gauges dim after a failed usage read, a timeout or a reply without rate limits after its second in a row
@@ -179,21 +184,21 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Cards marked for sign-in state the cause: no login, a login the tool ended, or another account
 - Cards marked for sign-in or past sign-in expiry swap the provider glyph for an account symbol that starts browser sign-in
 - Add Account in the footer starts sign-in for the selected provider in one click, available whenever no sign-in runs
-- Sign-in progress, refusal, or confirmation shows beside Add Account and is announced to VoiceOver
+- Sign-in progress, refusal, or confirmation shows beside Add Account
 - Failed switches stay on their card until the menu closes or a later switch succeeds
 - Confirmations name the account added and disappear when dismissed or when the menu closes
 - Sign-ins that end while the menu is closed post a notification, which leaves once the menu opens
 - Exhausted windows schedule a notification for their reset, delivered by macOS whether Relay runs or not
 - Readings that lift a block take its scheduled notification away, and a delivered one stays until the menu opens
-- Notifications name the provider and the window, never an address, and one for an inactive account offers Switch to This Account
+- Silent notifications name the provider and window, never an address. Inactive accounts offer Switch to This Account
 - Clicks on a notification open the menu at its provider
 - Usage widget and Control Center control read `usage.json` in Relay's app group, and their extension reads no provider and no login
-- Relay writes that file after a group of usage reads when what the widget shows changed, with one entry for now and one for each reset or sign-in end to come
+- After each batch of reads, Relay writes changed widget data with an entry for now and one per future reset or sign-in expiry
 - Widgets name services and plans, never an address, and keep their last reading while Relay is closed
 - Control shows the highest use of the active accounts, and a click opens the menu through App Intent Show Usage
 - App intents Switch Account and Check Usage act on the same store, and Spotlight and Siri offer both by account name
 - Account removal uses a confirmation from `OverlayCanvas` and checks that removal is still available after confirmation
-- Card context menus open with Switch to This Account or Sign In and Check Usage Now, then Move Up and Move Down, then Remove Account, then the items of the status item
+- Card menus list Switch to This Account or Sign In, Check Usage Now, Move Up, Move Down, Remove Account, then status item commands
 - Move Up, Move Down, and drags reorder a card among its provider's accounts
 - Status item context menu holds Add Account, Check All Usage Now, Open at Login and Quit Relay
 
@@ -219,6 +224,6 @@ Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<
 - `defaults write app.rasm.relay <key> <value>` sets a key, or environment variable `RELAY_<KEY>` (`RELAY_LOG_LEVEL`) sets it
 - `log.size`, `log.age`, and `log.backups` values take `-int`, and `log.filter` values take `-array`
 - `log.level` and `log.filter` apply while Relay runs
-- `OTEL_EXPORTER_OTLP_ENDPOINT` in the environment or defaults starts the OTLP export of each signal, and `OTEL_<SIGNAL>_EXPORTER` set to `none` leaves one out
-- Defaults set every other `OTEL_*` key swift-otel reads too (headers, protocol, sampler, batch settings), and a variable of the environment wins over its default
+- `OTEL_EXPORTER_OTLP_ENDPOINT` in defaults or environment enables OTLP export for each signal except those with `OTEL_<SIGNAL>_EXPORTER=none`
+- Environment variables override defaults for all `OTEL_*` keys swift-otel reads, including headers, protocol, sampler and batch settings
 - Quitting cancels and awaits account tasks and shuts down Codex with a 5-second timeout, saves accounts, and gracefully shuts down telemetry services

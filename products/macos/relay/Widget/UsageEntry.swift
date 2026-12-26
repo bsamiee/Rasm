@@ -3,20 +3,6 @@ internal import MemberwiseInit
 internal import Security
 public import WidgetKit
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-public enum UsageLevel: Double, CaseIterable, Sendable {
-    case warning = 0.8
-    case critical = 0.95
-
-    init?(_ fraction: Double) {
-        switch Self.allCases.last(where: { level in fraction >= level.rawValue }) {
-        case let level?: self = level
-        case nil: return nil
-        }
-    }
-}
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct UsageEntry: Codable, Equatable, Sendable, TimelineEntry {

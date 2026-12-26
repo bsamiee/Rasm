@@ -33,9 +33,9 @@ internal import UserNotifications
     private let widgets: UsageFile?
 
     init(
-        store: AccountStore, opensAtLogin: Bool = true, loginStatus: SMAppService.Status = .notRegistered, limitAlert: Double = UsageLevel.critical.rawValue,
-        notifications: NotificationDelivery? = nil, widgets: UsageFile? = nil
-    ) { (self.store, self.opensAtLogin, self.loginStatus, self.limitAlert, self.notifications, self.widgets) = (store, opensAtLogin, loginStatus, limitAlert, notifications, widgets) }
+        store: AccountStore, opensAtLogin: Bool = true, loginStatus: SMAppService.Status = .notRegistered, limitAlert: Double? = nil, notifications: NotificationDelivery? = nil,
+        widgets: UsageFile? = nil
+    ) { (self.store, self.opensAtLogin, self.loginStatus, self.limitAlert, self.notifications, self.widgets) = (store, opensAtLogin, loginStatus, limitAlert ?? 0.95, notifications, widgets) }
 
     private var highestUse: (account: AccountModel, fraction: Double)? {
         store.accounts.filter { model in model.isActive && model.usage != nil && !model.usageIsStale }.map { model in (account: model, fraction: model.usedFraction(at: store.signInsCheckedAt)) }.max {
@@ -186,7 +186,7 @@ extension UsageEntry.Account {
 extension AccountNotice {
     fileprivate var content: UNNotificationContent {
         let content = UNMutableNotificationContent()
-        (content.title, content.body, content.sound, content.categoryIdentifier) = (title, body, .default, offersSwitch ? "switch" : "")
+        (content.title, content.body, content.categoryIdentifier) = (title, body, offersSwitch ? "switch" : "")
         content.userInfo = ["account": account.uuidString, "provider": provider.rawValue]
         return content
     }
@@ -217,10 +217,8 @@ nonisolated extension RefreshSchedule.Conditions {
 
 public func runRelay() -> Never {
     let keys = MenuBar.defaultsKeys
-    let (opensAtLogin, limitAlert) = (
-        UserDefaults.standard.object(forKey: keys.opensAtLogin) as? Bool ?? true, UserDefaults.standard.object(forKey: keys.limitAlert) as? Double ?? UsageLevel.critical.rawValue
-    )
-    let notifications = NotificationDelivery()
+    let (opensAtLogin, limitAlert) = (UserDefaults.standard.object(forKey: keys.opensAtLogin) as? Bool ?? true, UserDefaults.standard.object(forKey: keys.limitAlert) as? Double)
+    let notifications = NotificationDelivery(presenting: [.banner, .list], asking: [.alert, .badge, .provisional])
     var app = AppLifecycle(scopes: [MenuBar.self]) {
         [
             MenuBar(

@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import Charts
 internal import Color
+internal import ColorStyles
 public import Foundation
 internal import Interface
 internal import MemberwiseInit
@@ -267,8 +268,6 @@ private struct ActivityMarks: View {
             }
         }
     }
-
-    // --- [AXES]
 
     private func axes(_ chart: some View) -> some View {
         let months = months

@@ -1,4 +1,5 @@
 public import Color
+internal import ColorStyles
 public import CoreFoundation
 public import Foundation
 internal import MemberwiseInit

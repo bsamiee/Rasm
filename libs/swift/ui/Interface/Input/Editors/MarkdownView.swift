@@ -1,5 +1,6 @@
 internal import AppKit
 internal import Color
+internal import ColorStyles
 private import Concurrency
 private import Containers
 public import Foundation

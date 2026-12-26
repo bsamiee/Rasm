@@ -1,16 +1,12 @@
 internal import AppKit
 internal import Color
+internal import ColorStyles
 internal import Foundation
 internal import Observation
 internal import SwiftUI
 private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-@objc private protocol AccessibilityAppearances {
-    @objc(_aquaAppearanceWithAccessibility:) optional func aqua(accessibility: Bool) -> NSAppearance?
-    @objc(_darkAquaAppearanceWithAccessibility:) optional func darkAqua(accessibility: Bool) -> NSAppearance?
-}
 
 final class SystemColors: Hashable, Sendable {
     private let samples: Mutex<[ThemeDocument.Appearance: [SolvedColorScheme.Role: PerceptualColor]]>
@@ -80,27 +76,6 @@ final class SystemColorStore: Observable, Sendable {
 private struct SystemColorHost: ViewModifier { func body(content: Content) -> some View { content.environment(\.systemColors, SystemColorStore.shared.colors) } }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension NSAppearance {
-    static func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> NSAppearance? {
-        let appearances = NSAppearance.self as AnyObject
-        return switch (colorScheme, contrast) {
-        case (.dark, .increased): appearances.darkAqua?(accessibility: true) ?? NSAppearance(named: .accessibilityHighContrastDarkAqua)
-        case (.dark, _): NSAppearance(named: .darkAqua)
-        case (.light, .increased): appearances.aqua?(accessibility: true) ?? NSAppearance(named: .accessibilityHighContrastAqua)
-        case (.light, _): NSAppearance(named: .aqua)
-        @unknown default: NSAppearance(named: .aqua)
-        }
-    }
-}
-
-extension NSColor {
-    func resolvedPerceptualColor(in appearance: NSAppearance) -> PerceptualColor? {
-        var resolved: PerceptualColor?
-        appearance.performAsCurrentDrawingAppearance { resolved = PerceptualColor(cgColor: cgColor) }
-        return resolved
-    }
-}
 
 extension SolvedColorScheme.Role {
     fileprivate var system: NSColor? {
