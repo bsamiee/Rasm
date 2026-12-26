@@ -85,37 +85,41 @@ struct Fleck_cover {
 struct Overlay {
     float3 color = 0.0F;
     float3 path = 0.0F;
-    float hidden = 0.0F;
+    float transmittance = 1.0F;
     float scattered = 0.0F;
     float conducting = 0.0F;
     float index = 0.0F;
     float gloss = 0.0F;
-    float covered = 0.0F;
+    float exposed = 1.0F;
     float3 kept = 1.0F;
     Dual<2> rise;
 
     auto over(const material_constituent below, const float share, const float opacity = 1.0F) const -> Overlay {
-        const float colored = (1.0F - hidden) * share * opacity;
+        const float area = metal::saturate(share);
+        const float absorbed = area * opacity;
+        const float colored = transmittance * absorbed;
         const float turned = colored * below.scattering;
-        const float glossed = (1.0F - covered) * share;
+        const float glossed = exposed * area;
         const float squared = below.roughness * below.roughness;
         return {
             .color = color + colored * float3(below.color) * kept,
             .path = path + turned * float3(below.free_path),
-            .hidden = hidden + colored,
+            .transmittance = transmittance * (1.0F - absorbed),
             .scattered = scattered + turned,
             .conducting = conducting + colored * below.metalness,
             .index = index + glossed * below.ior,
             .gloss = gloss + glossed * squared * squared,
-            .covered = covered + glossed,
+            .exposed = exposed * (1.0F - area),
             .kept = kept,
             .rise = rise
         };
     }
 
-    auto open() const -> bool { return metal::min(hidden, covered) < 1.0F - least_share; }
+    auto open() const -> bool { return transmittance > least_share; }
 
     auto constituent() const -> material_constituent {
+        const float hidden = 1.0F - transmittance;
+        const float covered = 1.0F - exposed;
         return {
             .color = color / hidden,
             .free_path = safe_div(path, float3(scattered)),
@@ -237,10 +241,10 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
             return flecked.over(ground.mineral(below, at.element, at.strain), 1.0F).constituent();
         };
         const material_constituent face = ground.crystallized(ground.clarity > 0.0F ? mingled(read(laguerre_nodes.x), read(laguerre_nodes.y), laguerre_weights.y) : read(0.0F), at.stock);
-        return with<&Overlay::rise>(at.above.over(face, 1.0F), at.above.rise + (1.0F - at.above.covered) * face.relief);
+        return with<&Overlay::rise>(at.above.over(face, 1.0F), at.above.rise + at.above.exposed * face.relief);
     };
     const Overlay whole = rock.above.open() ? grounded() : rock.above;
-    const uint kind = uint(rock.above.hidden > 0.5F);
+    const uint kind = uint(rock.above.transmittance < 0.5F);
     return sawn.with<&Surface_state::surface, &Surface_state::constituent>(surfaced(whole.constituent(), held.surface), kind).raised(whole.rise) >> finish;
 }
 
