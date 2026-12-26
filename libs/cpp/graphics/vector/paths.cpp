@@ -2,13 +2,29 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <numeric>
 #include <ranges>
 #include <span>
 
 namespace {
+
+#pragma clang unsafe_buffer_usage begin
+
+template <typename Item>
+auto records(Item* _Nullable first [[clang::lifetimebound]], std::size_t count, std::size_t offset = 0U) -> std::span<Item> {
+    return count > 0U ? std::span{first + offset, count} : std::span<Item>{};
+}
+
+auto mesh_passes(const vector_paint* _Nullable paints, uint32_t index) -> uint32_t {
+    const auto& paint = paints[index];
+    return paint.kind == vector_paint_kind_mesh ? vector_mesh_rounds(paint.count, paint.columns) : 0U;
+}
+
+#pragma clang unsafe_buffer_usage end
 
 struct Mask_ancestors {
     using value_type = simd_uint2;
@@ -40,7 +56,7 @@ uint32_t vector_distance_rounds(const vector_view view, const vector_totals tota
     const simd_uint2 nearby = simd_min(extent, simd_make_uint2(span, span));
     const uint32_t leaves = nearby.x * nearby.y;
     const uint32_t segments = leaves > 0U && totals.most > totals.segments / leaves ? totals.segments : leaves * totals.most;
-    const auto levels = std::bit_width(std::max(longest, 1U) - 1U);
+    const auto levels = std::bit_width(std::clamp(longest, 1U, uint32_t{vector_grid_limit}) - 1U);
     const auto children = std::ranges::fold_left(std::views::iota(0, levels), 0U, [&](uint32_t before, int level) {
         const auto side = 2U << level;
         const auto across = span / side + 2U;
@@ -50,15 +66,12 @@ uint32_t vector_distance_rounds(const vector_view view, const vector_totals tota
     return 1U + segments / vector_distance_window + (children + segments % vector_distance_window) / vector_distance_window;
 }
 
-#pragma clang unsafe_buffer_usage begin
-
 uint32_t vector_dash_slices(const vector_view view, const vector_shape shape, const vector_stroke* _Nullable const strokes, const float* _Nullable const dashes) {
-    const vector_stroke plain = {};
-    const vector_stroke stroke = shape.stroke != vector_none ? strokes[shape.stroke] : plain;
-    const uint32_t entries = stroke.dash_count < vector_dash_limit ? stroke.dash_count : vector_dash_limit;
+    const vector_stroke stroke = vector_stroke_of(shape, strokes);
+    const uint32_t entries = std::min(stroke.dash_count, uint32_t{vector_dash_limit});
     const uint32_t doubled = (entries & 1U) + 1U;
     const simd_float4 counts = simd_float(simd_make_uint4(doubled, entries * doubled, vector_none / vector_slice_dashes, vector_slice_dashes));
-    const auto pattern = entries > 0U ? std::span{dashes + stroke.first_dash, entries} : std::span<const float>{};
+    const auto pattern = records(dashes, entries, stroke.first_dash);
     const auto period = std::ranges::fold_left(pattern, 0.0F, [&](float before, float length) { return before + (length > 0.0F ? counts.x * length : 0.0F); });
     const float unit = stroke.space == vector_width_space_path ? 1.0F : __builtin_sqrtf(__builtin_fabsf(simd_determinant(vector_shape_matrix(view, shape))));
     const float cycles = period > 0.0F ? (unit * shape.longest_curve + 2.0F * vector_stroke_reach(stroke)) / period + 4.0F : 0.0F;
@@ -68,7 +81,7 @@ uint32_t vector_dash_slices(const vector_view view, const vector_shape shape, co
 }
 
 uint32_t vector_shared_mask(const vector_shape* _Nullable const shapes, const vector_shape shape, const uint32_t count) {
-    const std::span<const vector_shape> layers{shapes, count};
+    const auto layers = records(shapes, count);
     const Mask_ancestors roots{.shapes = layers, .masks = {shape.mask, shape.over < count ? layers[shape.over].mask : vector_none}};
     const auto common = std::ranges::find_if(roots, std::default_sentinel, [](simd_uint2 masks) static { return masks.x == masks.y; });
     return common == std::default_sentinel ? vector_none : (*common).x;
@@ -77,10 +90,10 @@ uint32_t vector_shared_mask(const vector_shape* _Nullable const shapes, const ve
 uint32_t vector_deepest_tile(const vector_view view, const vector_shape* _Nullable const shapes, const vector_placement* _Nullable const placements, uint32_t* _Nullable const changes) {
     const auto grid = vector_tile_grid(view);
     const auto stride = grid.x + 1U;
-    const std::span corners{changes, stride * (grid.y + 1U)};
-    const std::span layers{placements, view.shape_count};
-    const std::span records{shapes, view.shape_count};
-    const auto drawn = [&](uint32_t index) { return records[index].drawn != 0U && layers[index].shown.extent.x > 0U; };
+    const auto corners = records(changes, stride * (grid.y + 1U));
+    const auto layers = records(placements, view.shape_count);
+    const auto entries = records(shapes, view.shape_count);
+    const auto drawn = [&](uint32_t index) { return entries[index].drawn != 0U && layers[index].shown.extent.x > 0U; };
     std::ranges::for_each(std::views::iota(0U, view.shape_count) | std::views::filter(drawn), [&](uint32_t index) {
         const auto first = layers[index].shown.first;
         const auto last = first + layers[index].shown.extent;
@@ -92,7 +105,7 @@ uint32_t vector_deepest_tile(const vector_view view, const vector_shape* _Nullab
     return std::ranges::fold_left(std::views::iota(0U, grid.y), 0U, [&](uint32_t most, uint32_t row) {
         const auto strip = corners.subspan(row * stride, grid.x);
         std::inclusive_scan(strip.begin(), strip.end(), strip.begin());
-        const auto above = corners.subspan((row - (row > 0U)) * stride, row > 0U ? grid.x : 0U);
+        const auto above = row > 0U ? corners.subspan((row - 1U) * stride, grid.x) : std::span<uint32_t>{};
         std::ranges::transform(strip, above, strip.begin(), std::plus{});
         return std::ranges::fold_left(strip, most, [](uint32_t held, uint32_t count) static { return std::max(held, count); });
     });
@@ -100,23 +113,23 @@ uint32_t vector_deepest_tile(const vector_view view, const vector_shape* _Nullab
 
 uint32_t vector_layer_planes(
     const vector_view view, const vector_shape* _Nullable const shapes, const vector_paint* _Nullable const paints, vector_placement* _Nullable const placements, const uint32_t coverage) {
+    const auto entries = records(shapes, view.shape_count);
+    const auto layers = records(placements, view.shape_count);
     return std::ranges::fold_left(std::views::iota(0U, view.shape_count), coverage, [&](uint32_t planes, uint32_t index) {
-        const vector_shape shape = shapes[index];
-        vector_placement* const placement = placements + index;
-        const simd_uint2 extent = vector_tiles_shared(placement->outline, placement->shown).extent;
+        const auto& shape = entries[index];
+        auto& placement = layers[index];
+        const simd_uint2 extent = vector_tiles_shared(placement.outline, placement.shown).extent;
         const uint32_t outline = extent.x * extent.y;
-        const uint32_t shown = placement->shown.extent.x * placement->shown.extent.y;
-        const uint32_t mesh =
-            outline > 0U && shape.paint != vector_none && paints[shape.paint].kind == vector_paint_kind_mesh ? vector_mesh_rounds(paints[shape.paint].count, paints[shape.paint].columns) : 0U;
-        const uint32_t shared = placement->shared_mask == vector_none ? 0U : placements[placement->shared_mask].mask_depth + 1U;
-        const uint32_t upper = shape.over == vector_none ? 0U : placements[shape.over].mask_depth - shared;
-        const uint32_t depth = placement->mask_depth > upper ? placement->mask_depth : upper;
+        const uint32_t shown = placement.shown.extent.x * placement.shown.extent.y;
+        const uint32_t mesh = outline > 0U && shape.paint != vector_none ? mesh_passes(paints, shape.paint) : 0U;
+        const uint32_t shared = placement.shared_mask == vector_none ? 0U : layers[placement.shared_mask].mask_depth + 1U;
+        const uint32_t upper = shape.over == vector_none ? 0U : layers[shape.over].mask_depth - shared;
+        const uint32_t depth = std::max(placement.mask_depth, upper);
         const uint32_t masks = shape.drawn != 0U && shown > 0U && depth > vector_mask_window ? 1U + (depth - 1U) / vector_mask_window : 0U;
         const auto clipped = vector_accumulated(planes, mesh > 0U ? vector_layer_words * outline : 0U);
-        placement->mesh = {.first = planes, .rounds = mesh};
-        placement->masks = {.first = clipped, .rounds = masks};
+        placement.mesh = {.first = planes, .rounds = mesh};
+        placement.masks = {.first = clipped, .rounds = masks};
         return vector_accumulated(clipped, masks > 0U ? vector_layer_words * shown : 0U);
     });
 }
 
-#pragma clang unsafe_buffer_usage end

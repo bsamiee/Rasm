@@ -445,9 +445,13 @@ static inline simd_float3x3 vector_shape_matrix(const vector_view view, const ve
         simd_matrix(simd_make_float3(shape.transform.rows[0], 0.0F), simd_make_float3(shape.transform.rows[1], 0.0F), simd_make_float3(shape.transform.rows[2], 1.0F)));
 }
 
-static inline vector_tile_range vector_outline_tiles(const vector_view view, const vector_shape shape, const vector_stroke* _Nullable const strokes) {
+static inline vector_stroke vector_stroke_of(const vector_shape shape, const vector_stroke* _Nullable const strokes) {
     const vector_stroke plain = {};
-    const vector_stroke stroke = shape.stroke != vector_none ? strokes[shape.stroke] : plain;
+    return shape.stroke != vector_none ? strokes[shape.stroke] : plain;
+}
+
+static inline vector_tile_range vector_outline_tiles(const vector_view view, const vector_shape shape, const vector_stroke* _Nullable const strokes) {
+    const vector_stroke stroke = vector_stroke_of(shape, strokes);
     const float reach = vector_stroke_reach(stroke);
     const float grown = stroke.space == vector_width_space_path ? reach : 0.0F;
     const float margin = reach - grown;
@@ -498,7 +502,7 @@ static inline vector_storage vector_arranged(const vector_view view,
     const vector_tile_range shown = shape.mask < index ? vector_tiles_shared(topped, placements[shape.mask].shown) : topped;
     const uint32_t nested = shape.mask < index ? placements[shape.mask].mask_depth : vector_none;
     const uint32_t mask_depth = shape.mask == vector_none ? 0U : nested == vector_none ? vector_none : nested + 1U;
-    const uint32_t dash_count = shape.stroke != vector_none ? strokes[shape.stroke].dash_count : 0U;
+    const uint32_t dash_count = vector_stroke_of(shape, strokes).dash_count;
     const uint32_t dash_slices = vector_dash_slices(view, shape, strokes, dashes);
     const vector_placement placement = {outline, shown, vector_accumulated(before.tiles, 1U), before.curves, mask_depth, vector_shared_mask(shapes, shape, view.shape_count), {}, {}};
     const vector_storage after = {
