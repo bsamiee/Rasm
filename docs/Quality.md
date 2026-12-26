@@ -241,7 +241,9 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 - `java` fails on any compiler output in place of `-Werror`, which stops class files after one warning and leaves `pmd` rules without types
 - `uv-lock-scripts` syncs each selected script once with `--locked` before `mypy` and `refurb`. `ty` reads the frozen lock
 - `depends` orders fixers alone, as a check-only step waits for each fixer of its files without it
-- Steps reading `node_modules` or `.venv` join `dependent`, which step `dependencies` names to a sandbox where a checkout lacks them
+- Group steps that need installed packages in `dependent`. On Ogden, `dependencies` runs them together in a sandbox when `node_modules` is absent
+- Macs, sandbox workers and calls with `BOATPARTY=1` run the selected steps locally. Use `dev-setup` before a Mac checkout's first run
+- For TypeScript under `infra`, `infra-sdks` generates missing provider SDKs before `oxlint`
 - State a test under `condition`, which waits for a selected file, as `step_condition` starts its process in every run
 - Name in `types` or a Git list what a stock step looks at (`symlink`, `git.staged_files`), as it otherwise starts for every file
 - Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff`), so `hk check` formats last

@@ -9,7 +9,6 @@ display_skip_reasons = List()
 fail_fast = false
 recheck_after_fix = true
 env {
-  ["BOATPARTY"] = "1"
   ["UV_NO_CACHE"] = "false"
 }
 
@@ -29,7 +28,8 @@ local function writes(run: String): CommandSpec = new CommandSpec {
   effect = "write"
 }
 
-local installed = "exec_ok('test -d node_modules -a -d infra/sdks')"
+local macOS = platform.current.operatingSystem.name == "macOS"
+local useCheckout = "(\(macOS) || env('BOATPARTY') != '' || exec_ok('test -d node_modules'))"
 
 // --- [DEPENDENCY_FOLDERS]
 
@@ -42,7 +42,15 @@ local dependent: Mapping<String, Step> = new {
     check_diff = null
   }
 
+  ["infra-sdks"] = new Step {
+    glob = "infra/**/*.ts"
+    condition = "!exec_ok('test -d infra/sdks')"
+    env { ["NX_ENABLED_PLUGINS"] = "pulumi" }
+    check = writes("nx codegen @rasm/infra")
+  }
+
   ["oxlint"] = (Builtins.ox_lint) {
+    depends = "infra-sdks"
     local lint = "oxlint --config oxlint.config.ts --format stylish --no-error-on-unmatched-pattern"
     check = reads("\(lint) {{files}}")
     fix = writes("\(lint) --fix {{files}}")
@@ -142,7 +150,9 @@ local configured: Mapping<String, Step> = new {
   local cFamily = "c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp"
 
   for (name, step in dependent) {
-    [name] = (step) { condition = installed }
+    [name] = (step) {
+      condition = List(useCheckout, step.condition).filter((clause) -> clause != null).join(" && ")
+    }
   }
 
   // --- [FILES]
@@ -297,7 +307,7 @@ local configured: Mapping<String, Step> = new {
 
   local function standaloneClang(pattern: String, flags: String): Step = new Step {
     local sdk =
-      if (platform.current.operatingSystem.name == "macOS")
+      if (macOS)
         #"--extra-arg="-isysroot$(xcrun --sdk macosx --show-sdk-path)" --extra-arg="-resource-dir=$(xcrun --sdk macosx clang -print-resource-dir)""#
       else
         ""
@@ -343,7 +353,7 @@ local configured: Mapping<String, Step> = new {
   local swiftlint =
     "swiftlint lint --quiet --force-exclude --config .config/swiftlint.yml --cache-path .cache/.build/swiftlint"
 
-  when (platform.current.operatingSystem.name == "macOS") {
+  when (macOS) {
     ["clang-tidy-sdk"] = standaloneClang("libs/typescript/macos/darwin/sdk.cpp", "")
 
     ["clang-tidy-templates"] =
@@ -391,7 +401,7 @@ local configured: Mapping<String, Step> = new {
         .values
         .flatMap((step) -> if (step.glob is List) step.glob else List(step.glob))
         .distinct
-    condition = "!\(installed)"
+    condition = "!\(useCheckout)"
     exclusive = true
     local nested =
       "navgan run hk check \(dependent.toMap().keys.map((name) -> "--step \(name)").join(" "))"
@@ -404,6 +414,7 @@ local configured: Mapping<String, Step> = new {
 
 hooks {
   ["check"] {
+    env { ["BOATPARTY"] = "1" }
     fix = true
     steps = configured
   }

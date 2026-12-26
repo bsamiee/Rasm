@@ -14,7 +14,7 @@ Navgan runs commands from a Git checkout on Boat. It transfers the working tree,
 |  [06]   | Other systems             | [Forge run-on](https://github.com/bsamiee/Parametric_Forge/blob/main/modules/dev/run-on.nix)                               |
 |  [07]   | Runner labels             | [Delivery workflows](Workflows.md) read `CI_RUNNERS` from Forge's inventory                                                |
 
-Forge installs `navgan` and links selected programs to it. Each checkout's flake supplies its toolchain and generated `boatparty.toml`. Machine settings live in `~/.config/boatparty/account.toml`.
+Forge installs `navgan` and links selected programs to it. Each checkout's flake supplies its toolchain and generated `navgan.toml`. Machine settings live in `~/.config/boatparty/account.toml`.
 
 ## [02]-[COMMANDS]
 
@@ -25,7 +25,7 @@ Build with `nx build navgan --configuration=release`. The `dist_fat_lto` profile
 |  [01]   | `navgan start`                                | Wait for this checkout's sandbox and its SSH connection                                       |
 |  [02]   | `navgan run`                                  | Synchronize the Git working tree                                                              |
 |  [03]   | `navgan run nx build <project>`               | Synchronize and run the words through `[run] script`                                         |
-|  [04]   | `navgan run -- <program> <arg>`                | Run one quoted argument list. Use `--sh` for a shell expression                               |
+|  [04]   | `navgan run -- <program> <arg>`               | Run a quoted argument list without the project's script                             |
 |  [05]   | `navgan run --commit <rev> -- <program>`       | Run a commit on a spare. Keep its changes as a patch in the caller's Git directory              |
 |  [06]   | `navgan serve --forward auto:5173 nx serve …`  | Run a long-lived command with a local forward on a free port                                  |
 |  [07]   | `navgan fetch <path> [<destination>]`          | Copy a sandbox file or directory without synchronizing first                                  |
@@ -33,7 +33,8 @@ Build with `nx build navgan --configuration=release`. The `dist_fat_lto` profile
 |  [09]   | `navgan release`                              | Let another checkout use this checkout's sandbox                                              |
 |  [10]   | `navgan rm [<member>]`                         | Delete a sandbox. Use `--base` to delete the saved base                                         |
 
-- Put engine options before the program's first word. `run --commit` uses the definition at that commit when present and the current checkout's otherwise.
+- Put engine options before the program. `run --commit` reads the selected commit’s definition when present and the checkout’s otherwise.
+- Use `navgan run sh -c '<line>'` for shell commands that need project tools. `navgan run --sh '<line>'` skips the project's script.
 - `serve --forward [BIND:]LOCAL:REMOTE` reaches the sandbox and defaults to both loopback addresses where available. `--reverse [BIND:]REMOTE:LOCAL` reaches the caller and defaults to `127.0.0.1` in the sandbox.
 - `serve --expose <port>` reports a Boat URL. Bind the service to all interfaces, or to loopback when called with `--localhost`.
 - `serve --ready-port <port>` reports when the port is listening. An automatic local forward uses its remote port for readiness by default.
@@ -44,13 +45,14 @@ Build with `nx build navgan --configuration=release`. The `dist_fat_lto` profile
 
 ### [02.1]-[LINKED_PROGRAMS]
 
-Forge puts links before the real tools on `PATH`. A linked call reaches a sandbox when its Git root holds `boatparty.toml`, the account names a machine, and the caller has a terminal stream or `BOATPARTY_ROUTE`. Forge supplies that variable to agent harnesses. When a call falls through, it resolves the next executable, skipping links to the engine.
+Forge puts links before the real tools on `PATH`. A linked call reaches a sandbox when its Git root holds `navgan.toml`, the account names a machine, and the caller has a terminal stream or `BOATPARTY_ROUTE`. Forge supplies that variable to agent harnesses. When a call falls through, it resolves the next executable, skipping links to the engine.
 
 - `devSandbox.programs` names repository tools such as `nx` and `vitest`. Forge derives toolchain drivers and checkers from the shell and its installed packages.
 - `devSandbox.drivers` defaults to enabled on Linux. Macs keep local toolchain drivers for their own targets.
 - Forge generates `[run] local` prefixes for toolchain operations such as `cargo fmt`, `uv lock` and `nx show`. These run on the caller when there is a next executable on `PATH`, and go to the sandbox otherwise.
 - Calls already inside a sandbox, or with `BOATPARTY` set, use the real program. The editor wrappers remove linked directories so language servers stay local.
-- `hk` runs on the caller. Its [configuration](../.config/hk.pkl) sends dependency-backed steps together when local dependencies or generated SDKs are absent.
+- On a fresh Ogden checkout, [hk](../.config/hk.pkl) groups the steps that need installed packages into one sandbox command.
+- Macs and calls with `BOATPARTY=1` run those steps locally. Only TypeScript in `infra` needs the generated provider SDKs.
 - `bash`, `git`, `nix`, `sh` and `ssh` resolve locally. Nix-supplied formatters such as `rustfmt` and `clang-format` stay on the caller.
 - `[run] own` keeps commands such as Docker on the checkout's sandbox. A shared call can use the sandbox while a command holds it, without synchronizing over that command's files.
 - When a linked command starts listening on a TCP port, the engine attempts to forward it to the caller's loopback address and shares the sandbox with compatible calls.
@@ -75,7 +77,7 @@ Sandboxes are Linux x86-64. Run GPU timings, Xcode builds and native Mac integra
 
 ### [03.1]-[PROJECT]
 
-For a standalone Git project, put its identity in `boatparty.toml` at the checkout root, create an initial commit and supply Boat access. An explicit `run` can use the account defaults without an account file.
+For a standalone Git project, put its identity in `navgan.toml` at the checkout root, create an initial commit and supply Boat access. An explicit `run` can use the account defaults without an account file.
 
 ```toml
 project.name = "example"
@@ -99,7 +101,7 @@ The name uses lowercase ASCII letters, digits and hyphens, begins with a letter 
 - The runner starts services whose readiness checks fail and waits for them to pass. `status` can report running and ready states for services in the last recorded command specification.
 - `[run.env]` sets variables for preparation and commands. `pass_env` forwards named caller variables or names matching a trailing `*`. A cache variable set only on the caller stays there.
 
-In Rasm, change `devSandbox.definition` for repository settings. Shell entry generates the ignored `boatparty.toml` link and the program links. Forge prepends boot and toolchain setup steps, merges the repository's overrides and takes lockfiles, cache paths and build folders from the toolchains that own them. For example, a changed lockfile reruns its own installation step.
+In Rasm, edit [`devSandbox.definition`](../.config/nix/shells.nix) for repository settings. Forge combines them with the toolchains' setup steps, lockfiles, cache paths and build folders. Shell entry links the result as `navgan.toml` in the checkout root. Git ignores the link because the flake and its locked inputs own the contents. Run `flakenv exec --current -- navgan status` to refresh the link and read the project after a pin change.
 
 Rasm requests full history for Nx and keeps sparse assets and generated SDK preparation in its own definition. The `store` step mounts the Nix image when a base supplies one, `nix` installs Nix for the sandbox user, and `tools` realizes the shell by its store path. A toolchain change can update that closure without rerunning every dependency installation. Forge resolves `XDG_CACHE_HOME` references when it generates `[run.env]` so alphabetical export cannot leave dependent paths empty.
 
