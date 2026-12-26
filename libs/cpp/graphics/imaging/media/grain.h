@@ -92,7 +92,7 @@ struct Crystal_lattice {
     }
 };
 
-static inline auto film_grain(const Film_crystals film, const float3 dye, const uint2 at, const Film_grain grain) -> metal::float3x3 {
+[[gnu::always_inline]] static inline auto film_grain(const Film_crystals film, const float3 dye, const uint2 at, const Film_grain grain) -> metal::float3x3 {
     constexpr float resolved = 2.0F;
     const uint field = seeded(grain.seed);
     const float pixel = grain.format.pixel;

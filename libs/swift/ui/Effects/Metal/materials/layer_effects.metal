@@ -25,7 +25,7 @@ static inline auto glow_share(const float distance, const float radius) -> float
 }
 
 template <typename Shape, typename Ink>
-static inline auto styled(const shader_layer_styles styles, const float4 base, const Shape shape, const Ink ink) -> float4 {
+[[gnu::always_inline]] static inline auto styled(const shader_layer_styles styles, const float4 base, const Shape shape, const Ink ink) -> float4 {
     const auto enabled = [&](const uint flags) { return (uint(styles.flags) & flags) != 0U; };
     const auto layer = [&](const shader_layer_effect_flags flag, const uint color, const float power, const auto share) {
         return enabled(flag) ? ink(color) * coverage_falloff(metal::saturate(share()), power) : float4(0.0F);
@@ -106,7 +106,7 @@ struct Sampled_shape {
 struct Layer_styles {
     shader_layer_styles record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         return at.site.shown(styled(record, at.site.linear(at.center()), Sampled_shape{at, record.taps}, [&](const uint name) { return at.site.linear(at.site.colors[name]); }));
     }
 };

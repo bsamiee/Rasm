@@ -159,20 +159,20 @@ static inline auto bolt_corona(const Field_sample stroke, const float reach) -> 
     return stroke.width > 0.0F && reach > 0.0F ? stroke.width / (stroke.width + away) * metal::fast::exp(-away / reach) : 0.0F;
 }
 
-static inline auto shape_coverages(const Shape_layer style, const Field_sample shape, const float growth) -> float2 {
+[[gnu::always_inline]] static inline auto shape_coverages(const Shape_layer style, const Field_sample shape, const float growth) -> float2 {
     const auto coverage = [&](const float offset) { return field_coverage(shape, offset + growth, style.band); };
     const float fill = coverage(0.0F);
     const float inner = style.outline_offset == 0.0F ? fill : coverage(style.outline_offset);
     return float2(fill, style.outline_width > 0.0F ? coverage(style.outline_offset + style.outline_width) - inner : 0.0F);
 }
 
-static inline auto shape_banded(const Shape_layer style, const Field_sample shape) -> bool {
+[[gnu::always_inline]] static inline auto shape_banded(const Shape_layer style, const Field_sample shape) -> bool {
     const float margin = metal::abs(style.roughness) + style.band * 0.5F;
     const float outer = style.outline_offset + style.outline_width;
     return style.roughness != 0.0F && shape.distance >= metal::min(style.outline_offset, 0.0F) - margin && shape.distance <= metal::max(outer, 0.0F) + margin;
 }
 
-static inline auto shape_coverages(const Shape_layer style, const Field_sample field, const float2 point, const uint key, const float pixel = 0.0F) -> float2 {
+[[gnu::always_inline]] static inline auto shape_coverages(const Shape_layer style, const Field_sample field, const float2 point, const uint key, const float pixel = 0.0F) -> float2 {
     const Field_sample shape = style.inverted != 0U ? field_inverted(field) : field;
     const auto gated = [&] {
         const float frequency = style.roughness_frequency;

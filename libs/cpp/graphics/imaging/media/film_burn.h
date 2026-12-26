@@ -163,13 +163,13 @@ struct Film_heat {
     float given;
     float variance;
 
-    static auto of(const Film_burn burn) -> Film_heat {
+    [[gnu::always_inline]] static auto of(const Film_burn burn) -> Film_heat {
         const float held = burn.cooling > 0.0F ? (1.0F - metal::exp(-burn.cooling * burn.seconds)) / burn.cooling : burn.seconds;
         const float variance = burn.beam * burn.beam + burn.spreading * burn.spreading * held;
         return {burn, seeded(burn.seed), burn.heating * held * burn.beam * burn.beam / variance, variance};
     }
 
-    auto operator()(const float2 at, const float taken) const -> float {
+    [[gnu::always_inline]] auto operator()(const float2 at, const float taken) const -> float {
         const auto drawn = [&](const float finer, const uint stream) { return gradient_noise(finer * at / burn.tongues, branch(field, stream)); };
         const float uneven = drawn(1.0F, 0U) + 0.5F * drawn(2.3F, 1U) + 0.3F * drawn(6.1F, 2U);
         return given * metal::exp(-0.5F * metal::dot(at, at) / variance) * metal::max(1.0F + 1.6F * burn.unevenness * uneven, 0.0F) * metal::mix(1.0F, taken, burn.absorption);
@@ -201,9 +201,9 @@ struct Foam {
     float2 lift;
 };
 
-static inline auto foam(const Film_heat heat, const float2 at, const float reached, const float packed, const float2 pull, const float focus) -> Foam {
+[[gnu::always_inline]] static inline auto foam(const thread Film_heat& heat, const float2 at, const float reached, const float packed, const float2 pull, const float focus) -> Foam {
     constexpr uint scales = 3U;
-    const Film_burn burn = heat.burn;
+    const thread Film_burn& burn = heat.burn;
     const float pixel = burn.format.pixel;
     const auto stretched = [&](const float2 apart) { return apart - pull * metal::dot(apart, pull); };
     return fold(Steps<scales>(), Foam{0.0F, 0.0F, 0.0F, float2(0.0F)}, [&](const uint scale, const Foam held) {
@@ -238,7 +238,7 @@ static inline auto foam(const Film_heat heat, const float2 at, const float reach
 }
 
 template <typename Picture>
-static inline auto burned(const Picture picture, const uint2 texel, const Film_burn burn) -> float4 {
+[[gnu::always_inline]] static inline auto burned(const Picture picture, const uint2 texel, const Film_burn burn) -> float4 {
     constexpr uint taps = 12U;
     const Film_heat heat = Film_heat::of(burn);
     const float pixel = burn.format.pixel;

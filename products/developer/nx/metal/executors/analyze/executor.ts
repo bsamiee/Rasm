@@ -29,6 +29,7 @@ const Group = Schema.Struct({
     units: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Workspace-relative .metal translation units to compile and analyze' }),
     includes: executor.withDefault(Schema.Array(Schema.String), [], 'Workspace-relative include search directories passed as -I'),
     pkgConfig: executor.withDefault(Schema.Array(Schema.NonEmptyString), [], 'pkg-config modules supplying system header and framework search paths'),
+    options: executor.withDefault(Schema.Array(Schema.NonEmptyString), [], 'Additional Metal compiler options derived from owning build targets'),
 });
 const Findings = Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.String, headroom: Schema.Finite }));
 
@@ -64,7 +65,7 @@ const analysis = Effect.fnUntraced(function* (root: string) {
     const inspected = Effect.fnUntraced(function* (unit: string, instructions: number, at: string) {
         const air = yield* xcrun(['metal-opt', '-S', at, '-o', '-']);
         const counted = yield* xcrun(['metal-opt', ...Air.counting], { stdin: Stream.encodeText(Stream.make(Air.native(air.stdout))) });
-        const { recursive, excess } = Air.inspect(counted.stdout, counted.stderr, instructions);
+        const { recursive, excess, oversized } = Air.inspect(counted.stdout, counted.stderr, instructions);
         const place = ({ path = unit, line = '1' }: { readonly path?: string | undefined; readonly line?: string | undefined }) => `${relative(root, resolve(root, path))}:${line}:1: error:`;
         const refused = [
             ...recursive.map((held) => ({ key: `${place(held)} recursion`, text: `${place(held)} recursion survives compilation and can exceed maxCallStackDepth. Return a scalar or vector from the fold or move the final transformation into its terminal branch.\n`, headroom: 0 })),
@@ -73,6 +74,13 @@ const analysis = Effect.fnUntraced(function* (root: string) {
                 text: `${place(held)} one thread can run ${held.instructions.toLocaleString('en-US')} instructions in ${held.rounds.toLocaleString('en-US')} rounds here and ${held.entry.instructions.toLocaleString('en-US')} in all of ${held.entry.name}, while one display refresh fits ${instructions.toLocaleString('en-US')}. End the count at a constant with an integer min, or split the work over dispatches.\n`,
                 headroom: instructions / held.entry.instructions,
             })),
+            ...oversized.map((held) => {
+                const overParameters = held.parameters > Air.valueLimit;
+                const direction = [...(overParameters ? [`passes ${held.parameters} bytes`] : []), ...(held.returned > Air.valueLimit ? [`returns ${held.returned} bytes`] : [])].join(' and ');
+                const replacement = overParameters ? 'Pass large structs by `const thread T&` or `thread T&`, or inline the helper.' : 'Write large results through a `thread T&` parameter or inline the helper.';
+                const heading = place(held);
+                return { key: `${heading} by-value`, text: `${heading} out-of-line call ${direction} by value, past the ${Air.valueLimit}-byte Metal ABI limit where Apple's GPU backend corrupts fields. ${replacement}\n`, headroom: Air.valueLimit / Math.max(held.parameters, held.returned) };
+            }),
         ];
         const broken = [air, counted].find(failed);
         return { started: 0, text: yield* encodeFindings(broken === undefined ? refused : diagnosed(root, unit, { text: broken.stderr, failed: true })), failed: broken !== undefined, files: broken === undefined ? Option.some([]) : Option.none() };
@@ -107,7 +115,7 @@ const analyzeExecutor = executor.batch(
         also: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Shell command each round of owners runs in the checkout, its findings handed out with the others' }),
     }).annotate({
         description:
-            'Compiles shaders whose files changed, checks the LLVM AIR of those that compile for recursion and instruction limits, then runs Metal static analysis over them. Workspace-relative files or folders after the target select the shaders below them, or else the shaders that include a file there, and a header named is compiled by itself too',
+            'Compiles shaders whose files changed, checks the LLVM AIR of those that compile for recursion, instruction limits, and oversized out-of-line by-value calls, then runs Metal static analysis over them. Workspace-relative files or folders after the target select the shaders below them, or else the shaders that include a file there, and a header named is compiled by itself too',
     }),
     (batch, { root }) =>
         Effect.gen(function* () {
@@ -124,8 +132,8 @@ const analyzeExecutor = executor.batch(
             const packages = new Map(yield* Effect.forEach(Array.dedupe(batch.flatMap(({ options }) => options.groups.flatMap(Struct.get('pkgConfig')))), packageOptions, each));
             const target = Array.fromNullishOr(process.env['MACOSX_DEPLOYMENT_TARGET']).map((version) => `-mmacosx-version-min=${version}`);
             const shaders = batch.flatMap(({ id, options: { config, groups, instructions } }) =>
-                groups.flatMap(({ units, includes, pkgConfig }) => {
-                    const words = ['--config', config, ...target, ...includes.map((at) => `-I${at}`), ...pkgConfig.flatMap((name) => packages.get(name) ?? [])];
+                groups.flatMap(({ units, includes, pkgConfig, options }) => {
+                    const words = ['--config', config, ...target, ...options, ...includes.map((at) => `-I${at}`), ...pkgConfig.flatMap((name) => packages.get(name) ?? [])];
                     return units.map((unit) => ({ id, unit, instructions, includes, words }));
                 }),
             );

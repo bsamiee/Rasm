@@ -25,7 +25,7 @@ struct Merged_shape {
 };
 
 template <typename Material>
-static inline auto merged(const Site at, const shader_control_merge record, const Material material) -> Merged_shape {
+[[gnu::always_inline]] static inline auto merged(const Site at, const shader_control_merge record, const Material material) -> Merged_shape {
     const device shader_merge_region* const regions = at.items<shader_merge_region>();
     const float2 point = at.position - at.bounds.xy;
     const float farthest = metal::max(record.rim, at.pixel) + 3.0F * record.radius;
@@ -49,7 +49,7 @@ static inline auto merged(const Site at, const shader_control_merge record, cons
 }
 
 template <typename Material>
-static inline auto merged_control(const Site at, const shader_control_merge record, const Material material) -> half4 {
+[[gnu::always_inline]] static inline auto merged_control(const Site at, const shader_control_merge record, const Material material) -> half4 {
     const Merged_shape shape = merged(at, record, material);
     const float4 base = at.linear(at.color);
     const auto lit = [&] {
@@ -78,7 +78,7 @@ struct Control_merge {
 struct Content_merge {
     shader_control_merge record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
         const float2 local = site.position - site.bounds.xy;
         const auto material = [&](const uint index, const Field_contour contour) {
@@ -108,7 +108,7 @@ struct Pointer_light {
 struct Contrast_veil {
     shader_contrast_veil record;
 
-    auto luminance(const Layer_site at, const half4 center) const -> float {
+    [[gnu::always_inline]] auto luminance(const Layer_site at, const half4 center) const -> float {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const float2 blur = float2(record.blur, 0.0F);
         const auto mapped = [&] {
@@ -135,7 +135,7 @@ struct Contrast_veil {
         return background > record.dark && background < record.light ? veil() : current;
     }
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const auto shade = [&] {
             const half4 center = at.center();
             return record.limit > 0.0F ? veiled(at.site, center, luminance(at, center)) : center;
@@ -161,7 +161,7 @@ struct Spotlight {
         return at.shown(blend_normal_premul(dimmed, premultiply(record.rim_color, rim)));
     }
 
-    auto operator()(const Layer_site source) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site source) const -> half4 {
         const Site at = source;
         const half4 original = source.center();
         return swiftui_contains(at.position, at.bounds) && (record.dim.a > 0.0F || record.rim_color.a > 0.0F || record.desaturation > 0.0F) ? shade(at, original) : original;
@@ -237,7 +237,7 @@ struct Voice_orb {
 struct Pixel_loupe {
     shader_pixel_loupe record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
         const float pixel = site.pixel;
         const float2 local = site.position - site.bounds.xy;

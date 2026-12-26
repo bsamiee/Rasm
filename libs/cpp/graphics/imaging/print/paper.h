@@ -236,7 +236,7 @@ static inline auto swell(const float2 point, const float2 size, const float angl
 
 // --- [CREASES]
 
-static inline auto creased(const Creased_sheet sheet, const Paper_fold crease, const float relaxation, const float fibers) -> Creased_sheet {
+[[gnu::always_inline]] static inline auto creased(const thread Creased_sheet& sheet, const Paper_fold crease, const float relaxation, const float fibers) -> Creased_sheet {
     const float2 along = bearing(crease.angle);
     const float2 normal(-along.y, along.x);
     const Dual<2> distance = (sheet.across - Dual<2>(crease.through.x)) * Dual<2>(normal.x) + (sheet.down - Dual<2>(crease.through.y)) * Dual<2>(normal.y);
@@ -296,7 +296,7 @@ static inline auto fluted(const Paper_flutes flutes, const float2 point) -> Dual
 
 // --- [LOSS]
 
-static inline auto edge_depths(const Paper_sheet sheet, const float2 point) -> float4 {
+[[gnu::always_inline]] static inline auto edge_depths(const Paper_sheet sheet, const float2 point) -> float4 {
     const float2 half_size = 0.5F * float2(sheet.size);
     return float4(point + half_size, half_size - point);
 }
@@ -340,15 +340,16 @@ static inline auto stained(const Paper_age age, const float2 point, const float 
     return level > 0.0F ? age.stain_depth + age.tide * tide_mark(level * age.stain_size, age.tide_width) : 0.0F;
 }
 
-static inline auto sheet_form(const Paper_sheet sheet, const float relaxation, const float tooth_size, const float2 point, const float texel) -> Sheet_form {
+[[gnu::always_inline]] static inline auto sheet_form(const Paper_sheet sheet, const float relaxation, const float tooth_size, const float2 point, const float texel) -> Sheet_form {
     const uint field = pcg(uint3(sheet.seed, 1U, 0U)).x;
     const float fibers = gradient_noise(point / tooth_size, branch(field, 0U)) / noise_deviation * noise_visibility(texel / tooth_size);
     const float strands = roughened(point, 12.0F * tooth_size, texel, branch(field, 1U));
     const float torn_strands = fibers + strands;
     const Creased_sheet flat{Dual<2>::variable(point.x, 0), Dual<2>::variable(point.y, 1), 1.0F, 0.0F, float2(0.0F), 0.0F};
-    const Creased_sheet folded =
-        fold(Steps<paper_limit_folds>(sheet.fold_count), flat, [&](const uint index, const Creased_sheet held) { return creased(held, sheet.folds[index], relaxation, torn_strands); });
-    const Creased_sheet crushed = fold(Steps<paper_limit_creases>(sheet.crumple.creases), folded, [&](const uint index, const Creased_sheet held) {
+    const Creased_sheet folded = fold(Steps<paper_limit_folds>(sheet.fold_count), flat, [&](const uint index, const thread Creased_sheet& held) __attribute__((always_inline)) {
+        return creased(held, sheet.folds[index], relaxation, torn_strands);
+    });
+    const Creased_sheet crushed = fold(Steps<paper_limit_creases>(sheet.crumple.creases), folded, [&](const uint index, const thread Creased_sheet& held) __attribute__((always_inline)) {
         return creased(held, crumpled(sheet.crumple, float2(sheet.size), index), relaxation, torn_strands);
     });
     const Dual<2> height = crushed.height + waved(sheet.swells, point, branch(field, 2U)) + waved(sheet.wrinkles, point, branch(field, 3U)) + fluted(sheet.flutes, point);

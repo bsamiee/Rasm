@@ -86,5 +86,7 @@ template <typename Table>
     return ink.a > 0.0F && thinned > 0.0F ? lit() : color;
 }
 
-inline auto cloud_picture_applied(const float4 color, const float2 pixel, const Cloud_picture cloud) -> float4 { return cloud_picture_from(color, pixel, cloud, cloud.colors, cloud.glow); }
+[[gnu::always_inline]] inline auto cloud_picture_applied(const float4 color, const float2 pixel, const Cloud_picture cloud) -> float4 {
+    return cloud_picture_from(color, pixel, cloud, cloud.colors, cloud.glow);
+}
 #endif

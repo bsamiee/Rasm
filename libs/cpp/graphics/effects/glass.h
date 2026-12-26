@@ -192,7 +192,7 @@ struct Glass {
     metal::array<float4, 4> inks;
 
     template <typename Content>
-    auto operator()(const Glass_form form, const float2 position, const float pixel, const Content content) const -> Lit_matter {
+    [[gnu::always_inline]] auto operator()(const Glass_form form, const float2 position, const float pixel, const Content content) const -> Lit_matter {
         constexpr float3 back(0.0F, 0.0F, 1.0F);
         const float3 normal = form.surface.normal;
         const float index = held.lens.reference();
@@ -251,7 +251,7 @@ static inline auto beveled(const Field_contour contour, const float bezel, const
 
 // --- [RIBS]
 
-static inline auto rib_footprint(const shader_fluted_glass glass, const float phase, const float footprint) -> float2 {
+[[gnu::always_inline]] static inline auto rib_footprint(const shader_fluted_glass glass, const float phase, const float footprint) -> float2 {
     const float width = 0.5F * glass.shoulder;
     const float2 mean(0.0F, metal::mix(1.0F - width, 2.0F / 3.0F, glass.crown));
     const auto interval = [&](const float start, const float length) {

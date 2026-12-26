@@ -26,7 +26,7 @@ struct Flare_colors {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto spread_source(const Layer_site at, const shader_light_source source, const float2 position) -> float3 {
+[[gnu::always_inline]] static inline auto spread_source(const Layer_site at, const shader_light_source source, const float2 position) -> float3 {
     const half4 tap = at.clamped(position);
     return covered(source.coverage, with<&Site::position>(at.site, position), [&] { return tap; }) * source.bright(at.site.linear(tap));
 }
@@ -34,7 +34,7 @@ static inline auto spread_source(const Layer_site at, const shader_light_source 
 struct Light_spread {
     shader_light_spread record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const float3 shares(record.shares);
         const auto layer = [&](const float share) {
             const float radius = record.radius * share;
@@ -74,7 +74,7 @@ struct Lens_flare {
 struct God_rays {
     shader_god_rays record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const auto lit = [&] {
             const auto tap = [&](const float2 position) {
                 const float2 point = at.site.bounds.xy + position;
@@ -90,7 +90,7 @@ struct God_rays {
 struct Rim_light {
     shader_rim_light record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const half4 center = at.center();
         const auto rimmed = [&] {
             const float2 fall = -central_difference([&](const float2 offset) { return float(at.tap(offset).a); }, float2(0.0F), record.width);
@@ -119,7 +119,7 @@ struct Backlit_tile {
 struct Gathered_light {
     shader_gathered_light record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const float4 base = at.site.linear(at.center());
         const float threshold = record.relative * metal::max3(base.r, base.g, base.b);
         const float2 start = pixel_bearing(at.site.position, at.site.pixel);

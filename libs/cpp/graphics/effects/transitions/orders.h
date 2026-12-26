@@ -132,7 +132,7 @@ struct Order_field {
     float step;
     uint seed;
 
-    static auto of(const shader_order& order, const uint seed, const Transition_location at, const Pictures& pictures) -> Order_field {
+    [[gnu::always_inline]] static auto of(const shader_order& order, const uint seed, const Transition_location at, const Pictures& pictures) -> Order_field {
         const float2 half_size = at.half_size();
         const float2 origin = (2.0F * order.center - 1.0F) * half_size;
         const float2 half_piece(1.0F, order.hexagonal != 0U ? 0.5F / hexagon_row : 1.0F);
@@ -409,12 +409,12 @@ struct Ordered {
 };
 
 template <typename Pictures>
-inline auto shader_order_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+[[gnu::always_inline]] inline auto shader_order_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     return Ordered<Pictures>::of(*this, at, pictures)(at);
 }
 
 template <typename Shots, typename Pictures>
-inline auto shader_order_transition::exposed(const Shots shots, const Pictures pictures) const -> metal::float2x4 {
+[[gnu::always_inline]] inline auto shader_order_transition::exposed(const Shots shots, const Pictures pictures) const -> metal::float2x4 {
     return shots.gathered(Ordered<Pictures>::of(*this, shots.at, pictures));
 }
 

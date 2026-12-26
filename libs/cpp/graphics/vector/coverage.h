@@ -221,7 +221,7 @@ struct Shape_outlines {
     }
 
     template <uint Most, uint Depth>
-    auto counted(const vector_tile tile, const float2 pixel) const -> Winding_counts<Depth> {
+    [[gnu::always_inline]] auto counted(const vector_tile tile, const float2 pixel) const -> Winding_counts<Depth> {
         Winding_counts<Depth> counts{{}, tile.backdrop};
         over_segments<Most>(tile, 0U, [&](const vector_segment segment, const uint) { return (counts.add(Pixel_segment(segment, pixel)), 0U); });
         return counts;

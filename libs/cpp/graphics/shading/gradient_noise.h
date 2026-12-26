@@ -196,7 +196,7 @@ template <int Rank, bool Tiled = false>
 }
 
 static inline auto gradient_noise(const uint seed) {
-    return field_of([](const auto at) {
+    return field_of([](const auto at) __attribute__((always_inline)) {
         constexpr int rank = decltype(at)::rank;
         const Spectrum spectrum{0.0F, noise_deviation * noise_deviation, lattice_quadratures[rank - 1].width, lattice_quadratures[rank - 1].falloff};
         return at.resolved(spectrum,
@@ -221,7 +221,7 @@ static inline auto noise_visibility(const float span) -> float { return 1.0F - m
 // --- [IMPULSES]
 
 template <int Rank, uint Most, typename T, typename At, typename Emit>
-static inline auto splatted(const T initial, const At at, const Steps<Most> impulses, const Emit emit) -> T {
+[[gnu::always_inline]] static inline auto splatted(const T initial, const At at, const Steps<Most> impulses, const Emit emit) -> T {
     constexpr int L = At::lanes;
     constexpr uint cells = uint(Rank > 1 ? 9 : 3) * uint(Rank > 2 ? 3 : 1) * uint(Rank > 3 ? 3 : 1);
     constexpr uint crowd = 20U;

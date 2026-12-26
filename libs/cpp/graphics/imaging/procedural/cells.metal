@@ -95,7 +95,7 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
     const Mosaic_frame frame{parameters.pitch / pixels};
     const int2 cell = frame.origin(texture_extent(output)) + int2(position);
     const Cells<Minkowski_norm> cells{{voronoi.exponent}, voronoi.randomness, 0.0F};
-    const auto found = [&, field = seeded(parameters.seed)](const float2 at) { return cells(placed(at).branched(field)); };
+    const auto found = [&, field = seeded(parameters.seed)](const float2 at) __attribute__((always_inline)) { return cells(placed(at).branched(field)); };
     const float2 middle = float2(cell) + 0.5F;
     const float2 site = middle + found(middle).site(int2(0)).from;
     const float reach = voronoi.randomness == 0.0F ? 0.5F : 0.5F * (1.0F + voronoi.randomness) * metal::exp2(1.0F / voronoi.exponent);
@@ -153,7 +153,7 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
             float3 edge;
         };
 
-        const Tile hit = placed(float4(point, 0.0F, 0.0F), cells.dimensions, step, [&](const auto place) {
+        const Tile hit = placed(float4(point, 0.0F, 0.0F), cells.dimensions, step, [&](const auto place) __attribute__((always_inline)) {
             const auto stray = gradient_noise(branch(field, 0U)).vector(cells.distortion);
             const auto strayed = cells.distortion != 0.0F ? place.moved(place.at + stray(place)) : place;
             const auto at = strayed.branched(field);

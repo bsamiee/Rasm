@@ -14,7 +14,8 @@
                     "properties": {
                         "units": { "type": "array", "minItems": 1, "description": "Workspace-relative .metal translation units to compile and analyze", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
                         "includes": { "type": "array", "description": "Workspace-relative include search directories passed as -I", "default": [], "items": { "type": "string" } },
-                        "pkgConfig": { "type": "array", "description": "pkg-config modules supplying system header and framework search paths", "default": [], "items": { "type": "string", "minLength": 1 } }
+                        "pkgConfig": { "type": "array", "description": "pkg-config modules supplying system header and framework search paths", "default": [], "items": { "type": "string", "minLength": 1 } },
+                        "options": { "type": "array", "description": "Additional Metal compiler options derived from owning build targets", "default": [], "items": { "type": "string", "minLength": 1 } }
                     },
                     "required": ["units"],
                     "additionalProperties": true
@@ -25,7 +26,8 @@
                 "properties": {
                     "units": { "type": "array", "minItems": 1, "description": "Workspace-relative .metal translation units to compile and analyze", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
                     "includes": { "type": "array", "description": "Workspace-relative include search directories passed as -I", "default": [], "items": { "type": "string" } },
-                    "pkgConfig": { "type": "array", "description": "pkg-config modules supplying system header and framework search paths", "default": [], "items": { "type": "string", "minLength": 1 } }
+                    "pkgConfig": { "type": "array", "description": "pkg-config modules supplying system header and framework search paths", "default": [], "items": { "type": "string", "minLength": 1 } },
+                    "options": { "type": "array", "description": "Additional Metal compiler options derived from owning build targets", "default": [], "items": { "type": "string", "minLength": 1 } }
                 },
                 "required": ["units"],
                 "additionalProperties": true
@@ -42,5 +44,5 @@
     },
     "required": ["config", "groups"],
     "additionalProperties": true,
-    "description": "Compiles shaders whose files changed, checks the LLVM AIR of those that compile for recursion and instruction limits, then runs Metal static analysis over them. Workspace-relative files or folders after the target select the shaders below them, or else the shaders that include a file there, and a header named is compiled by itself too"
+    "description": "Compiles shaders whose files changed, checks the LLVM AIR of those that compile for recursion, instruction limits, and oversized out-of-line by-value calls, then runs Metal static analysis over them. Workspace-relative files or folders after the target select the shaders below them, or else the shaders that include a file there, and a header named is compiled by itself too"
 }

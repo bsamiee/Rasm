@@ -100,7 +100,7 @@ struct Fiber {
 
     static auto pigmented(const float eumelanin, const float pheomelanin) -> float3 { return melanin * float2(eumelanin, pheomelanin); }
 
-    auto operator()(const Passage passage) const -> Fiber_response {
+    [[gnu::always_inline]] auto operator()(const Passage passage) const -> Fiber_response {
         const float ior = optics.ior / passage.ior;
         const float sine = metal::dot(passage.view, axis);
         const float cosine = metal::max(metal::sqrt(metal::max(1.0F - sine * sine, 0.0F)), FLT_EPSILON);

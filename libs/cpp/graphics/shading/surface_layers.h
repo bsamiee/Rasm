@@ -80,7 +80,7 @@ struct Interface {
     Film film = {};
     Seen_bundle light = {};
 
-    static auto of(const metal_surface_properties surface, const Passage passage, const bool within, const bool dispersed) -> Interface {
+    [[gnu::always_inline]] static auto of(const metal_surface_properties surface, const Passage passage, const bool within, const bool dispersed) -> Interface {
         const float ratio = bending(surface.ior / passage.ior);
         const float amplitude = metal::copysign(metal::sqrt(metal::min(surface.specular.a * normal_reflectance(ratio), strongest_reflectance)), ratio - 1.0F);
         const float weighted = (1.0F + amplitude) / (1.0F - amplitude);
@@ -127,7 +127,7 @@ struct Lacquer {
     Microfacets facets;
     Interface interface;
 
-    auto immersed(const Passage outer) const -> Lacquer {
+    [[gnu::always_inline]] auto immersed(const Passage outer) const -> Lacquer {
         return {facets.widened(outer.variance), Interface{.beneath = metal::max(interface.beneath, outer.ior), .ambient = outer.ior, .film = interface.film}.lit(outer)};
     }
 
@@ -320,7 +320,7 @@ struct Base_lobes {
     }
 
     template <typename Surroundings>
-    auto lit(const Surroundings around) const -> float3 {
+    [[gnu::always_inline]] auto lit(const Surroundings around) const -> float3 {
         const auto sparkle = [&](const float3 toward, const float radius) { return glints(substance.facets.core, safe_normalize(view + toward * frame), radius); };
         const auto arriving = [&](const Hazy_facets facets, const float3 toward) {
             return facets.over([&](const Microfacets lobe) { return around.reflected(Mirror_lobe::about(frame * toward, metal::copysign(1.0F, toward.z) * normal(), lobe.alpha()), sparkle); });
@@ -373,7 +373,7 @@ struct Base {
 
     auto entered(const Passage passage) const -> float { return float(passage.walked) * (1.0F - surface.thin_wall) * fleshy(); }
 
-    auto substance(const Passage passage) const -> Substance {
+    [[gnu::always_inline]] auto substance(const Passage passage) const -> Substance {
         const float thin = surface.thin_wall;
         const float solid = (1.0F - thin) * fleshy();
         const float clouded = (1.0F - thin) * surface.transmission.a;
@@ -413,7 +413,7 @@ struct Base {
         };
     }
 
-    [[gnu::noinline]] auto operator()(const Passage passage) const -> Base_lobes {
+    [[gnu::always_inline]] auto operator()(const Passage passage) const -> Base_lobes {
         const Substance held = substance(passage);
         const float3 view = passage.view * frame;
         const Visible_facets at = held.facets.visible(view);
@@ -518,7 +518,7 @@ struct Over_lobes {
     }
 
     template <typename Surroundings>
-    auto lit(const Surroundings around) const -> float3 {
+    [[gnu::always_inline]] auto lit(const Surroundings around) const -> float3 {
         const auto covered = [&] {
             const float3 spread = own.upward * around.irradiance(top.frame[2]) + (metal::any(own.downward > 0.0F) ? own.downward * around.irradiance(-top.frame[2]) : float3(0.0F));
             const float3 passed = M_1_PI_F * spread + through * below[0].lit(Covered_surroundings<Lobe, Surroundings>{around, top, trap.index, outward});
@@ -559,20 +559,21 @@ struct Over<Layer<Lobe>, Below> {
     Layer<Lobe> top;
     Below below;
 
-    auto operator()(const Passage passage) const {
+    [[gnu::always_inline]] auto operator()(const Passage passage) const {
         const Layer<Lobe> layer = with<&Layer<Lobe>::lobe>(top, top.lobe.immersed(passage));
         const float index = metal::max(layer.ior / passage.ior, 1.0F);
         const float cosine = metal::dot(passage.view, layer.frame[2]);
         const float coverage = layer.weight * float(!passage.within && cosine > 0.0F);
         const float variance = passage.variance + crossing_spread(1.0F - 1.0F / index) * (layer.variance + passage.variance);
         const auto beneath = [&] { return with<&Passage::view, &Passage::ior, &Passage::variance>(passage, refracted(passage.view, layer.frame[2], index), passage.ior * index, variance); };
-        const auto seen =
-            fold(Steps<uint(Lobe::media)>(), decltype(Over_lobes<Lobe, decltype(below(passage))>::below){}, [&](const uint medium, decltype(Over_lobes<Lobe, decltype(below(passage))>::below) held) {
+        const auto seen = fold(Steps<uint(Lobe::media)>(),
+            decltype(Over_lobes<Lobe, decltype(below(passage))>::below){},
+            [&](const uint medium, decltype(Over_lobes<Lobe, decltype(below(passage))>::below) held) __attribute__((always_inline)) {
                 const bool present = metal::any(Over_lobes<Lobe, decltype(below(passage))>::reaching(medium, float3(coverage), coverage) > 0.0F);
                 held[medium] = present ? below(medium == 0U ? beneath() : passage) : held[medium];
                 return held;
             });
-        const auto covered = [&]() -> Over_lobes<Lobe, decltype(below(passage))> {
+        const auto covered = [&]() __attribute__((always_inline)) -> Over_lobes<Lobe, decltype(below(passage))> {
             const Energy base = seen[0].average();
             const float3 crossing = layer.lobe.entered();
             const float3 leaving = layer.passed(index);
@@ -670,7 +671,7 @@ struct Response {
     }
 
     template <typename Surroundings>
-    auto lit(const Surroundings around) const -> float3 {
+    [[gnu::always_inline]] auto lit(const Surroundings around) const -> float3 {
         return lobes.lit(around);
     }
 
@@ -702,13 +703,13 @@ Response(Lobes, metal::float3x3, float) -> Response<Lobes>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto layered(const metal_surface_properties surface, const metal::float3x3 frame, const metal::float3x3 coat_frame) {
+[[gnu::always_inline]] static inline auto layered(const metal_surface_properties surface, const metal::float3x3 frame, const metal::float3x3 coat_frame) {
     const float3 fuzz_normal = safe_normalize(metal::mix(frame[2], coat_frame[2], surface.coat.a));
     return Over{fuzz_layer(surface.fuzz.a, surface.fuzz.rgb, surface.fuzz_roughness, basis(fuzz_normal, frame[0])), Over{coat_layer(surface, coat_frame), Base{surface, frame}}};
 }
 
 template <typename Layers>
-static inline auto viewed(const Layers layers, const Passage passage) {
+[[gnu::always_inline]] static inline auto viewed(const Layers layers, const Passage passage) {
     const auto lobes = layers(passage);
     return Response{lobes, basis(lobes.normal()), lobes.outgoing.total()};
 }

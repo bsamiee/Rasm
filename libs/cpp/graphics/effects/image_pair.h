@@ -241,7 +241,7 @@ struct Exposures {
     }
 
     template <typename Shown>
-    auto gathered(const Shown shown) const -> metal::float2x4 {
+    [[gnu::always_inline]] auto gathered(const Shown shown) const -> metal::float2x4 {
         return fold(Steps<most_samples>(count()), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) { return sum + weighed(index, shown((*this)(index))); });
     }
 };
@@ -253,7 +253,7 @@ template <typename Transition, typename Pictures>
 
 template <typename Transition, typename Pictures>
 [[gnu::always_inline]] static inline auto exposed(const Transition& transition, const Exposures<Transition> shots, const Pictures pictures, long) -> metal::float2x4 {
-    return shots.gathered([&](const Transition_location at) { return transition(at, pictures); });
+    return shots.gathered([&](const Transition_location at) __attribute__((always_inline)) { return transition(at, pictures); });
 }
 
 template <typename Transition, typename Pictures>
@@ -277,13 +277,13 @@ struct Transition_textures {
 
     auto extent() const -> float2 { return float2(output.get_width(), output.get_height()); }
 
-    auto pictures(const shader_transition_frame& frame, const bool manual) const -> Picture_pair {
+    [[gnu::always_inline]] auto pictures(const shader_transition_frame& frame, const bool manual) const -> Picture_pair {
         const auto picture = [&](const metal::texture2d<float> image, const metal_pixel_encoding stored) { return Picture::fitted(image, stored, frame, extent(), manual); };
         return {picture(first, frame.source), picture(second, frame.destination), picture(field, {}), picture(backward, {}), picture(confidence, {})};
     }
 
     template <typename Transition, typename Pictures>
-    auto written(const uint2 pixel, const shader_transition_frame& frame, const Transition& transition, const Pictures pictures) const -> void {
+    [[gnu::always_inline]] auto written(const uint2 pixel, const shader_transition_frame& frame, const Transition& transition, const Pictures pictures) const -> void {
         const Transition_location at{(float2(pixel) + 0.5F) / extent(), extent()};
         const auto endpoint = [&](const bool incoming) { return (incoming ? pictures.second : pictures.first).endpoint(pixel, extent(), metal_pixel_encoding(frame.output)); };
         output.write(pair_transition(frame.progress, endpoint, [&] { return display_encoded(transitioned(frame, transition, at, pictures), frame.output); }), pixel);

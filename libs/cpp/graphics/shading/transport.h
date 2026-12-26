@@ -183,7 +183,7 @@ static inline auto box_interval(const float3 origin, const float3 direction, con
 }
 
 template <typename Depth>
-static inline auto surface_distance(const metal_depth_view view, const Ray sight, const Depth depth, const uint2 pixel) -> float {
+[[gnu::always_inline]] static inline auto surface_distance(const metal_depth_view view, const Ray sight, const Depth depth, const uint2 pixel) -> float {
     const float along = camera_pixel(view.camera, float4(sight.direction, 0.0F)).depth;
     return metal::is_null_texture(depth) ? INFINITY : view.depth(float4(depth.read(pixel)).x) / along;
 }
@@ -235,7 +235,7 @@ struct Slab {
 
     static constexpr constant float extrapolation = 2.0F / 3.0F;
 
-    static auto holding(const Diffusion diffusion, const Optical_depths depths) -> Slab {
+    [[gnu::always_inline]] static auto holding(const Diffusion diffusion, const Optical_depths depths) -> Slab {
         constexpr float deepest = 1.0F / FLT_EPSILON;
         const float cosine = metal::max(depths.inclination, FLT_EPSILON);
         const float3 front = metal::min(diffusion.transport * depths.toward * cosine, deepest);

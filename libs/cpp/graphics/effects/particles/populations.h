@@ -220,7 +220,7 @@ struct Sprite {
 
     auto carried(const Stamp placed) const -> Stamp { return with<&Stamp::offset>(placed, placed.offset - swayed(placed.element.site)); }
 
-    auto filled(const metal_scatter_parameters elements) const -> float {
+    [[gnu::always_inline]] auto filled(const metal_scatter_parameters elements) const -> float {
         return lensed() ? 1.0F : metal::max(scatter_facing(elements), drawn.thinness) * (plain() ? soft_disc_share(drawn.softness) : 1.0F);
     }
 
@@ -233,7 +233,7 @@ struct Sprite {
 
     auto disc(const float2 local, const float size) const -> Field_sample { return {metal::length(local) - size, INFINITY}; }
 
-    auto shaped(const Stamp stamped, const Field_sample field, const float steepness) const -> Stamped_shape {
+    [[gnu::always_inline]] auto shaped(const Stamp stamped, const Field_sample field, const float steepness) const -> Stamped_shape {
         const float size = outer_size(stamped.element);
         const float scale = drawn.program.count == 0U ? 1.0F : size / drawn.radius;
         const float kept = stamped.element.size / size;
@@ -300,7 +300,7 @@ struct Sprite {
 
     auto simply(const Stamp stamp, const float4 fill, const float4 ink) const -> float4 { return lensed() ? blurred(stamp, fill) : stamped(stamp.element, rounded(stamp), fill, ink); }
 
-    auto painted(const float4 held, const Stamp stamp, const float4 fill, const float4 ink) const -> float4 {
+    [[gnu::always_inline]] auto painted(const float4 held, const Stamp stamp, const float4 fill, const float4 ink) const -> float4 {
         return laid(held, simple() ? simply(stamp, fill, ink) : stamped(stamp.element, outlined(stamp), fill, ink));
     }
 };
@@ -321,7 +321,7 @@ struct Stamps {
     auto place(const uint rank) const -> uint { return (metal::subsat(found, uint(most)) + rank) % most; }
 
     template <typename Tint>
-    auto painted(const float4 under, const Sprite sprite, const Tint tint, const float4 ink) const -> float4 {
+    [[gnu::always_inline]] auto painted(const float4 under, const thread Sprite& sprite, const Tint tint, const float4 ink) const -> float4 {
         struct Tap {
             float2 local;
             uint place;
@@ -346,12 +346,12 @@ struct Stamps {
             const Facing facing(placed[at].attitude, sprite.drawn.thinness);
             return Tap{facing.local(placed[at].offset + sprite.pixel * beside[tap]), at, tap, tap == 0U || !facing.upright() ? steps : 0U};
         };
-        fold_groups(Steps<most_steps>(), count() * taps, Field_stack<>{sprite.outline}, opened, [&](const Tap tap, const uint step, const Field_stack<> held) {
+        fold_groups(Steps<most_steps>(), count() * taps, Field_stack<>{sprite.outline}, opened, [&](const Tap tap, const uint step, const Field_stack<> held) __attribute__((always_inline)) {
             const float size = sprite.outer_size(placed[tap.place].element);
             const bool programmed = sprite.drawn.program.count > 0U;
             const Field_stack<> begun = step == 0U ? Field_stack<>{sprite.outline} : held;
             const Field_stack<> stack = programmed ? begun.stepped(tap.local * sprite.drawn.radius / size) : begun;
-            const auto closed = [&] {
+            const auto closed = [&]() __attribute__((always_inline)) {
                 const Field_sample field = programmed ? stack.samples[0] : sprite.disc(tap.local, size);
                 const float side = (tap.tap & 1U) != 0U ? field.distance : -field.distance;
                 const float2 slope = tap.tap < 3U ? float2(side, 0.0F) : float2(0.0F, side);
@@ -361,7 +361,7 @@ struct Stamps {
             };
             return step + 1U == steps ? closed() : stack;
         });
-        const auto shape = [&](const uint at) {
+        const auto shape = [&](const uint at) __attribute__((always_inline)) {
             const bool upright = Facing(placed[at].attitude, sprite.drawn.thinness).upright();
             return sprite.shaped(placed[at], fields[at], upright ? 1.0F : metal::max(metal::length(slopes[at]) / sprite.pixel, 1.0F));
         };
@@ -380,7 +380,7 @@ struct Stamps {
     }
 };
 
-static inline auto element_bounds(const population_sprite sprite, const population_element element) -> float4 {
+[[gnu::always_inline]] static inline auto element_bounds(const population_sprite sprite, const population_element element) -> float4 {
     const float reach = Sprite{sprite, nullptr, pixel_length(sprite.frame)}.reach(element.size, element.scale);
     return float2(element.site).xyxy + float4(-reach, -reach, reach, reach);
 }
@@ -389,7 +389,7 @@ template <uint Most = metal_population_budget, typename Read, typename Tint>
 [[gnu::always_inline]] static inline auto population_light(const metal_population_parameters population, const Sprite stamp, const float2 at, const Read read, const Tint tint, const float4 ink)
     -> float4 {
     const metal_scatter_parameters elements = population.elements;
-    const auto reach = [&](const float size, const float, const Scatter_lattice lattice) { return stamp.reach(size, lattice.scale); };
+    const auto reach = [&](const float size, const float, const Scatter_lattice lattice) __attribute__((always_inline)) { return stamp.reach(size, lattice.scale); };
 
     struct Average {
         float2 moments;
@@ -397,8 +397,10 @@ template <uint Most = metal_population_budget, typename Read, typename Tint>
     };
 
     const Scatter_population drawn(elements);
-    const auto mean = [&](const Scatter_lattice level) { return Average{scatter_moments(drawn, level), scatter_tint(elements, level, [&](const float draw) { return premultiply(tint(draw)); })}; };
-    const auto averaged = [&](const float4 held, const float count, const Scatter_lattice lattice, const Average seen) {
+    const auto mean = [&](const Scatter_lattice level) __attribute__((always_inline)) {
+        return Average{scatter_moments(drawn, level), scatter_tint(elements, level, [&](const float draw) __attribute__((always_inline)) { return premultiply(tint(draw)); })};
+    };
+    const auto averaged = [&](const float4 held, const float count, const Scatter_lattice lattice, const Average seen) __attribute__((always_inline)) {
         const float2 values = scatter_values(elements, read, at);
         const float side = values.x * lattice.scale;
         const float cover = 1.0F - metal::exp(-M_PI_F * stamp.filled(elements) * count * seen.moments.x * side * side);
@@ -406,18 +408,22 @@ template <uint Most = metal_population_budget, typename Read, typename Tint>
     };
     const bool holed = stamp.drawn.style.inverted != 0U;
     const Population_view view{at, stamp.pixel * stamp.pixel, holed ? 0.0F : stamp.drawn.crowding};
-    const auto walked = [&](const auto paint) {
-        const auto near = [&](const float4 held, const Scattered element, const float2 offset, const Scatter_lattice lattice) {
+    const auto walked = [&](const auto paint) __attribute__((always_inline)) {
+        const auto near = [&](const float4 held, const Scattered element, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
             const float limit = stamp.reach(element.size, lattice.scale);
-            const auto stamped = [&] { return paint(held, Stamp{element, scatter_attitude(elements, element, scatter_stream(elements, read, element.site)), offset, lattice.scale}); };
+            const auto stamped = [&]() __attribute__((always_inline)) {
+                return paint(held, Stamp{element, scatter_attitude(elements, element, scatter_stream(elements, read, element.site)), offset, lattice.scale});
+            };
             return metal::length(offset) < limit && stamp.framed(element, limit) ? stamped() : held;
         };
         return population_fold<Most>(population, view, reach, read, float4(0.0F), near, mean, averaged);
     };
-    const auto simply = [&] { return walked([&](const float4 held, const Stamp placed) { return stamp.laid(held, stamp.simply(stamp.carried(placed), tint(placed.element.draw.x), ink)); }); };
-    const auto outlined = [&] {
+    const auto simply = [&]() __attribute__((always_inline)) {
+        return walked([&](const float4 held, const Stamp placed) __attribute__((always_inline)) { return stamp.laid(held, stamp.simply(stamp.carried(placed), tint(placed.element.draw.x), ink)); });
+    };
+    const auto outlined = [&]() __attribute__((always_inline)) {
         Stamps stamps;
-        const float4 under = walked([&](const float4 held, const Stamp placed) { return (void(stamps.add(placed)), held); });
+        const float4 under = walked([&](const float4 held, const Stamp placed) __attribute__((always_inline)) { return (void(stamps.add(placed)), held); });
         return stamps.painted(under, stamp, tint, ink);
     };
     const float4 found = stamp.simple() ? simply() : outlined();

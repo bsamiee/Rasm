@@ -91,7 +91,7 @@ static inline auto blur_raster_coverage(const metal::texture2d<float> image, con
 }
 
 template <typename Color>
-static inline auto covered(const shader_coverage field, const Site at, const Color color) -> float {
+[[gnu::always_inline]] static inline auto covered(const shader_coverage field, const Site at, const Color color) -> float {
     const float2 uv = at.uv();
     const float2 local = at.position - at.bounds.xy;
     const float side = metal::max(metal::min(at.bounds.z, at.bounds.w), 1e-4F);
@@ -163,7 +163,7 @@ static inline auto covered(const shader_coverage field, const Site at, const Col
 }
 
 template <typename Color>
-static inline auto varied(const shader_varying number, const Site at, const Color color) -> float {
+[[gnu::always_inline]] static inline auto varied(const shader_varying number, const Site at, const Color color) -> float {
     return varied(number.value, number.least, covered(number.coverage, at, color));
 }
 
@@ -185,12 +185,12 @@ struct Scatter_reader {
 };
 
 template <typename Color>
-static inline auto scatter_reader(const shader_scatter placement, const Site frame, const Color color, const float2 center, const float2 scale) -> Scatter_reader<Color> {
+[[gnu::always_inline]] static inline auto scatter_reader(const shader_scatter placement, const Site frame, const Color color, const float2 center, const float2 scale) -> Scatter_reader<Color> {
     return {frame, placement, packed_float2(center), packed_float2(scale), color};
 }
 
 template <typename Color>
-static inline auto scatter_reader(const shader_scatter placement, const Site frame, const Color color) -> Scatter_reader<Color> {
+[[gnu::always_inline]] static inline auto scatter_reader(const shader_scatter placement, const Site frame, const Color color) -> Scatter_reader<Color> {
     return scatter_reader(placement, frame, color, swiftui_rect_center(frame.bounds), float2(metal::min(frame.bounds.z, frame.bounds.w)));
 }
 

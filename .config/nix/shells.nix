@@ -11,7 +11,6 @@
       inherit (config.devShells.default) versions;
       sysroot = pkgs.local.llvm-sysroot;
       inherit (sysroot) llvmPackages;
-      blenderRoot = config.devEnvs.blender.python.project;
       pythonBuild = {
         nativeLibs = [
           pkgs.hdf5_2
@@ -185,8 +184,6 @@
           variables = {
             CLANG_PATH = lib.getExe' sysroot "clang";
             LIBCLANG_PATH = "${sysroot}/lib";
-            RUST_BACKTRACE = "1";
-            RUST_LIB_BACKTRACE = "0";
           };
         };
 
@@ -351,13 +348,25 @@
             packages = loader;
             libraries = loader;
             variables = {
-              PLAYWRIGHT_BROWSERS_PATH = "$HOME/Library/Caches/ms-playwright";
               PLAYWRIGHT_TRANSFORM_CACHE_DIR = "$PRJ_ROOT/.cache/.build/playwright/transform";
             }
             // lib.mergeAttrsList (map (package: package.variables) loader);
             setup.browsers = {
               needs = [ "pnpm" ];
-              run = lib.concatLines ([ "playwright install chromium firefox webkit" ] ++ map lib.getExe loader);
+              run =
+                let
+                  stamp = lib.concatStringsSep ":" (map lib.getExe loader);
+                in
+                ''
+                  browsers="''${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}"
+                  stamp_file="$browsers/.stamp"
+                  key="$(playwright --version):${stamp}"
+                  ${lib.optionalString isLinux ''test -e "$browsers/nix-ld" && ''}test "$(cat "$stamp_file" 2>/dev/null || true)" = "$key" && exit 0
+                  ${
+                    lib.concatLines ([ "playwright install chromium firefox webkit" ] ++ map lib.getExe loader)
+                  }mkdir -p "$browsers"
+                  printf '%s\n' "$key" > "$stamp_file.$$" && mv -f "$stamp_file.$$" "$stamp_file"
+                '';
             };
           };
 
@@ -446,7 +455,6 @@
             CATCH2_CMAKE = "${pkgs.catch2_3.src}/extras/Catch.cmake";
             DERANG_DEV_SHELL = "debug";
           };
-          links.".cache/editor-tools" = "${config.devShells.default.editorTools}";
         };
         debug.requires = [
           "default"
@@ -470,11 +478,8 @@
         docker = true;
         programs = [
           "nx"
-          "pytest"
-          "tsc"
           "vitest"
-        ]
-        ++ lib.optional isLinux "oxlint";
+        ];
         sysctl = {
           "kernel.perf_event_paranoid" = 1;
           "kernel.yama.ptrace_scope" = 0;
@@ -483,7 +488,6 @@
         warm = [ "nx show projects" ];
         definition = {
           project.name = "rasm";
-          sandbox.environment = "rasm";
           sync.history = "full";
           run = {
             pass_env = [
@@ -502,30 +506,21 @@
             ];
             env = {
               CALLER_PLATFORM = pkgs.stdenv.hostPlatform.node.platform;
-              NODE_COMPILE_CACHE = "$HOME/.cache/node-compile-cache";
               __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = ".on.boat.dev";
             };
           };
           ensure = [
             {
               name = "codegen";
-              runs_on = [
-                "sandbox"
-                "host"
-              ];
               key_files = [
                 "infra/Pulumi.json"
                 "**/codegen.ts"
               ];
               timeout_seconds = 1800;
-              run = "flakenv exec -- nx run-many -t codegen -p 'tag:npm:*' || echo 'codegen failed, so type-aware rules of `hk` read the sources generated before' >&2";
+              run = "NX_ENABLED_PLUGINS=typescript,pulumi flakenv exec -- nx run-many -t codegen -p 'tag:npm:*' --output-style=static || echo 'codegen failed, so type-aware rules of `hk` read the sources generated before' >&2";
             }
             {
               name = "assets";
-              runs_on = [
-                "sandbox"
-                "host"
-              ];
               check = "test -e ../Rasm-Assets/fonts/perso-arabic/corpus.toml";
               run = ''
                 set -eu

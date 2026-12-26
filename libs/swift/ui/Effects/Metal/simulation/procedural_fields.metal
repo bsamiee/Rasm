@@ -29,7 +29,7 @@ constexpr constant uint population_most_visits = 448U;
 struct Starfield {
     shader_starfield record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
         const Starfield_layer sky = record.sky;
         const shader_scatter placed{record.density, record.size, record.gain, record.attractor, sky.stars.population.elements};
@@ -140,7 +140,7 @@ struct Shape {
 struct Population_field {
     shader_population_field record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
         const auto read = scatter_reader(record.elements, site, [&](const float2 position) { return at.clamped(position); });
         const auto tint = [&](const float draw) { return metal::mix(site.ink(0U), site.ink(1U), draw); };
@@ -161,7 +161,7 @@ struct Alpha_outline {
         return field_stroke(distance - 0.5F * (outer - inner), inner + outer, edge.pixel);
     }
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const auto layer = at.site;
         const auto distance = [&](const float2 position) {

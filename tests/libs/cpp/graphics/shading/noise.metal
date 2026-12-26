@@ -208,7 +208,7 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
     device shading_cell_sample* output [[buffer(0)]], const device packed_float2* points [[buffer(1)]], constant int& period [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const Cells<> cells{{}, 1.0F, 0.0F};
     const float2 point = float2(points[index]);
-    const auto found = [&](const float2 at) { return cells(placed(at).tiled(int2(period))); };
+    const auto found = [&](const float2 at) __attribute__((always_inline)) { return cells(placed(at).tiled(int2(period))); };
     const auto here = found(point);
     output[index] = {here.identity(), found(point + float2(3 * period, -2 * period)).identity(), packed_float2(point + here.first.from)};
 }

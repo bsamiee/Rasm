@@ -196,9 +196,9 @@ struct Lit_surface {
 template <typename Response>
 Lit_surface(Response) -> Lit_surface<Response>;
 
-[[gnu::noinline]] auto seen(const Lit_texel at, const Passage passage) { return Lit_surface{viewed(layered(at.surface, at.frame, at.coat_frame), passage)}; }
+[[gnu::always_inline]] auto seen(const Lit_texel at, const Passage passage) { return Lit_surface{viewed(layered(at.surface, at.frame, at.coat_frame), passage)}; }
 
-[[gnu::noinline]] auto seen(const metal_fiber optics, const Shading_point at, const Passage passage) {
+[[gnu::always_inline]] auto seen(const metal_fiber optics, const Shading_point at, const Passage passage) {
     const float4 color = at.texel.surface.base;
     return Lit_surface{viewed(Fiber{optics, Fiber::absorbing(color.rgb * color.a, optics.spread), at.patch.plane.across, at.texel.outward}, passage)};
 }

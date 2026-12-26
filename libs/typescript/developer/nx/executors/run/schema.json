@@ -5,7 +5,7 @@
     "properties": {
         "commands": {
             "type": "array",
-            "description": "Commands run in order or concurrently as parallel states, past a failure as keepGoing states, a command holding {args.file} running once per dependency output the task hashes, as its absolute path",
+            "description": "Commands run in order or concurrently as parallel states, past a failure as keepGoing states, a command holding {args.file} running once per dependency output the task hashes, as its absolute path, and {args.workers} expanding to the bounded worker count of the task",
             "default": [],
             "items": {
                 "anyOf": [

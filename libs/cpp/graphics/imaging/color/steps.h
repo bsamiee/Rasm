@@ -40,12 +40,12 @@ struct Step_arguments {};
 
 template <typename Parameters>
 struct Step_record {
-    static auto of(const device uchar* const step) -> Parameters { return parameters_of<Parameters>(step); }
+    [[gnu::always_inline]] static auto of(const device uchar* const step) -> Parameters { return parameters_of<Parameters>(step); }
 };
 
 template <typename Parameters>
 struct Step_record<const device Parameters&> {
-    static auto of(const device uchar* const step) -> const device Parameters& { return *reinterpret_cast<const device Parameters*>(step + sizeof(metal_step_header)); }
+    [[gnu::always_inline]] static auto of(const device uchar* const step) -> const device Parameters& { return *reinterpret_cast<const device Parameters*>(step + sizeof(metal_step_header)); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -73,12 +73,12 @@ template <typename Call, typename Parameters, typename... Table>
 
 template <auto& Applied, typename... Argument>
 [[gnu::always_inline]] inline auto stepped(const float4 color, const float2, const device uchar* const step, float3 (&)(float3, Argument...)) -> float4 {
-    return float4(with_arguments(step, [&](const Argument... held) { return Applied(color.rgb, held...); }, Step_arguments<Argument...>{}), color.a);
+    return float4(with_arguments(step, [&](const Argument... held) __attribute__((always_inline)) { return Applied(color.rgb, held...); }, Step_arguments<Argument...>{}), color.a);
 }
 
 template <auto& Applied, typename... Argument>
 [[gnu::always_inline]] inline auto stepped(const float4 color, const float2 point, const device uchar* const step, float4 (&)(float4, float2, Argument...)) -> float4 {
-    return with_arguments(step, [&](const Argument... held) { return Applied(color, point, held...); }, Step_arguments<Argument...>{});
+    return with_arguments(step, [&](const Argument... held) __attribute__((always_inline)) { return Applied(color, point, held...); }, Step_arguments<Argument...>{});
 }
 
 template <auto& Only>

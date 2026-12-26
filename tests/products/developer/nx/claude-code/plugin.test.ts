@@ -20,7 +20,7 @@ it.for([
         project: 'delegate',
         files: { 'plugins/delegate/.claude-plugin/plugin.json': '{ "name": "delegate", "version": "0.1.0" }', 'plugins/delegate/vite.config.ts': 'export default {};\n' },
         tags: ['release'],
-        targets: ['attach', 'clean', 'install', 'pack'],
+        targets: ['attach', 'check', 'check--claude-code', 'clean', 'install', 'pack'],
     },
     { plugin: 'a workspace package with an unversioned plugin', project: '@acme/delegate', files: { ...PACKAGE, 'plugins/delegate/.claude-plugin/plugin.json': '{ "name": "delegate" }' }, tags: [], targets: ['check', 'check--claude-code', 'install'] },
 ])('gives $plugin the targets $targets', async ({ project, files, tags, targets }, { workspace }) => {

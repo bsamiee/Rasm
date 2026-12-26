@@ -1,5 +1,4 @@
 {
-    "extends": "./.config/typescript/base.json",
     "files": [],
     "references": [
         { "path": "./.config/typescript/browser.json" },

@@ -22,7 +22,7 @@ typedef struct ROLE(substance, 0.25F) specimen_ground {
 
 #ifdef __METAL_VERSION__
 
-inline auto specimen_ground::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto specimen_ground::operator()(const Surface_state held) const -> Surface_state {
     const float rate = 2.0F * M_PI_F / pitch;
     const auto wave = [&](const float3 axis, const float phase) {
         const float at = metal::dot(held.site.point, axis) * rate + phase;

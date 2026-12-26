@@ -92,7 +92,7 @@ static inline auto star_spread(const metal_star_parameters stars, const float si
 
 static inline auto star_light(const float size, const float gain) -> float { return math_tau * size * size * gain; }
 
-static inline auto star_reach(const metal_star_parameters stars, const float size, const float gain, const float pixel) -> float {
+[[gnu::always_inline]] static inline auto star_reach(const metal_star_parameters stars, const float size, const float gain, const float pixel) -> float {
     const float light = star_light(size, gain);
     const Star_spread spread = star_spread(stars, size);
     const float width = metal::length(float2(size, pixel));

@@ -195,7 +195,7 @@ inline auto transfer_aces_cc_applied(const float3 color, const Transfer_paramete
     return metal::select(parameters.inverted != 0U ? decoded() : encoded(), color, metal::isnan(color));
 }
 
-inline auto transfer_log_applied(const float3 color, const Transfer_log_parameters parameters) -> float3 {
+[[gnu::always_inline]] inline auto transfer_log_applied(const float3 color, const Transfer_log_parameters parameters) -> float3 {
     const bool inverse = parameters.transfer.inverted != 0U;
     const auto segment = [&](const Log_curve_parameters curve) { return log_curve_applied(curve, color, inverse); };
     const auto joined = [&] {

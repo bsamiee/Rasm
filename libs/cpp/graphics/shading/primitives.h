@@ -365,7 +365,7 @@ template <typename Parameters>
 
 template <typename T, typename Missing, typename Found>
 [[gnu::always_inline]] static inline auto load_record(const device void* const record, const int size, const Missing& missing, const Found& found) {
-    const auto copied = [record] {
+    const auto copied = [record]() __attribute__((always_inline)) {
         T value{};
         __builtin_memcpy(&value, record, sizeof(T));
         return value;

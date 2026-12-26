@@ -32,14 +32,14 @@ struct Layer_picture {
 
 // --- [WARPING]
 
-inline auto place_at(const Layer_site at, const float2 point) -> Site { return {at.site.bounds, at.site.bounds.xy + point, at.site.pixel, at.site.encoding, at.site.image}; }
+[[gnu::always_inline]] inline auto place_at(const Layer_site at, const float2 point) -> Site { return {at.site.bounds, at.site.bounds.xy + point, at.site.pixel, at.site.encoding, at.site.image}; }
 
-inline auto layer_frame(const Layer_site at) -> Warp_frame { return {at.site.extent(), at.site.extent(), at.site.pixel, nullptr}; }
+[[gnu::always_inline]] inline auto layer_frame(const Layer_site at) -> Warp_frame { return {at.site.extent(), at.site.extent(), at.site.pixel, nullptr}; }
 
 struct Warp {
     shader_varying share;
 
-    auto moved(const Layer_site at, const float amount) const -> half4 {
+    [[gnu::always_inline]] auto moved(const Layer_site at, const float amount) const -> half4 {
         const auto measured = [&](const float2 point) {
             const Site place = place_at(at, point);
             return amount * varied(share, place, [&] { return at.clamped(place.position); });
@@ -56,13 +56,13 @@ struct Warp {
                 true>(maps + sizeof(metal_step_header), next_record(maps), at.site.position - at.site.bounds.xy, layer_frame(at), share_at, picture));
     }
 
-    auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
 };
 
 struct Displacement {
     shader_displacement record;
 
-    auto moved(const Layer_site at, const float share) const -> half4 {
+    [[gnu::always_inline]] auto moved(const Layer_site at, const float share) const -> half4 {
         constexpr Map_parameters mirrored{coordinate_map_code_displacement, metal_sampling_code_linear, metal_wrap_mode_code_mirror, metal_wrap_mode_code_mirror, 3};
         const auto height = [&](const float2 tap) __attribute__((always_inline)) {
             const Site place = place_at(at, tap);
@@ -77,7 +77,7 @@ struct Displacement {
         return at.site.shown(footprint_light<warp_most_taps>(mirrored, trace(point), point, layer_frame(at), trace, [&](const float3 seen, const float2) { return picture(mirrored, seen.xy); }));
     }
 
-    auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
 };
 
 // --- [SHADING]
@@ -85,7 +85,7 @@ struct Displacement {
 struct Ripple {
     shader_ripple record;
 
-    auto moved(const Layer_site at, const float share) const -> half4 {
+    [[gnu::always_inline]] auto moved(const Layer_site at, const float share) const -> half4 {
         const float2 position = at.site.position - at.site.bounds.xy;
         const auto waves = at.site.items<shader_ripple_wave>();
         const auto waved = [&](const shader_ripple_wave wave) {
@@ -100,7 +100,7 @@ struct Ripple {
         return lit_surface(at.site.encoding, color, float3(share * ripple.z));
     }
 
-    auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
 };
 
 template <typename Effect, typename = decltype(metal::declval<const Effect>().moved(metal::declval<Layer_site>(), 1.0F))>
@@ -111,7 +111,7 @@ template <typename Effect, typename = decltype(metal::declval<const Effect>().mo
 struct Emboss {
     shader_emboss record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const auto relief = [&] {
             const float2 shift = record.facing * record.radius;
             const auto height = [&](const float2 point) { return at.site.linear(at.clamped(point)); };

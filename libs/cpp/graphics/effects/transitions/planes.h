@@ -182,7 +182,7 @@ static inline auto backed(const float4 color, const float4 back) -> float4 { ret
 // --- [SOLIDS]
 
 template <typename Solid, typename Walk>
-static inline auto nearest(const Walk walk, const shading::Ray_segment ray) -> Traced<Solid> {
+[[gnu::always_inline]] static inline auto nearest(const Walk walk, const shading::Ray_segment ray) -> Traced<Solid> {
     const Traced<Solid> found = walk(Traced<Solid>{{}, {.near = INFINITY, .far = -INFINITY}, float3(0.0F)}, [&](const Solid solid, const Traced<Solid> held) {
         const Solid_hit hit = solid.bounds().passed(ray).margin >= 0.0F ? solid.cut(ray) : held.hit;
         return hit.met() && hit.near < held.hit.near ? Traced<Solid>{solid, hit, held.point} : held;
@@ -191,7 +191,7 @@ static inline auto nearest(const Walk walk, const shading::Ray_segment ray) -> T
 }
 
 template <typename Walk>
-static inline auto shaded(const Walk walk, const Lamp lamp, const float3 point, const float footprint) -> float {
+[[gnu::always_inline]] static inline auto shaded(const Walk walk, const Lamp lamp, const float3 point, const float footprint) -> float {
     return walk(0.0F, [&](const auto solid, const float held) {
         const shading::Ray_segment ray{point, lamp.direction};
         const Bounds_pass pass = solid.bounds().passed(ray);
@@ -207,7 +207,7 @@ static inline auto shaded(const Walk walk, const Lamp lamp, const float3 point, 
 }
 
 template <typename Solid, typename Shown>
-static inline auto printed(const Transition_location at, const float perspective, const Traced<Solid> found, const Shown shown) -> float4 {
+[[gnu::always_inline]] static inline auto printed(const Transition_location at, const float perspective, const Traced<Solid> found, const Shown shown) -> float4 {
     return printed(at, perspective, [&](const Eye_ray eye) { return found.solid.source(eye.met(found.hit.normal, found.point), found.hit.face); }, shown);
 }
 
@@ -322,7 +322,7 @@ struct Prism_waits {
     float2 span;
 
     template <typename Pictures>
-    Prism_waits(const Prism_flight flight, const Transition_location at, const Pictures& pictures) {
+    [[gnu::always_inline]] Prism_waits(const Prism_flight flight, const Transition_location at, const Pictures& pictures) {
         const Prism_form form = flight.form;
         const shader_prism_transition& settings = flight.settings;
         const Lamp lamp = Lamp::of(settings.light);
@@ -366,7 +366,7 @@ struct Prism_waits {
 };
 
 template <typename Pictures>
-static inline auto prisms_drawn(const Prism_flight flight, const Prism_waits& waits, const Transition_location at, const Pictures& pictures) -> float4 {
+[[gnu::always_inline]] static inline auto prisms_drawn(const Prism_flight flight, const Prism_waits& waits, const Transition_location at, const Pictures& pictures) -> float4 {
     const shader_prism_transition& settings = flight.settings;
     const shader_transition_light& light = settings.light;
     const Prism_form form = flight.form;
@@ -422,16 +422,16 @@ static inline auto prisms_drawn(const Prism_flight flight, const Prism_waits& wa
 }
 
 template <typename Pictures>
-inline auto shader_prism_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+[[gnu::always_inline]] inline auto shader_prism_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     const Prism_flight flight{*this, Prism_form::of(*this, at), float2(at.progress)};
     return prisms_drawn(flight, Prism_waits(flight, at, pictures), at, pictures);
 }
 
 template <typename Shots, typename Pictures>
-inline auto shader_prism_transition::exposed(const Shots shots, const Pictures pictures) const -> metal::float2x4 {
+[[gnu::always_inline]] inline auto shader_prism_transition::exposed(const Shots shots, const Pictures pictures) const -> metal::float2x4 {
     const Prism_flight flight{*this, Prism_form::of(*this, shots.at), shots.span()};
     const Prism_waits waits(flight, shots.at, pictures);
-    return shots.gathered([&](const Transition_location at) { return prisms_drawn(with<&Prism_flight::progress>(flight, float2(at.progress)), waits, at, pictures); });
+    return shots.gathered([&](const Transition_location at) __attribute__((always_inline)) { return prisms_drawn(with<&Prism_flight::progress>(flight, float2(at.progress)), waits, at, pictures); });
 }
 
 // --- [PANELS]
@@ -466,7 +466,7 @@ struct Panel {
 };
 
 template <typename Pictures>
-inline auto shader_panel_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+[[gnu::always_inline]] inline auto shader_panel_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     const float3 heading(bearing(angle), 0.0F);
     const float2 whole = extent_along(heading.xy, at.half_size());
     const Lamp lamp = Lamp::leaving(light, at.progress);
@@ -584,7 +584,7 @@ struct Page {
 };
 
 template <typename Pictures>
-inline auto shader_page_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+[[gnu::always_inline]] inline auto shader_page_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     const Page page = Page::of(*this, at);
     const Lamp lamp = Lamp::leaving(light, at.progress);
     const Eye_ray sight = Eye_ray::through(at, Eye_ray::clear_of(2.0F * radius, perspective), at.jitter);

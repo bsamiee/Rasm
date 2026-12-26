@@ -195,7 +195,7 @@ static inline auto cloud_reach(const metal_cloud_parameters cloud) -> float {
     return cloud.turbulence * cloud.protrusion * (cloud_lobes.most_radius - cloud_lobes.datum) / (1.0F - cloud_gain(cloud)) + cloud.mixing_depth;
 }
 
-static inline auto updrafts(const float3 point, const metal_cloud_parameters cloud) -> Updraft {
+[[gnu::always_inline]] static inline auto updrafts(const float3 point, const thread metal_cloud_parameters& cloud) -> Updraft {
     constexpr Updraft_family family = cloud_updrafts;
     const float2 place = point.xz - float2(cloud.shear * (point.y - cloud.condensation), 0.0F);
     const int2 home = int2(metal::floor(place / cloud.spacing));
@@ -246,7 +246,8 @@ static inline auto resolved_octaves(const float size, const float width) -> Step
 }
 
 template <uint Octaves>
-static inline auto billowed(const float3 point, const float width, const metal_cloud_parameters cloud, const float distance, const float mixed, const float refined, const float layer) -> float {
+[[gnu::always_inline]] static inline auto billowed(
+    const float3 point, const float width, const thread metal_cloud_parameters& cloud, const float distance, const float mixed, const float refined, const float layer) -> float {
     const float gain = cloud_gain(cloud) * (1.0F + cloud_refinement.gain * refined);
     const float buried = cloud_lobes.datum / (1.0F - gain);
 
@@ -274,7 +275,7 @@ static inline auto billowed(const float3 point, const float width, const metal_c
 // --- [MIXING]
 
 template <uint Octaves>
-static inline auto shredded(const float3 point, const float width, const metal_cloud_parameters cloud) -> float {
+[[gnu::always_inline]] static inline auto shredded(const float3 point, const float width, const thread metal_cloud_parameters& cloud) -> float {
     const float size = cloud_mixing.air_size * cloud.turbulence;
     const float3 at = point / (size * float3(cloud.stretch, 1.0F, cloud.stretch));
     const float kept = noise_visibility(2.0F * width / size);
@@ -332,7 +333,7 @@ struct Cloud_grid {
     float scale;
     float span;
 
-    static auto covering(const metal_cloud_layer layer, const float width) -> Cloud_grid {
+    [[gnu::always_inline]] static auto covering(const metal_cloud_layer layer, const float width) -> Cloud_grid {
         const metal_cloud_parameters cloud = layer.cloud;
         const float scale = metal::clamp(cloud.spacing, layer.reach / width, layer.reach);
         const float top = cloud.condensation + cloud.condensation_spread + cloud.growth + cloud_reach(cloud);
@@ -363,7 +364,7 @@ struct Cloud_shell {
     Cloud_grid grid;
     shading::Medium drops;
 
-    static auto around(const metal_cloud_layer layer, const float ground, const float pixel, const float width) -> Cloud_shell {
+    [[gnu::always_inline]] static auto around(const metal_cloud_layer layer, const float ground, const float pixel, const float width) -> Cloud_shell {
         const metal_medium_droplets drops{layer.diameter, cloud_drops.content, cloud_drops.liquid_density, cloud_drops.liquid_ior, cloud_drops.liquid_absorption};
         return {layer, ground, pixel, Cloud_grid::covering(layer, width), shading::medium_of({.code = metal_medium_code_droplets, .droplets = drops})};
     }

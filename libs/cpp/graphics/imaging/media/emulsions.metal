@@ -47,14 +47,14 @@ struct Film_chain {
     Film_curve positive;
     Film_timing timing;
 
-    static auto of(constant Film_tables& settings) -> Film_chain {
+    [[gnu::always_inline]] static auto of(constant Film_tables& settings) -> Film_chain {
         const constant auto& measured = reinterpret_cast<constant Film_bound&>(settings).measured;
         return {
             settings, {film_stock(settings.camera, &measured[0]), settings.negative}, {film_stock(settings.print, &measured[uint(settings.camera == film_stock_code_measured)]), settings.positive}, {}
         };
     }
 
-    auto with(const Film_timing shared) const -> Film_chain { return {settings, negative, positive, shared}; }
+    [[gnu::always_inline]] auto with(const Film_timing shared) const -> Film_chain { return {settings, negative, positive, shared}; }
 
     // --- [INTEGRALS]
 
@@ -77,7 +77,7 @@ struct Film_chain {
 
     // --- [EXPOSURE]
 
-    auto exposing() const -> metal::float3x3 {
+    [[gnu::always_inline]] auto exposing() const -> metal::float3x3 {
         const metal::float3x3 entering = gamut_conversion(settings.working, rec709_gamut);
         const Film_light scene{settings.illuminant > 0.0F ? settings.illuminant : balance()};
         const Film_light balanced{balance()};
@@ -94,12 +94,12 @@ struct Film_chain {
 
     // --- [PRINTING]
 
-    auto lit(const float3 dye) const -> float3 {
+    [[gnu::always_inline]] auto lit(const float3 dye) const -> float3 {
         const Film_light bulb{positive.stock->balance};
         return metal::log10(summed([&](const float at) { return positive.sensitivity(at) * (bulb(at) * negative.transmission(dye, at)); }));
     }
 
-    auto timed() const -> Film_timing {
+    [[gnu::always_inline]] auto timed() const -> Film_timing {
         constexpr float reach = 1.5F;
         const metal::float3x3 taken = exposing();
         const auto card = [&](const float stops) { return lit(negative(metal::log10(taken * float3(gray_card * metal::exp2(stops)) + flash()))); };
@@ -111,17 +111,19 @@ struct Film_chain {
         return {taken, showing(), pivot, aim, metal::mix(float3(1.0F), (gray(darker) - gray(lighter)) / (darker - lighter), settings.tracking)};
     }
 
-    auto printing(const float3 dye) const -> float3 { return timing.grade * (lit(dye) - timing.pivot) + timing.aim + float3(settings.printer_points) * (decades_per_stop / points_per_stop); }
+    [[gnu::always_inline]] auto printing(const float3 dye) const -> float3 {
+        return timing.grade * (lit(dye) - timing.pivot) + timing.aim + float3(settings.printer_points) * (decades_per_stop / points_per_stop);
+    }
 
     // --- [PROJECTION]
 
-    auto shown(const float3 dye) const -> float3 {
+    [[gnu::always_inline]] auto shown(const float3 dye) const -> float3 {
         const Film_curve film = shown_film();
         const Film_light lamp{settings.lamp};
         return summed([&](const float at) { return seen(at) * (lamp(at) * film.transmission(dye, at)); });
     }
 
-    auto showing() const -> metal::float3x3 {
+    [[gnu::always_inline]] auto showing() const -> metal::float3x3 {
         constexpr metal::float3x3 cones(float3(0.8951F, -0.7502F, 0.0389F), float3(0.2664F, 1.7135F, -0.0685F), float3(-0.1614F, 0.0367F, 1.0296F));
         constexpr metal::float3x3 returned(float3(0.9869929F, 0.4323053F, -0.0085287F), float3(-0.1470543F, 0.5183603F, 0.0400428F), float3(0.1599627F, 0.0492912F, 0.9684867F));
         const Film_light lamp{settings.lamp};
@@ -133,7 +135,7 @@ struct Film_chain {
 
     // --- [DEVELOPMENT]
 
-    auto developed(const Film_curve film, const float3 exposure) const -> float3 {
+    [[gnu::always_inline]] auto developed(const Film_curve film, const float3 exposure) const -> float3 {
         const auto tracked = [&](const int layer) {
             const float3 dye = film.compensated(exposure[layer]);
             return metal::mix(dye, film.used() * film.mean(dye), settings.tracking)[layer];
@@ -143,7 +145,7 @@ struct Film_chain {
 
     // --- [TABLE]
 
-    auto stage(const Film_curve film, const float backing, const uint at) const -> float4 {
+    [[gnu::always_inline]] auto stage(const Film_curve film, const float backing, const uint at) const -> float4 {
         const constant Film_stock& stock = *film.stock;
         const Film_crystals crystals = Film_crystals::of(film);
         const metal::float3x3 lost = film.inhibition();
@@ -166,7 +168,7 @@ struct Film_chain {
         return rows[at];
     }
 
-    auto whole(const uint at) const -> float4 {
+    [[gnu::always_inline]] auto whole(const uint at) const -> float4 {
         const float4 rows[film_entry_stages] = {
             float4(timing.exposing[0], flash()),
             float4(timing.exposing[1], 0.0F),
@@ -178,7 +180,7 @@ struct Film_chain {
         return rows[at];
     }
 
-    auto entry(const uint at) const -> float4 {
+    [[gnu::always_inline]] auto entry(const uint at) const -> float4 {
         const uint place = at - film_entry_stages;
         const bool camera = place < film_stage_entry_count;
         return at < film_entry_stages                ? whole(at)
@@ -186,14 +188,14 @@ struct Film_chain {
                                                      : float4(0.0F);
     }
 
-    auto curve(const uint2 at) const -> float4 {
+    [[gnu::always_inline]] auto curve(const uint2 at) const -> float4 {
         const Film_curve film = at.y / 2U == film_stage_code_camera ? negative : positive;
         const float2 span = film.span();
         const float3 exposure = metal::mix(span.x, span.y, float(at.x) / float(film_curve_width - 1U));
         return float4(at.y % 2U != 0U ? developed(film, exposure) : film(exposure), 0.0F);
     }
 
-    auto shown_through(const float3 filled) const -> float3 {
+    [[gnu::always_inline]] auto shown_through(const float3 filled) const -> float3 {
         const auto formed = [&](const Film_curve film, const float3 light) { return developed(film, light - film.inhibition() * film(light)); };
         const float3 camera = formed(negative, negative.inverse(negative.ceiling() * filled));
         const float3 light = shown(printed() ? formed(positive, printing(camera)) : camera);
@@ -201,7 +203,7 @@ struct Film_chain {
         return metal::copysign(metal::powr(metal::abs(seen_as), 1.0F / 3.0F), seen_as);
     }
 
-    auto operator()(const uint2 at) const -> float4 {
+    [[gnu::always_inline]] auto operator()(const uint2 at) const -> float4 {
         const uint points = uint(film_lattice_points);
         const uint row = at.y - film_curve_rows;
         const float3 place = float3(float(at.x % points), float(row % points), float(at.x / points)) / float(points - 1U);
@@ -222,7 +224,7 @@ static inline auto along_line(const metal::texture2d<float, metal::access::read>
 }
 
 template <uint Count, typename Value, typename Make>
-static inline auto shared_table(threadgroup Value (&table)[Count], const Worker worker, const Make make) -> void {
+[[gnu::always_inline]] static inline auto shared_table(threadgroup Value (&table)[Count], const Worker worker, const Make make) -> void {
     each_share<Count>(Count, worker, [&](const uint index) { table[index] = make(index); });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
 }
@@ -245,7 +247,7 @@ static inline auto shared_table(threadgroup Value (&table)[Count], const Worker 
     const uint2 at = grid_position();
     const Film_chain chain = Film_chain::of(settings);
     threadgroup Film_timing shared[1];
-    shared_table(shared, {lane, lanes.x * lanes.y}, [&](const uint) { return chain.timed(); });
+    shared_table(shared, {lane, lanes.x * lanes.y}, [&](const uint) __attribute__((always_inline)) { return chain.timed(); });
     output.write(chain.with(shared[0])(at), at);
 }
 

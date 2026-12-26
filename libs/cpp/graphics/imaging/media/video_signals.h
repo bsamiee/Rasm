@@ -453,7 +453,7 @@ struct Lines {
     Clock clock;
     metal::texture2d<float, metal::access::read> signal;
 
-    auto operator()(const int column, const uint row) const -> float4 {
+    [[gnu::always_inline]] auto operator()(const int column, const uint row) const -> float4 {
         const float4 held = clamped(signal, int2(column, int(row)));
         const bool inside = column >= 0 && column < int(signal.get_width());
         return inside ? held : float4(clock.blank((float(column) + 0.5F) / clock.rate).xyz, held.w);
@@ -462,10 +462,10 @@ struct Lines {
 
 // --- [SOURCE]
 
-inline auto source_filter(const Clock clock) { return symmetric(clock.pass(clock.path.standard.source)); }
+[[gnu::always_inline]] inline auto source_filter(const Clock clock) { return symmetric(clock.pass(clock.path.standard.source)); }
 
 template <typename Shape, typename Read>
-inline auto encoded(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read component) -> float4 {
+[[gnu::always_inline]] inline auto encoded(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read component) -> float4 {
     const Video_path path = clock.path;
     const float2 heading = bearing(path.standard.source.axis);
     const metal::float2x2 turned(float2(-heading.y, heading.x), heading);
@@ -482,10 +482,10 @@ inline auto encoded(const Clock clock, const thread Shape& filter, const float p
 
 // --- [CHANNEL]
 
-inline auto channel_filter(const Clock clock) { return symmetric(clock.pass(clock.path.channel.bandwidth)); }
+[[gnu::always_inline]] inline auto channel_filter(const Clock clock) { return symmetric(clock.pass(clock.path.channel.bandwidth)); }
 
 template <typename Shape, typename Read>
-inline auto transmitted(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read wires) -> float4 {
+[[gnu::always_inline]] inline auto transmitted(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read wires) -> float4 {
     const Video_channel channel = clock.path.channel;
     const auto detected = [&] {
         const float2 echo = channel.echo * bearing(channel.echo_phase);
@@ -508,15 +508,15 @@ inline auto transmitted(const Clock clock, const thread Shape& filter, const flo
 
 // --- [RECEIVER]
 
-inline auto color_filter(const Clock clock) { return symmetric(clock.pass(clock.path.receiver.band.chroma[0])); }
+[[gnu::always_inline]] inline auto color_filter(const Clock clock) { return symmetric(clock.pass(clock.path.receiver.band.chroma[0])); }
 
-inline auto luma_filter(const Clock clock) {
+[[gnu::always_inline]] inline auto luma_filter(const Clock clock) {
     const Low_pass whole = clock.pass(clock.path.receiver.band.luma);
     return symmetric(Low_pass{whole.cutoff * float4(1.0F, 0.5F, 1.0F, 1.0F), whole.delay, whole.lobes});
 }
 
 template <typename Shape, typename Read>
-inline auto demodulated(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read wires) -> float4 {
+[[gnu::always_inline]] inline auto demodulated(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read wires) -> float4 {
     const Video_path path = clock.path;
     const Video_receiver receiver = path.receiver;
     const bool shared = path.wiring == video_wiring_composite;
@@ -543,7 +543,7 @@ inline auto demodulated(const Clock clock, const thread Shape& filter, const flo
 }
 
 template <typename Shape, typename Read>
-inline auto decoded(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read colors) -> float4 {
+[[gnu::always_inline]] inline auto decoded(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read colors) -> float4 {
     const Video_receiver receiver = clock.path.receiver;
     const bool sequential = clock.sequential();
     const bool combs = sequential || (clock.path.wiring != video_wiring_component && receiver.comb > 0.0F);
@@ -574,7 +574,7 @@ inline auto decoded(const Clock clock, const thread Shape& filter, const float p
 static inline auto clipped(const Video_tape tape, const float level, const float least) -> float { return tape.clip > 0.0F ? metal::clamp(level, least, tape.clip) : level; }
 
 template <typename Read>
-static inline auto reproduced(const Clock clock, const int column, const uint row, const Read written) -> float4 {
+[[gnu::always_inline]] static inline auto reproduced(const Clock clock, const int column, const uint row, const Read written) -> float4 {
     const Video_tape tape = clock.path.tape;
     const Video_raster raster = clock.path.standard.raster;
     const auto flaked = [&](const uint behind) {
@@ -595,7 +595,7 @@ static inline auto reproduced(const Clock clock, const int column, const uint ro
     return float4(luma.x, strength * held.yz + tape.chroma_noise * clock.density(tape.band.chroma[0]) * grain.zw, luma.y);
 }
 
-inline auto recording_filter(const Clock clock) {
+[[gnu::always_inline]] inline auto recording_filter(const Clock clock) {
     const Video_tape tape = clock.path.tape;
     const float decay = metal::exp(-1.0F / (tape.emphasis_time * clock.rate));
     const float quick = decay / (1.0F + tape.emphasis * (1.0F - decay));
@@ -603,7 +603,7 @@ inline auto recording_filter(const Clock clock) {
     return Filter{0, tape.emphasis > 0.0F ? int(metal::min(-settling / metal::log(quick), float(video_reach_limit))) : 0, lift};
 }
 
-inline auto playback_filter(const Clock clock) {
+[[gnu::always_inline]] inline auto playback_filter(const Clock clock) {
     const Video_tape tape = clock.path.tape;
     const Low_pass pass = clock.pass(tape.band);
     const float lag = tape.emphasis_time * clock.rate;
@@ -617,7 +617,7 @@ inline auto playback_filter(const Clock clock) {
 }
 
 template <typename Shape, typename Read>
-inline auto recorded(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read signal) -> float4 {
+[[gnu::always_inline]] inline auto recorded(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read signal) -> float4 {
     const Video_tape tape = clock.path.tape;
     return reproduced(clock, int(place), row, [&](const int column, const uint source) {
         const float luma = filter(float(column) + 0.5F, [&](const int past) { return float4(signal(past, source).x); }).x;
@@ -626,7 +626,7 @@ inline auto recorded(const Clock clock, const thread Shape& filter, const float 
 }
 
 template <typename Shape, typename Read>
-inline auto played(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read track) -> float4 {
+[[gnu::always_inline]] inline auto played(const Clock clock, const thread Shape& filter, const float place, const uint row, const Read track) -> float4 {
     const Video_tape tape = clock.path.tape;
     const int oldest = int(metal::floor(place)) + filter.first;
     const uint above = clock.neighbor(row, -1);
@@ -639,7 +639,7 @@ inline auto played(const Clock clock, const thread Shape& filter, const float pl
 
 // --- [TIMING]
 
-static inline auto line_error(const Clock clock, const uint row) -> float {
+[[gnu::always_inline]] static inline auto line_error(const Clock clock, const uint row) -> float {
     const Video_raster raster = clock.path.standard.raster;
     const Video_transport transport = clock.path.tape.transport;
     const float after = float(row / raster.fields) - float(raster.active / raster.fields) + transport.head_lines;
@@ -652,7 +652,7 @@ static inline auto line_error(const Clock clock, const uint row) -> float {
 }
 
 template <typename Read>
-static inline auto shown(const Clock clock, const float place, const uint output, const Read component) -> float3 {
+[[gnu::always_inline]] static inline auto shown(const Clock clock, const float place, const uint output, const Read component) -> float3 {
     const Video_receiver receiver = clock.path.receiver;
     const Video_raster raster = clock.path.standard.raster;
     const float line = float(clock.line(output));
@@ -667,10 +667,10 @@ static inline auto shown(const Clock clock, const float place, const uint output
     return metal::powr(metal::max(drive, 0.0F), receiver.gamma);
 }
 
-inline auto unstored_filter(const Clock clock) { return Filter{0, -1, clock.pass(0.0F)}; }
+[[gnu::always_inline]] inline auto unstored_filter(const Clock clock) { return Filter{0, -1, clock.pass(0.0F)}; }
 
 template <typename Shape, typename Read>
-inline auto synchronized(const Clock clock, const thread Shape&, const float place, const uint row, const Read signal) -> float4 {
+[[gnu::always_inline]] inline auto synchronized(const Clock clock, const thread Shape&, const float place, const uint row, const Read signal) -> float4 {
     const auto between = symmetric(clock.pass(0.0F));
     return float4(shown(clock, place, row, [&](const float moved, const uint source) { return between(moved, [&](const int column) { return signal(column, source); }); }), 1.0F);
 }

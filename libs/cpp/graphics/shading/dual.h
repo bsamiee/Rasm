@@ -182,7 +182,7 @@ struct Dual_vector {
     }
 
     template <int Rank>
-    auto turned(const float2 heading) const -> Dual_vector {
+    [[gnu::always_inline]] auto turned(const float2 heading) const -> Dual_vector {
         return unrolled<0, Rank - 1>(*this, [&](const int plane, const Dual_vector held) {
             return made([&](const int axis) {
                 return axis == plane ? held[plane] * heading.x - held[plane + 1] * heading.y : axis == plane + 1 ? held[plane] * heading.y + held[plane + 1] * heading.x : held[axis];
@@ -212,20 +212,20 @@ struct Dual_vector {
         return made([&](const int axis) { return a[axis] * b[axis]; });
     }
 
-    friend auto operator*(const metal::matrix<float, L, L> turn, const Dual_vector a) -> Dual_vector {
+    [[gnu::always_inline]] friend auto operator*(const metal::matrix<float, L, L> turn, const Dual_vector a) -> Dual_vector {
         return made([&](const int row) { return dot(a, lanes_of<L, float>([&](const int axis) { return turn[axis][row]; })); });
     }
 
     template <typename Other>
-    friend auto dot(const Dual_vector a, const Other b) -> Dual<N> {
+    [[gnu::always_inline]] friend auto dot(const Dual_vector a, const Other b) -> Dual<N> {
         return unrolled<0, L>(Dual<N>(), [&](const int axis, const Dual<N> sum) { return sum + a[axis] * b[axis]; });
     }
 
-    friend auto length_squared(const Dual_vector a) -> Dual<N> {
+    [[gnu::always_inline]] friend auto length_squared(const Dual_vector a) -> Dual<N> {
         return unrolled<0, L>(Dual<N>(), [&](const int axis, const Dual<N> sum) { return sum + squared(a[axis]); });
     }
 
-    friend auto length(const Dual_vector a) -> Dual<N> {
+    [[gnu::always_inline]] friend auto length(const Dual_vector a) -> Dual<N> {
         return sqrt(unrolled<0, L>(Dual<N>(), [&](const int axis, const Dual<N> sum) { return sum + a[axis].mapped(a[axis].value * a[axis].value, 2.0F * a[axis].value, 2.0F); }));
     }
 };
@@ -305,7 +305,7 @@ static inline auto gradient(const Dual<N> level) -> Dual_vector<N, N> {
 }
 
 template <int Rank, int L, int N>
-static inline auto composed(const Dual<L> outer, const Dual_vector<L, N> inner) -> Dual<N> {
+[[gnu::always_inline]] static inline auto composed(const Dual<L> outer, const Dual_vector<L, N> inner) -> Dual<N> {
 #pragma METAL fp math_mode(fast)
     const auto pulled = [&](const metal::vec<float, L> rate) {
         return unrolled<0, Rank>(metal::vec<float, N>(0.0F), [&](const int axis, const metal::vec<float, N> held) { return held + rate[axis] * inner[axis].slope; });

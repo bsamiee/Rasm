@@ -213,7 +213,7 @@ struct Microfacets {
     }
 
     template <typename Value>
-    auto mirrored(const float3 view, const float3 light, const float radius, const Value value) const -> Scattered {
+    [[gnu::always_inline]] auto mirrored(const float3 view, const float3 light, const float radius, const Value value) const -> Scattered {
         const float tilt = 0.5F * radius;
         const float3 half_vector = safe_normalize(view + light);
         const float2 lobe = widened(tilt * tilt).reflected(view, light, half_vector);
@@ -333,7 +333,7 @@ struct Hazy_facets {
     }
 
     template <typename Value>
-    auto mirrored(const float3 view, const float3 light, const float radius, const Value value) const -> Scattered {
+    [[gnu::always_inline]] auto mirrored(const float3 view, const float3 light, const float radius, const Value value) const -> Scattered {
         return over([&](const Microfacets lobe) { return lobe.mirrored(view, light, radius, value); });
     }
 

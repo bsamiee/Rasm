@@ -364,7 +364,7 @@ const plugin = Plugin({
                 const isWorkspace = extname(buildContainer.path) === '.xcworkspace';
                 const lock = posix.join(buildContainer.path, isWorkspace ? '' : 'project.xcworkspace', 'xcshareddata', 'swiftpm', 'Package.resolved');
                 const flags = [isWorkspace ? '-workspace' : '-project', buildContainer.path, '-skipMacroValidation', '-skipPackagePluginValidation'] as const;
-                const stateIn = (folder: string) => ['-derivedDataPath', folder, '-clonedSourcePackagesDirPath', posix.join(xcodeCache, 'SourcePackages')] as const;
+                const stateIn = (folder: string) => ['-derivedDataPath', folder] as const;
                 const invokeIn = (folder: string, action: string, scheme: string, ...extraFlags: readonly string[]): Argv => ['xcodebuild', action, ...flags, ...stateIn(folder), '-onlyUsePackageVersionsFromResolvedFile', '-IDEBuildingContinueBuildingAfterErrors=YES', '-scheme', scheme, ...extraFlags];
                 const invoke = (action: string, scheme: string, ...extraFlags: readonly string[]) => invokeIn(derivedData, action, scheme, ...extraFlags);
                 const destination = ['-destination', `platform=macOS,arch=${machine()},variant=macos`] as const;
@@ -641,7 +641,7 @@ const plugin = Plugin({
                               commands: [{ command: invoke('clean', firstScheme.name), when: ['xcodebuild', '-version'] }],
                               patterns: [Glob.escape(posix.join(xcodeCache, 'Products')), ...installationPatterns],
                               cachePatterns: [Glob.escape(xcodeCache)],
-                              metadata: { description: `Removes the build folders of every scheme of ${buildContainer.path} and its installation folder, and under configuration cache the DerivedData, package checkouts, and test products of this checkout`, help: Plugin.help('xcodebuild clean -help', '-quiet') },
+                              metadata: { description: `Removes the build folders of every scheme of ${buildContainer.path} and its installation folder, and under configuration cache the DerivedData and test products of this checkout`, help: Plugin.help('xcodebuild clean -help', '-quiet') },
                           };
                 return [
                     {

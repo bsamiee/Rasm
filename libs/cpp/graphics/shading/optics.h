@@ -187,7 +187,7 @@ static inline auto convex_lens_surface(const Rounded_lens lens, const Field_cont
 }
 
 template <typename Tap, typename Place>
-static inline auto lens_light(const Tap tap, const Place place, const metal_lens_glass glass, const float pixel) -> float4 {
+[[gnu::always_inline]] static inline auto lens_light(const Tap tap, const Place place, const metal_lens_glass glass, const float pixel) -> float4 {
     const auto bent = [&](const float length) { return place(glass({float4(length), 0.0F}).x); };
     const float taps = metal::ceil(metal::length(bent(visible_light.shortest) - bent(visible_light.longest)) / pixel);
     const auto spread = [&] { return dispersed(uint(metal::min(taps, float(visible_light.count))), [&](const float length) { return float4(tap(bent(length))); }); };

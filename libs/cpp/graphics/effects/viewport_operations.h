@@ -36,7 +36,7 @@ struct View {
     float near;
     float spread;
 
-    static auto from(const metal_depth_view record) -> View {
+    [[gnu::always_inline]] static auto from(const metal_depth_view record) -> View {
         const metal::float4x4 placed = transform(record.camera.view_to_world);
         const metal::float3x3 axes(placed[0].xyz, placed[1].xyz, placed[2].xyz);
         const metal_projection_parameters lens = record.camera.lens;
@@ -80,9 +80,9 @@ struct View {
 
 static inline auto brought_forward(const float4 clip, const float bias) -> float4 { return float4(clip.xy, metal::fma(-bias, clip.w, clip.z), clip.w); }
 
-static inline auto camera_pixel(const View view, const float4 world) -> Projected { return {view.pixel(world.xyz / world.w), view.distance(world.xyz / world.w)}; }
+[[gnu::always_inline]] static inline auto camera_pixel(const View view, const float4 world) -> Projected { return {view.pixel(world.xyz / world.w), view.distance(world.xyz / world.w)}; }
 
-static inline auto world_point(const View view, const float2 pixel, const float depth) -> float3 {
+[[gnu::always_inline]] static inline auto world_point(const View view, const float2 pixel, const float depth) -> float3 {
     return view.origin + view.screen * float3(pixel, 1.0F) * metal::mix(1.0F, depth, view.spread) + view.forward * depth;
 }
 

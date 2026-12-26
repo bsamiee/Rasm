@@ -530,7 +530,7 @@ struct Cellular {
             const float share = metal::saturate((ahead - beyond.weight + first.weight) / (ahead + order(-toward, unit_draws(first.words).w)));
             const auto gap_at = [&](const metal::vec<float, L> place) __attribute__((always_inline)) { return away(beyond, place) - beyond.weight - (away(first, place) - first.weight); };
             const metal::vec<float, L> crossing = first.from + share * toward;
-            const Contact met = fold(Steps<steps>(), Contact{crossing, gap_at(crossing), 1.0F}, [&](const uint, const Contact held) {
+            const Contact met = fold(Steps<steps>(), Contact{crossing, gap_at(crossing), 1.0F}, [&](const uint, const Contact held) __attribute__((always_inline)) {
                 const metal::vec<float, L> outward = safe_normalize(held.gap.slope);
                 const metal::vec<float, L> tried = metal::mix(held.point, metal::dot(outward, held.point) * outward, held.stride);
                 const Dual<L> missed = gap_at(tried);
@@ -553,7 +553,7 @@ struct Cellular {
         return cells.norm.quadratic() ? Dual<L>{0.5F * lead / apart, -toward / apart} : lead < 2.0F * cells.norm.limits(Rank).y * nearest ? cornered() : Dual<L>{INFINITY};
     }
 
-    auto nearest_wall() const -> Wall {
+    [[gnu::always_inline]] auto nearest_wall() const -> Wall {
         struct Nearest {
             float gap;
             metal::vec<int, L> beyond;
@@ -716,7 +716,7 @@ struct Crack {
 
 template <typename Norm, uint Ranked>
 template <typename At>
-auto Cells<Norm, Ranked>::operator()(const At at) const -> Cellular<Norm, At, Ranked> {
+[[gnu::always_inline]] auto Cells<Norm, Ranked>::operator()(const At at) const -> Cellular<Norm, At, Ranked> {
     constexpr int L = At::lanes;
     const Cellular<Norm, At, Ranked> start{*this, at, Lattice<At::rank>::at(at.at.value(), at.period), {}, {}};
     const auto level = [&](const auto sites) { return start.level(sites) - sites.weight; };

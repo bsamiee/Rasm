@@ -188,7 +188,7 @@ static inline auto period_product(const float left, const float right) -> float 
 // --- [CASCADES]
 
 template <uint Most = metal_octaves_limit_count, typename T, typename Step>
-static inline auto octave_fold(const T initial, const metal_octaves_parameters spectrum, const Step step) -> T {
+[[gnu::always_inline]] static inline auto octave_fold(const T initial, const metal_octaves_parameters spectrum, const Step step) -> T {
 #pragma METAL fp math_mode(safe)
     const float requested = spectrum.roughness == 0.0F ? 0.0F : spectrum.detail;
     const float detail = metal::isfinite(requested) ? metal::min(requested, float(Most - 1U)) : -1.0F;
@@ -199,7 +199,7 @@ static inline auto octave_fold(const T initial, const metal_octaves_parameters s
         float amplitude;
     };
 
-    const auto stepped = [&](const uint index, const Held held) {
+    const auto stepped = [&](const uint index, const Held held) __attribute__((always_inline)) {
         const Octave octave{index, held.frequency, held.amplitude, metal::min(1.0F, detail - float(index) + 1.0F)};
         return Held{step(held.value, octave), held.frequency * spectrum.lacunarity, held.amplitude * spectrum.roughness};
     };
@@ -213,7 +213,7 @@ struct Octaves {
     float gain = 0.0F;
 
     template <typename Source, int Rank, int L, bool Filtered, bool Tiled>
-    auto operator()(const Field<Source> source, const Place<Rank, L, Filtered, Tiled> at) const -> Dual<L> {
+    [[gnu::always_inline]] auto operator()(const Field<Source> source, const Place<Rank, L, Filtered, Tiled> at) const -> Dual<L> {
         constexpr bool ridged = Law == metal_fractal_code_ridged_multifractal;
         constexpr bool feeding = ridged || Law == metal_fractal_code_hybrid_multifractal;
         constexpr bool multiplying = Law == metal_fractal_code_multifractal || Law == metal_fractal_code_hetero_terrain;
@@ -230,7 +230,7 @@ struct Octaves {
             return steepness.mapped(share * (1.0F + unsettled), -spectrum.damping * share * share * (1.0F + 3.0F * unsettled), 2.0F * spectrum.damping * spectrum.damping * share * share * share);
         };
         const auto share_of = [&](const Dual<L> control) { return Filtered ? at.averaged(Profile<Ramp_shape>{}, control) : saturate(control); };
-        const auto raised = [&](const Terrain held, const Octave octave) {
+        const auto raised = [&](const Terrain held, const Octave octave) __attribute__((always_inline)) {
             const auto slope = gradient(held.relief);
             const auto scaled = at.scaled(octave.frequency).branched(octave.index);
             const auto carried = spectrum.advection != 0.0F ? scaled.moved(scaled.at + slope * spectrum.advection) : scaled;
@@ -263,7 +263,7 @@ struct Cascade {
     metal_perlin_parameters law;
 
     template <typename Source, typename At>
-    auto operator()(const Field<Source> source, const At at) const {
+    [[gnu::always_inline]] auto operator()(const Field<Source> source, const At at) const {
         return chosen<metal_fractal_code_fbm, metal_fractal_code_multifractal, metal_fractal_code_hetero_terrain, metal_fractal_code_hybrid_multifractal, metal_fractal_code_ridged_multifractal>(
             law.fractal, [&](const auto known) { return Octaves<decltype(known)::value>{spectrum, law.offset, law.gain}(source, at); });
     }
@@ -287,7 +287,7 @@ struct Wavelets {
     Heading heading;
 
     template <int Rank, int N, bool Filtered, bool Tiled>
-    auto operator()(const Place<Rank, N, Filtered, Tiled> at) const -> Dual_vector<2, N> {
+    [[gnu::always_inline]] auto operator()(const Place<Rank, N, Filtered, Tiled> at) const -> Dual_vector<2, N> {
         constexpr int L = Lattice<Rank>::lanes;
         constexpr Impulse_kernel envelope = impulse_quadratures[L - 1];
         const auto place = at.local_place();
@@ -314,12 +314,12 @@ struct Wavelets {
         };
 
         const float gain = noise_deviation / metal::sqrt(0.5F * float(metal::max(Steps<Most>(impulses).count, 1U)) * envelope.energy);
-        const Packet summed = splatted<L>(Packet{}, place, Steps<Most>(impulses), [&](const Packet sum, const Impulse<L> impulse) {
+        const Packet summed = splatted<L>(Packet{}, place, Steps<Most>(impulses), [&](const Packet sum, const Impulse<L> impulse) __attribute__((always_inline)) {
             const float4 draw = unit_draws(pcg(impulse.words));
             const metal::vec<float, L> wave = aimed(draw, impulse.site.xy);
             const float kept = Filtered ? passed(wave) : 1.0F;
             const float2 energy = sum.energy + impulse.window.value * impulse.window.value * float2(kept * kept, 1.0F);
-            const auto lit = [&] {
+            const auto lit = [&]() __attribute__((always_inline)) {
                 const Dual<L> phase = impulse.along(2.0F * wave, 2.0F * draw.w);
                 const Dual<L> wavelet = impulse.window * (gain * kept);
                 const float2 circle(metal::cospi(phase.value), metal::sinpi(phase.value));
@@ -490,7 +490,7 @@ static inline auto wave_level(const metal_wave_profile_code profile, const float
 }
 
 template <int Rank>
-static inline auto wave_sample(const metal_noise_source_parameters source, const float4 point, const float2 carrier, const uint field, const metal::float2x2 pixel) -> float {
+[[gnu::always_inline]] static inline auto wave_sample(const metal_noise_source_parameters source, const float4 point, const float2 carrier, const uint field, const metal::float2x2 pixel) -> float {
     constexpr float turns_per_unit = math_tau / 20.0F;
     const float slice = Rank == 4 ? point.w : 0.0F;
     const float2 phase = carrier - metal::rint(carrier);
@@ -542,7 +542,7 @@ static inline auto white(const Place<Rank, N, Filtered, Tiled> at, const uint fi
 // --- [SOURCES]
 
 template <metal_noise_basis_code Basis, int Rank>
-[[gnu::noinline]] static inline auto basis_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const metal::float2x2 pixel) -> Noise_sample {
+[[gnu::noinline]] static inline auto basis_sample(const thread metal_noise_source_parameters& source, const float4 point, const uint field, const metal::float2x2 pixel) -> Noise_sample {
     constexpr uint impulses = 8U;
     constexpr uint streams = 16U;
     if constexpr (Basis == metal_noise_basis_code_magic) {
@@ -589,7 +589,7 @@ template <metal_noise_basis_code Basis, int Rank>
 }
 
 template <metal_noise_basis_code Basis, int Rank>
-[[gnu::noinline]] static inline auto noise_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const metal::float2x2 pixel) -> Noise_sample {
+[[gnu::noinline]] static inline auto noise_sample(const thread metal_noise_source_parameters& source, const float4 point, const uint field, const metal::float2x2 pixel) -> Noise_sample {
     const float2 scale(source.scale_x, source.scale_y);
     const float2 drift(source.drift_x, source.drift_y);
     const float2 xy = (point.xy - drift) / scale;
@@ -610,7 +610,7 @@ template <metal_noise_basis_code Basis, int Rank>
 }
 
 template <typename Then>
-static inline auto with_noise(const metal_noise_source_parameters source, const Then then) {
+[[gnu::always_inline]] static inline auto with_noise(const metal_noise_source_parameters source, const Then then) {
     return chosen<metal_noise_basis_code_perlin,
         metal_noise_basis_code_voronoi,
         metal_noise_basis_code_gabor,
@@ -620,19 +620,19 @@ static inline auto with_noise(const metal_noise_source_parameters source, const 
         metal_noise_basis_code_white>(source.basis, [&](const auto basis) { return chosen<1, 2, 3, 4>(metal::max(source.dimensions, 1), [&](const auto rank) { return then(basis, rank); }); });
 }
 
-static inline auto basis_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const metal::float2x2 pixel) -> Noise_sample {
+[[gnu::always_inline]] static inline auto basis_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const metal::float2x2 pixel) -> Noise_sample {
     return with_noise(source, [&](const auto basis, const auto rank) { return basis_sample<decltype(basis)::value, decltype(rank)::value>(source, point, field, pixel); });
 }
 
-static inline auto basis_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const float footprint = 0.0F) -> Noise_sample {
+[[gnu::always_inline]] static inline auto basis_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const float footprint = 0.0F) -> Noise_sample {
     return basis_sample(source, point, field, metal::float2x2(footprint));
 }
 
-static inline auto noise_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const metal::float2x2 pixel) -> Noise_sample {
+[[gnu::always_inline]] static inline auto noise_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const metal::float2x2 pixel) -> Noise_sample {
     return with_noise(source, [&](const auto basis, const auto rank) { return noise_sample<decltype(basis)::value, decltype(rank)::value>(source, point, field, pixel); });
 }
 
-static inline auto noise_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const float footprint = 0.0F) -> Noise_sample {
+[[gnu::always_inline]] static inline auto noise_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const float footprint = 0.0F) -> Noise_sample {
     return noise_sample(source, point, field, metal::float2x2(footprint));
 }
 #endif

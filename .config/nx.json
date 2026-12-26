@@ -53,7 +53,7 @@
             }
         },
         { "plugin": "@rasm/nx-vite", "options": { "outputPath": ".artifacts/vite/{projectName}" } },
-        { "plugin": "@rasm/nx-vitest", "include": ["**/vitest.config.*"], "options": { "outputPath": ".artifacts/vitest/{projectName}" } },
+        { "plugin": "@rasm/nx-vitest", "include": ["**/vitest.config.*"], "options": { "outputPath": ".artifacts/vitest/{projectName}", "packageWeights": { "@rasm/testing-claude-mods": 4, "@testcontainers": 4, "testcontainers": 4 } } },
         { "plugin": "@rasm/nx-playwright", "options": { "outputPath": ".artifacts/playwright/{projectName}" } },
         "@rasm/nx-docker",
         { "plugin": "@rasm/nx-metal", "options": { "checks": ["**/*.metal"], "includes": ["libs/cpp"], "headers": ["{libs/cpp/graphics/{effects,imaging,materials,shading,vector},tests/libs/cpp/graphics,tests/support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,tpp}"] } }
@@ -75,7 +75,7 @@
         "@nx/js:release-publish": { "executor": "@rasm/nx:release-publish", "dependsOn": ["..."] },
         "upgrade": [{ "filter": { "projects": ["rasm"] }, "dependsOn": ["...", { "projects": "*", "target": "upgrade", "params": "forward" }] }]
     },
-    "sync": { "applyChanges": true, "globalGenerators": ["@rasm/nx:executor-schemas", "@rasm/nx-claude-code:marketplaces"] },
+    "sync": { "applyChanges": true },
     "release": {
         "projects": ["tag:release"],
         "projectsRelationship": "independent",

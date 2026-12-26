@@ -47,7 +47,7 @@ struct Leak_view {
 struct Deband_view {
     Deband record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         return half4(debanded([&](const float2 point) { return float4(at.clamped(point)); }, at.site.position, int2(metal::floor(at.site.position / at.site.pixel)), record));
     }
 };
@@ -55,7 +55,7 @@ struct Deband_view {
 struct Antialias_view {
     Antialias record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
         const Antialias settings{record.luminance, record.threshold, record.search, uint(transferred(site.encoding))};
         const auto color = [&](const float2 point) __attribute__((always_inline)) { return float4(at.clamped(point)); };
@@ -71,7 +71,7 @@ struct Antialias_view {
 struct Guided_view {
     Nearby_guided record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const half4 center = at.center();
         const auto smoothed = [&] { return at.site.shown(guided::nearby(at.site.linear(center), record, [&](const float2 offset) { return at.site.linear(at.clamped(at.site.position + offset)); })); };
         return center.a > 0.0H && record.radius > 0.0F ? smoothed() : center;
@@ -81,7 +81,7 @@ struct Guided_view {
 struct Tone_view {
     Nearby_tone record;
 
-    auto operator()(const Layer_site at) const -> half4 {
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const half4 center = at.center();
         const auto toned = [&] {
             const float4 light = at.site.linear(center);

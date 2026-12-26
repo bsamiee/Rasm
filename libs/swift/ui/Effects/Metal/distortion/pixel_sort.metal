@@ -105,7 +105,7 @@ struct Pixel_sort {
         return index < edge(bucket, line, seed) ? bucket - 1 : index >= edge(bucket + 1, line, seed) ? bucket + 1 : bucket;
     }
 
-    auto moved(const Layer_site at, const float share) const -> half4 {
+    [[gnu::always_inline]] auto moved(const Layer_site at, const float share) const -> half4 {
         const float2 offset = (at.site.position - at.site.bounds.xy) / at.site.pixel;
         const int2 pixel = int2(metal::floor(oriented(offset)));
         const int extent = int(metal::ceil(oriented(at.site.extent()).x / at.site.pixel));
@@ -138,7 +138,7 @@ struct Pixel_sort {
         return own != no_sort_key && record.span != 1U ? sorted() : center;
     }
 
-    auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
 };
 
 [[gnu::always_inline]] inline auto drawn(const Pixel_sort sort, const Layer_site at, const Blending_parameters blending, const float share) -> half4 {

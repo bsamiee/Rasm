@@ -114,7 +114,14 @@ type ProjectDefinition = Omit<ProjectConfiguration, 'root' | 'targets' | 'metada
     readonly clean?: CleanContribution | readonly CleanContribution[];
 };
 type CacheEntry = StampTrackers & { readonly file: string; readonly result: CreateNodesResult; readonly warnings: readonly string[]; readonly edges: readonly RawProjectGraphDependency[] };
-type StoredNodes = { readonly workspaceRoot?: string; readonly code: string; readonly workspaces: WorkspacePatterns; readonly groups: readonly { readonly environment: CacheEntry['environment']; readonly nodes: readonly (Omit<CacheEntry, 'environment'> & { readonly stamp: string })[] }[] };
+type StoredNodes = {
+    readonly workspaceRoot?: string;
+    readonly code: string;
+    readonly cores?: number;
+    readonly parallel?: number;
+    readonly workspaces: WorkspacePatterns;
+    readonly groups: readonly { readonly environment: CacheEntry['environment']; readonly nodes: readonly (Omit<CacheEntry, 'environment'> & { readonly stamp: string })[] }[];
+};
 type WorkspacePatterns = { readonly definitions: string; readonly patterns: ReturnType<typeof buildPackageJsonPatterns> };
 type StampTrackers = { readonly folders: readonly string[]; readonly sources: readonly string[]; readonly listings: readonly string[]; readonly installed: readonly string[]; readonly environment: readonly (string | { readonly ignoreCase: string })[]; readonly executables: readonly string[] };
 type Answers<A, I> = {
@@ -156,7 +163,7 @@ const decodeSingleCommand = Schema.decodeUnknownOption(Schema.Struct({ ...Surrou
 
 const createGraphMemory = (root?: string) => ({
     root,
-    cores: operatingSystem.availableParallelism(),
+    cores: NxWorkspace.availableCpus(),
     hashes: new Map<string, string | null>(),
     realpaths: new Map<string, string>(),
     globs: new Map<string, string>(),
@@ -517,7 +524,7 @@ const toEffect = <A>(v: MaybeAsync<A>): Effect.Effect<A, Error> => (Effect.isEff
 const makePluginContext = <Options>(
     options: Options,
     { context, files, pluginName, targetName, isProject }: { readonly context: CreateNodesContext; readonly files: readonly string[]; readonly pluginName: string; readonly targetName: ReturnType<typeof targetNames>; readonly isProject: (root: string) => boolean },
-    host: { readonly cores: number; readonly parallel: number; readonly cacheRoot: string },
+    host: { readonly cores: number; readonly parallel: number; readonly cacheRoot: string; readonly read: Set<'cores' | 'parallel'> },
 ) => {
     const { workspaceRoot } = context;
     const declaredNames = new Map<string, Option.Option<string>>();
@@ -543,7 +550,15 @@ const makePluginContext = <Options>(
     return {
         ...context,
         options,
-        ...host,
+        cacheRoot: host.cacheRoot,
+        get cores(): number {
+            host.read.add('cores');
+            return host.cores;
+        },
+        get parallel(): number {
+            host.read.add('parallel');
+            return host.parallel;
+        },
         configFiles: files,
         pluginName,
         isProject,
@@ -636,16 +651,25 @@ const makePluginContext = <Options>(
             Effect.forEach(globs, (p) => Effect.tryPromise({ try: () => globWithWorkspaceContext(workspaceRoot, [p, ...exclude.map((i) => (i.startsWith('!') ? i : `!${i}`))]), catch: (c) => new Cause.UnknownError(c, `workspace glob ${p}`) }), { concurrency: 'unbounded' }),
         platformInput,
         browserInputs: [...('browser' in (context.nxJsonConfiguration.namedInputs ?? {}) ? ['browser'] : []), process.platform === 'linux' ? platformInput : { runtime: `echo ${platform} ${operatingSystem.release()}` }],
-        pack: (root: string, a: { readonly name: string; readonly outputPath: string; readonly projectName?: string; readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }): TargetRow => {
+        pack: (root: string, a: Pick<TargetConfiguration, 'syncGenerators'> & { readonly name: string; readonly outputPath: string; readonly projectName?: string; readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }): TargetRow => {
             const folder = resolveOutput(a.outputPath, root, a.projectName);
             const inp = inputOf(root);
             return {
                 verb: 'pack',
                 release: true,
-                target: { executor: `${NxWorkspace.ownManifest.name}:pack`, cache: true, dependsOn: [...a.dependsOn], inputs: [inp, { dependentTasksOutputFiles: '**/*' }], outputs: [NxWorkspace.fileset(posix.join(folder, a.name))], options: { outputPath: folder, name: a.name }, metadata: a.metadata },
+                target: {
+                    executor: `${NxWorkspace.ownManifest.name}:pack`,
+                    cache: true,
+                    dependsOn: [...a.dependsOn],
+                    ...Struct.pick(a, ['syncGenerators']),
+                    inputs: [inp, { dependentTasksOutputFiles: '**/*' }],
+                    outputs: [NxWorkspace.fileset(posix.join(folder, a.name))],
+                    options: { outputPath: folder, name: a.name },
+                    metadata: a.metadata,
+                },
             };
         },
-        install: ({ dependsOn, ...row }: { readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']>; readonly options?: object; readonly metadata: NonNullable<TargetConfiguration['metadata']> }): TargetRow => ({
+        install: ({ dependsOn, ...row }: Pick<TargetConfiguration, 'syncGenerators'> & { readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']>; readonly options?: object; readonly metadata: NonNullable<TargetConfiguration['metadata']> }): TargetRow => ({
             verb: 'install',
             local: true,
             target: { executor: `${pluginName}:install`, dependsOn: [...dependsOn], inputs: [{ dependentTasksOutputFiles: '**/*' }], parallelism: false, ...row },
@@ -739,7 +763,7 @@ const Plugin = Object.assign(
             const cachePrefix = NxWorkspace.dataDirectory(workspaceRoot, NxWorkspace.slug(pluginName));
             const envGen = getDaemonClientEnvGeneration();
             const cachePath = `${cachePrefix}.hash`;
-            const host = { cores: memory().cores, parallel: NxWorkspace.parallel(), cacheRoot: NxWorkspace.cacheRoot(workspaceRoot, context.nxJsonConfiguration) };
+            const host = { cores: memory().cores, parallel: NxWorkspace.parallel(), cacheRoot: NxWorkspace.cacheRoot(workspaceRoot, context.nxJsonConfiguration), read: new Set<'cores' | 'parallel'>() };
             const digestCache = new PluginCache<typeof DigestEntry.Encoded>(`${cachePrefix}-digest.hash`);
             const home = NxWorkspace.findManifest(spec.module);
             const portable = (path: string) => Option.getOrElse(Option.liftPredicate(NxWorkspace.relativize(workspaceRoot, path), NxWorkspace.isWorkspacePath), () => path);
@@ -767,8 +791,8 @@ const Plugin = Object.assign(
             const current = digest === loadedDigests.getOrInsertComputed(workspaceRoot, () => digest);
             const { namedInputs = {}, cli } = context.nxJsonConfiguration;
             const code = hashObject({ digest, namedInputs, manager: [cli?.packageManager ?? null, ...LOCKFILES.filter((file) => existsSync(join(workspaceRoot, file)))] });
-            const slot = hashObject([dependencyKey(workspaceRoot, raw), host, process.version, process.platform, process.arch, ...(process.platform === 'linux' ? [] : [operatingSystem.release()])]);
-            const prior = Array.fromNullishOr(new PluginCache<StoredNodes>(cachePath).get(slot)).find((entry) => current && entry.code === code);
+            const slot = hashObject([dependencyKey(workspaceRoot, raw), host.cacheRoot, process.version, process.platform, process.arch, ...(process.platform === 'linux' ? [] : [operatingSystem.release()])]);
+            const prior = Array.fromNullishOr(new PluginCache<StoredNodes>(cachePath).get(slot)).find((entry) => current && entry.code === code && (entry.cores === undefined || entry.cores === host.cores) && (entry.parallel === undefined || entry.parallel === host.parallel));
             const requested = new Set(files);
             const stored = prior?.groups.flatMap(({ environment, nodes }) => nodes.map((entry) => ({ ...entry, environment }))) ?? [];
             const candidates = stored.filter(({ file }) => requested.has(file));
@@ -914,7 +938,14 @@ const Plugin = Object.assign(
                             { default: ['{projectRoot}/**/*'], ...getNamedInputs(join(workspaceRoot, root), context), ...project.namedInputs },
                         );
                         const selection = joinInputs([...selfInputs.filter((each) => ('fileset' in each ? !each.fileset.startsWith('!') : 'json' in each || 'externalDependencies' in each)), ...depsInputs, ...projectInputs, ...depsFilesets, ...depsOutputs.map((each) => ({ ...each, transitive: true }))]);
-                        return { executor: 'nx:noop', dependsOn: [{ target: `${joinName}--*`, params: 'forward' }], '...': true, inputs: extendDependencies(selection), ...(!Record.isEmptyRecord(selectable) && { configurations: selectable }), ...(technologies.length > 0 && { metadata: { technologies } }) };
+                        return {
+                            executor: 'nx:noop',
+                            dependsOn: extendDependencies([{ target: `${joinName}--*`, params: 'forward' }]),
+                            '...': true,
+                            inputs: extendDependencies(selection),
+                            ...(!Record.isEmptyRecord(selectable) && { configurations: selectable }),
+                            ...(technologies.length > 0 && { metadata: { technologies } }),
+                        };
                     });
                     const targets = Record.map(
                         Record.union(joins, finalized, (joining, contributed) => mergeTargetConfigurations(contributed, joining)),
@@ -961,10 +992,11 @@ const Plugin = Object.assign(
             const fresh = Array.zipWith(evaluated, freshStamps, (entry, stamp) => ({ ...entry, stamp }));
             const dirty = fresh.length > 0 || stored.length !== hits.size || prior?.workspaces.definitions !== definitions;
             const groups = () => Record.values(Array.groupBy([...hits.values(), ...fresh], ({ environment }) => hashObject(environment))).map((group) => ({ environment: group[0].environment, nodes: group.map(Struct.omit(['environment'])) }));
+            const trackedHost = { ...((host.read.has('cores') || (hits.size > 0 && prior?.cores !== undefined)) && { cores: host.cores }), ...((host.read.has('parallel') || (hits.size > 0 && prior?.parallel !== undefined)) && { parallel: host.parallel }) };
             const write = Effect.suspend(() =>
                 publishCache<StoredNodes>(cachePath, envGen, (entries) => ({
                     ...Record.filter(entries, (entry, key) => key !== slot && (entry.workspaceRoot === workspaceRoot ? entry.code === code : entry.workspaceRoot !== undefined && existsSync(entry.workspaceRoot))),
-                    [slot]: { workspaceRoot, code, workspaces, groups: groups() },
+                    [slot]: { workspaceRoot, code, ...trackedHost, workspaces, groups: groups() },
                 })),
             );
             yield* current && dirty ? write : Effect.void;

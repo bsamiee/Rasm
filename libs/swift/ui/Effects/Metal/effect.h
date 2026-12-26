@@ -78,9 +78,9 @@ template <typename Warp>
 struct Warped {
     Warp field;
 
-    auto moved(const Layer_site at, const float share) const -> half4 { return at.sample(metal::mix(at.site.position, field(at.site), share)); }
+    [[gnu::always_inline]] auto moved(const Layer_site at, const float share) const -> half4 { return at.sample(metal::mix(at.site.position, field(at.site), share)); }
 
-    auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
+    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
 };
 
 template <typename Effect, typename At>
@@ -111,9 +111,9 @@ template <typename Effect, typename At>
 template <typename Effect, typename At>
 [[gnu::always_inline]] static inline auto applied(const At at, const device void* const record, const int size, const metal::texture2d<half> mask, const device void* const limit, const int limit_size)
     -> half4 {
-    const auto missing = [&] { return at.center(); };
-    const auto held = [&](const Effect effect) {
-        return load_record<shader_limit>(limit, limit_size, missing, [&](const shader_limit found) { return limited(effect, at, share_of(at, found, mask)); });
+    const auto missing = [&]() __attribute__((always_inline)) { return at.center(); };
+    const auto held = [&](const Effect effect) __attribute__((always_inline)) {
+        return load_record<shader_limit>(limit, limit_size, missing, [&](const shader_limit found) __attribute__((always_inline)) { return limited(effect, at, share_of(at, found, mask)); });
     };
     return load_record<Effect>(record, size, missing, held);
 }
@@ -132,7 +132,7 @@ template <typename Effect, typename At>
 
 // --- [TEXTURES]
 
-static inline auto texture_layer_site(const uint2 pixel,
+[[gnu::always_inline]] static inline auto texture_layer_site(const uint2 pixel,
     const uint2 extent,
     const metal::texture2d<half> source,
     const metal::texture2d<half> image,
@@ -144,12 +144,12 @@ static inline auto texture_layer_site(const uint2 pixel,
 }
 
 template <typename Effect, typename = decltype(metal::declval<const Effect>()(metal::declval<Site>()))>
-static inline auto image_site(const Layer_site at, int) -> Site {
+[[gnu::always_inline]] static inline auto image_site(const Layer_site at, int) -> Site {
     return with<&Site::color>(at.site, metal::is_null_texture(at.layer.picture) ? half4(1.0H) : at.layer.sample(at.site.position));
 }
 
 template <typename Effect>
-static inline auto image_site(const Layer_site at, long) -> Layer_site {
+[[gnu::always_inline]] static inline auto image_site(const Layer_site at, long) -> Layer_site {
     return at;
 }
 

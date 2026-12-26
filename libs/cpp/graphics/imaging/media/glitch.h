@@ -42,7 +42,7 @@ typedef struct Glitch {
     auto scale(const float2 extent) const -> float2 { return float2(aspect, 1.0F) * metal::min(extent.x, extent.y); }
 
     template <typename Read, typename Tap>
-    auto operator()(const float2 point, const float2 extent, const Read read, const Tap tap) const -> float4;
+    [[gnu::always_inline]] auto operator()(const float2 point, const float2 extent, const Read read, const Tap tap) const -> float4;
 #endif
 } Glitch;
 
@@ -52,7 +52,7 @@ static_assert(sizeof(Glitch) == 424U && alignof(Glitch) == 8U);
 
 #ifdef __METAL_VERSION__
 template <typename Read, typename Tap>
-inline auto Glitch::operator()(const float2 point, const float2 extent, const Read read, const Tap tap) const -> float4 {
+[[gnu::always_inline]] inline auto Glitch::operator()(const float2 point, const float2 extent, const Read read, const Tap tap) const -> float4 {
     const float2 unit = scale(extent);
     const bool bends = stops != 0.0F && metal::any(float2(luma, chroma) != 0.0F);
     const auto damaged = [&] {

@@ -7,11 +7,11 @@
 
 namespace {
 
-auto shell_of(constant metal_cloud_layer& layer, constant shader_sky_air& air, const float pixel, const metal::texture3d<float> stored) -> Cloud_shell {
+[[gnu::always_inline]] auto shell_of(constant metal_cloud_layer& layer, constant shader_sky_air& air, const float pixel, const metal::texture3d<float> stored) -> Cloud_shell {
     return Cloud_shell::around(layer, air.medium.planet_radius, pixel, float(stored.get_width()));
 }
 
-auto pixel_angle(const metal_camera_parameters camera, const float2 pixel, const float3 heading) -> float {
+[[gnu::always_inline]] auto pixel_angle(const metal_camera_parameters camera, const float2 pixel, const float3 heading) -> float {
     return metal::max(metal::length(world_ray(camera, pixel + float2(1.0F, 0.0F)).direction - heading), FLT_EPSILON);
 }
 

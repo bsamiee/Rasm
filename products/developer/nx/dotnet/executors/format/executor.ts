@@ -1,9 +1,13 @@
 import { join, posix, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { runProcess } from '@rasm/process/run';
-import { Array, Console, Effect, FileSystem, Formatter, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Console, Effect, FileSystem, Formatter, Number, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { restoreExecutor } from '#/executors/restore/executor';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const SHARD_SIZE = 6;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -17,8 +21,10 @@ const formatExecutor = executor.batch(
             .annotate({ description: 'Configuration a named run evaluates the projects declaring it in, as every other project of the load keeps its own default' })
             .pipe(Schema.optionalKey),
     }).annotate({ description: 'Runs dotnet format over the batched projects of one command and every target framework of theirs in one workspace load, failing the projects its findings name' }),
-    (tasks, context) =>
-        Stream.fromIterable(Record.values(Array.groupBy(tasks, ({ options: { command, configuration, __unparsed__ }, project }) => Formatter.formatJson([command, configuration?.name, __unparsed__, Struct.pick(project.data.metadata ?? {}, ['compilerDependencies'])])))).pipe(
+    (tasks, context) => {
+        const shards = Record.values(Array.groupBy(tasks, ({ options: { command, configuration, __unparsed__ }, project }) => Formatter.formatJson([command, configuration?.name, __unparsed__, Struct.pick(project.data.metadata ?? {}, ['compilerDependencies'])]))).flatMap((cohort) => Array.chunksOf(cohort, SHARD_SIZE));
+        const concurrency = tasks.every(({ options: { command } }) => command.includes('--verify-no-changes')) ? Number.max(1, Math.floor(context.parallel / 4)) : 1;
+        return Stream.fromIterable(shards).pipe(
             Stream.mapEffect(
                 Effect.fnUntraced(function* (group) {
                     const { root } = context;
@@ -60,10 +66,12 @@ const formatExecutor = executor.batch(
                         return { task: id, result: { success: success || (isolated && own.length === 0), terminalOutput: [...own, ...(owners.length > 1 ? [] : shared)].join('\n') } };
                     });
                 }, Effect.scoped),
+                { concurrency, unordered: concurrency > 1 },
             ),
             Stream.flattenIterable,
             Stream.onStart(restoreExecutor.prepare(context)),
-        ),
+        );
+    },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

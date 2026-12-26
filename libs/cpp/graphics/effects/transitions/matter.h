@@ -220,7 +220,7 @@ struct Shattered {
     }
 
     template <typename Reached>
-    auto listed(const uint start, const uint words, const Reached reached) const -> Shard_list {
+    [[gnu::always_inline]] auto listed(const uint start, const uint words, const Reached reached) const -> Shard_list {
         Shard_list found;
         each(Steps<Shard_tiles::most_words>(words), [&](const uint word) {
             const uint mask = tiles[start + word];
@@ -288,7 +288,7 @@ struct Shattered {
     }
 
     template <typename Shots, typename Pictures>
-    auto exposed(const Shots shots, const Pictures pictures) const -> metal::float2x4 {
+    [[gnu::always_inline]] auto exposed(const Shots shots, const Pictures pictures) const -> metal::float2x4 {
         const Transition_location middle = shots.at;
         const float footprint = middle.step().y;
         const float wall = pane_wall(settings);
@@ -353,7 +353,7 @@ struct Grain_field {
     uint across;
     uint index_bits;
 
-    static auto of(const shader_sand_transition& settings, const float2 extent, const Pictures& pictures) -> Grain_field {
+    [[gnu::always_inline]] static auto of(const shader_sand_transition& settings, const float2 extent, const Pictures& pictures) -> Grain_field {
         const auto cells = uint2(metal::ceil(extent / settings.grain));
         return {
             settings,
@@ -399,7 +399,7 @@ struct Sanded {
     const uint* grains;
 
     template <typename Pictures>
-    auto operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+    [[gnu::always_inline]] auto operator()(const Transition_location at, const Pictures pictures) const -> float4 {
         constexpr float round_from = 3.0F;
         constexpr float flattest = 0.1F;
         const auto field = Grain_field<Pictures>::of(settings, at.extent, pictures);
@@ -428,7 +428,7 @@ struct Sanded {
     }
 
     template <typename Shots, typename Pictures>
-    auto exposed(const Shots shots, const Pictures pictures) const -> metal::float2x4 {
+    [[gnu::always_inline]] auto exposed(const Shots shots, const Pictures pictures) const -> metal::float2x4 {
         return metal::float2x4((*this)(shots.at, pictures), float4(1.0F));
     }
 };
@@ -436,7 +436,7 @@ struct Sanded {
 // --- [MELT]
 
 template <typename Pictures>
-inline auto shader_melt_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+[[gnu::always_inline]] inline auto shader_melt_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     constexpr float contrast = 6.0F;
     constexpr float2 second_run(2.0F, 0.35F);
     const float2 whole = 2.0F * at.half_size();

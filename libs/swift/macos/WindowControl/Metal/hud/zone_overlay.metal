@@ -52,7 +52,7 @@ static inline auto zone_sample(const overlay_zone_instance zone, const float2 po
     };
 }
 
-static inline auto zone_surface(const Zone_sample zone, const Overlay_vertex_out in, const device overlay_zone_pass_uniforms& uniforms) -> half4 {
+[[gnu::always_inline]] static inline auto zone_surface(const thread Zone_sample& zone, const Overlay_vertex_out in, const device overlay_zone_pass_uniforms& uniforms) -> half4 {
     const device overlay_frame& frame = uniforms.frame;
     const Illumination illumination{frame.room, &frame.key};
     const auto [distance, slope] = zone.contour;
@@ -79,7 +79,7 @@ static inline auto zone_surface(const Zone_sample zone, const Overlay_vertex_out
         in.position.xy);
 }
 
-static inline auto zone_merged(const Zone_sample held, const Zone_sample own, const float reach) -> Zone_sample {
+[[gnu::always_inline]] static inline auto zone_merged(const thread Zone_sample& held, const thread Zone_sample& own, const float reach) -> Zone_sample {
     const auto [distance, share] = sdf_smin_cubic_blend(held.contour.distance, own.contour.distance, reach);
     const auto mixed = [share = share](const auto first, const auto second) { return first * (1.0F - share) + second * share; };
     return {

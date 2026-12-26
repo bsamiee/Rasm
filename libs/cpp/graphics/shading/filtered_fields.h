@@ -67,15 +67,15 @@ struct Place {
 
     // --- [DOMAINS]
 
-    auto moved(const Dual_vector<lanes, N> next) const -> Place { return {next, pixel, period, stream, phase}; }
+    [[gnu::always_inline]] auto moved(const Dual_vector<lanes, N> next) const -> Place { return {next, pixel, period, stream, phase}; }
 
-    auto branched(const uint index) const -> Place { return {at, pixel, period, branch(stream, index), phase}; }
+    [[gnu::always_inline]] auto branched(const uint index) const -> Place { return {at, pixel, period, branch(stream, index), phase}; }
 
-    auto animated(const uint turns) const -> Place { return {at, pixel, period, stream, phase + turns}; }
+    [[gnu::always_inline]] auto animated(const uint turns) const -> Place { return {at, pixel, period, stream, phase + turns}; }
 
-    auto tiled(const metal::vec<int, lanes> cells) const -> Place<Rank, N, Filtered, true> { return {at, pixel, cells, stream, phase}; }
+    [[gnu::always_inline]] auto tiled(const metal::vec<int, lanes> cells) const -> Place<Rank, N, Filtered, true> { return {at, pixel, cells, stream, phase}; }
 
-    auto scaled(const metal::vec<float, lanes> frequency) const -> Place {
+    [[gnu::always_inline]] auto scaled(const metal::vec<float, lanes> frequency) const -> Place {
         if constexpr (Tiled) {
             constexpr float exact = 0x1p24F;
             const auto periodic = period > 0;
@@ -89,7 +89,7 @@ struct Place {
 
     // --- [COMPOSITION]
 
-    auto local_place() const -> Place<Rank, lanes, Filtered, Tiled> { return {Dual_vector<lanes, lanes>::variables(at.value()), footprint(), period, stream, phase}; }
+    [[gnu::always_inline]] auto local_place() const -> Place<Rank, lanes, Filtered, Tiled> { return {Dual_vector<lanes, lanes>::variables(at.value()), footprint(), period, stream, phase}; }
 
     template <typename Generator>
     auto local(const Generator generator) const -> Dual<N> {
@@ -97,7 +97,7 @@ struct Place {
     }
 
     template <typename Lane>
-    auto vector(const Lane lane) const -> Dual_vector<lanes, N> {
+    [[gnu::always_inline]] auto vector(const Lane lane) const -> Dual_vector<lanes, N> {
         return Dual_vector<lanes, N>::made([&](const int axis) { return axis < Rank ? lane(branched(uint(axis))) : Dual<N>(); });
     }
 
@@ -355,13 +355,13 @@ struct Field {
     }
 
     template <typename Step>
-    auto then(const Step step) const {
-        return field_of([held = *this, step](const auto at) { return step(held(at), at); });
+    [[gnu::always_inline]] auto then(const Step step) const {
+        return field_of([held = *this, step](const auto at) __attribute__((always_inline)) { return step(held(at), at); });
     }
 
     template <typename Move>
-    auto over(const Move move) const {
-        return field_of([held = *this, move](const auto at) { return held(move(at)); });
+    [[gnu::always_inline]] auto over(const Move move) const {
+        return field_of([held = *this, move](const auto at) __attribute__((always_inline)) { return held(move(at)); });
     }
 
     // --- [DOMAINS]
@@ -412,12 +412,12 @@ struct Field {
     }
 
     template <typename Law>
-    auto octaves(const Law law) const {
-        return field_of([held = *this, law](const auto at) { return at.local([&](const auto place) { return law(held, place); }); });
+    [[gnu::always_inline]] auto octaves(const Law law) const {
+        return field_of([held = *this, law](const auto at) __attribute__((always_inline)) { return at.local([&](const auto place) __attribute__((always_inline)) { return law(held, place); }); });
     }
 
-    auto vector(const float amount) const {
-        return field_of([held = *this, amount](const auto at) { return at.vector(held) * amount; });
+    [[gnu::always_inline]] auto vector(const float amount) const {
+        return field_of([held = *this, amount](const auto at) __attribute__((always_inline)) { return at.vector(held) * amount; });
     }
 
     template <typename Other>

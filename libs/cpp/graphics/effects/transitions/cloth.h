@@ -95,7 +95,7 @@ struct Drape {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Pictures>
-inline auto shader_cloth_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+[[gnu::always_inline]] inline auto shader_cloth_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
     constexpr uint most_pleats = 16U;
     constexpr uint samples = 12U;
     const float2 drawn = bearing(angle);

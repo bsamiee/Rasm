@@ -316,7 +316,7 @@ struct Scatter_population {
         return lifetime > 0.0F && metal::isfinite(time) ? turned() : Scatter_cohort{};
     }
 
-    Scatter_population(const metal_scatter_parameters given)
+    [[gnu::always_inline]] Scatter_population(const metal_scatter_parameters given)
         : scatter(given),
           size(scatter_law(given.size_spread)),
           gain(scatter_law(given.gain_spread)),
@@ -430,7 +430,7 @@ static inline auto scatter_stream(const metal_scatter_parameters, const Read, co
     return float2(0.0F);
 }
 
-static inline auto scatter_attitude(const metal_scatter_parameters scatter, const Scattered element, const float2 stream) -> float4 {
+[[gnu::always_inline]] static inline auto scatter_attitude(const metal_scatter_parameters scatter, const Scattered element, const float2 stream) -> float4 {
     const float3 draw = unit_draws(pcg(uint3(element.key, 0U, 1U)));
     const float3 pace = unit_draws(pcg(uint3(element.key, 0U, 2U)));
     const float2 still = float3(scatter.attitude.turn).yz + (2.0F * draw.yz - 1.0F) * float3(scatter.attitude.spread).yz;
@@ -464,7 +464,7 @@ struct Facing {
 // --- [ELEMENTS]
 
 template <typename Read>
-static inline auto scatter_pull(const metal_scatter_parameters scatter, const Read read, const float2 site) -> float2 {
+[[gnu::always_inline]] static inline auto scatter_pull(const metal_scatter_parameters scatter, const Read read, const float2 site) -> float2 {
     const auto drawn = [&] {
         const float level = read(scatter.attractor, site);
         const float2 slope = central_difference([&](const float2 at) { return read(scatter.attractor, at); }, site, scatter.spacing) / (2.0F * scatter.spacing);
@@ -556,7 +556,7 @@ static inline auto correlated_mean(const float tail, const float correlation, co
     return metal::abs(correlation) >= 1.0F ? value(correlated(tail, tail, correlation)) : tail_mean(float2(0.0F, 1.0F), [&](const float own) { return value(correlated(tail, own, correlation)); });
 }
 
-static inline auto scatter_moments(const Scatter_population drawn, const Scatter_lattice lattice) -> float2 {
+[[gnu::always_inline]] static inline auto scatter_moments(const Scatter_population drawn, const Scatter_lattice lattice) -> float2 {
     const metal_scatter_parameters scatter = drawn.scatter;
     const float2 stops = M_LN2_F * float2(2.0F, 1.0F) * float2(scatter.variation);
     const float2 spread = safe_div(metal::sinh(stops), stops, float2(1.0F));
@@ -571,7 +571,7 @@ static inline auto scatter_moments(const Scatter_population drawn, const Scatter
 }
 
 template <typename Tint>
-static inline auto scatter_tint(const metal_scatter_parameters scatter, const Scatter_lattice lattice, const Tint tint) -> decltype(tint(0.0F)) {
+[[gnu::always_inline]] static inline auto scatter_tint(const metal_scatter_parameters scatter, const Scatter_lattice lattice, const Tint tint) -> decltype(tint(0.0F)) {
     const auto ranked_mean = [&](const float tail) { return correlated_mean(tail, scatter.ranks.z, [&](const float at) { return tint(1.0F - at); }); };
     return scatter.ranks.z == 0.0F ? ranked_mean(0.5F) : tail_mean(scatter_tails(scatter, lattice.depth), ranked_mean);
 }
@@ -704,7 +704,7 @@ struct Cluster {
         return core == 0.0F ? even : warped();
     }
 
-    auto lattice(const Scatter_population drawn, const uint level) const -> Scatter_lattice {
+    [[gnu::always_inline]] auto lattice(const Scatter_population drawn, const uint level) const -> Scatter_lattice {
         const float strata = (1.0F - metal::exp2(-2.0F * float(drawn.scatter.levels))) / (1.0F - metal::exp2(-2.0F));
         const float cell = metal::sqrt(M_PI_F * drawn.density * strata / members) * metal::exp2(float(level));
         const float2 shift = unit_draws(pcg(uint3(key, level, 1U))).xy;

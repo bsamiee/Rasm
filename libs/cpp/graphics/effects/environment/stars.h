@@ -109,7 +109,7 @@ struct Pupil {
 
 // --- [DRAWS]
 
-static inline auto element_bounds(const Star_drawing drawing, const population_element element) -> float4 {
+[[gnu::always_inline]] static inline auto element_bounds(const Star_drawing drawing, const population_element element) -> float4 {
     const float2 smear = star_smear(drawing.stars, float2(element.site), element.depth, element.scale);
     const float reach = star_reach(drawing.stars, element.size, element.gain, pixel_length(drawing.frame));
     return float2(element.site).xyxy + float4(metal::min(-smear, 0.0F) - reach, metal::max(-smear, 0.0F) + reach);
