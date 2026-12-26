@@ -226,10 +226,9 @@ index 10a82166d9cfb06ef37831dab5dac4d37b8ca300..ac90fb005a91acf637f4e355215dbd0c
              const isInPackageManagerWorkspaces = isInPackageJsonWorkspaces(packageJsonPath);
              if (!isInPackageManagerWorkspaces &&
 diff --git a/dist/src/project-graph/affected/affected-tasks.js b/dist/src/project-graph/affected/affected-tasks.js
-index 252e504df972f7f9c3753cfe3ef93ec43b0c108f..af89f1c41e08e3258ea8a6435109a5cd38ff8a87 100644
 --- a/dist/src/project-graph/affected/affected-tasks.js
 +++ b/dist/src/project-graph/affected/affected-tasks.js
-@@ -4,6 +4,7 @@ exports.selectsAffectedTasks = selectsAffectedTasks;
+@@ -4,6 +4,7 @@
  exports.taskGranularityRequirement = taskGranularityRequirement;
  exports.computeAffectedTasks = computeAffectedTasks;
  exports.selectAffectedTasks = selectAffectedTasks;
@@ -237,7 +236,16 @@ index 252e504df972f7f9c3753cfe3ef93ec43b0c108f..af89f1c41e08e3258ea8a6435109a5cd
  const native_1 = require("../../native");
  const overrides_1 = require("../../ultracache/overrides");
  const native_task_hasher_impl_1 = require("../../hasher/native-task-hasher-impl");
-@@ -206,7 +207,9 @@ async function matchAffectedTasks(projectGraph, nxJson, planningContext, request
+@@ -177,7 +178,7 @@
+                 : undefined,
+         };
+     }
+-    const { taskGraph, dependencyOverrides } = (0, create_task_graph_1.createTaskGraphWithDependencyOverrides)(projectGraph, request.extraTargetDependencies, candidates, targets, request.configuration, request.overrides, 
++    const { taskGraph, initiatingTaskIds, dependencyOverrides } = (0, create_task_graph_1.createTaskGraphWithDependencyOverrides)(projectGraph, request.extraTargetDependencies, candidates, targets, request.configuration, request.overrides, 
+     // Dependencies carry a change even when they won't run; `keep` drops them.
+     false);
+     const taskIds = Object.keys(taskGraph.tasks);
+@@ -206,24 +207,20 @@
          explain: request.explain ?? false,
          changedFileStatuses: request.changedFileStatuses,
      };
@@ -248,6 +256,34 @@ index 252e504df972f7f9c3753cfe3ef93ec43b0c108f..af89f1c41e08e3258ea8a6435109a5cd
      // The run builds from the owning projects, so only their requested tasks
      // take the CLI overrides there; every other task is a dependency.
      const owning = new Set(selection.affected.map((id) => taskGraph.tasks[id].target.project));
+-    const initial = new Set(taskIds.filter((id) => {
+-        const { project, target } = taskGraph.tasks[id].target;
+-        return owning.has(project) && targets.includes(target);
+-    }));
++    const initial = new Set(initiatingTaskIds.filter((id) => owning.has(taskGraph.tasks[id].target.project)));
+     // Without dependencies the run builds its initial tasks and nothing else.
+     const keep = request.excludeTaskDependencies
+         ? selection.required.filter((id) => initial.has(id))
+         : selection.required;
+     // `--exclude` and `--exclude-task-dependencies` drop tasks whatever changed.
+     const excluded = new Set(options.excludedProjects);
+-    const runnable = new Set(taskIds.filter((id) => {
+-        const { project, target } = taskGraph.tasks[id].target;
+-        return targets.includes(target) && !excluded.has(project);
+-    }));
++    const runnable = new Set(initiatingTaskIds.filter((id) => !excluded.has(taskGraph.tasks[id].target.project)));
+     if (!request.excludeTaskDependencies) {
+         // A Set visits what is added while iterating it.
+         for (const id of runnable) {
+@@ -250,7 +247,7 @@
+         taskGraph,
+         explanation: selection.explanation && {
+             ...explainTasks(selection.affected, selection.explanation, dependencies, request.changedFiles, taskGraph, customHashed, keep),
+-            requested: requestedTasks(taskIds, taskGraph, targets, options),
++            requested: requestedTasks(initiatingTaskIds, taskGraph, targets, options),
+         },
+         taskSelection: {
+             // Edges that disagree on a dependency's overrides leave it to a build
 diff --git a/dist/src/tasks-runner/cache.js b/dist/src/tasks-runner/cache.js
 index ce2c1d5d7d80b7c7212afe26cf6f296c149e6f97..c4ea672933148d7cf98b36af71396a3a28158c14 100644
 --- a/dist/src/tasks-runner/cache.js
@@ -338,7 +374,7 @@ diff --git a/dist/src/tasks-runner/create-task-graph.d.ts b/dist/src/tasks-runne
      processTask(task: Task, projectUsedToDeriveDependencies: string, configuration: string | undefined, overrides: Record<string, unknown>): void;
      private processTasksForMultipleProjects;
      private processTasksForSingleProject;
-@@ -40,6 +40,10 @@
+@@ -40,6 +40,11 @@
      resolveConfiguration(project: ProjectGraphProjectNode, target: string, configuration: string | undefined): string | undefined;
  }
  export declare function createTaskGraph(projectGraph: ProjectGraph, extraTargetDependencies: TargetDependencies, projectNames: string[], targets: string[], configuration: string | undefined, overrides: Record<string, unknown>, excludeTaskDependencies?: boolean): TaskGraph;
@@ -349,6 +385,7 @@ diff --git a/dist/src/tasks-runner/create-task-graph.d.ts b/dist/src/tasks-runne
  /** `createTaskGraph`, plus the overrides each dependency edge would give. */
  export declare function createTaskGraphWithDependencyOverrides(projectGraph: ProjectGraph, extraTargetDependencies: TargetDependencies, projectNames: string[], targets: string[], configuration: string | undefined, overrides: Record<string, unknown>, excludeTaskDependencies?: boolean): {
      taskGraph: TaskGraph;
++    initiatingTaskIds: string[];
 diff --git a/dist/src/tasks-runner/create-task-graph.js b/dist/src/tasks-runner/create-task-graph.js
 --- a/dist/src/tasks-runner/create-task-graph.js
 +++ b/dist/src/tasks-runner/create-task-graph.js
@@ -420,8 +457,9 @@ diff --git a/dist/src/tasks-runner/create-task-graph.js b/dist/src/tasks-runner/
  function createTaskGraphWithDependencyOverrides(projectGraph, extraTargetDependencies, projectNames, targets, configuration, overrides, excludeTaskDependencies = false) {
      const p = new ProcessTasks(extraTargetDependencies, projectGraph, true);
 -    const taskGraph = buildTaskGraph(p, projectNames, targets, configuration, overrides, excludeTaskDependencies);
-+    const { taskGraph } = buildTaskGraph(p, projectNames, targets, configuration, overrides, excludeTaskDependencies);
-     return { taskGraph, dependencyOverrides: p.dependencyOverrides };
++    const { taskGraph, initiatingTaskIds } = buildTaskGraph(p, projectNames, targets, configuration, overrides, excludeTaskDependencies);
+-    return { taskGraph, dependencyOverrides: p.dependencyOverrides };
++    return { taskGraph, initiatingTaskIds, dependencyOverrides: p.dependencyOverrides };
  }
  /**
 @@ -287,13 +294,14 @@

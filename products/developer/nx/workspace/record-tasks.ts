@@ -221,14 +221,27 @@ const handBack = Effect.fnUntraced(function* ({ argv, selection, taskResults, wo
                     const names = Record.keys(graph.nodes);
                     const edges = Record.values(graph.dependencies).flatMap(Array.map(({ source, target }) => [source, target] as const));
                     const selectedProjects = Array.intersection(Traversal(names, edges).reachable(returnedRows.map(Struct.get('project')), 'incoming'), rows.map(Struct.get('project')));
-                    const excludePatterns = Array.min(
-                        [Array.difference(names, selectedProjects), ['*', ...selectedProjects.map((name) => `!${name}`)]],
-                        Order.mapInput(Order.Number, (patterns: readonly string[]) => patterns.join().length),
+                    const chosen = (selection ?? []).map(Struct.get('target')).filter(({ project }) => selectedProjects.includes(project));
+                    const groups = Array.groupBy(Record.values(Array.groupBy(chosen, Struct.get('project'))), (targets) => targets.map(Struct.get('target')).toSorted().join());
+                    const options = { exclude: { type: 'string' }, shard: { type: 'string' }, targets: { type: 'string', short: 't' }, target: { type: 'string' } } as const;
+                    const { tokens } = parseArgs({ args: rest, options, strict: false, tokens: true });
+                    const selectionIndexes = new Set(tokens.flatMap((token) => (token.kind === 'option' && Object.hasOwn(options, token.name) ? Array.range(token.index, token.index + globalThis.Number(token.inlineValue === false)) : [])));
+                    const retained = rest.filter((_, index) => !selectionIndexes.has(index));
+                    const calls = SELECTING.has(verb)
+                        ? Record.values(
+                              Record.map(groups, (projects, targets) => {
+                                  const included = projects.map(([{ project }]) => project);
+                                  const excluded = Array.min(
+                                      [Array.difference(names, included), ['*', ...included.map((name) => `!${name}`)]],
+                                      Order.mapInput(Order.Number, (patterns: readonly string[]) => patterns.join().length),
+                                  );
+                                  return ['nx', verb, '-t', targets, ...excluded.slice(0, 1).map(() => `--exclude=${excluded.join()}`), ...retained];
+                              }),
+                          )
+                        : [['nx', verb, ...rest]];
+                    return Effect.fromResult(Result.all(calls.map((call) => CommandLine.join(call)))).pipe(
+                        Effect.flatMap((lines) => hand(`${preparation} && (status=0; ${lines.map((line) => `${line} || status=$?`).join('; ')}; exit "$status")`)),
                     );
-                    const { tokens } = parseArgs({ args: rest, options: { exclude: { type: 'string' }, shard: { type: 'string' } }, strict: false, tokens: true });
-                    const selectionIndexes = new Set(tokens.flatMap((token) => (token.kind === 'option' && (token.name === 'exclude' || token.name === 'shard') ? Array.range(token.index, token.index + globalThis.Number(token.inlineValue === false)) : [])));
-                    const call = SELECTING.has(verb) ? [...excludePatterns.slice(0, 1).map(() => `--exclude=${excludePatterns.join()}`), ...rest.filter((_, index) => !selectionIndexes.has(index))] : rest;
-                    return Effect.fromResult(CommandLine.join(['nx', verb, ...call])).pipe(Effect.flatMap((line) => hand(`${preparation} && ${line}`)));
                 },
             });
             yield* Effect.fromResult(CommandLine.join(uncheckedElsewhere)).pipe(
