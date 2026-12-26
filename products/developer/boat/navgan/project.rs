@@ -22,7 +22,7 @@ use crate::transport::{TransferError, shell_quote};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-pub(crate) const DEFINITION: &str = "boatparty.toml";
+pub(crate) const DEFINITION: &str = concat!(env!("CARGO_PKG_NAME"), ".toml");
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

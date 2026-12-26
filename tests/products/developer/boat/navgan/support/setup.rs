@@ -24,7 +24,7 @@ impl Setup {
         let scratch = Scratch::new()?;
         let repo = repository(&scratch.path("app"))?;
         let setup = Self { boat: Boat::new(scratch.path("sandbox"))?, scratch, repo };
-        write(&setup.repo.join("boatparty.toml"), format!("[project]\nname = \"app\"\n{definition}"))?;
+        write(&setup.repo.join("navgan.toml"), format!("[project]\nname = \"app\"\n{definition}"))?;
         setup.account("machine = \"m\"", "acquire_wait_seconds = 10")?;
         Ok(setup)
     }
