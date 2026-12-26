@@ -19,9 +19,9 @@
 #include "bench/metric.hpp"
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
-#include "metal/appearance.hpp"
-#include "metal/bakery.hpp"
-#include "metal/photograph.hpp"
+#include "materials/appearance.hpp"
+#include "materials/bakery.hpp"
+#include "materials/photograph.hpp"
 #include "metal/runner.hpp"
 
 namespace bench {

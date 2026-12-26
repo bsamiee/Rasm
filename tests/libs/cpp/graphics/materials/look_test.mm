@@ -13,10 +13,10 @@
 #include <utility>
 #include <vector>
 
-#include "metal/appearance.hpp"
-#include "metal/bakery.hpp"
+#include "materials/appearance.hpp"
+#include "materials/bakery.hpp"
+#include "materials/photograph.hpp"
 #include "metal/compute_harness.hpp"
-#include "metal/photograph.hpp"
 
 namespace material {
 
@@ -173,7 +173,7 @@ TEST_CASE("each measure ranks a surface above the same surface with one thing wr
 }
 
 TEST_CASE("a material is nearer its own reference than most other substances are", "[native][materials]") {
-    const auto references = test::appearance::read_references("references.json");
+    const auto references = test::appearance::read_references(MATERIAL_REFERENCES);
     REQUIRE(references);
     const auto bakery = test::metal::checked(test::material::Bakery::open());
     const auto family = [](std::string_view name) static { return name.substr(0U, name.find('/')); };

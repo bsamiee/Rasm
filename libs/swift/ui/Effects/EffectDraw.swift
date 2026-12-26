@@ -30,6 +30,23 @@ public protocol DrawnEffect: InlineSurfaceEffect, ComputeEffect {
         throws(RenderingError)
 }
 
+internal protocol KernelEffect: DrawnEffect {
+    associatedtype Kernel: BitwiseCopyable, SingleImageKernel
+
+    func kernel(in size: CGSize) -> Kernel
+}
+
+extension KernelEffect {
+    public func encode(
+        source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        let kernel = kernel(in: CGSize(width: source.width, height: source.height))
+        try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
+            try kernel.passes(from: input, into: output)
+        }
+    }
+}
+
 extension DrawnEffect {
     public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass { draw(in: size, context: context, budget: budget).inline }
 

@@ -101,6 +101,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
         # --- [SUPPORT]
 
         add_subdirectory(tests/support/cpp/metal)
+        add_subdirectory(tests/support/cpp/materials)
         add_subdirectory(tests/support/cpp/background)
         add_subdirectory(tests/support/cpp/rhino)
 

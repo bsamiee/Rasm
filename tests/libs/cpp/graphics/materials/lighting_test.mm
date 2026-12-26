@@ -21,7 +21,7 @@
 #include <utility>
 #include <vector>
 
-#include "metal/bakery.hpp"
+#include "materials/bakery.hpp"
 #include "metal/compute_harness.hpp"
 
 extern "C" {

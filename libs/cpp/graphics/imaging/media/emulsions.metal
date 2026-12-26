@@ -227,6 +227,15 @@ static inline auto shared_table(threadgroup Value (&table)[Count], const Worker 
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
 }
 
+[[gnu::always_inline]] static inline auto crystal_spread(
+    threadgroup packed_float3 (&weights)[3U * spread_taps], const Worker worker, const Film_crystals crystals, const float pixel, const bool vertical) {
+    const auto spot = [=](const int speed) { return Film_spot{crystals.cloud(speed) / pixel, 0.0F}; };
+    shared_table(weights, worker, [&](const uint place) { return spot(int(place / spread_taps))(place % spread_taps); });
+    return [=, &weights](const metal::texture2d<float, metal::access::read> grain, const int speed) {
+        return spread_light(along_line(grain, grid_position(), vertical), spot(speed), &weights[uint(speed) * spread_taps]);
+    };
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void film_tables(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -329,16 +338,11 @@ static inline auto shared_table(threadgroup Value (&table)[Count], const Worker 
     const uint lane [[thread_index_in_threadgroup]],
     const uint3 lanes [[threads_per_threadgroup]]) {
     const uint2 at = grid_position();
-    const Film_crystals crystals = Film_table{table}.crystals(format.stage);
-    const auto spot = [&](const int speed) { return Film_spot{crystals.cloud(speed) / format.pixel, 0.0F}; };
     threadgroup packed_float3 weights[3U * spread_taps];
-    shared_table(weights, {lane, lanes.x * lanes.y}, [&](const uint place) { return spot(int(place / spread_taps))(place % spread_taps); });
-    const auto spread = [&](const metal::texture2d<float, metal::access::read> grain, const int speed) {
-        return float4(spread_light(along_line(grain, at, false), spot(speed), &weights[uint(speed) * spread_taps]), 0.0F);
-    };
-    output.write(spread(fast, 0), at);
-    medium_output.write(spread(medium, 1), at);
-    slow_output.write(spread(slow, 2), at);
+    const auto spread = crystal_spread(weights, {lane, lanes.x * lanes.y}, Film_table{table}.crystals(format.stage), format.pixel, false);
+    output.write(float4(spread(fast, 0), 0.0F), at);
+    medium_output.write(float4(spread(medium, 1), 0.0F), at);
+    slow_output.write(float4(spread(slow, 2), 0.0F), at);
 }
 
 [[kernel]] void film_image(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -351,13 +355,8 @@ static inline auto shared_table(threadgroup Value (&table)[Count], const Worker 
     const uint lane [[thread_index_in_threadgroup]],
     const uint3 lanes [[threads_per_threadgroup]]) {
     const uint2 at = grid_position();
-    const Film_crystals crystals = Film_table{table}.crystals(format.stage);
-    const auto spot = [&](const int speed) { return Film_spot{crystals.cloud(speed) / format.pixel, 0.0F}; };
     threadgroup packed_float3 weights[3U * spread_taps];
-    shared_table(weights, {lane, lanes.x * lanes.y}, [&](const uint place) { return spot(int(place / spread_taps))(place % spread_taps); });
-    const auto spread = [&](const metal::texture2d<float, metal::access::read> grain, const int speed) {
-        return spread_light(along_line(grain, at, true), spot(speed), &weights[uint(speed) * spread_taps]);
-    };
+    const auto spread = crystal_spread(weights, {lane, lanes.x * lanes.y}, Film_table{table}.crystals(format.stage), format.pixel, true);
     output.write(dyes.read(at) + float4(spread(fast, 0) + spread(medium, 1) + spread(slow, 2), 0.0F), at);
 }
 

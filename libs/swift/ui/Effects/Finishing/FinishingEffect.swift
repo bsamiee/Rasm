@@ -149,29 +149,20 @@ public enum FinishingEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct Deband: DrawnEffect {
+    @MemberwiseInit(.public) public struct Deband: KernelEffect {
         public var radius: Float = 16 / 1080
         public var threshold: Float = 2 / 255
         public var dither: Float = 1
 
-        private func record(in size: CGSize) -> DebandParameters {
+        internal func kernel(in size: CGSize) -> DebandParameters {
             let side = Float(max(1, min(size.width, size.height)))
             return DebandParameters(
                 radius: min(radius.held(from: 0, or: 0) * side, Float(max(size.width, size.height))), threshold: threshold.held(from: 0, or: 0), dither: dither.held(from: 0, or: 0))
         }
 
         public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = record(in: size)
+            let record = kernel(in: size)
             return EffectDraw(FinishingFunction.deband, record, reach: .square(record.radius))
-        }
-
-        public func encode(
-            source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
-            let record = record(in: CGSize(width: source.width, height: source.height))
-            try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ in
-                [Pass("deband", bindings: Pass.bindings([output, input], buffers: [.value(record)]), library: .rendering)]
-            }
         }
     }
 

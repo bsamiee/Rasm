@@ -175,12 +175,12 @@ public enum OpticsEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct AdaptiveSharpen: DrawnEffect {
+    @MemberwiseInit(.public) public struct AdaptiveSharpen: KernelEffect {
         public var strength: CGFloat = 0.5
         public var radius: CGFloat = 1 / 1080
         public var contrast: ClosedRange<Float>? = 0.2...0.85
 
-        private func parameters(in size: CGSize) -> AdaptiveSharpenParameters {
+        internal func kernel(in size: CGSize) -> AdaptiveSharpenParameters {
             let luminance = Gamut.sRGB.luminanceWeights
             return AdaptiveSharpenParameters(
                 luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), amount: Float(min(max(strength, 0), 2)), radius: Float(max(radius, 0) * size.shortSide),
@@ -188,18 +188,8 @@ public enum OpticsEffect: Sendable {
         }
 
         public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = parameters(in: size)
+            let record = kernel(in: size)
             return EffectDraw(OpticsFunction.sharpen, record, reach: .square(record.radius))
-        }
-
-        public func encode(
-            source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
-            let pixels = CGSize(width: source.width, height: source.height)
-            let record = parameters(in: pixels)
-            try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ in
-                [Pass("adaptive_sharpen", bindings: Pass.bindings([output, input], buffers: [.value(record)]), library: .rendering)]
-            }
         }
     }
 

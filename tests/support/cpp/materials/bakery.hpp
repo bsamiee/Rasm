@@ -21,7 +21,7 @@
 #include <vector>
 
 #include "graphics/materials/materials.h"
-#include "metal/appearance.hpp"
+#include "materials/appearance.hpp"
 #include "metal/compute.hpp"
 
 namespace test::material {

@@ -237,7 +237,7 @@ struct Stage_records<Stage, false> {
     auto at(const constant Material_region&, const uint) const -> const device Stage& { return record; }
 };
 
-template <typename Stage, bool Varied>
+template <bool Varied, typename Stage>
 [[kernel]] void material_formed(const device Stage& record [[buffer(0)]],
     const device material_varying* controls [[buffer(1)]],
     constant Material_region& region [[buffer(2)]],
@@ -248,20 +248,8 @@ template <typename Stage, bool Varied>
     after[index] = Stage_records<Stage, Varied>{record, controls, values}.at(region, index)(before[index]);
 }
 
-template <typename Stage, bool Varied>
+template <bool Varied, typename Stage, auto Own, uint... Second>
 [[kernel]] void material_led(const device Stage& record [[buffer(0)]],
-    const device material_varying* controls [[buffer(1)]],
-    constant Material_region& region [[buffer(2)]],
-    const device Surface_state* before [[buffer(3)]],
-    device Surface_state* after [[buffer(4)]],
-    const device Dual<2>* shares [[buffer(6)]],
-    const device uint* values [[buffer(7)]]) {
-    const uint index = Texel{region}.index;
-    after[index] = Stage_records<Stage, Varied>{record, controls, values}.at(region, index)(before[index], region.led != 0U ? shares[index] : Dual<2>(record.height));
-}
-
-template <typename Stage, bool Varied>
-[[kernel]] void material_joined(const device Stage& record [[buffer(0)]],
     const device material_varying* controls [[buffer(1)]],
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
@@ -270,18 +258,19 @@ template <typename Stage, bool Varied>
     const device Dual<2>* shares [[buffer(6)]],
     const device uint* values [[buffer(7)]]) {
     const uint index = Texel{region}.index;
-    after[index] = Stage_records<Stage, Varied>{record, controls, values}.at(region, index)(before[index], second[index], region.led != 0U ? shares[index] : Dual<2>(record.share));
+    after[index] =
+        Stage_records<Stage, Varied>{record, controls, values}.at(region, index)(before[index], second[index + Second]..., Varied && region.led != 0U ? shares[index] : Dual<2>(record.*Own));
 }
 
-#define MATERIAL_FORM(stage, form) \
-    INSTANTIATE_KERNEL(#stage, form, stage, false); \
-    INSTANTIATE_KERNEL(#stage "_varied", form, stage, true)
+#define MATERIAL_FORM(name, form, ...) \
+    INSTANTIATE_KERNEL(name, form, false, __VA_ARGS__); \
+    INSTANTIATE_KERNEL(name "_varied", form, true, __VA_ARGS__)
 
-#define MATERIAL_STAGE(stage) MATERIAL_FORM(stage, material_formed)
+#define MATERIAL_STAGE(stage) MATERIAL_FORM(#stage, material_formed, stage)
 
-#define MATERIAL_FIELD_STAGE(stage) MATERIAL_FORM(stage, material_led)
+#define MATERIAL_FIELD_STAGE(stage) MATERIAL_FORM(#stage, material_led, stage, &stage::height)
 
-#define MATERIAL_JOIN(stage) MATERIAL_FORM(stage, material_joined)
+#define MATERIAL_JOIN(stage) MATERIAL_FORM(#stage, material_led, stage, &stage::share, 0U)
 
 #else
 

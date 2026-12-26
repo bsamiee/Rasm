@@ -1,5 +1,5 @@
 internal import Darwin
-internal import ImagingLayout
+public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
 
@@ -105,12 +105,16 @@ public struct ImageConvolution: Sendable {
     public static func adaptiveSharpen(
         _ source: any MTLTexture, into target: any MTLTexture, luminance: SIMD3<Float>, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85
     ) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([source], target)
-        try RenderingError.require(
-            amount.isFinite && amount >= 0 && radius.isFinite && radius >= 0 && contrast.lowerBound >= 0 && contrast.upperBound.isFinite
-                && [luminance.x, luminance.y, luminance.z].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)
-        let parameters = AdaptiveSharpenParameters(
-            luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
-        return [ImageGPU.kernel("adaptive_sharpen", into: target, reading: [source], buffers: [.value(parameters)])]
+        try AdaptiveSharpenParameters(
+            luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound
+        ).passes(from: source, into: target)
+    }
+}
+
+extension AdaptiveSharpenParameters: SingleImageKernel {
+    public static let function = "adaptive_sharpen"
+
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
+        try RenderingError.require([luminance.x, luminance.y, luminance.z, amount, radius, onset, ceiling].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)
     }
 }
