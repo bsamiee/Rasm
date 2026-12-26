@@ -17,8 +17,8 @@ use opentelemetry_otlp::{ExporterBuildError, LogExporter, MetricExporter, SpanEx
 use opentelemetry_resource_detectors::{ContainerResourceDetector, HostResourceDetector, OsResourceDetector, ProcessResourceDetector, ServiceInstanceIdResourceDetector};
 use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
 use opentelemetry_sdk::logs::{LogProcessor, SdkLogRecord, SdkLoggerProvider};
-use opentelemetry_sdk::metrics::SdkMeterProvider;
 use opentelemetry_sdk::metrics::exporter::PushMetricExporter;
+use opentelemetry_sdk::metrics::{Aggregation, Instrument, InstrumentKind, SdkMeterProvider, Stream};
 use opentelemetry_sdk::resource::{EnvResourceDetector, ResourceBuilder, ResourceDetector as _, TelemetryResourceDetector};
 use opentelemetry_sdk::trace::{BatchSpanProcessor, Sampler, SdkTracerProvider, SpanProcessor};
 use opentelemetry_sdk::{Resource, logs};
@@ -71,7 +71,7 @@ impl Providers {
                 None => tracer.with_sampler(Sampler::parent_based(Sampler::AlwaysOff)),
             }
             .build(),
-            meter: metrics.map(|exporter| SdkMeterProvider::builder().with_resource(resource.clone()).with_periodic_exporter(exporter).build()),
+            meter: metrics.map(|exporter| SdkMeterProvider::builder().with_resource(resource.clone()).with_periodic_exporter(exporter).with_view(histogram_view).build()),
             logger: records.map(|exporter| SdkLoggerProvider::builder().with_resource(resource.clone()).with_log_processor(Fatal).with_batch_exporter(exporter).build()),
             exported: signals,
         }
@@ -157,6 +157,18 @@ impl LogProcessor for Fatal {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn histogram_view(instrument: &Instrument) -> Option<Stream> {
+    (instrument.kind() == InstrumentKind::Histogram)
+        .then(|| {
+            Stream::builder()
+                .with_aggregation(Aggregation::Base2ExponentialHistogram { max_size: 20, max_scale: 2, record_min_max: false })
+                .build()
+                .inspect_err(|source| tracing::warn!(target: SDK, error = %Report::new(source.as_ref()), "exponential histogram view unavailable"))
+                .ok()
+        })
+        .flatten()
+}
 
 #[must_use]
 pub fn resource(exported: EnumMap<Signal, bool>, attributes: impl IntoIterator<Item = KeyValue>) -> ResourceBuilder {

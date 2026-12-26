@@ -26,7 +26,7 @@ const statistics: SystemStatistics['Service'] = {
     memory: Effect.succeed({ available: ByteSize.bytes(4096), paging: { faults: 101, majorFaults: 7, swapins: 44, swapouts: 55 } }),
     process: Effect.succeed({ threads: 17, virtual: ByteSize.bytes(8192), descriptors: 19, disk: { read: ByteSize.bytes(500), write: ByteSize.bytes(900) } }),
 };
-const allDisabled = { fibers: false, process: false, heap: false, resources: false, eventLoop: false, garbageCollection: false } as const;
+const allDisabled = { process: false } as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -37,7 +37,7 @@ layer(
     it.effect(
         'names system statistics by the semantic conventions, minor faults apart from major ones',
         Effect.fnUntraced(function* () {
-            const rows = yield* readMetrics.pipe(Effect.provide(runtimeMetrics({ ...allDisabled, process: true, system: true })), Effect.provideService(SystemStatistics, statistics));
+            const rows = yield* readMetrics.pipe(Effect.provide(runtimeMetrics({ ...allDisabled, process: 'detailed', system: true })), Effect.provideService(SystemStatistics, statistics));
             const received = { 'network.interface.name': 'en0', 'network.io.direction': 'receive' };
             assert.includeDeepMembers(rows, [
                 { id: 'process.thread.count', attributes: {}, value: 17 },
@@ -57,6 +57,7 @@ layer(
     );
 
     it.effect.each([
+        { enabledMetrics: { process: 'basic' as const }, expected: ['process.cpu.time', 'process.memory.usage'] },
         { enabledMetrics: { resources: true }, expected: ['v8js.resource.active'] },
         { enabledMetrics: { heap: true }, expected: ['v8js.memory.heap.space.available_size', 'v8js.memory.heap.space.physical_size', 'v8js.memory.heap.space.size', 'v8js.memory.heap.used'] },
         { enabledMetrics: {}, expected: [] },
@@ -74,7 +75,7 @@ layer(
             const failure = Effect.fail(PlatformError.systemError({ _tag: 'PermissionDenied', module: 'SystemStatistics', method: 'process' }));
             const loggedCauses = yield* Queue.unbounded<string>();
             const logger = Logger.layer([Logger.make(({ cause }) => Queue.offerUnsafe(loggedCauses, Cause.pretty(cause)))]);
-            const rows = yield* readMetrics.pipe(Effect.provide(Layer.provideMerge(runtimeMetrics({ ...allDisabled, process: true }), logger)), Effect.provideService(SystemStatistics, { ...statistics, process: failure }));
+            const rows = yield* readMetrics.pipe(Effect.provide(Layer.provideMerge(runtimeMetrics({ ...allDisabled, process: 'detailed' }), logger)), Effect.provideService(SystemStatistics, { ...statistics, process: failure }));
             assert.deepStrictEqual(
                 Array.dedupe(rows.filter(({ value }) => value > 0).map(({ id }) => id))
                     .filter((id) => /cpu|descriptor|memory|thread|uptime/v.test(id))
@@ -88,7 +89,7 @@ layer(
     it.effect(
         'reads V8 heap spaces and the event loop, whose delays start empty',
         Effect.fnUntraced(function* () {
-            const rows = yield* readMetrics.pipe(Effect.provide(Layer.provide(runtimeMetrics({ garbageCollection: false }), SystemStatistics.layer)));
+            const rows = yield* readMetrics.pipe(Effect.provide(Layer.provide(runtimeMetrics({ process: false, heap: true, eventLoop: {} }), SystemStatistics.layer)));
             assert.strictEqual(rows.filter(({ id }) => id === 'v8js.memory.heap.used').length, getHeapSpaceStatistics().length);
             const values = Record.fromIterableWith(rows, ({ id, value }) => [id, value]);
             assert.include(values, { 'nodejs.eventloop.delay.min': 0, 'nodejs.eventloop.delay.p99': 0 });
@@ -120,7 +121,7 @@ layer(
     it.effect(
         'times each collection in seconds by its type',
         Effect.fnUntraced(function* () {
-            yield* runtimeMetrics({ ...allDisabled, garbageCollection: undefined }).pipe(Layer.provide(SystemStatistics.layer), Layer.build);
+            yield* runtimeMetrics({ ...allDisabled, garbageCollection: true }).pipe(Layer.provide(SystemStatistics.layer), Layer.build);
             yield* Effect.callback<void>((resume) => {
                 const observer = new PerformanceObserver((batch) =>
                     batch

@@ -22,10 +22,13 @@ from opentelemetry import context, metrics, propagate, trace
 from opentelemetry.distro import OpenTelemetryConfigurator
 from opentelemetry.instrumentation.environment_variables import OTEL_PYTHON_DISABLED_INSTRUMENTATIONS
 from opentelemetry.logs import get_logger, get_logger_provider
+from opentelemetry.metrics import CallbackOptions, Observation
 from opentelemetry.propagators._envcarrier import EnvironmentGetter
 from opentelemetry.sdk.logs import LoggerProvider, LogRecordProcessor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
+from opentelemetry.semconv._incubating.attributes.cpu_attributes import CPU_MODE, CpuModeValues
+from opentelemetry.semconv._incubating.metrics.process_metrics import PROCESS_CPU_TIME, PROCESS_MEMORY_USAGE
 import structlog
 from structlog.dev import ConsoleRenderer
 from structlog.stdlib import add_log_level, BoundLogger, ExtraAdder, LoggerFactory, ProcessorFormatter
@@ -34,6 +37,9 @@ from rasm.telemetry._crashes import captured
 from rasm.telemetry.entries import logger, PROCESSORS, unhandled
 from rasm.telemetry.export import detected
 from rasm.telemetry.settings import LogSettings
+
+if sys.platform != "win32":
+    import resource
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -53,6 +59,7 @@ def instrumented(
     scopes: Sequence[str],
     span_processors: Sequence[SpanProcessor] = (),
     log_record_processors: Sequence[LogRecordProcessor] = (),
+    system_metrics: bool = False,
     release: timedelta = timedelta(milliseconds=500),
 ) -> Generator[Callable[[LogSettings], None]]:
     """Instrument process loggers, warnings, exceptions, crashes, and OpenTelemetry signals.
@@ -97,21 +104,49 @@ def instrumented(
             )
             stack.callback(_shutdown, release, *shutdowns)
 
-        excluded = set(map(str.strip, os.environ.get(OTEL_PYTHON_DISABLED_INSTRUMENTATIONS, "").split(",")))
-        instruments = entry_points(group="opentelemetry_instrumentor", name="system_metrics") if excluded.isdisjoint(("*", "system_metrics")) else ()
-        for point in instruments:
-            instrumentor = point.load()
-            if instrumentor.__new__(instrumentor).is_instrumented_by_opentelemetry:
-                continue
-            defaults = import_module(point.module)._build_default_config()
-            measured = instrumentor(config={metric: labels for metric, labels in defaults.items() if not metric.startswith("system.")})
-            measured.instrument()
-            if measured.is_instrumented_by_opentelemetry:
-                stack.callback(measured.uninstrument)
+        attached = _attach_system_metrics(stack) if system_metrics else False
+        meter_provider = metrics.get_meter_provider()
+        if not attached and isinstance(meter_provider, MeterProvider) and meter_provider is not previous[1]:
+            _observe_process(meter_provider)
 
         stack.callback(context.detach, context.attach(propagate.extract(os.environ, context.get_current(), getter=EnvironmentGetter())))
         stack.enter_context(unhandled(logger(service)))
         yield reload
+
+
+def _attach_system_metrics(stack: ExitStack, /) -> bool:
+    excluded = set(map(str.strip, os.environ.get(OTEL_PYTHON_DISABLED_INSTRUMENTATIONS, "").split(",")))
+    instruments = entry_points(group="opentelemetry_instrumentor", name="system_metrics") if excluded.isdisjoint(("*", "system_metrics")) else ()
+    attached = False
+    for point in instruments:
+        instrumentor = point.load()
+        if instrumentor.__new__(instrumentor).is_instrumented_by_opentelemetry:
+            attached = True
+            continue
+        defaults = import_module(point.module)._build_default_config()
+        measured = instrumentor(config={metric: labels for metric, labels in defaults.items() if not metric.startswith("system.")})
+        measured.instrument()
+        if measured.is_instrumented_by_opentelemetry:
+            attached = True
+            stack.callback(measured.uninstrument)
+    return attached
+
+
+def _observe_process(provider: MeterProvider, /) -> None:
+    if sys.platform == "win32":
+        return
+    scale = 1 if sys.platform == "darwin" else 1024
+
+    def cpu(_options: CallbackOptions, /) -> tuple[Observation, Observation]:
+        usage = resource.getrusage(resource.RUSAGE_SELF)
+        return Observation(usage.ru_utime, {CPU_MODE: CpuModeValues.USER.value}), Observation(usage.ru_stime, {CPU_MODE: CpuModeValues.SYSTEM.value})
+
+    def memory(_options: CallbackOptions, /) -> tuple[Observation]:
+        return (Observation(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale),)
+
+    meter = provider.get_meter(__name__)
+    meter.create_observable_counter(PROCESS_CPU_TIME, callbacks=(cpu,), unit="s")
+    meter.create_observable_up_down_counter(PROCESS_MEMORY_USAGE, callbacks=(memory,), unit="By")
 
 
 def _addressed(signal: str, /) -> list[str]:

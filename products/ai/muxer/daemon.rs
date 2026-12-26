@@ -20,7 +20,7 @@ use opentelemetry::global;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_cli::command::{Invocation, InvocationError, Operation};
 use rasm_mcp::http::ServeError;
-use rasm_telemetry::metrics;
+use rasm_telemetry::metrics::{self, ProcessDetail};
 use serde::Serialize;
 use tokio::time::{self, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
@@ -89,7 +89,7 @@ impl Daemon {
             build,
             started: Timestamp::now(),
             proxies,
-            memory: match metrics::process(&*global::meter_provider(), pids) {
+            memory: match metrics::process(&*global::meter_provider(), ProcessDetail::Basic, pids) {
                 Ok(read) => Some(Box::new(read)),
                 Err(error) => {
                     tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process metrics unavailable");

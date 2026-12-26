@@ -74,7 +74,7 @@ import {
     V8JS_GC_TYPE_VALUE_MINOR,
     V8JS_GC_TYPE_VALUE_WEAKCB,
 } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, ByteSize, Cause, Duration, Effect, Function, Layer, Metric, MutableRef, type PlatformError, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, ByteSize, Cause, Duration, Effect, Function, Layer, Match, Metric, MutableRef, type PlatformError, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { observableMetrics } from '#/metrics/observable';
 import { OperationMetrics } from '#/metrics/operation';
 import { SystemStatistics } from '#/metrics/system-statistics.node';
@@ -118,6 +118,15 @@ type Readings = readonly (readonly [metric: keyof typeof INSTRUMENTS, value: num
 const size = UndefinedOr.map(ByteSize.toNumberUnsafe);
 
 const withFallback = <A>(read: Effect.Effect<A, PlatformError.PlatformError>, fallback: A) => Effect.catch(read, (error) => Effect.as(Effect.logWarning('system statistics unavailable', Cause.fail(error)), fallback));
+
+const readBasicProcess = Effect.sync((): Readings => {
+    const { user, system } = process.cpuUsage();
+    return [
+        [METRIC_PROCESS_CPU_TIME, user / 1e6, { [ATTR_CPU_MODE]: CPU_MODE_VALUE_USER }],
+        [METRIC_PROCESS_CPU_TIME, system / 1e6, { [ATTR_CPU_MODE]: CPU_MODE_VALUE_SYSTEM }],
+        [METRIC_PROCESS_MEMORY_USAGE, process.memoryUsage.rss()],
+    ];
+});
 
 const readProcess = Effect.fnUntraced(function* ({ process: statistics }: SystemStatistics['Service']) {
     const { threads, virtual, descriptors, disk } = yield* withFallback(statistics, {});
@@ -232,20 +241,26 @@ const recordCollections = Effect.fnUntraced(function* (boundaries: OperationMetr
 const runtimeMetrics = (
     options: {
         readonly fibers?: boolean | undefined;
-        readonly process?: boolean | undefined;
+        readonly process?: false | 'basic' | 'detailed' | undefined;
         readonly heap?: boolean | undefined;
         readonly resources?: boolean | undefined;
         readonly eventLoop?: false | EventLoopMonitorOptions | undefined;
-        readonly garbageCollection?: false | OperationMetrics['boundaries'];
+        readonly garbageCollection?: false | true | OperationMetrics['boundaries'];
         readonly system?: boolean | undefined;
     } = {},
 ) => {
-    const { fibers = true, heap = true, resources = true, eventLoop = {}, garbageCollection = { min: '1 milli', max: '10 seconds' }, system = false } = options;
+    const { fibers = false, process: processMode = 'basic', heap = false, resources = false, eventLoop = false, garbageCollection = false, system = false } = options;
     return Effect.gen(function* () {
         const statistics = yield* SystemStatistics;
-        yield* garbageCollection === false ? Effect.void : recordCollections(garbageCollection);
+        yield* garbageCollection === false ? Effect.void : recordCollections(garbageCollection === true ? { min: '1 milli', max: '10 seconds' } : garbageCollection);
         const samplers = yield* Effect.all([...(resources ? [watchResources] : []), ...(eventLoop === false ? [] : [watchEventLoop(eventLoop)])]);
-        const reads = [...((options.process ?? true) ? [readProcess(statistics)] : []), ...(heap ? [readHeap] : []), ...(system ? [readSystem(statistics)] : []), ...samplers.map(Effect.sync<Readings>)];
+        const processReads: readonly Effect.Effect<Readings>[] = Match.value(processMode).pipe(
+            Match.when(false, Array.empty<Effect.Effect<Readings>>),
+            Match.when('basic', () => [readBasicProcess]),
+            Match.when('detailed', () => [readProcess(statistics)]),
+            Match.exhaustive,
+        );
+        const reads = [...processReads, ...(heap ? [readHeap] : []), ...(system ? [readSystem(statistics)] : []), ...samplers.map(Effect.sync<Readings>)];
         const read = Effect.map(Effect.all(reads), Array.flatten);
         return Layer.merge(observableMetrics(INSTRUMENTS, read), fibers ? Metric.enableRuntimeMetricsLayer : Layer.empty);
     }).pipe(Layer.unwrap);

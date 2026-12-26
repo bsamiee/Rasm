@@ -68,6 +68,7 @@ public import UnixSignals
         public var diagnosticLogLevel: Logger.Level = .warning
         public var diagnosticThrottleCapacity = 1024
         public var errorMaximumCauseDepth = 2
+        public var processMetrics: ProcessMetricsDetail = .basic
     }
 
     public enum Observability: Sendable {

@@ -39,11 +39,12 @@ use tracing_subscriber::layer::{self, Layered, SubscriberExt as _};
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{EnvFilter, Registry, fmt, reload};
 
+use crate::ObservabilityError;
 use crate::events::{PANIC, record_panics};
 use crate::export::{self, Providers, Signal};
 use crate::logs::Json;
+use crate::metrics::{self, ProcessDetail};
 use crate::rotation::{Age, RotatingFile, Rotation};
-use crate::{ObservabilityError, metrics};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -147,6 +148,8 @@ pub struct Program {
     pub level: LevelFilter = LevelFilter::INFO,
     pub attributes: Vec<KeyValue> = Vec::new(),
     pub refused: Vec<Refusal> = Vec::new(),
+    pub process_metrics: ProcessDetail = ProcessDetail::Basic,
+    pub runtime_metrics: bool = false,
 }
 
 #[derive(Args, Debug)]
@@ -256,7 +259,7 @@ impl Options {
             });
         }
 
-        let (Program { scopes, level, attributes, mut refused }, bounds) = (program, Rotation { .. });
+        let (Program { scopes, level, attributes, mut refused, process_metrics, runtime_metrics }, bounds) = (program, Rotation { .. });
         let level = stated(self.log_level, &mut refused).unwrap_or(level);
         let directives = Vec::from_iter(self.log_filter.into_iter().filter_map(|directive| stated(Some(directive), &mut refused)));
         let rotation = Rotation {
@@ -315,8 +318,8 @@ impl Options {
             global::set_text_map_propagator(propagator);
             providers.meter.iter().for_each(|meter| {
                 global::set_meter_provider(meter.clone());
-                opentelemetry_instrumentation_tokio::observe_current_runtime();
-                metrics::process(meter, || [process::id()]).map_or_else(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process metrics unavailable"), drop);
+                runtime_metrics.then(opentelemetry_instrumentation_tokio::observe_current_runtime);
+                metrics::process(meter, process_metrics, || [process::id()]).map_or_else(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process metrics unavailable"), drop);
             });
             let abort = cfg!(panic = "abort").then(|| (exporting.as_deref().cloned(), file.as_deref().cloned()));
             let hook = record_panics(move || {

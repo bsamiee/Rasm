@@ -1,3 +1,4 @@
+#![feature(deref_patterns)]
 #![cfg_attr(any(feature = "metrics", feature = "rotation"), feature(integer_casts))]
 #![cfg_attr(feature = "rotation", feature(default_field_values, const_result_trait_fn, const_trait_impl))]
 #![cfg_attr(any(feature = "export", feature = "logs", feature = "metrics", feature = "rotation"), feature(error_reporter))]

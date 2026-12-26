@@ -296,7 +296,7 @@ impl Connection {
         let mut outcome = admitted.instrument(measured.call.span.clone()).await;
         let meta = outcome.as_mut().ok().and_then(|answer| match answer {
             ServerResult::InitializeResult(initialized) => {
-                self.session.open(&initialized.protocol_version);
+                self.session.open();
                 measured.version = Some(initialized.protocol_version.clone());
                 None
             }

@@ -45,10 +45,7 @@ it.effect(
         const { address, received } = yield* collector;
         yield* Effect.logInfo('stored').pipe(Effect.withSpan('store'), Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [] }).pipe(withEnvironment({ OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' }))));
         const { logs, spans, metrics, resources } = yield* received;
-        assert.deepStrictEqual(
-            { logs: logs.map(({ body }) => body.stringValue), spans: spans.map(Struct.get('name')), figures: metrics.map(Struct.get('name')).filter((name) => name.startsWith('v8js.')) },
-            { logs: ['stored'], spans: ['store'], figures: ['v8js.memory.heap.space.size', 'v8js.memory.heap.used', 'v8js.memory.heap.space.available_size', 'v8js.memory.heap.space.physical_size', 'v8js.resource.active'] },
-        );
+        assert.deepStrictEqual({ logs: logs.map(({ body }) => body.stringValue), spans: spans.map(Struct.get('name')), figures: Array.dedupe(metrics.map(Struct.get('name'))).toSorted() }, { logs: ['stored'], spans: ['store'], figures: ['process.cpu.time', 'process.memory.usage'] });
         const instances = resources.map((attributes) => attributes.get('service.instance.id')?.['stringValue']);
         assert.lengthOf(instances, 3);
         assert.deepStrictEqual(Array.dedupe(instances), [instances[0]]);
@@ -72,7 +69,7 @@ it.effect.each([
     { program: 'states none', metrics: undefined, expected: [] },
     {
         program: 'asks for the event loop',
-        metrics: runtimeMetrics({ fibers: false, process: false, heap: false, resources: false, garbageCollection: false }),
+        metrics: runtimeMetrics({ process: false, eventLoop: {} }),
         expected: ['nodejs.eventloop.delay.max', 'nodejs.eventloop.delay.mean', 'nodejs.eventloop.delay.min', 'nodejs.eventloop.delay.p50', 'nodejs.eventloop.delay.p90', 'nodejs.eventloop.delay.p99', 'nodejs.eventloop.delay.stddev', 'nodejs.eventloop.time', 'nodejs.eventloop.utilization'],
     },
 ])(

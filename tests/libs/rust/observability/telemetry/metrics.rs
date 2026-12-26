@@ -6,7 +6,7 @@ use std::process;
 use opentelemetry::KeyValue;
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, Metric, MetricData, ResourceMetrics, ScopeMetrics, Sum};
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
-use rasm_telemetry::metrics;
+use rasm_telemetry::metrics::{self, ProcessDetail};
 
 use crate::errors::Failure;
 
@@ -23,7 +23,7 @@ fn process_metrics_export_operating_system_observations_for_self_only() -> Resul
     let exporter = InMemoryMetricExporter::default();
     let provider = SdkMeterProvider::builder().with_periodic_exporter(exporter.clone()).build();
     let pid = process::id();
-    let rss = metrics::process(&provider, move || [pid, u32::MAX])?;
+    let rss = metrics::process(&provider, ProcessDetail::Detailed, move || [pid, u32::MAX])?;
     let held = rss();
     provider.force_flush()?;
     let metrics = exporter.get_finished_metrics()?;
