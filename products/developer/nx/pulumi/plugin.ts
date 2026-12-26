@@ -88,7 +88,7 @@ const plugin = Plugin({
                             targets: [
                                 ...(hasPackages
                                     ? [
-                                          (yield* context.codegen({ root, module: `${context.pluginName}/sdks`, options: { packages }, inputs: [PACKAGES_INPUT, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compilers.map(Struct.get('name'))] }] })).row,
+                                          (yield* context.codegen({ root, module: `${context.pluginName}/sdks`, options: { packages }, dependsOn: [], inputs: [PACKAGES_INPUT, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compilers.map(Struct.get('name'))] }] })).row,
                                           ...(program.builders.includes(root) ? [{ verb: 'build', technology: null, target: { dependsOn: ['...', codegen] } }] : []),
                                       ]
                                     : []),

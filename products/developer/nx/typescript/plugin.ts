@@ -259,6 +259,7 @@ const plugin = Plugin({
                 },
             ];
             const target = { weight: 1, dependsOn: ['...', ...(isPlatformLimited(root) ? [] : [codegen]), ...upstream], cache: true, inputs: Plugin.joinInputs([...commonInputs, ...configInputs('compilerOptions.plugins'), { externalDependencies: [context.options.compiler] }]) } satisfies TargetConfiguration;
+            const lintFiles = root === '.' ? unownedScripts.map((file) => NxWorkspace.fileset(file)) : [posix.join('{projectRoot}', SCRIPTS)];
             const lint = (Option.isSome(oxlintManifest) && (root !== '.' || unownedScripts.length > 0) ? [context.options.oxlintConfig] : []).map((explicit) => {
                 const above = NxWorkspace.ancestorsOrSelf(root);
                 const lintConfigs = explicit === undefined ? governing.filter(({ config, folder }) => above.includes(folder) || NxWorkspace.ancestors(config).includes(root)) : governing;
@@ -275,7 +276,7 @@ const plugin = Plugin({
                         ...(nestedProjectRoots.length > 0 && { nestedProjectRoots }),
                         ...(root === '.' && { lintFilePatterns: unownedScripts }),
                     },
-                    inputs: [...(root === '.' ? unownedScripts.map((file) => NxWorkspace.fileset(file)) : [posix.join('{projectRoot}', SCRIPTS)]), ...lintConfigs.flatMap(Struct.get('inputs')), { externalDependencies: ['oxlint', ...(typeAware ? backends : [])] }],
+                    inputs: [...lintFiles, ...lintConfigs.flatMap(Struct.get('inputs')), { externalDependencies: ['oxlint', ...(typeAware ? backends : [])] }],
                     sources: [...lintConfigs.flatMap(Struct.get('sources')), explicit === undefined ? OXLINT_GLOB : escapeGlob(explicit)],
                     folders: lintConfigs.flatMap(Struct.get('roots')),
                     installed: [...Option.toArray(oxlintManifest), ...lintConfigs.flatMap(Struct.get('installed'))],
@@ -289,13 +290,15 @@ const plugin = Plugin({
                     ? { verb: 'build', technology: 'typescript', target: compileTarget(root, {}, 'Checks the project and emits the JavaScript and declarations its tarball holds') }
                     : { verb: 'check', merge: true, technology: 'typescript', target: compileTarget(posix.join(context.cacheRoot, 'tsc', '{projectName}'), { emitDeclarationOnly: true }, 'Checks the TypeScript files of the project under every runtime listing them') },
                 ...lint.flatMap((data): readonly Plugin['TargetRow'][] => {
+                    const generated = target.dependsOn.filter((entry) => Predicate.isString(entry) || entry.target === codegen);
                     const commonTarget = {
                         executor: '@nx/oxlint:lint',
-                        dependsOn: data.typeAware ? target.dependsOn : ['...', ...(isPlatformLimited(root) ? [] : [codegen]), ...upstream.filter(({ target: dep }) => dep === codegen)],
+                        dependsOn: data.typeAware ? target.dependsOn : generated,
                         inputs: Plugin.joinInputs([...(data.typeAware ? [...commonInputs, ...configInputs()] : [NxWorkspace.fileset(root, NxWorkspace.MANIFESTS[0]), { dependentTasksOutputFiles: GENERATED_SOURCES }]), ...data.inputs]),
                     };
                     const command = help('oxlint', ...(data.typeCheck ? ['--type-check'] : []));
                     return [
+                        { verb: 'typegen', target: { executor: 'nx:noop', dependsOn: generated, inputs: lintFiles, metadata: { description: 'Generates the sources Oxlint reads without compiling the project' } } },
                         {
                             verb: 'check',
                             merge: true,

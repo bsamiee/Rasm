@@ -94,7 +94,7 @@ Workspace configuration and operations for Nx plugins.
 - Only targets with a launch policy load and hash that module, so an edit to it reruns suites and leaves builds, packs and checks cached
 - Nx applies an exclusion to every fileset of its scope and merges the joins of each plugin, so a row states its own exclusions and a join drops them
 - Executor import closures follow static and dynamic imports, skip type-only imports and declarations, and hold only modules a task runs
-- Consumers of generated files run after `codegen` and `^codegen`. Each generator also depends on `^codegen`
+- Generators depend on `^codegen` by default. Pulumi generates SDKs from provider specifications independently of the program's dependencies
 - Runtime inputs hash stdout and stderr. Environment inputs hash the selected variable’s value
 - `{ fileset, includeIgnored: true }` hashes tracked, gitignored and symlinked paths on disk
 - `nx affected` selects tasks of such filesets by changes to tracked paths
@@ -166,6 +166,8 @@ Workspace configuration and operations for Nx plugins.
 - To isolate a run, set `NX_WORKSPACE_DATA_DIRECTORY="$dir/workspace-data"` and `NX_CACHE_DIRECTORY="$dir/cache"` under one scratch directory
 
 ## [05]-[CODE_GENERATION]
+
+The TypeScript plugin gives Oxlint a `typegen` target with the same source files and generator dependencies as the project's lint task. Nx selects those projects by file and runs each required `codegen` once, including generators in other packages. Compilation stays with the build and check targets.
 
 `codegen.ts` at a package root default-exports a record of output paths to producers, and `@rasm/nx` derives the whole `codegen` target from it:
 

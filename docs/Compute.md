@@ -52,7 +52,7 @@ Forge puts links before the real tools on `PATH`. A linked call reaches a sandbo
 - Forge generates `[run] local` prefixes for toolchain operations such as `cargo fmt`, `uv lock` and `nx show`. These run on the caller when there is a next executable on `PATH`, and go to the sandbox otherwise.
 - Calls already inside a sandbox, or with `BOATPARTY` set, use the real program. The editor wrappers remove linked directories so language servers stay local.
 - On a fresh Ogden checkout, [hk](../.config/hk.pkl) groups the steps that need installed packages into one sandbox command.
-- Macs and calls with `BOATPARTY=1` run those steps locally. Before type-aware lint, hk selects the Nx generators for the files in the command.
+- Macs and calls with `BOATPARTY=1` run those steps locally. [Nx prepares generated sources](Nx.md#05-code_generation) when a task needs them.
 - `bash`, `git`, `nix`, `sh` and `ssh` resolve locally. Nix-supplied formatters such as `rustfmt` and `clang-format` stay on the caller.
 - `[run] own` keeps commands such as Docker on the checkout's sandbox. A shared call can use the sandbox while a command holds it, without synchronizing over that command's files.
 - When a linked command starts listening on a TCP port, the engine attempts to forward it to the caller's loopback address and shares the sandbox with compatible calls.
@@ -103,7 +103,7 @@ The name uses lowercase ASCII letters, digits and hyphens, begins with a letter 
 
 In Rasm, edit [`devSandbox.definition`](../.config/nix/shells.nix) for repository settings. Forge combines them with the toolchains' setup steps, lockfiles, cache paths and build folders. Shell entry links the result as `navgan.toml` in the checkout root. Git ignores the link because the flake and its locked inputs own the contents. Run `flakenv exec --current -- navgan status` to refresh the link and read the project after a pin change.
 
-Rasm requests full history for Nx and keeps sparse assets and generated SDK preparation in its own definition. The `store` step mounts the Nix image when a base supplies one, `nix` installs Nix for the sandbox user, and `tools` realizes the shell by its store path. A toolchain change can update that closure without rerunning every dependency installation. Forge resolves `XDG_CACHE_HOME` references when it generates `[run.env]` so alphabetical export cannot leave dependent paths empty.
+Rasm requests full history for Nx and fetches sparse assets during sandbox preparation. The `store` step mounts the Nix image when a base supplies one, `nix` installs Nix for the sandbox user, and `tools` realizes the shell by its store path. A toolchain change can update that closure without rerunning every dependency installation. Forge resolves `XDG_CACHE_HOME` references when it generates `[run.env]` so alphabetical export cannot leave dependent paths empty.
 
 ### [03.2]-[ACCOUNT]
 

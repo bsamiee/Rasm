@@ -37,9 +37,6 @@ local venv = available(".venv/bin/python")
 
 // --- [DEPENDENCY_FOLDERS]
 
-local generators =
-  Map("codegen.ts", "", "cloudflare.config.ts", "", "Pulumi.json", " --exclude-task-dependencies")
-
 local web: Mapping<String, Step> = new {
   ["oxfmt"] = (Builtins.oxfmt) {
     glob = List("**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx,json,jsonc,json5}")
@@ -47,21 +44,11 @@ local web: Mapping<String, Step> = new {
     check_diff = null
   }
 
-  for (marker, options in generators) {
-    [marker] = new Step {
-      glob = Builtins.ox_lint.glob
-      workspace_indicator = marker
-      check =
-        writes(
-          #"cd "{{workspace}}" && (jq -e .os package.json >/dev/null || nx codegen\#(options))"#,
-        )
-    }
-  }
-
   ["oxlint"] = (Builtins.ox_lint) {
-    depends = generators.keys.toList()
-    local lint = "oxlint --config oxlint.config.ts --format stylish --no-error-on-unmatched-pattern"
-    check = reads("\(lint) {{files}}")
+    stdin = "{{ files_list | join(sep='\n') }}"
+    local lint =
+      "nx affected -t typegen --stdin && oxlint --config oxlint.config.ts --format stylish --no-error-on-unmatched-pattern"
+    check = writes("\(lint) {{files}}")
     fix = writes("\(lint) --fix {{files}}")
     diagnostic_format = "stylish"
   }

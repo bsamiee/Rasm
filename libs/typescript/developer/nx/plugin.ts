@@ -587,9 +587,10 @@ const makePluginContext = <Options>(
         codegen: Effect.fnUntraced(function* ({
             root,
             technology,
+            dependsOn = [`^${codegen}`],
             inputs = [],
             ...generator
-        }: Pick<TargetRow, 'technology'> & typeof CodegenModule.Module.Type & { readonly root: string; readonly inputs?: NonNullable<TargetConfiguration['inputs']> }): Effect.fn.Return<{ readonly row: TargetRow; readonly sources: readonly string[] }, Error> {
+        }: Pick<TargetRow, 'technology'> & typeof CodegenModule.Module.Type & Pick<TargetConfiguration, 'dependsOn' | 'inputs'> & { readonly root: string }): Effect.fn.Return<{ readonly row: TargetRow; readonly sources: readonly string[] }, Error> {
             const home = NxWorkspace.normalizeRoot(root);
             const manifest = join(workspaceRoot, home, 'package.json');
             const { outputs, sources, binaries } = yield* evaluate({ module: import.meta.resolve('#/codegen-module'), reply: CodegenModule.Description, source: { workspaceRoot, file: NxWorkspace.relativize(workspaceRoot, CodegenModule.resolve(workspaceRoot, generator.module)) }, task: { generators: [generator] } });
@@ -628,7 +629,7 @@ const makePluginContext = <Options>(
                         executor: `${NxWorkspace.ownManifest.name}:codegen`,
                         cache: true,
                         options: { generators: [generator] },
-                        dependsOn: [`^${codegen}`, ...Array.dedupe(tasks.map(({ project, target }) => ({ projects: [project], target })))],
+                        dependsOn: [...dependsOn, ...Array.dedupe(tasks.map(({ project, target }) => ({ projects: [project], target })))],
                         inputs: joinInputs([
                             ...inputs,
                             ...packages.flatMap(Struct.get('inputs')),
