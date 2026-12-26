@@ -139,6 +139,7 @@ Ecosystem details where a host or tool decides:
 - Use `docs/Cpp.md` for C++ workspace files
 - Use `docs/Python.md` for Python and Blender extension workspace files
 - Use `docs/TypeScript.md` for TypeScript workspace files and package exports
+- Use [JavaScript](docs/javascript/JavaScript.md) for program structure and [functional JavaScript](docs/functional/JavaScript.md) for expressions
 
 ## [05]-[COMMANDS]
 
