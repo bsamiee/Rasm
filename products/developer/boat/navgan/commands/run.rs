@@ -4,7 +4,7 @@ use std::io;
 
 use itertools::Itertools as _;
 use jiff::Timestamp;
-use rasm_boat::HostedPort;
+use rasm_boat::access::HostedPort;
 use rasm_processes::stdio::is_file_or_pipe;
 use tokio::time::Instant;
 
@@ -18,7 +18,7 @@ use crate::errors::{AppError, EXIT_TOOL_FAILURE, Failure};
 use crate::output::Seconds;
 use crate::pool::{OVERLOADED_PERCENT, Pool, Want, lease};
 use crate::project::{Definition, Workspace};
-use crate::runner::{Finished, RouteError, Spec};
+use crate::runner::{Finished, Spec};
 use crate::runs::{self, Allocation, Call, End, Outcome, Phases, Record, Started};
 use crate::state::{Lease, LeaseKind, ServiceSpec};
 use crate::stream::Stream;
@@ -114,16 +114,30 @@ impl Run<'_> {
             slow_machine: project.settings.is_slow(taken.member.thread_mib_per_second),
             start: start.as_ref().map_or_default(Started::from),
         });
-        let spent = match &attempt {
-            Err(error) if let Failure::Route(RouteError::Degraded { .. }) | Failure::Transfer(TransferError::PackRefused | TransferError::RunnerMissing) = error.cause.as_ref() =>
-                Some(error.message()),
-            Err(error)
-                if let Failure::Transfer(TransferError::Ssh { status, .. }) = error.cause.as_ref()
-                    && status.code() != Some(255) =>
-                Some(error.message()),
-            Ok(ran) if ran.outcome.resources.disk_free_bytes == Some(0) => Some("its disk held no free space after a command"),
-            Ok(_) | Err(_) => None,
-        };
+        let spent = attempt.as_ref().map_or_else(
+            |error| match error.cause.as_ref() {
+                Failure::Transfer(TransferError::DegradedTimeout { .. } | TransferError::PackRefused | TransferError::RunnerMissing) => Some(error.message()),
+                Failure::Transfer(TransferError::Ssh { status, .. }) => (status.code() != Some(255)).then(|| error.message()),
+                Failure::Command(_)
+                | Failure::Connection(_)
+                | Failure::Git(_)
+                | Failure::Pool(_)
+                | Failure::Provider(_)
+                | Failure::Settings(_)
+                | Failure::State(_)
+                | Failure::Transfer(
+                    TransferError::StepTimeout { .. }
+                    | TransferError::Io { .. }
+                    | TransferError::PortInUse { .. }
+                    | TransferError::Connection
+                    | TransferError::Incomplete { .. }
+                    | TransferError::NoResult { .. }
+                    | TransferError::Cleanup { .. }
+                    | TransferError::CommandLost,
+                ) => None,
+            },
+            |ran| (ran.outcome.resources.disk_free_bytes == Some(0)).then_some("its disk held no free space after a command"),
+        );
         spent.into_iter().for_each(|reason| {
             lease::mark_broken(store, id, reason).unwrap_or_else(|error| self.stream.note(format_args!("could not record that the sandbox serves no later command: {error}")));
         });
@@ -193,10 +207,13 @@ pub(super) fn run(ctx: &Context, args: &RunArgs) -> Result<u8, AppError> {
         Invocation::Sync => super::sync::run(ctx, args.commit.as_deref()),
         invocation @ (Invocation::Arguments(_) | Invocation::Routed(_) | Invocation::Shell(_)) => {
             let prepared = Workspace::open(&ctx.paths, args.commit.as_deref());
-            match (&prepared, invocation.words()) {
-                (Ok((workspace, project)), Some(words)) if let Some(split) = shards::of(ctx, workspace, project, words) =>
-                    shards::run(ctx, std::env::args_os().count() - words.len() + split.length, &split),
-                _ => Ok(execute(ctx, &invocation, None, Caller { input: is_file_or_pipe(io::stdin()).map_err(TransferError::io("reading standard input"))?, ..Caller::default() }, prepared).0),
+            let sharding = match (&prepared, invocation.words()) {
+                (Ok((workspace, project)), Some(words)) => shards::of(ctx, workspace, project, words).map(|split| (words.len(), split)),
+                _ => None,
+            };
+            match sharding {
+                Some((count, split)) => shards::run(ctx, std::env::args_os().count() - count + split.length, &split),
+                None => Ok(execute(ctx, &invocation, None, Caller { input: is_file_or_pipe(io::stdin()).map_err(TransferError::io("reading standard input"))?, ..Caller::default() }, prepared).0),
             }
         }
     }
@@ -205,12 +222,12 @@ pub(super) fn run(ctx: &Context, args: &RunArgs) -> Result<u8, AppError> {
 pub(super) fn execute(ctx: &Context, invocation: &Invocation<'_>, serve: Option<ServeArgs>, caller: Caller, prepared: Result<(Workspace, Definition), AppError>) -> (u8, Record) {
     let (started, began) = (Timestamp::now(), Instant::now());
     let kind = serve.as_ref().map_or(LeaseKind::Run, |_| LeaseKind::Serve);
-    let command = match invocation {
-        Invocation::Sync => String::new(),
-        Invocation::Shell(line) => (*line).to_owned(),
-        Invocation::Routed(words) if let Ok((_, project)) = &prepared => project.routed_command(words),
-        Invocation::Routed(words) => words.join(" "),
-        Invocation::Arguments(arguments) => arguments.iter().map(|word| shell_quote(word)).join(" "),
+    let command = match (invocation, &prepared) {
+        (Invocation::Sync, _) => String::new(),
+        (Invocation::Shell(line), _) => (*line).to_owned(),
+        (Invocation::Routed(words), Ok((_, project))) => project.routed_command(words),
+        (Invocation::Routed(words), Err(_)) => words.join(" "),
+        (Invocation::Arguments(arguments), _) => arguments.iter().map(|word| shell_quote(word)).join(" "),
     };
     let call = Call { kind: kind.into_str(), command, ..Call::default() };
     let record = Record { at: runs::rfc3339(system::milliseconds(started)), call, caller, ..Record::default() };

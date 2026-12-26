@@ -4,15 +4,17 @@ mod trailer;
 
 use core::time::Duration;
 use std::borrow::Cow;
-use std::path::Path;
+use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, LazyLock};
 
 use itertools::Itertools as _;
-use rasm_boat::Provider;
+use rasm_boat::SandboxClient;
 use rasm_ssh::forward::Forward;
 use rasm_ssh::{Multiplexing, Target};
+use reqwest::blocking::Body;
 use serde_json::json;
+use tempfile::NamedTempFile;
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::config::Config;
@@ -61,27 +63,12 @@ impl Spec {
     }
 }
 
-#[derive(Debug, thiserror::Error, strum::IntoStaticStr)]
-pub(crate) enum RouteError {
-    #[error("the sandbox takes no signed transfer")]
-    #[strum(serialize = "sync_failed")]
-    Unsigned,
-    #[error("{timeout}; {condition}")]
-    #[strum(serialize = "degraded_timeout")]
-    Degraded { timeout: AppError, condition: String },
-}
-
 pub(crate) struct Host {
     pub target: Target,
-    pub upload: Option<SignedUpload>,
+    pub sandbox: Option<SandboxClient>,
     pub spec: Option<Spec>,
     pub dedicated: Option<Vec<Forward>>,
     pub member: Option<String>,
-}
-
-pub(crate) struct SignedUpload {
-    pub provider: Provider,
-    pub sandbox_id: String,
 }
 
 impl Host {
@@ -109,27 +96,36 @@ impl Host {
     }
 
     pub(crate) fn explain_timeout(&self, error: AppError) -> AppError {
-        match self.upload.as_ref().filter(|_| matches!(error.cause.as_ref(), Failure::Transfer(TransferError::StepTimeout { .. }))).map(|upload| upload.provider.get(&upload.sandbox_id)) {
+        let observed = self
+            .sandbox
+            .as_ref()
+            .filter(|_| matches!(error.cause.as_ref(), Failure::Transfer(TransferError::StepTimeout { .. })))
+            .map(|handle| handle.client.require(&handle.id).map(|sandbox| (sandbox.is_degraded(), sandbox)));
+        match observed {
             None => error,
-            Some(Ok(sandbox)) if sandbox.is_degraded() => RouteError::Degraded { timeout: error, condition: sandbox.condition().to_string() }.into(),
-            Some(Ok(sandbox)) => error.with_hint(sandbox.condition()),
+            Some(Ok((true, sandbox))) => TransferError::DegradedTimeout { timeout: error, condition: sandbox.condition().to_string() }.into(),
+            Some(Ok((false, sandbox))) => error.with_hint(sandbox.condition()),
             Some(Err(unread)) => error.with_hint(format_args!("provider state unavailable: {unread}")),
         }
     }
 
     pub(crate) fn spec_hash(&self) -> Option<String> { self.spec.as_ref().map(|spec| spec.hash.as_ref().to_owned()) }
 
-    pub(crate) fn upload_threshold(&self) -> Option<u64> { self.upload.as_ref().map(|_| upload_threshold()) }
-
-    pub(crate) fn upload(&self, name: &str, file: &Path) -> Result<(), AppError> {
-        let SignedUpload { provider, sandbox_id } = self.upload.as_ref().ok_or(RouteError::Unsigned)?;
-        Ok(provider.upload_file(sandbox_id, &format!("{REMOTE_STATE_DIR}/in/{name}"), file, upload_timeout)?)
+    pub(crate) fn upload(&self, name: &str, file: &NamedTempFile, bytes: u64) -> Option<Result<(), AppError>> {
+        self.signed(bytes).map(|sandbox| {
+            let source = file.reopen().map_err(TransferError::io("opening the pack"))?;
+            sandbox.upload(&format!("{REMOTE_STATE_DIR}/in/{name}"), Body::sized(source, bytes), upload_timeout(bytes)).map_err(AppError::from)
+        })
     }
 
-    pub(crate) fn download(&self, name: &str, file: &Path) -> Result<(), AppError> {
-        let SignedUpload { provider, sandbox_id } = self.upload.as_ref().ok_or(RouteError::Unsigned)?;
-        Ok(provider.download_file(sandbox_id, &format!("{REMOTE_STATE_DIR}/out/{name}"), file)?)
+    pub(crate) fn download(&self, name: &str, output: &mut dyn Write, expected: u64) -> Option<Result<(), AppError>> {
+        self.signed(expected).map(|sandbox| {
+            let received = sandbox.download(&format!("{REMOTE_STATE_DIR}/out/{name}"), output)?;
+            Ok((received == expected).ok_or(TransferError::Incomplete { received, expected })?)
+        })
     }
+
+    fn signed(&self, bytes: u64) -> Option<&SandboxClient> { self.sandbox.as_ref().filter(|_| bytes > signed_transfer_minimum()) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -137,7 +133,7 @@ impl Host {
 #[must_use]
 pub(crate) fn content_hash(bytes: &[u8]) -> String { format!("{:016x}", xxh3_64(bytes)) }
 
-pub(crate) fn upload_threshold() -> u64 {
+pub(crate) fn signed_transfer_minimum() -> u64 {
     match std::env::var_os("BOATPARTY_SIGNED_URL_MIN_BYTES").as_deref().and_then(std::ffi::OsStr::to_str).map(|value| value.trim().parse()) {
         Some(Ok(bytes)) => bytes,
         Some(Err(core::num::ParseIntError { .. })) | None => 512 * 1024,

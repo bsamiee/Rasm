@@ -65,10 +65,7 @@ pub(in crate::commands) fn start(pool: &Pool<'_>) -> Result<(), AppError> {
 fn due(pool: &Pool<'_>) -> Result<Option<Recipe>, AppError> {
     let worktree = &pool.workspace.worktree;
     let candidate = (!pool.store.load()?.has_no_start(system::now_ms())).then(|| worktree.default_branch(DEFAULT_REMOTE, DEFAULT_BRANCHES)).transpose()?.flatten();
-    match candidate {
-        Some((head, _)) if head == pool.workspace.head()? && worktree.tracked_matches(head)? => due_at_head(pool, head),
-        Some(_) | None => Ok(None),
-    }
+    candidate.map_or(Ok(None), |(head, _)| (head == pool.workspace.head()? && worktree.tracked_matches(head)?).then(|| due_at_head(pool, head)).transpose().map(Option::flatten))
 }
 
 fn due_at_head(pool: &Pool<'_>, head: ObjectId) -> Result<Option<Recipe>, AppError> {
@@ -109,13 +106,10 @@ fn active_builder(pool: &Pool<'_>, name: &str) -> Result<Option<Sandbox>, rasm_b
     let in_progress = |sandbox: &Sandbox, now| match sandbox.state {
         SandboxState::Running => true,
         SandboxState::Starting => !stale_start(sandbox, now),
-        SandboxState::Stopping | SandboxState::Stopped | SandboxState::Error | SandboxState::Gone => false,
+        SandboxState::Stopping | SandboxState::Stopped | SandboxState::Error | SandboxState::Cancelled => false,
     };
-    let listed = pool.provider.list(Some((LABEL_ROLE, role)))?;
     let now = system::now_ms();
-    Ok(listed.into_iter().find(|sandbox| {
-        sandbox.labels.get(LABEL_ROLE).is_some_and(|label| label == role) && sandbox.name.as_ref().is_some_and(|candidate| candidate.starts_with(&prefix)) && in_progress(sandbox, now)
-    }))
+    pool.provider.sandboxes([(LABEL_ROLE, role)], Some(&prefix)).process_results(|mut sandboxes| sandboxes.find(|sandbox| in_progress(sandbox, now)))
 }
 
 pub(crate) fn run(ctx: &Context, project: &str) -> Result<u8, AppError> {

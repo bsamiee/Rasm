@@ -14,6 +14,7 @@ use tokio::time::Instant;
 use super::{LABEL_PROJECT, LABEL_ROLE, Pool, PoolError, lease, millis, provision, stale_start, wait};
 use crate::errors::{AppError, Failure};
 use crate::project::Definition;
+use crate::provider::ObservedEnvironment;
 use crate::runs::{self, Removal, Supplied};
 use crate::state::{AutoStop, BringingUp, Creation, Member, ProjectState, Refusal, Role, StateError, Step, Store};
 use crate::{output, system, telemetry};
@@ -165,7 +166,7 @@ fn swept(pool: &Pool<'_>, state: &mut ProjectState, listed: &BTreeMap<&str, &San
     let record = |sandbox: &Sandbox| {
         let ran = records.into_iter().flatten().filter(|entry| entry.ran_on(&sandbox.id));
         Member {
-            environment: Some(sandbox.environment.clone()),
+            environment: Some(ObservedEnvironment::from(sandbox)),
             id: Some(sandbox.id.clone()),
             create_key: Creation::Existing(sandbox.id.clone()),
             name: sandbox.name.clone().unwrap_or_else(|| sandbox.id.clone()),
@@ -182,7 +183,7 @@ fn swept(pool: &Pool<'_>, state: &mut ProjectState, listed: &BTreeMap<&str, &San
             SandboxState::Starting if stale_start(sandbox, now) => Some(Either::Right((record(sandbox), Removal::StartFailed))),
             SandboxState::Starting | SandboxState::Running if is_pool => Some(Either::Left(record(sandbox))),
             SandboxState::Running | SandboxState::Stopped | SandboxState::Error => Some(Either::Right((record(sandbox), Removal::Unrecorded))),
-            SandboxState::Starting | SandboxState::Stopping | SandboxState::Gone => None,
+            SandboxState::Starting | SandboxState::Stopping | SandboxState::Cancelled => None,
         }
     });
     let (adopted, mut discarded): (Vec<Member>, Vec<(Member, Removal)>) = unrecorded.partition_map(core::convert::identity);
@@ -194,7 +195,7 @@ fn swept(pool: &Pool<'_>, state: &mut ProjectState, listed: &BTreeMap<&str, &San
         let sandbox = found(member)?;
         let reason = match sandbox.state {
             SandboxState::Starting if stale_start(sandbox, now) => Some(Removal::StartFailed),
-            SandboxState::Stopped | SandboxState::Error | SandboxState::Gone => Some(Removal::Stopped),
+            SandboxState::Stopped | SandboxState::Error | SandboxState::Cancelled => Some(Removal::Stopped),
             SandboxState::Running if member.role == Role::Builder => Some(Removal::Builder),
             SandboxState::Running | SandboxState::Starting | SandboxState::Stopping if member.deleting() => Some(Removal::Unneeded),
             SandboxState::Running => member.broken.as_ref().map(|_| Removal::Broken),
@@ -208,7 +209,7 @@ fn swept(pool: &Pool<'_>, state: &mut ProjectState, listed: &BTreeMap<&str, &San
 }
 
 pub(crate) fn replenish(pool: &Pool<'_>, lock: File) -> Result<(), AppError> {
-    let listed = wait::retry(|| pool.provider.list([(LABEL_PROJECT, pool.project.name.as_str())]));
+    let listed = wait::retry(|| pool.provider.sandboxes([(LABEL_PROJECT, pool.project.name.as_str())], None).collect::<Result<Vec<_>, _>>());
     let by_id = listed.iter().flatten().map(|sandbox| (sandbox.id.as_str(), sandbox)).collect();
     let (spent, Plan { launch, renew, discard, ttl }) = pool.store.update(|state| {
         let now = system::now_ms();
@@ -231,7 +232,7 @@ pub(crate) fn replenish(pool: &Pool<'_>, lock: File) -> Result<(), AppError> {
         pool.discard(&member, reason).map_or_else(|error| output::note(format_args!("could not delete {}: {error}", member.name)), drop);
     };
     let renew_one = |id: &str| {
-        wait::retry(|| lease::set_ttl(&pool.provider, &pool.store, id, ttl)).map_or_else(|error| output::note(format_args!("could not update the stop time of {id}: {error}")), drop);
+        wait::retry(|| lease::set_ttl(&pool.provider, &pool.store, id, ttl, false)).map_or_else(|error| output::note(format_args!("could not update the stop time of {id}: {error}")), drop);
     };
     thread::scope(|scope| {
         launch.iter().for_each(|member| {
@@ -260,7 +261,7 @@ fn start(pool: &Pool<'_>, member: &Member) -> Result<(), AppError> {
         };
         let held = state.claim_mut(&member.create_key).ok_or(PoolError::NoLease)?;
         held.bringing_up = reason.map(|_| BringingUp::new(Step::Deleting, now));
-        Ok::<_, PoolError>((held.clone(), reason, state.limits_cache.as_ref().and_then(|limits| limits.day)))
+        Ok::<_, PoolError>((held.clone(), reason, state.limits_cache.as_ref().and_then(|limits| limits.starts.day)))
     })?;
     let elapsed = began.elapsed();
     let appended = (held.id.is_some() || error.is_some()).then(|| {

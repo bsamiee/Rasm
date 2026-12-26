@@ -1,11 +1,30 @@
+// --- [MACROS] --------------------------------------------------------------------------
+
+macro_rules! payload {
+    ($field:ident) => {{
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Reply<T> {
+            $field: T,
+        }
+        |reply: Reply<_>| reply.$field
+    }};
+}
+
 // --- [MODULES] -------------------------------------------------------------------------
 
-mod errors;
-mod provider;
-mod sandbox;
+pub mod access;
+pub mod account;
+mod client;
+pub mod command;
+pub mod errors;
+pub mod lifecycle;
+pub mod snapshots;
+mod wait;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-pub use errors::{BusyReason, ErrorKind, ProviderError, Refusal, RetryError};
-pub use provider::{AccountLimits, ENDPOINT, FileDirection, HostedPort, Provider, SavedSnapshot, SnapshotStatus, StartUsage, StartWindow, WindowUsage};
-pub use sandbox::{CreateSandbox, Deletion, DeletionStatus, Environment, EnvironmentChoice, EnvironmentPin, Health, Hydration, MachineSize, Sandbox, SandboxState};
+pub use client::{Client, ENDPOINT, SandboxClient};
+pub use errors::{ErrorKind, ProviderError};
+pub use lifecycle::{CreateSandbox, MachineSize, Sandbox, SandboxState};
+pub use wait::Wait;

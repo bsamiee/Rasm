@@ -1,4 +1,4 @@
-use rasm_boat::Deletion;
+use rasm_boat::lifecycle::Deletion;
 use serde::Serialize;
 
 use crate::Context;

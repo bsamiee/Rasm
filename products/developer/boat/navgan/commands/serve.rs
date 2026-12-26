@@ -1,12 +1,14 @@
 use core::cell::Cell;
 use core::time::Duration;
 use core::{fmt, mem};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use futures::stream::{self, StreamExt as _};
 use itertools::Itertools as _;
-use rasm_boat::{ErrorKind, HostedPort, Provider, SandboxState};
+use rasm_boat::access::HostedPort;
+use rasm_boat::{Client, ErrorKind, ProviderError, Sandbox, SandboxState};
 use rasm_ssh::forward::{Bind, Forward};
+use tokio::sync::watch;
 use tokio::task::spawn_blocking;
 use tokio::time;
 use tokio::time::Instant;
@@ -33,10 +35,11 @@ impl ServeArgs {
             Self { localhost: true, .. } => "localhost",
             Self { localhost: false, .. } => "0.0.0.0",
         };
+        let sandbox = held.pool.provider.sandbox(held.taken.target.alias());
         self.expose
             .iter()
             .map(|&port| {
-                let hosted = held.pool.provider.host_port(held.taken.target.alias(), port, self.localhost)?;
+                let hosted = sandbox.host_port(port, self.localhost)?;
                 output::note(format_args!(
                     "exposed port {} of {}, which must listen on {bind}; the URL carries an access token: share it like a password",
                     hosted.port,
@@ -79,18 +82,18 @@ impl ServeArgs {
     }
 }
 
-pub(super) struct CapProbe<'run> {
+pub(super) struct ServiceMonitor<'run> {
     polling: OnceLock<AbortOnDropHandle<()>>,
-    stopped: Arc<OnceLock<(String, SandboxState)>>,
+    stopped: watch::Sender<Option<(String, SandboxState)>>,
     interrupts: &'run Interrupts,
     cap: Option<(Instant, f64)>,
     fired: Cell<bool>,
 }
 
-impl<'run> CapProbe<'run> {
+impl<'run> ServiceMonitor<'run> {
     pub(super) fn new(interrupts: &'run Interrupts, serve: Option<&ServeArgs>) -> Self {
         let cap = serve.map(|serve| serve.max_minutes).filter(|&minutes| minutes > 0.0).map(|minutes| (Instant::now(), minutes));
-        Self { polling: OnceLock::new(), stopped: Arc::default(), interrupts, cap, fired: Cell::new(false) }
+        Self { polling: OnceLock::new(), stopped: watch::Sender::new(None), interrupts, cap, fired: Cell::new(false) }
     }
 
     pub(super) const fn fired(&self) -> bool { self.fired.get() }
@@ -112,32 +115,44 @@ impl<'run> CapProbe<'run> {
                     }
                 }
             });
-            let publish = move |state| {
-                _ = stopped.get_or_init(|| (id.clone(), state));
-            };
             AbortOnDropHandle::new(tokio::spawn(async move {
-                polling.boxed().next().await.into_iter().for_each(publish);
+                let state = polling.boxed().next().await.map(|state| (id, state));
+                stopped.send_replace(state);
             }))
         });
     }
+
+    pub(super) async fn while_running<T>(&self, operation: impl Future<Output = Result<T, AppError>>) -> Result<T, AppError> {
+        let mut stopped = self.stopped.subscribe();
+        let failure = async { stopped.wait_for(Option::is_some).await.ok().and_then(|state| state.as_ref().map(stopped_error)) };
+        tokio::select! {
+            biased;
+            Some(error) = failure => Err(error),
+            result = operation => result,
+        }
+    }
 }
 
-impl CancelProbe for CapProbe<'_> {
-    fn failure(&self) -> Option<AppError> { self.stopped.get().map(|(id, state)| CommandError::SandboxStopped { id: id.clone(), state: *state }.into()) }
+impl CancelProbe for ServiceMonitor<'_> {
+    fn failure(&self) -> Option<AppError> { self.stopped.borrow().as_ref().map(stopped_error) }
 
     fn state(&self) -> CancelState {
-        match (self.interrupts.state(), self.cap) {
-            _ if self.stopped.get().is_some() => CancelState::Hard,
-            (CancelState::None, Some((began, minutes))) if began.elapsed().as_secs_f64() >= minutes * Duration::from_mins(1).as_secs_f64() => {
+        let elapsed = self.cap.filter(|(began, minutes)| began.elapsed().as_secs_f64() >= minutes * Duration::from_mins(1).as_secs_f64());
+        let stopped = self.stopped.borrow().is_some();
+        match (stopped, self.interrupts.state(), elapsed) {
+            (true, ..) => CancelState::Hard,
+            (false, CancelState::None, Some((_, minutes))) => {
                 (!self.fired.replace(true)).then(|| output::note(format_args!("stopping the server after {minutes} minutes (--max-minutes; 0 disables the cap)")));
                 CancelState::Soft
             }
-            (state @ (CancelState::Soft | CancelState::Hard | CancelState::None), _) => state,
+            (false, state @ (CancelState::Soft | CancelState::Hard | CancelState::None), _) => state,
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn stopped_error((id, state): &(String, SandboxState)) -> AppError { CommandError::SandboxStopped { id: id.clone(), state: *state }.into() }
 
 pub(crate) fn run(ctx: &Context, mut serve: ServeArgs) -> Result<u8, AppError> {
     serve.ready_port = serve.ready_port.or_else(|| serve.forwards.iter().find(|forward| forward.listen == 0).map(|forward| forward.target));
@@ -153,32 +168,30 @@ pub(crate) fn run(ctx: &Context, mut serve: ServeArgs) -> Result<u8, AppError> {
     }
 }
 
-fn heartbeat(id: &str, provider: &Provider, store: &Store, ttl_seconds: Option<u64>) -> Option<SandboxState> {
-    let renew = match store.load() {
-        Ok(state) => ttl_seconds.filter(|_| !state.has_no_start(system::now_ms())),
-        Err(error) => {
-            tracing::warn!(error = %std::error::Report::new(&error), "could not read start availability");
-            ttl_seconds
-        }
-    };
-    observed(match renew {
-        Some(ttl) => lease::set_ttl(provider, store, id, Some(ttl)),
-        None => provider.get(id),
-    })
+fn heartbeat(id: &str, provider: &Client, store: &Store, ttl_seconds: Option<u64>) -> Option<SandboxState> {
+    let renewal = store
+        .load()
+        .inspect_err(|error| tracing::warn!(error = %std::error::Report::new(error), "could not read start availability"))
+        .map_or(ttl_seconds, |state| ttl_seconds.filter(|_| !state.has_no_start(system::now_ms())));
+    observed(&renewal.map_or_else(|| provider.require(id), |ttl| lease::set_ttl(provider, store, id, Some(ttl), true)))
 }
 
-pub(super) fn stopped_state(connection: &Connection<'_>) -> Option<SandboxState> { observed(connection.pool.provider.get(connection.taken.target.alias())) }
+pub(super) fn stopped_state(connection: &Connection<'_>) -> Option<SandboxState> { observed(&connection.pool.provider.require(connection.taken.target.alias())) }
 
-fn observed(reply: Result<rasm_boat::Sandbox, rasm_boat::ProviderError>) -> Option<SandboxState> {
-    match reply {
-        Ok(sandbox) => match sandbox.state {
-            state @ (SandboxState::Stopping | SandboxState::Stopped) => Some(state),
-            SandboxState::Gone | SandboxState::Error | SandboxState::Running | SandboxState::Starting => None,
-        },
-        Err(error) if [ErrorKind::NotFound, ErrorKind::NotRunning].contains(error.kind()) => Some(SandboxState::Stopped),
-        Err(error) => {
-            tracing::debug!(error = %std::error::Report::new(&error), "could not observe sandbox state");
-            None
-        }
+pub(super) fn unavailable(sandbox: &Sandbox) -> Option<SandboxState> {
+    sandbox.error.as_ref().into_iter().for_each(|error| tracing::debug!(sandbox = %sandbox.id, %error, "sandbox reported a failure"));
+    match sandbox.state {
+        SandboxState::Running | SandboxState::Starting => None,
+        state @ (SandboxState::Stopping | SandboxState::Stopped | SandboxState::Error | SandboxState::Cancelled) => Some(state),
     }
+}
+
+fn observed(reply: &Result<Sandbox, ProviderError>) -> Option<SandboxState> {
+    reply.as_ref().map_or_else(
+        |error| {
+            tracing::debug!(error = %std::error::Report::new(error), "could not observe sandbox state");
+            (error.is_missing() || *error.kind() == ErrorKind::NotRunning).then_some(SandboxState::Stopped)
+        },
+        unavailable,
+    )
 }

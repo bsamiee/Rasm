@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use bstr::BString;
 use itertools::Itertools as _;
-use rasm_boat::HostedPort;
+use rasm_boat::access::HostedPort;
 use rasm_worktrees::{Patch, PatchOutcome};
 use serde::Serialize;
 
@@ -141,7 +141,8 @@ pub(super) fn report(run: &mut Run<'_>, member: &Member, ran: &Ran, exit_code: u
                 (Some(code), true) => write!(out, "cancelled (command exit {code})"),
                 (None, _) => out.write_str("cancelled"),
             });
-            run.stream.note(format_args!("{} {status} in {seconds} ({})", Named::from(member), details(record, ran).into_iter().flatten().format(", ")));
+            ran.mirrored.upload_fallback.iter().for_each(|reason| run.stream.note(format_args!("the signed upload failed ({reason}); the pack went over SSH instead")));
+            run.stream.note(format_args!("{} {status} in {seconds} ({})", Named::from(member), details(record, ran).format(", ")));
         }
         crate::output::Output::Json | crate::output::Output::Frames => run.stream.result(Report {
             call: &record.call,
@@ -164,14 +165,14 @@ pub(super) fn report(run: &mut Run<'_>, member: &Member, ran: &Ran, exit_code: u
     }
 }
 
-fn details(record: &Record, ran: &Ran) -> [Option<String>; 12] {
-    let Ran { outcome, mirrored: sync::Outcome { upload_fallback, pack_route, .. }, .. } = ran;
+fn details(record: &Record, ran: &Ran) -> impl Iterator<Item = String> {
+    let Ran { outcome, mirrored: sync::Outcome { pack_route, .. }, .. } = ran;
     let Resources { memory_peak_bytes, memory_total_bytes, oom_kills_since_last_run, disk_free_bytes, .. } = outcome.resources;
     let gigabytes = |bytes: u64| bytes as f64 / 1.0e9;
     let start = record.sandbox.as_ref().map(|sandbox| &sandbox.start).filter(|start| start.member);
-    let spent = |seconds| Some(seconds).filter(|&seconds| seconds != Seconds::default());
+    let waited = record.phases.waited;
     [
-        spent(record.phases.waited).filter(|&waited| waited >= Seconds::from(1.0)).map(|waited| format!("waited {waited} for a sandbox")),
+        (waited >= Seconds::from(1.0)).then(|| format!("waited {waited} for a sandbox")),
         outcome.prep_seconds.map(|prep| format!("prep {prep}")),
         outcome.cpu_steal_percent.map(|percent| format!("{percent}% CPU steal")),
         memory_peak_bytes.zip(memory_total_bytes).map(|(peak, total)| format!("mem peak {:.1}/{:.1} GB", gigabytes(peak), gigabytes(total))),
@@ -180,8 +181,9 @@ fn details(record: &Record, ran: &Ran) -> [Option<String>; 12] {
         start.map(|_| "started the sandbox".to_owned()),
         outcome.retried.then(|| "ran again after a lost connection".to_owned()),
         (*pack_route == PackRoute::SignedUrl).then(|| "pack sent by signed upload".to_owned()),
-        upload_fallback.as_ref().map(|reason| format!("signed upload failed ({reason}), pack sent over SSH")),
         outcome.failed_step.as_ref().map(|step| format!("the {step} step failed, so the command did not run")),
         outcome.served.as_ref().filter(|served| served.capped).map(|_| "stopped by the time cap".to_owned()),
     ]
+    .into_iter()
+    .flatten()
 }

@@ -8,7 +8,7 @@ use crate::transport::TransferError;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, thiserror::Error, strum::IntoStaticStr)]
+#[derive(Debug, derive_more::IsVariant, thiserror::Error, strum::EnumTryAs, strum::IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]
 pub(crate) enum PoolError {
     #[strum(transparent)]
@@ -63,10 +63,12 @@ pub(crate) enum PoolError {
     #[strum(serialize = "no_member")]
     #[error("{0} is no longer running, and what it held is gone")]
     Ended(String),
-    #[error("{name} ({id}) is in the error state{}", fmt::from_fn(|out| match .message { Some(detail) => write!(out, ": {detail}"), None => Ok(()) }))]
+    #[error("{name} ({id}) failed to start{}", fmt::from_fn(|out| match .message { Some(detail) => write!(out, ": {detail}"), None => Ok(()) }))]
     MemberFailed { name: String, id: String, message: Option<String> },
+    #[is_variant]
     #[error("cannot connect to {id} over SSH, {}", fmt::from_fn(|out| match .condition { Ok(state) => write!(out, "{state}"), Err(error) => write!(out, "{error}") }))]
-    SshUnreachable { id: String, source: TransferError, condition: Result<String, ProviderError> },
+    SshUnreachable { id: String, source: TransferError, condition: Result<String, Box<ProviderError>> },
+    #[is_variant]
     #[error("initializing runner directory on {id} failed: {message}")]
     Ssh { id: String, message: String },
     #[error(
@@ -74,34 +76,6 @@ pub(crate) enum PoolError {
          provider, not a broken sandbox, so nothing was stopped, deleted or created; run the command again later; `navgan status` shows the sandboxes"
     )]
     Outage { name: String, reason: Box<Self>, unreachable: usize, tried: usize },
-    #[error("the provider accepted the deletion of {name} ({id}) but the sandbox is still there after {waited:#}; run the command again later to finish")]
+    #[error("the provider accepted deletion of {name} ({id}), but storage cleanup was unfinished after {waited:#}")]
     DeletionTimeout { name: String, id: String, waited: SignedDuration },
-}
-
-impl PoolError {
-    pub(super) const fn is_unusable(&self) -> bool {
-        match self {
-            Self::SshUnreachable { .. } | Self::Ssh { .. } => true,
-            Self::Provider(_)
-            | Self::State(_)
-            | Self::Git(_)
-            | Self::Transfer(_)
-            | Self::NoMember { .. }
-            | Self::NoWorkspaceMember { .. }
-            | Self::NoLease
-            | Self::MemberInUse { .. }
-            | Self::OtherWorkspace { .. }
-            | Self::BaseBusy { .. }
-            | Self::AlreadyServing { .. }
-            | Self::StartsSpent { .. }
-            | Self::Refused(_)
-            | Self::NotReady { .. }
-            | Self::StartTimeout { .. }
-            | Self::Disappeared { .. }
-            | Self::Ended(_)
-            | Self::MemberFailed { .. }
-            | Self::Outage { .. }
-            | Self::DeletionTimeout { .. } => false,
-        }
-    }
 }

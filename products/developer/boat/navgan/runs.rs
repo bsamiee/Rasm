@@ -8,7 +8,7 @@ use std::os::unix::process::parent_id;
 
 use gix_hash::ObjectId;
 use jiff::Timestamp;
-use rasm_boat::WindowUsage;
+use rasm_boat::account::WindowUsage;
 use rasm_telemetry::rotation::{RotatingFile, Rotation};
 use serde::{Deserialize, Serialize};
 use serde_with::{DisplayFromStr, serde_as};

@@ -44,9 +44,9 @@ impl Workspace {
     }
 
     pub(crate) fn defined(folder: &Path) -> Result<Option<Self>, AppError> {
-        let declared = |worktree: Worktree| match fs_err::metadata(worktree.root.join(DEFINITION)) {
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            metadata => Ok::<_, AppError>(metadata.map_err(TransferError::io("locating the project definition"))?.is_file().then_some(Self { worktree, commit: None })),
+        let declared = |worktree: Worktree| {
+            let file = fs_err::metadata(worktree.root.join(DEFINITION)).map(|info| info.is_file()).or_else(|error| (error.kind() == ErrorKind::NotFound).then_some(false).ok_or(error));
+            Ok::<_, AppError>(file.map_err(TransferError::io("locating the project definition"))?.then_some(Self { worktree, commit: None }))
         };
         Worktree::discover(folder)?.map_or(Ok(None), declared)
     }

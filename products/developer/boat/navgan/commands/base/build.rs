@@ -1,11 +1,9 @@
-use core::cell::OnceCell;
 use core::time::Duration;
 use std::io::{self, Write as _};
 
 use gix_hash::ObjectId;
-use rasm_boat::{BusyReason, ErrorKind, SnapshotStatus};
+use rasm_boat::snapshots::SavedSnapshot;
 use rasm_worktrees::Snapshot;
-use tempfile::NamedTempFile;
 
 use crate::base::{self, BaseRecord, Recipe};
 use crate::commands::CommandError;
@@ -78,37 +76,18 @@ fn prepare(pool: &Pool<'_>, up: &Provisioned, commit: ObjectId, interrupts: &Int
 fn saved(pool: &Pool<'_>, up: &Provisioned, sync: MirrorState, recipe: Recipe, interrupts: &Interrupts) -> Result<BaseRecord, AppError> {
     let id = &up.sandbox.id;
     let stated = BaseRecord { snapshot: pool.project.base_name(), commit: recipe.head, sync, built_at: system::now_ms(), builder_id: id.clone(), artifact: None, recipe: Some(recipe) };
-    let mut file = NamedTempFile::new_in(&pool.paths.state).map_err(TransferError::io("writing the base's record"))?;
-    serde_json::to_writer(&mut file, &stated).map_err(|error| TransferError::io("writing the base's record")(error.into()))?;
-    pool.provider.upload_file(id, &base::record_path(), file.path(), upload_timeout)?;
+    let bytes = serde_json::to_vec(&stated).map_err(|error| TransferError::io("serializing the base record")(error.into()))?;
+    let timeout = upload_timeout(bytes.len().saturating_cast());
+    let sandbox = pool.provider.sandbox(id);
+    sandbox.upload(&base::record_path(), bytes.into(), timeout)?;
     output::note(format_args!("saving {} ({id}) as {}", up.member.name, stated.snapshot));
-    let record = BaseRecord { artifact: save(pool, id, &stated.snapshot, interrupts)?, ..stated };
+    let artifact = SavedSnapshot::save(&sandbox, &stated.snapshot, true, wait::policy(SAVE_LIMIT), || uninterrupted(interrupts).map_err(AppError::from))?
+        .ok_or_else(|| CommandError::SaveTimeout { snapshot: stated.snapshot.clone(), waited: SAVE_LIMIT })?;
+    let record = BaseRecord { artifact: Some(artifact), ..stated };
     pool.store.update(|project| {
         (project.base_chosen, project.base) = (record.artifact.clone(), Some(record.clone()));
     })?;
     Ok(record)
-}
-
-fn save(pool: &Pool<'_>, id: &str, name: &str, interrupts: &Interrupts) -> Result<Option<String>, AppError> {
-    let provider = &pool.provider;
-    let late = || CommandError::SaveTimeout { snapshot: name.to_owned(), waited: SAVE_LIMIT };
-    let previous = provider.saved_snapshot(name)?.and_then(|snapshot| snapshot.artifact);
-    let announced = OnceCell::new();
-    wait::until(SAVE_LIMIT, || match wait::retry(|| provider.save_snapshot(id, name, true)) {
-        Err(error) if matches!(error.kind(), ErrorKind::Busy { reason: BusyReason::SaveInProgress }) => {
-            let () = *announced.get_or_init(|| output::note(format_args!("another save of {name} is in progress; waiting for it to settle")));
-            uninterrupted(interrupts)?;
-            Ok::<_, AppError>(None)
-        }
-        saved => Ok(Some(saved?)),
-    })?
-    .ok_or_else(late)?;
-    wait::until(SAVE_LIMIT, || match wait::retry(|| provider.saved_snapshot(name))? {
-        Some(snapshot) if snapshot.status == SnapshotStatus::Failed => Err(CommandError::BaseSaveFailed { snapshot: name.to_owned(), message: snapshot.error }.into()),
-        Some(snapshot) if snapshot.saved_from(id, previous.as_deref()) => Ok(Some(snapshot.artifact)),
-        _ => Ok::<_, AppError>(None),
-    })?
-    .ok_or_else(|| late().into())
 }
 
 fn uninterrupted(interrupts: &Interrupts) -> Result<(), CommandError> { interrupts.exit_status().is_none().ok_or(CommandError::Interrupted) }

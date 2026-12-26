@@ -8,6 +8,7 @@ use gix_ref::Category;
 use gix_url::{Scheme, Url};
 use itertools::Itertools as _;
 use rasm_worktrees::{History, Pack, Snapshot};
+use serde_with::{DisplayFromStr, serde_as};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
@@ -38,7 +39,8 @@ pub(crate) enum PackRoute {
     SignedUrl,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde_as]
+#[derive(Debug, Default, serde::Serialize)]
 pub(crate) struct Outcome<T> {
     #[serde(skip)]
     pub(crate) end: T,
@@ -53,7 +55,8 @@ pub(crate) struct Outcome<T> {
     #[serde(skip)]
     pub(crate) sync: MirrorState,
     pub(crate) pack_route: PackRoute,
-    pub(crate) upload_fallback: Option<String>,
+    #[serde_as(as = "Option<DisplayFromStr>")]
+    pub(crate) upload_fallback: Option<AppError>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,10 +121,11 @@ struct Session<'run> {
 impl Session<'_> {
     fn send(&self, sink: &mut dyn Sink, sent: Outcome<()>, prepared: Option<Transfer>) -> Result<(Exchange, Outcome<()>), AppError> {
         let MirrorRequest { history, held, .. } = *self.request;
-        let listed = (sent.full_retry || held.refs_digest.as_ref() != Some(&self.digest)).then_some(self.listed.as_slice());
+        let previous = (!sent.full_retry && held.shallow == self.pack.shallow).then_some(held);
+        let listed = (previous.and_then(|state| state.refs_digest.as_ref()) != Some(&self.digest)).then_some(self.listed.as_slice());
         let (pack, sent) = match prepared {
             Some(pack) => (pack, sent),
-            None => self.pack(listed.is_some(), Outcome { nonce: Uuid::new_v4(), ..sent })?,
+            None => self.pack(previous, listed.is_some(), Outcome { nonce: Uuid::new_v4(), ..sent })?,
         };
         let exchange = self.exchange(&sent, &pack, listed, sink)?;
         let sent = Outcome { cancelled: exchange.cancelled, ..sent };
@@ -141,18 +145,17 @@ impl Session<'_> {
         }
     }
 
-    fn pack(&self, send_refs: bool, sent: Outcome<()>) -> Result<(Transfer, Outcome<()>), AppError> {
-        let held = self.request.held;
-        let known = (!sent.full_retry && held.shallow == self.pack.shallow).then_some((held.mode, held.known.as_slice()));
+    fn pack(&self, previous: Option<&MirrorState>, send_refs: bool, sent: Outcome<()>) -> Result<(Transfer, Outcome<()>), AppError> {
+        let known = previous.map(|held| (held.mode, held.known.as_slice()));
         match self.pack.write(known, send_refs)? {
             None => Ok((Transfer::Empty, sent)),
             Some(file) => {
                 let bytes = file.as_file().metadata().map_err(TransferError::io("reading the pack"))?.len();
                 let name = format!("{}.pack", sent.nonce.simple());
-                let upload = self.host.upload_threshold().filter(|&threshold| bytes > threshold).map(|_| self.host.upload(&name, file.path()));
+                let upload = self.host.upload(&name, &file, bytes);
                 let (pack, pack_route, upload_fallback) = match upload {
                     Some(Ok(())) => (Transfer::Uploaded(name), PackRoute::SignedUrl, sent.upload_fallback),
-                    refused => (Transfer::OverSsh { file, bytes }, PackRoute::Ssh, refused.and_then(Result::err).map(|error| error.to_string()).or(sent.upload_fallback)),
+                    refused => (Transfer::OverSsh { file, bytes }, PackRoute::Ssh, refused.and_then(Result::err).or(sent.upload_fallback)),
                 };
                 Ok((pack, Outcome { pack_bytes: sent.pack_bytes + bytes, pack_route, upload_fallback, ..sent }))
             }
@@ -256,25 +259,19 @@ fn failed(exchange: &Exchange) -> TransferError {
     }
 }
 
-pub(crate) fn fetch_patch(host: &Host, project: &str, nonce: Uuid, patch_bytes: u64, file: &NamedTempFile) -> Result<(PackRoute, Option<String>), AppError> {
+pub(crate) fn fetch_patch(host: &Host, project: &str, nonce: Uuid, patch_bytes: u64, file: &NamedTempFile) -> Result<(PackRoute, Option<AppError>), AppError> {
     let nonce = nonce.simple();
     let fetch = |target: Option<&Path>| {
         let args = arguments("fetch-patch", project, [("nonce", Some(nonce.to_string())), ("discard", target.is_none().then(|| "1".to_owned()))]);
         let ran = invoke(host, &args, target, Duration::MAX)?;
         Ok::<_, AppError>(ran.status.success().ok_or_else(|| TransferError::Ssh { step: "fetching the command's changes".to_owned(), status: ran.status, stderr: text(&ran.stderr) })?)
     };
-    let download = || {
-        host.download(&format!("{nonce}.patch"), file.path())?;
-        Ok::<_, AppError>(file.as_file().metadata().map_err(TransferError::io("reading the downloaded patch size"))?.len())
-    };
-    let fallback = |reason| fetch(Some(file.path())).map(|()| (PackRoute::Ssh, reason));
-    match host.upload_threshold().filter(|&threshold| patch_bytes > threshold).map(|_| download()) {
-        Some(Ok(bytes)) if bytes == patch_bytes => {
+    match host.download(&format!("{nonce}.patch"), &mut file.as_file(), patch_bytes) {
+        Some(Ok(())) => {
             fetch(None).unwrap_or_else(|error| crate::output::note(format_args!("could not remove the downloaded patch from the sandbox: {error}")));
             Ok((PackRoute::SignedUrl, None))
         }
-        Some(Ok(bytes)) => fallback(Some(format!("the download held {bytes} bytes, expected {patch_bytes}"))),
-        refused => fallback(refused.and_then(Result::err).map(|error| error.to_string())),
+        refused => fetch(Some(file.path())).map(|()| (PackRoute::Ssh, refused.and_then(Result::err))),
     }
 }
 

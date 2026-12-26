@@ -51,9 +51,10 @@ pub(crate) fn invoke(host: &Host, args: &[String], target: Option<&Path>, limit:
         let stdout = file.map_or_else(Stdio::piped, |file| file.into_file().into());
         captured(host.command(args), stdout, &[], &step, limit)
     };
-    match run()? {
-        missing if missing.status.code() == Some(EXIT_MISSING) => host.install().and_then(|()| Ok(run()?)),
-        ran => Ok(ran),
+    let output = run()?;
+    match output.status.code() {
+        Some(EXIT_MISSING) => host.install().and_then(|()| Ok(run()?)),
+        _ => Ok(output),
     }
 }
 

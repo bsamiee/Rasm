@@ -45,7 +45,7 @@ impl<'snapshot> Pack<'snapshot> {
 
     pub fn write(&self, known: Option<(History, &[ObjectId])>, include_refs: bool) -> Result<Option<NamedTempFile>, GitError> {
         let held: BTreeSet<_> = known.filter(|&(mode, _)| mode >= self.history).into_iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
-        let refs = include_refs.then_some(&self.additional).into_iter().flatten().map(|&(id, _)| id);
+        let refs = (include_refs || held.is_empty()).then_some(&self.additional).into_iter().flatten().map(|&(id, _)| id);
         let wanted: BTreeSet<_> = self.tips.iter().copied().chain(refs).collect();
         (!wanted.is_subset(&held)).then(|| self.thin_pack(&wanted, &held)).transpose()
     }

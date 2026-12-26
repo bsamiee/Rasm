@@ -3,7 +3,8 @@ use core::time::Duration;
 use gix_hash::ObjectId;
 use itertools::Itertools as _;
 use jiff::Timestamp;
-use rasm_boat::{Provider, ProviderError, SavedSnapshot, SnapshotStatus};
+use rasm_boat::snapshots::{SavedSnapshot, SnapshotStatus};
+use rasm_boat::{Client, ProviderError};
 use rasm_worktrees::{GitError, TreeChanges};
 use serde::{Deserialize, Serialize};
 use serde_with::{DisplayFromStr, serde_as};
@@ -56,12 +57,12 @@ impl Recipe {
 }
 
 impl BaseRecord {
-    pub(crate) fn of(held: Option<Self>, provider: &Provider, saved: &SavedSnapshot) -> Result<Option<Self>, ProviderError> {
+    pub(crate) fn of(held: Option<Self>, client: &Client, saved: &SavedSnapshot) -> Result<Option<Self>, ProviderError> {
         match (held.filter(|record| record.artifact.is_some() && record.artifact == saved.artifact), &saved.artifact) {
             (None, Some(artifact)) => {
                 let path = record_path();
-                let file = provider.snapshot_file(artifact, path.trim_start_matches(REMOTE_HOME).trim_start_matches('/'))?;
-                file.map(|response| Ok(Self { artifact: Some(artifact.clone()), ..response.json::<Self>()? })).transpose()
+                let relative = path.strip_prefix(REMOTE_HOME).unwrap_or(&path).trim_start_matches('/');
+                Ok(client.snapshot_json(artifact, relative)?.map(|record| Self { artifact: Some(artifact.clone()), ..record }))
             }
             (held, _) => Ok(held),
         }
@@ -84,14 +85,14 @@ impl BaseRecord {
 
     pub(crate) fn definition_warning(&self, workspace: &Workspace, project: &Definition) -> Result<Option<String>, GitError> {
         let worktree = &workspace.worktree;
-        let distance = match &self.recipe {
-            Some(saved) if worktree.has_commit(self.commit)? && project.base_digest(worktree, self.commit)? != saved.digest =>
-                worktree.repo.to_thread_local().ahead_behind_counts(self.commit, workspace.head()?)?.ahead,
-            Some(_) | None => 0,
+        let ahead = |saved: &Recipe| {
+            let changed = worktree.has_commit(self.commit)? && project.base_digest(worktree, self.commit)? != saved.digest;
+            changed.then(|| Ok::<_, GitError>(worktree.repo.to_thread_local().ahead_behind_counts(self.commit, workspace.head()?)?.ahead)).transpose()
         };
-        Ok((distance > 0).then(|| {
+        let distance = self.recipe.as_ref().map_or(Ok(None), ahead)?;
+        Ok(distance.filter(|&count| count > 0).map(|count| {
             let commit = self.commit.to_hex_with_len(12);
-            format!("this checkout is {distance} behind commit {commit}, where the base {} was saved, and its {DEFINITION} states other steps than that base holds", self.snapshot)
+            format!("this checkout is {count} behind commit {commit}, where the base {} was saved, and its {DEFINITION} states other steps than that base holds", self.snapshot)
         }))
     }
 }

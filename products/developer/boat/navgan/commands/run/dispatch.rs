@@ -11,7 +11,7 @@ use tokio::time::Instant;
 use super::{Ran, Run};
 use crate::base::member_warning;
 use crate::cli::ServeArgs;
-use crate::commands::serve::{CapProbe, stopped_state};
+use crate::commands::serve::{ServiceMonitor, stopped_state};
 use crate::commands::session::{Connection, RECONNECT_FOR};
 use crate::commands::{CommandError, fetch};
 use crate::errors::AppError;
@@ -45,7 +45,7 @@ struct Watch<'run> {
     launched: &'run mut Option<Instant>,
     connection: &'run Connection<'run>,
     serve: Option<&'run ServeArgs>,
-    probe: &'run CapProbe<'run>,
+    probe: &'run ServiceMonitor<'run>,
     seen: Progress,
 }
 
@@ -111,7 +111,7 @@ impl Sink for Watch<'_> {
 
 pub(super) fn drive(run: &mut Run<'_>, spec: &Spec, credentials: &RunCredentials, connection: &mut Connection<'_>) -> Result<Ran, AppError> {
     let interrupts = signals::install()?;
-    let probe = CapProbe::new(&interrupts, run.serve.as_ref());
+    let probe = ServiceMonitor::new(&interrupts, run.serve.as_ref());
     run.lapped(|phases| &mut phases.load);
     let pool = connection.pool;
     let snapshot = pool.workspace.snapshot()?;
@@ -176,7 +176,7 @@ fn dispatch(
     spec: &Spec,
     credentials: &RunCredentials,
     connection: &Connection<'_>,
-    probe: &CapProbe<'_>,
+    probe: &ServiceMonitor<'_>,
 ) -> Result<(sync::Outcome<RunEnd>, Progress), AppError> {
     let Taken { member, target, .. } = &connection.taken;
     run.serve.as_ref().map(|serve| lease::serve(&connection.pool.store, target.alias(), serve.service())).transpose()?;

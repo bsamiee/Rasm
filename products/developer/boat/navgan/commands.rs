@@ -1,4 +1,5 @@
 pub(crate) use errors::CommandError;
+use rasm_boat::SandboxClient;
 use rasm_ssh::Target;
 use rasm_ssh::forward::Forward;
 use rustix::process;
@@ -9,7 +10,7 @@ use crate::cli::{Command, Task};
 use crate::errors::AppError;
 use crate::pool::Pool;
 use crate::project::Workspace;
-use crate::runner::{Host, SignedUpload, Spec};
+use crate::runner::{Host, Spec};
 use crate::state::{Member, Refusal, Store};
 use crate::{Context, account, output, system};
 
@@ -70,10 +71,10 @@ fn active(ctx: &Context) -> Result<Option<(Workspace, Account)>, AppError> {
 }
 
 impl Pool<'_> {
-    fn signed(&self, member: &Member) -> Option<SignedUpload> { member.id.as_ref().map(|id| SignedUpload { provider: self.provider.clone(), sandbox_id: id.clone() }) }
+    fn sandbox(&self, member: &Member) -> Option<SandboxClient> { member.id.as_ref().map(|id| self.provider.sandbox(id.clone())) }
 
     fn host(&self, target: &Target, member: &Member, spec: Option<Spec>, dedicated: Option<Vec<Forward>>) -> Host {
-        Host { target: target.clone(), upload: self.signed(member), spec, dedicated, member: Some(member.name.clone()) }
+        Host { target: target.clone(), sandbox: self.sandbox(member), spec, dedicated, member: Some(member.name.clone()) }
     }
 }
 

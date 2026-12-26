@@ -11795,15 +11795,20 @@ dependencies = [
 name = "rasm-boat"
 version = "0.1.0"
 dependencies = [
+ "backon",
  "derive_more",
  "fs-err",
  "itertools 0.16.0",
  "jiff 1.1.1",
+ "rasm-files",
  "reqwest",
  "serde",
  "serde_json",
+ "serde_path_to_error",
+ "serde_with",
  "strum 0.28.0",
  "thiserror 2.0.24",
+ "tokio",
  "url",
 ]
 
