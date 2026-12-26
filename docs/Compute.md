@@ -7,14 +7,14 @@ Navgan runs commands from a Git checkout on Boat. It transfers the working tree,
 | [INDEX] | [PART]                    | [SOURCE]                                                                                                                 |
 | :-----: | :------------------------ | :----------------------------------------------------------------------------------------------------------------------- |
 |  [01]   | Checkout execution        | [Navgan](../products/developer/boat/navgan/Cargo.toml)                                                                    |
-|  [02]   | Installed command         | [Forge package](https://github.com/bsamiee/Parametric_Forge/blob/main/packages/boatparty.nix)                              |
+|  [02]   | Installed command         | [Forge package](https://github.com/bsamiee/Parametric_Forge/blob/main/packages/navgan.nix)                                 |
 |  [03]   | Repository and toolchains | [Rasm shell](../.config/nix/shells.nix) and [Forge shell builder](https://github.com/bsamiee/Parametric_Forge/blob/main/modules/dev/envs/shells.nix) |
 |  [04]   | Machine settings          | [Forge host rows](https://github.com/bsamiee/Parametric_Forge/tree/main/modules/hosts)                                     |
 |  [05]   | Boat environments         | [Cloud program](../infra/cloud-resources.ts) and [repository definitions](../infra/repositories.ts)                       |
 |  [06]   | Other systems             | [Forge run-on](https://github.com/bsamiee/Parametric_Forge/blob/main/modules/dev/run-on.nix)                               |
 |  [07]   | Runner labels             | [Delivery workflows](Workflows.md) read `CI_RUNNERS` from Forge's inventory                                                |
 
-The workspace builds `navgan`. The Forge package currently installs `boatparty` in the host's system profile. Substitute that name in the examples on those hosts. Both read `boatparty.toml` and the account settings under `~/.config/boatparty`. A checkout's flake selects the generated configuration and toolchain. A Forge host switch selects the executable behind the linked tools.
+Forge installs `navgan` and links selected programs to it. Each checkout's flake supplies its toolchain and generated `boatparty.toml`. Machine settings live in `~/.config/boatparty/account.toml`.
 
 ## [02]-[COMMANDS]
 
@@ -173,7 +173,9 @@ Set `--json` for machine-readable output. Commands such as `status`, `fetch` and
 |  [04]   | `126`, `127` | The next local program failed to start or could not be found            |
 |  [05]   | `130`, `143` | Interrupt or termination                                               |
 
-A command can return the same number as an engine failure. Read `error.code` to distinguish those outcomes and `command_exit_code` for the process outcome. A missing field's value may be `null` where the runner has no observation. The [original JSON contract](https://github.com/bsamiee/boatparty/blob/7683c7b709c9832520fb5b35ebac5c1b94e07dad/docs/json.md) documents the deployed record shapes.
+Read `ok` before interpreting status 125. A failed request sets `ok` to `false` and supplies `error.code` and `error.message`. A completed command can itself exit 125. Its result includes `command_exit_code` and the overall `exit_code`. Unknown observations can be `null`.
+
+The [output envelope](../products/developer/boat/navgan/output.rs), [stream frames](../products/developer/boat/navgan/stream.rs) and [run records](../products/developer/boat/navgan/runs.rs) define the serialized fields.
 
 ## [06]-[STORES]
 

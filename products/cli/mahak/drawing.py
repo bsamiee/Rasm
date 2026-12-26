@@ -1,4 +1,4 @@
-"""Drawing: each patch a kit lacks is one job for a Linux sandbox, sent and fetched through `boatparty` and kept by the content that forms it."""
+"""Drawing: each patch a kit lacks is one job for a Linux sandbox, sent and fetched through `navgan` and kept by the content that forms it."""
 
 from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -235,7 +235,7 @@ async def sent(root: Path, job: Job, files: Mapping[str, bytes], target: Path, l
     line = "set -e; job=$(mktemp -d); trap 'rm -rf $job' EXIT; tar -xz -C $job; flakenv exec -- bash $job/draw.sh $job 1>&2; tar -c -C $job/out ."
     load = await to_thread.run_sync(packed)
     async with limiter:
-        run = await anyio.run_process(("boatparty", "run", "--sh", line), input=load, cwd=root, check=False, stderr=subprocess.PIPE)
+        run = await anyio.run_process(("navgan", "run", "--sh", line), input=load, cwd=root, check=False, stderr=subprocess.PIPE)
     if run.returncode:
         return Error(Fault.of(Reason.FAILED, job.patch.renders[0].frame.file, run.stderr.decode(errors="replace")[-1200:]))
     return await to_thread.run_sync(lambda: catch(unpacked, exception=OSError)(run.stdout).map_error(partial(Fault.of, Reason.UNWRITABLE, target)))

@@ -96,7 +96,7 @@ describe('install', () => {
             execFileSync(...workspace.spawned('sh', [commands], { env: { DESTDIR: '' } }));
             return readdirSync(join(workspace.root, 'stage/share')).toSorted();
         };
-        workspace.commands({ boatparty: 'mkdir -p "$(dirname "$3")" && cp -R "kept/$2" "$3"' }).committed();
+        workspace.commands({ navgan: 'mkdir -p "$(dirname "$3")" && cp -R "kept/$2" "$3"' }).committed();
         const first = await installProjects({ ...shipped('one', 'kept.txt', 'moved.txt', 'retired.txt'), ...shipped('two', 'own.txt') }, 'one', 'two');
         workspace.write({ 'stage/share/foreign.txt': 'by hand' });
 

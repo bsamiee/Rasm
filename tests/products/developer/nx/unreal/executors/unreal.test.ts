@@ -153,7 +153,7 @@ describe('install', () => {
         await running('install', { 'Game/Plugins/Marker/Removed.txt': 'earlier', [join(packaged, 'Binaries/Mac/Marker.dylib')]: 'library' });
         const isUntouched = existsSync(join(workspace.root, 'Game/Plugins/Marker/Removed.txt'));
 
-        workspace.commands({ boatparty: 'test -d kept/"$2" && mkdir -p "$(dirname "$3")" && mv kept/"$2" "$3"' }).write({ [join('kept', packaged, 'Binaries/Mac/Marker.dylib')]: 'fetched' });
+        workspace.commands({ navgan: 'test -d kept/"$2" && mkdir -p "$(dirname "$3")" && mv kept/"$2" "$3"' }).write({ [join('kept', packaged, 'Binaries/Mac/Marker.dylib')]: 'fetched' });
         workspace.committed();
         execFileSync(...workspace.spawned('sh', [commands]));
 
