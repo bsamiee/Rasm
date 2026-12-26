@@ -2,7 +2,9 @@
 
 ## [01]-[CLASS_CLUSTERS]
 
-In a `.m` file, join the samples `[2, 5]` to a million zeros and ask for four samples starting at index 1. The result is `[5, 0, 0, 0]`. The zeros need no sample buffer. A [class cluster](https://developer.apple.com/library/archive/documentation/General/Conceptual/CocoaEncyclopedia/ClassClusters/ClassClusters.html) lets the caller ask the same question of packed samples, silence, a slice or a concatenation.
+Join the samples `[2, 5]` to a million zeros and take four samples starting at index 1. Summing the result `[5, 0, 0, 0]` needs one packed sample and the length of the silence. Indexing alone would make a sum over the whole recording visit a million identical zeros.
+
+In `.m`, give each representation in a [class cluster](https://developer.apple.com/library/archive/documentation/General/Conceptual/CocoaEncyclopedia/ClassClusters/ClassClusters.html) one operation that answers both requests. Ask for the first run of equal samples in a range. Indexing asks for a range of length one. A fold asks for the entire unconsumed suffix.
 
 ```objectivec
 #import <Foundation/Foundation.h>
@@ -156,7 +158,9 @@ A count fully describes silence. Allowing `[[PCMPacked alloc] initWithCount:1]` 
 @end
 ```
 
-The slice checks `location` before subtracting it. Comparing `NSMaxRange(range)` with the count alone would let an overflowing endpoint wrap. The empty slice at `count` is valid, and indexing at `count` returns `nil`. The fold borrows its step for the duration of the call and returns the seed unchanged for an empty interval. Casting the run length before multiplying keeps a negative sample in signed arithmetic. The count bound proves that `sum` fits starting at zero. A different seed or step needs its own bound.
+For four samples, `{4, 0}` is a valid empty slice. Index 4 and the slice `{4, 1}` are out of bounds. Even `{3, NSUIntegerMax}` would pass a test of `NSMaxRange(range) <= 4` because unsigned addition wraps the endpoint to 2. Check the start first, then compare the length with the space left.
+
+The fold borrows its step for the call. An empty series returns the seed without requesting a run. Casting the run length before multiplying keeps a negative sample in signed arithmetic. The count bound proves that `sum` fits starting at zero. A different seed or step needs its own bound.
 
 ### [01.1]-[RUN_BOUNDARIES]
 
@@ -235,12 +239,12 @@ Silence answers for the whole request. Packed storage can answer one sample at a
 @end
 ```
 
-The join clips a left request at the cut. A request starting exactly at the cut goes to offset zero on the right. The next iteration chooses its child again. Empty children contribute no run. Inside a method, create a window with a range key.
+The join clips a left request at the cut. A request starting exactly at the cut goes to offset zero on the right. Empty children contribute no run. Inside a method, use a range key to select a window across the cut.
 
 ```objectivec
 const int16_t values[] = {2, 5};
 PCMSeries* head = [PCMSeries seriesWithSamples:values count:sizeof(values) / sizeof(*values)];
-PCMSeries* quiet = [PCMSeries seriesWithSamples:NULL count:1000000];
+PCMSeries* quiet = [PCMSeries seriesWithSamples:NULL count:1'000'000];
 PCMSeries* joined = [head appending:quiet];
 NSValue* key = [NSValue valueWithRange:NSMakeRange(1, 4)];
 PCMSeries* window = joined[key];
@@ -251,13 +255,19 @@ PCMSeries* window = joined[key];
 |  [01]   | `{0, 4}` | `{1, 4}` | Packed `{1, 1}`  | `5 × 1` | 5       |
 |  [02]   | `{1, 3}` | `{2, 3}` | Silence `{0, 3}` | `0 × 3` | 5       |
 
-`window[0]` is `@5`, `window[3]` is `@0` and `window[4]` is `nil`. Comparing the window with packed `[5, 0, 0, 0]` consumes one zero at a time because only one side guarantees three. Both hashes are `4 ^ 5`, or 1. The permutation `[0, 5, 0, 0]` collides but fails at index zero. [Equal objects must have equal hashes](https://developer.apple.com/documentation/objectivec/nsobjectprotocol/isequal(_:)). A workload with many permutations benefits from an order-sensitive hash.
+`window[0]` is `@5`, `window[3]` is `@0` and `window[4]` is `nil`. Compare the window with packed `[5, 0, 1, −1]`. Both have count 4 and sum 5. At index 1 the window guarantees three zeros but the packed series guarantees only one. Advancing by three would skip both mismatches and report equality. Advancing by the shorter run finds the first mismatch at index 2.
 
-A reduction independent of storage must satisfy `step(s, x, m + n) = step(step(s, x, m), x, n)` for every legal split. Counting calls fails this law. The window would report two runs and its packed copy four. Adding `x × length` satisfies it. Side effects that expose how often the step ran can still reveal the representation.
+Now pack `[5, 0, 0, 0]` with the factory. Calling `[window copy]` would return the slice itself. Averaging one value per step gives 2.5 for the two runs of the slice and 1.25 for the four packed samples. Weight each value by its run length as `sum` does. Divide once in floating point to get 1.25 for either representation and leave the mean absent for empty input.
 
-For an order-sensitive hash, `h ↦ 3h + sample` in unsigned arithmetic, starting at zero, gives 135 and 45 for those two permutations. Each run applies an affine map `h ↦ ah + b`. Combining the left map then the right gives `(a₂a₁, a₂b₁ + b₂)`. Repeated squaring computes the map for a million zeros in logarithmically many steps.
+```objectivec
+NSNumber* mean = window.count ? @((double)[window sum] / window.count) : nil;
+```
 
-A slice keeps its parent alive. Copy a small, long-lived excerpt into packed storage to release a large parent. Nested slices can refer directly to the original series by adding their checked offsets. Repeated one-sided joins give linear depth. A balanced tree with cached counts bounds each descent logarithmically. For a full traversal, visiting children in order with a shared accumulator avoids descending from the root for every run.
+For a result independent of storage, splitting a run must preserve `step(s, x, m + n) = step(step(s, x, m), x, n)`. Adding `x × length` satisfies the equation. Side effects that expose how often the step ran can still reveal the representation.
+
+[Equal objects must have equal hashes](https://developer.apple.com/documentation/objectivec/nsobjectprotocol/isequal(_:)). Both representations hash to `4 ^ 5`, or 1. The permutation `[0, 5, 0, 0]` collides but fails equality at index zero. For workloads with many permutations, the order-sensitive recurrence `h ↦ 3h + sample` in unsigned arithmetic, starting at zero, gives 135 and 45 respectively. Each run applies an affine map `h ↦ ah + b`. Combining the left map then the right gives `(a₂a₁, a₂b₁ + b₂)`. Repeated squaring computes the map for a million zeros in logarithmically many steps.
+
+The four-sample slice keeps the join alive. Here a million zeros cost only a count. If the parent held a million packed samples, repacking a long-lived excerpt could free the large buffer. Collapse nested slices by adding their checked offsets. For frequent random access, balance joins and cache child counts to keep each descent logarithmic. For a full traversal, visit children in order with a shared accumulator to avoid descending from the root for every run.
 
 ## [02]-[MESSAGE_DISPATCH]
 
@@ -267,7 +277,16 @@ Two unrelated classes can declare `sum` with results `NSInteger` and `double`. S
 
 [Message lookup](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtHowMessagingWorks.html) starts at the receiver's class and can hit a cached inherited method. `[super initWithCount:range.length]` keeps the same receiver and starts lookup at the superclass of the class that defines the calling method. A send to `self` inside that initializer resumes ordinary dispatch. A class message takes a class object as receiver and searches its metaclass.
 
-A [message to `nil`](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocObjectsClasses.html) evaluates its arguments. With a missing `samples`, `samples[0]` returns `nil` and `[samples sum]` returns zero. Try `[samples foldFrom:7 step:add]` with a valid addition block. An empty series returns 7. A missing receiver returns 0 without entering the method. Even an all-zero aggregate would violate the positive length required of a `Run`. Establish a live receiver before relying on that invariant or on the construction of a C++ result.
+Calling `integerValue` on both `window[3]` and `window[4]` gives 0. Keep the `NSNumber*` until the caller has distinguished silence from an invalid index. A [message to `nil`](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocObjectsClasses.html) evaluates its arguments but never enters the method. Compare `samples[0]` and `[samples sum]` with a fold using seed 7 and the addition block from `sum`.
+
+| [INDEX] | [RECEIVER] | [COUNT]   | [FIRST] | [SUM] | [FOLD] |
+| :-----: | :--------- | :-------- | :------ | :---- | :----- |
+|  [01]   | `nil`      | 0         | `nil`   | 0     | 0      |
+|  [02]   | Empty      | 0         | `nil`   | 0     | 7      |
+|  [03]   | Silence    | 1,000,000 | `@0`    | 0     | 7      |
+|  [04]   | Window     | 4         | `@5`    | 5     | 12     |
+
+Use `samples ? @([samples sum]) : nil` to preserve absence when returning an object. Establish a live receiver before requesting a `Run` or a constructed C++ value. Even a zero-filled `Run` would have length zero and leave the fold at the same index.
 
 ### [02.1]-[BINDING_TIME]
 
@@ -387,18 +406,21 @@ Mutable counterparts send `setObject:atIndexedSubscript:` and `setObject:forKeye
 
 ## [04]-[PREDICATES]
 
-Start in `.m` with peak amplitudes already in memory. A block receives the number at each index. Foundation collects the passing indexes, then selects their objects in order.
+For peak amplitudes already in memory, Foundation can collect the passing indexes and select their objects in order. Both operations need the same array contents. In `.m`, take a snapshot before calling the supplied block.
 
 ```objectivec
-static NSArray<NSNumber*>* selected(NSArray<NSNumber*>* peaks, BOOL (NS_NOESCAPE ^ _Nonnull accept)(double)) {
-    NSIndexSet* indexes = [peaks indexesOfObjectsPassingTest:^BOOL(NSNumber* value, NSUInteger index, BOOL* stop) {
+static NSArray<NSNumber*>* selected(NSArray<NSNumber*>* _Nonnull peaks, BOOL (NS_NOESCAPE ^ _Nonnull accept)(double)) {
+    NSArray<NSNumber*>* snapshot = [peaks copy];
+    NSIndexSet* indexes = [snapshot indexesOfObjectsPassingTest:^BOOL(NSNumber* value, NSUInteger index, BOOL* stop) {
         return accept(value.doubleValue);
     }];
-    return [peaks objectsAtIndexes:indexes];
+    return [snapshot objectsAtIndexes:indexes];
 }
 ```
 
-`selected(@[@9, @4, @8], ^BOOL(double value) { return value >= 8; })` selects indexes `{0, 2}` and returns `@[@9, @8]`. The caller supplies a live block. `NS_NOESCAPE` permits a borrow through the [predicate search](https://developer.apple.com/documentation/foundation/nsarray/indexesofobjects(passingtest:)). It promises that no use survives the call. Scheduling and order come from the enumeration API. Use `indexOfObjectPassingTest:` to stop at the first match. The `BOOL*` stop slot belongs to its invocation. Write `YES` to stop an enumeration. Concurrent enumeration may have started other invocations already.
+`selected(@[@9, @4, @8], ^BOOL(double value) { return value >= 8; })` selects indexes `{0, 2}` and returns `@[@9, @8]`. A caller can pass a mutable array and reenter its owner from `accept`. If the owner reorders the original to `[9, 8, 4]`, applying those same indexes to the original would return `[9, 4]`. The caller keeps the array stable during the copy. The immutable numbers can be shared.
+
+`NS_NOESCAPE` permits borrowing the block through the [predicate search](https://developer.apple.com/documentation/foundation/nsarray/indexesofobjects(passingtest:)). It promises that no use survives the call. Scheduling and order come from the enumeration API. For just the first match, [`indexOfObjectPassingTest:`](https://developer.apple.com/documentation/foundation/nsarray/indexofobject(passingtest:)) stops at index 0 here. Compare its result with `NSNotFound`. Testing the index as a Boolean would discard the match. The `BOOL*` stop slot belongs to its invocation. Write `YES` to stop an enumeration. Concurrent enumeration may have started other invocations already.
 
 An `NSEnumerator` offers one object per pull. [Fast enumeration](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocFastEnumeration.html) hands out batches. Keep the item buffer, its objects and the mutation marker alive until the consumer finishes the batch. ARC keeps the collection alive and uses unsafe-unretained batch slots. A mutation marker can detect invalidated traversal. It supplies no synchronization for writes to the collection or its elements.
 
@@ -461,24 +483,45 @@ const auto audible = compound(std::ranges::all_of, clear, compound(std::ranges::
 
 The comma fold visits every child once at construction. The [literal pack expansion](https://github.com/llvm/llvm-project/blob/main/clang/test/SemaObjCXX/literals.mm) builds the ordered block array from those same children once for all rows. Union drops duplicate fields. The array keeps duplicate tests and their order. The copied blocks own their captures after the factories return.
 
-The only two quantifiers here are [`all_of`](https://eel.is/c++draft/alg.all.of) and [`any_of`](https://eel.is/c++draft/alg.any.of). On an empty sequence `all_of` finds no failure and returns true. `any_of` finds no success and returns false. Each empty result is the identity for its operation. For a nonempty array, the first child that disagrees with the identity settles the result. With no children the field set and array are empty and the search returns `NSNotFound`.
+Pass either [`all_of`](https://eel.is/c++draft/alg.all.of) or [`any_of`](https://eel.is/c++draft/alg.any.of) to `compound`. The first accepts an empty sequence and searches for the first false result. The second rejects an empty sequence and searches for the first true result. When the search returns `NSNotFound`, the empty result stands. Thus `compound(std::ranges::all_of)` accepts every row and `compound(std::ranges::any_of)` rejects every row. Both request zero fields. The empty result alone cannot characterize an arbitrary operation. `none_of` agrees with `all_of` on empty input but rejects a single true result.
 
-The field set is `{clipped, peak, rms}` on every row. A clipped frame skips both amplitude reads. A passing peak skips RMS during selection. Each `>=` comparison rejects a NaN operand. Changing the order can expose a different read or failure even when the field set is identical. Preserve a typed expression tree alongside the evaluator when a second interpreter must recover field names, operators and thresholds. A copied block exposes none of that syntax.
+`audible` requests `{clipped, peak, rms}`. A clipped frame skips both amplitude reads. On `(0, 9, 2)`, the peak passes and selection skips RMS. Projecting RMS still reads 2 from that same frame. Each `>=` rejects a NaN operand, so `(0, NaN, 3)` passes through the RMS branch. Reordering the tests can change which reads run. Keep a typed expression tree when another interpreter needs the fields, operators and thresholds. A copied block exposes none of that syntax.
 
 ### [04.2]-[DEMAND]
 
-One send advances a decoder. A successful result owns a block that reads the selected row until the next pull. Repeated field reads must return the same value for that row. The decoder either makes every requested field readable or reports malformed input. A reader may decode on demand. If decoding a field can fail, both the reader and the predicate need a way to return that failure. Source exhaustion is a separate result.
+One send advances a decoder. A successful result owns a block that can read the current row until the next pull. Repeated reads of one field must agree. Require the decoder to make every requested field readable or report malformed input. That lets the predicate short-circuit without handling a failure at each read.
 
 ```objectivecpp
 enum class Source_end { exhausted, malformed };
 enum class Request_error { missing_source, missing_sink };
-struct Caller_stopped {};
-struct Limit_reached {};
+enum class Delivery_end { caller_stopped, limit_reached };
 
 @protocol PCMFrameSource
 - (std::expected<PCMReadField, Source_end>)nextWithFields:(NSIndexSet*)fields;
 @end
+```
 
+In a source backed by immutable numeric rows, `_rows` is their `NSEnumerator<NSArray<NSNumber*>*>*`. The `PCMField` cases name column indexes. Send [`nextObject`](https://developer.apple.com/documentation/foundation/nsenumerator/nextobject()) once to advance the cursor and capture its result in the reader.
+
+```objectivecpp
+- (std::expected<PCMReadField, Source_end>)nextWithFields:(NSIndexSet*)fields {
+    NSArray<NSNumber*>* row = [_rows nextObject];
+    if (!row) {
+        return std::unexpected{Source_end::exhausted};
+    }
+    if (fields.count && fields.lastIndex >= row.count) {
+        return std::unexpected{Source_end::malformed};
+    }
+    PCMReadField read = ^double(PCMField field) { return row[field].doubleValue; };
+    return read;
+}
+```
+
+For `audible`, row `[0, 9]` lacks column 2. It fails before the peak can pass. Selecting with `high` alone and projecting the peak needs only column 1, so the same row yields 9. Projecting RMS adds column 2 and makes the row malformed again. Check the greatest requested index, since a request for `{1, 2}` has two fields but needs three columns. An [empty index set](https://developer.apple.com/documentation/foundation/nsindexset/lastindex) has `lastIndex == NSNotFound`. A decoder that can still fail while reading a present field needs a failure result from both the reader and the predicate.
+
+Demand counts values delivered to the caller. Check it before asking the source for even one row.
+
+```objectivecpp
 class Demand {
     explicit Demand(NSUInteger limit) : count(limit) {}
 
@@ -491,11 +534,11 @@ public:
     }
 };
 
-static std::variant<Source_end, Request_error, Caller_stopped, Limit_reached>
+static std::variant<Source_end, Request_error, Delivery_end>
 deliver(id<PCMFrameSource> _Nullable source, const Predicate& selection, PCMField projection, Demand demand,
         BOOL (NS_NOESCAPE ^ _Nullable receive)(double)) {
     if (!demand.count) {
-        return Limit_reached{};
+        return Delivery_end::limit_reached;
     }
     if (!source) {
         return Request_error::missing_source;
@@ -520,16 +563,16 @@ deliver(id<PCMFrameSource> _Nullable source, const Predicate& selection, PCMFiel
         }
         --left;
         if (!receive(read(projection))) {
-            return Caller_stopped{};
+            return Delivery_end::caller_stopped;
         }
     }
-    return Limit_reached{};
+    return Delivery_end::limit_reached;
 }
 ```
 
 [`std::in_range`](https://eel.is/c++draft/utility.intcmp) requires a signed or unsigned integer type. `std::integral` also admits `bool` and plain `char`. [Unary `+`](https://eel.is/c++draft/expr.unary.op) promotes those without narrowing a wide count. Compare before converting to `NSUInteger`. `Demand::make(-1)` fails and `Demand::make(0)` succeeds.
 
-Zero demand returns `Limit_reached` without pulling, even if the source is absent. With positive demand, a missing source or sink is a request error. A missing reader in a successful frame is malformed input. Calling a null block has undefined behavior.
+Zero demand returns `limit_reached` without consulting the source or sink. With positive demand, a missing source or sink is a request error. A missing reader in a successful frame is malformed input. Calling a null block has undefined behavior.
 
 Given `id<PCMFrameSource> source`, project `peak` and request two deliveries. A sink returning `YES` wants another result. The sink below stops after receiving a value of 4 or less. The optional result is empty only for an invalid demand.
 
@@ -544,17 +587,21 @@ const auto outcome = Demand::make(2).transform([&](Demand demand) {
 |  [01]   | `1, 9, 7`          | `clipped`            | 2                 | Rejected     |
 |  [02]   | `0, 9, 2`          | `clipped, peak`      | 1                 | `peak → 9`   |
 |  [03]   | `0, 4, 3`          | `clipped, peak, rms` | 0                 | `peak → 4`   |
-|  [04]   | Malformed          | Unread               | 0                 | None         |
+|  [04]   | `0, 9`             | Unread               | 0                 | None         |
 
-The driver makes three pulls. `frame` caches each pull through selection and projection. The second and third readers each receive two requests for `peak`. A reader can cache the decoded field too. Calling `nextWithFields:` again for projection would instead skip to a different frame.
+Three pulls produce two deliveries. The clipped frame costs one pull and no demand. Each accepted frame serves two reads of `peak`, one for selection and one for projection. The local `frame` keeps both reads on the same row. Pulling again to project the accepted 9 would deliver 4 instead. A reader can cache an expensive field separately.
 
-The sink sees `9` then `4`. Its `NO` for 4 gives `Caller_stopped` even on the last delivery. A sink returning `YES` both times gives `Limit_reached`. The next positive request encounters `malformed`. A source ending after 9 would return `exhausted` with one delivery outstanding. Only the source can distinguish these last two cases.
+The sink sees 9 then 4. Its `NO` for 4 gives `caller_stopped` even on the last delivery. A sink returning `YES` both times gives `limit_reached`. In either case a request for zero leaves `[0, 9]` unread. The next positive request with `audible` consumes it and returns `malformed`. Ending the source just after 9 would instead give `exhausted` with one delivery outstanding.
 
-An [exact-take view](https://github.com/ericniebler/range-v3/blob/master/include/range/v3/view/take_exactly.hpp) requires at least the requested number of elements. An unbounded generator can yield terminal results as elements. A finite source can still end early after yielding one terminal result, and filtering can shorten it further. Stop on the first terminal result and use a bounded take for a possibly short range. A lazy search borrowing `selection` or `receive` must finish before `deliver` returns. [`views::cache_latest`](https://eel.is/c++draft/range.cache.latest) can reuse an expensive dereference until increment. That input view still needs a source whose advancement owns the pull.
+Give each independent traversal its own cursor. A sink that reenters `deliver` on the same source while handling 9 can consume 4 in the inner call. The outer call then reaches the short row still expecting a second delivery. `NS_NOESCAPE` permits that synchronous reentry.
+
+For rows already in memory, [`std::views::take`](https://eel.is/c++draft/range.take.view) limits the output even if the input is short. On a single-pass decoder, starting a filtered range can [search for the first match](https://eel.is/c++draft/range.filter.view) even under `take(0)`. If the sink returns `YES` for 4, a [range-based `for`](https://eel.is/c++draft/stmt.ranged) over `take(2)` still [increments the underlying iterator](https://eel.is/c++draft/counted.iter.nav). The [filter's next search](https://eel.is/c++draft/range.filter.iterator) can then consume the malformed row. Check remaining demand before each pull when that row must stay unread.
+
+An [exact-take view](https://github.com/ericniebler/range-v3/blob/master/include/range/v3/view/take_exactly.hpp) requires at least the requested number of elements. An unbounded generator can yield terminal results as elements. A finite source can still end early after one terminal result, and filtering can shorten it further. Stop on the first terminal result. [`views::cache_latest`](https://eel.is/c++draft/range.cache.latest) reuses a dereference until increment. It cannot undo a pull. Finish any lazy search borrowing `selection` or `receive` before `deliver` returns.
 
 ## [05]-[OWNERSHIP]
 
-A decoder lends six bytes for one callback. The producer may reuse the buffer as soon as the callback returns. To display the reading later, copy those bytes during the callback, let a queued block own the snapshot and keep the snapshot alive through the last use of its byte pointer.
+A decoder lends the bytes `FE FF 00 00 02 00` for one callback. The producer can refill its buffer as soon as the callback returns. To display the reading later, copy those bytes during the callback and let the queued block own the snapshot. A second consumer can share the snapshot if it keeps the owner alive through the last byte read.
 
 ### [05.1]-[TRANSFERS_AND_SLOTS]
 
@@ -595,22 +642,23 @@ static dispatch_data_t share(NSData* _Nonnull data, dispatch_queue_t _Nonnull di
     if (!snapshot.length) {
         return dispatch_data_empty;
     }
-    void* context = (__bridge_retained void*)snapshot;
-    return dispatch_data_create(snapshot.bytes, snapshot.length, disposalQueue, ^{
-        (void)(__bridge_transfer NSData*)context;
-    });
+    return dispatch_data_create(snapshot.bytes, snapshot.length, disposalQueue, ^{ (void)snapshot; });
 }
 ```
 
-`NSData*` also admits mutable input. Hold it stable during `copy`. The immutable result owns the view that Dispatch will use. Empty data requires no disposal. For six bytes the retained bridge supplies one `+1`. Copies of the destructor block copy the raw context address. A subrange can keep the storage alive after the original Dispatch object is gone. The destructor transfers the `+1` back to ARC exactly once. `DISPATCH_DATA_DESTRUCTOR_FREE` would require a buffer suitable for `free`, which the accessor never promised.
+`NSData*` also admits mutable input. Hold it stable during `copy`. Empty data needs no disposal. For a nonempty snapshot, [`(void)snapshot` forces a block capture](https://clang.llvm.org/docs/BlockLanguageSpec.html#block-literal-expressions). The destructor block keeps the owner alive while any subrange still shares the storage, even just the final `02 00`. An empty block would retain nothing. `DISPATCH_DATA_DESTRUCTOR_FREE` requires a buffer suitable for `free`, which the accessor never promised.
 
-[Core Foundation](https://developer.apple.com/library/archive/documentation/CoreFoundation/Conceptual/CFMemoryMgmt/Concepts/Ownership.html) Get results generally borrow. Create and Copy results confer ownership even when the operation reuses an existing object. `CFBridgingRelease` transfers an owned compatible object to ARC. [`__bridge`](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#bridged-casts) changes the pointer type without changing ownership. Use documented toll-free pairs for calls requiring compatible object representations. A callback registration that accepts a context must specify the final use. A removal request can return before outstanding callbacks finish.
+A C callback that accepts only `void*` needs a different way to keep its context alive. Hand it `(__bridge_retained void*)snapshot` to transfer one `+1`. Each callback borrows with [`(__bridge NSData*)context`](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#bridged-casts). In the final disposal callback, `(void)(__bridge_transfer NSData*)context` returns that ownership to ARC exactly once. A registration that fails without taking the context leaves disposal to the caller. A removal request can return before outstanding callbacks finish.
+
+[Core Foundation](https://developer.apple.com/library/archive/documentation/CoreFoundation/Conceptual/CFMemoryMgmt/Concepts/Ownership.html) Get results generally borrow. Create and Copy results confer ownership even when the operation reuses an existing object. `CFBridgingRelease` transfers an owned compatible object to ARC. Use documented toll-free pairs for calls requiring compatible object representations.
 
 ## [06]-[BLOCKS]
 
-A borrowed `NS_NOESCAPE` predicate finishes inside the selection call. The display handler can run after its caller returns. Initialize the delivery with a copied handler, then let completion and cancellation compete for that one block. In `.mm`, [`std::exchange`](https://eel.is/c++draft/utility.exchange) returns the previous value and clears the slot. The lock serializes the exchange.
+A borrowed `NS_NOESCAPE` predicate finishes inside the selection call. The display handler can run after its caller returns. Store the copied handler as the entire pending state. Completion takes it for delivery and cancellation takes it for disposal. In `.mm`, [`std::exchange`](https://eel.is/c++draft/utility.exchange) replaces the handler with `nullptr` and returns the old value. The lock serializes competing exchanges.
 
 ```objectivecpp
+#include <algorithm>
+#include <cstdint>
 #include <utility>
 #import <Foundation/Foundation.h>
 #import <dispatch/dispatch.h>
@@ -667,9 +715,22 @@ NS_ASSUME_NONNULL_END
 
 The declaration requires a handler. The initializer also rejects nil from a dynamic caller, so every constructed delivery starts with a copied block. `objc_subclassing_restricted` prevents clients from declaring subclasses. The private [direct method](https://github.com/swiftlang/llvm-project/blob/a100509213461dd73038c4a6ed4af40de1fb1466/clang/test/SemaObjC/method-direct-one-definition.m#L17-L36) `claim` needs neither an override nor runtime discovery. Both terminal operations call the same implementation.
 
-The producer keeps the delivery alive until a terminal event and the buffer stable through `completeWithBytes:length:`. A null address with a positive length leaves the handler available. Zero length can claim it and deliver empty data. A valid completion that wins copies exactly `length` bytes outside the lock. The queued block owns both the snapshot and the claimed handler. After the copy the producer can overwrite its buffer. If the handler passes the snapshot to `share`, the Dispatch storage acquires its own lifetime.
+The producer keeps the delivery alive until a terminal event and the buffer stable through `completeWithBytes:length:`. A null address with a positive length leaves the handler available. Zero length can claim it and deliver empty data. A nil Objective-C recipient can absorb a message. A missing block needs the explicit guard.
 
-Cancellation that claims first discards the handler. A later completion sees a missing block and skips the copy. If completion claims first, cancellation cannot revoke delivery, even in the interval before enqueueing. A handler can reenter `cancel` or `completeWithBytes:length:` because it runs outside the lock and the slot is already empty. A nil Objective-C recipient can absorb a message. A missing block needs the explicit guard.
+Suppose `delivery` has a waiting handler. Run these calls together on the main queue so the queued handler cannot start until the current block returns.
+
+```objectivecpp
+std::uint8_t buffer[] = {0xfe, 0xff, 0, 0, 2, 0};
+[delivery completeWithBytes:buffer length:sizeof(buffer)];
+std::ranges::fill(buffer, 0);
+[delivery cancel];
+```
+
+The winning completion copies the bytes outside the lock. The queued block owns the snapshot and handler. The handler receives `FE FF 00 00 02 00` once. Capturing only the address would leave a dangling pointer to a local array. Even if the producer kept the array alive, the deferred read would see six zeros. Passing the snapshot to `share` keeps its bytes alive for a separate Dispatch consumer.
+
+Move `cancel` before completion and no copy or delivery occurs. On competing queues the first exchange decides. Once completion claims the handler, even cancellation before the copy cannot revoke delivery. The producer still owns its inputs through the last read, whichever call wins.
+
+The handler runs outside the lock with the slot already empty. If it calls `cancel` or completes the same delivery again, either claim returns `nil`. Clearing the slot after invocation would let a reentrant completion enqueue the same block twice.
 
 When the producer holds a `dispatch_data_t` named `regions`, [`dispatch_data_create_map`](https://developer.apple.com/documentation/dispatch/dispatch_data_create_map) supplies a contiguous view for the call.
 
@@ -712,13 +773,15 @@ Both methods and the block return `void`. [Swift recognizes](https://github.com/
 
 The single nullable `NSError*` supplies the throwing path. Swift [removes it from the result](https://github.com/swiftlang/swift/blob/6228f6664b2322eb531f7f50b416650618600585/lib/ClangImporter/ImportType.cpp#L3390-L3425) and expects data on success. For these declarations `reply(nil, nil)` violates the contract. If a successful search can find nothing, mark the data parameter [`_Nullable_result`](https://clang.llvm.org/docs/AttributeReference.html#nullable-result) to import `Data?`. Empty data still carries a present value.
 
-Give each read its own copied `PCMReply`. Retain the operation until success, failure or cancellation claims the reply. After unlocking, the winner calls `reply(snapshot, nil)` or `reply(nil, error)`. Cancellation must deliver its error if it wins. An invalid range must also complete. The exchange prevents a second reply but cannot ensure the first. An event source or a silently cancellable request with a completion-shaped name needs `NS_SWIFT_DISABLE_ASYNC` to prevent inference.
+For a six-byte recording, a byte range of `{6, 0}` succeeds with `reply([NSData data], nil)`. The range `{6, 1}` fails with `reply(nil, rangeError)`. Returning early on the invalid range would leave the Swift caller suspended.
+
+Give each read its own copied `PCMReply`. Retain the operation until success, failure or cancellation claims the reply. If cancellation wins, call `reply(nil, cancellationError)` after unlocking. A late success then finds an empty slot. If success wins, `reply(snapshot, nil)` delivers the bytes even if cancellation intervenes before the call. The exchange prevents a second reply but cannot ensure the first. Use `NS_SWIFT_DISABLE_ASYNC` to prevent inference for an event source or a silently cancellable request with a completion-shaped name.
 
 `NS_SWIFT_SENDABLE` on a block asks Swift for a [`@Sendable` closure](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0302-concurrent-value-and-concurrent-closures.md). A parameter of that same block can carry `NS_SWIFT_SENDING` to promise [transfer of a value](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0430-transferring-parameters-and-results.md) whose non-Sendable state the sender relinquishes. Keeping a mutable alias for the next refill breaks that promise. `NS_SWIFT_MAIN_ACTOR` describes isolation to Swift callers. Objective-C code must still arrange execution on the required executor.
 
 ## [07]-[PCM_REGIONS]
 
-The same six bytes can arrive as `[FE] [] [FF 00] [00 02 00]`. Signed 16-bit little-endian pulse-code modulation (PCM) pairs logical offsets `(0, 1)`, `(2, 3)` and `(4, 5)`. A region can start with the high byte of a sample even at an aligned address. A region starting at an odd address can begin with a low byte. Track the number of bytes consumed modulo two.
+The same six bytes can arrive as `[FE] [] [FF 00] [00 02 00]`. Reading `FF 00` as a sample gives 255. Its first byte actually completes `FE FF`, and its second starts the next sample. Signed 16-bit little-endian pulse-code modulation (PCM) pairs logical offsets `(0, 1)`, `(2, 3)` and `(4, 5)`. A region can start with a high byte at an aligned address or a low byte at an odd address. Track the number of bytes consumed modulo two.
 
 Give Objective-C and Objective-C++ callers one declaration in `PCMStatistics.h`. A caller can request the error or pass `NULL`. A successful dictionary always includes the count.
 
@@ -744,7 +807,9 @@ Import the same header before the definitions in `.mm`. `FOUNDATION_EXPORT` give
 
 ### [07.1]-[MERGING_MOMENTS]
 
-Keep a count, a center and `M₂`, the sum of squared distances from the mean. To merge two nonempty groups, let `δ` be the right mean minus the left mean. The combined mean moves from the left by `shift = δ × nᵣ / (nₗ + nᵣ)`. Translating both groups to that center adds `δ × nₗ × shift` to the two sums of squared distances. The empty group is the identity. One sample has `M₂ = 0` and supplies no denominator for sample variance.
+Split the decoded samples into `[−2, 0]` and `[2]`. Their means are −1 and 2. Averaging those means gives 0.5, while weighting them by counts 2 and 1 gives 0. To combine the groups before both have a sample variance, postpone division by `count − 1`.
+
+Keep a count, a mean and `M₂`, the sum of squared distances from that mean. One sample has `M₂ = 0`. For two nonempty groups, let `δ` be the right mean minus the left mean. The combined mean moves from the left by `shift = δ × nᵣ / (nₗ + nᵣ)`. Translating both groups to that center adds `δ × nₗ × shift` to their two sums of squared distances. The empty group is the identity.
 
 ```objectivecpp
 #include <algorithm>
@@ -809,7 +874,7 @@ struct Decoder {
         const std::span region{static_cast<const std::byte*>(bytes), length};
         const auto start = low ? moments.merged(sample(*low, region.front())) : moments;
         const auto rest = region.subspan(low.has_value());
-        const auto pairs = std::views::iota(std::size_t{0}, rest.size() / 2);
+        const auto pairs = std::views::iota(0UZ, rest.size() / 2);
         const auto result = std::ranges::fold_left(pairs, start, [rest](Moments state, std::size_t i) {
             return state.merged(sample(rest[2 * i], rest[2 * i + 1]));
         });
@@ -833,7 +898,7 @@ static std::expected<Moments, PCMError> measure(NSData* _Nullable data) {
 }
 ```
 
-Keep mutable input stable during the snapshot copy. Reject an incomplete final sample before enumeration. Copying can change region boundaries. The decoder needs only the logical byte order. After every prefix of `k` bytes the count is `⌊k / 2⌋` and `low` is present exactly when `k` is odd. An empty region preserves both. Even total length therefore leaves no pending byte.
+Keep mutable input stable during the snapshot copy. Reject an odd total length before enumeration. The three bytes `FE FF 00` fail as a complete recording, even though they form a valid prefix of a longer one. Copying can change region boundaries. After any prefix of `k` bytes the count is `⌊k / 2⌋` and `low` is present exactly when `k` is odd. An empty region preserves both. Even total length therefore leaves no pending byte.
 
 | [INDEX] | [REGION]   | [PAIRS_COMPLETED]        | [PENDING] | [COUNT] | [MEAN] | [M2] |
 | :-----: | :--------- | :----------------------- | :-------- | :------ | :----- | :--- |
@@ -842,9 +907,11 @@ Keep mutable input stable during the snapshot copy. Reject an incomplete final s
 |  [03]   | `FF 00`    | `FE FF → −2`             | `00`      | 1       | −2     | 0    |
 |  [04]   | `00 02 00` | `00 00 → 0`, `02 00 → 2` | None      | 3       | 0      | 8    |
 
-Merging −2 with 0 gives mean −1 and `M₂ = 2`. The last sample moves the mean by `3 × 1 / 3 = 1` and adds `3 × 2 × 1 = 6` to `M₂`. The sample variance is `8 / (3 − 1) = 4`.
+After `FF 00`, the pending byte has value zero. [`low.has_value()`](https://eel.is/c++draft/optional.observe) still returns true. The decoder consumes the next `00` to complete that sample and starts the remaining pairs at `02`. Using zero to mean absent would pair `00 02` instead and invent a sample of 512.
 
-[`NSData` enumeration](https://developer.apple.com/documentation/foundation/nsdata/enumeratebytes(_:)?language=objc) supplies region pointers valid until the data object is deallocated. This fold finishes each read inside the callback. The pending byte is a value. Beyond the snapshot, the fold uses constant storage. It eliminates the vector of spans, the associated allocation failure path and a second traversal.
+Merging −2 with 0 gives mean −1 and `M₂ = 2`. The last sample moves the mean by `3 × 1 / 3 = 1` and adds `3 × 2 × 1 = 6` to `M₂`. Adding just the two groups' `M₂` values would give sample variance `(2 + 0) / 2 = 1`. Including the shift gives `8 / (3 − 1) = 4`.
+
+[`NSData` enumeration](https://developer.apple.com/documentation/foundation/nsdata/enumeratebytes(_:)?language=objc) supplies region pointers valid until the data object is deallocated. Finish each read inside the callback and keep the pending byte by value. Beyond the snapshot, the decoder needs constant storage and a single pass.
 
 Independent partitions can start at even logical offsets. Split at an odd offset only if one partition supplies the missing neighbor. Counts fit for disjoint partitions of one data object because their sum is bounded by half its length. Merging separate buffers needs a bound on the total. Beyond `2⁵³`, `double` cannot distinguish all consecutive counts. Floating-point rounding can change with grouping. Fix the partition offsets and merge order when results must be reproducible.
 
@@ -872,9 +939,16 @@ PCMStatistics(NSData* _Nullable data, NSError* _Nullable __autoreleasing* _Nulla
 }
 ```
 
-[`optional::transform`](https://eel.is/c++draft/optional.monadic) boxes only a present estimate. Assigning the null fallback through the keyed setter leaves the field absent. Empty input yields `@{@"count": @0}`. A single sample of 2 yields a count of 1 and a mean of 2. Two copies of 2 give a defined `sampleVariance` of `@0.0`. The fragmented reading yields `@{@"count": @3, @"mean": @0.0, @"sampleVariance": @4.0}`.
+[`optional::transform`](https://eel.is/c++draft/optional.monadic) boxes only a present estimate. Assigning the null fallback through the keyed setter leaves the field absent. For a successful result named `stats`, inspect `stats[@"sampleVariance"]` before calling `doubleValue`. A missing estimate and a measured zero would both convert to 0.
 
-In `.m`, pass the same local to two calls. Predict what the second call changes.
+| [INDEX] | [SAMPLES]    | [COUNT] | [MEAN]  | [SAMPLE_VARIANCE] |
+| :-----: | :----------- | :------ | :------ | :---------------- |
+|  [01]   | Empty        | `@0`    | `nil`   | `nil`             |
+|  [02]   | `[2]`        | `@1`    | `@2.0`  | `nil`             |
+|  [03]   | `[2, 2]`     | `@2`    | `@2.0`  | `@0.0`            |
+|  [04]   | `[−2, 0, 2]` | `@3`    | `@0.0`  | `@4.0`            |
+
+In `.m`, two calls can leave the same error in the caller's local even when the second succeeds.
 
 ```objectivec
 const uint8_t low = 0xfe;
