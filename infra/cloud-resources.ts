@@ -106,17 +106,19 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
 
     // --- [SANDBOXES]
 
-    const createCommand = (resource: string, args: Pick<local.CommandArgs, 'create' | 'delete' | 'stdin'>) => new local.Command(resource, { ...args, environment: sandbox.credentials }).stdout;
-    const sandboxEnvironments = Record.map(sandbox.environments, (variables, environment) =>
-        createCommand(`boat-${environment}`, {
-            create: [
-                `boat env info ${environment} >/dev/null 2>&1 || boat env new ${environment} --safe-for-third-parties false >/dev/null`,
-                `jq '{safeForThirdParties: false, passSecrets: true, passGithub: false, passSandboxCredentials: false, passAgentsCredentials: false, secretFiles: [], repositories: [], envContents: (to_entries | map("\\(.key)=\\(.value)") | join("\\n"))}' | curl -fsS -X PUT -H "Authorization: Bearer $BOAT_API_KEY" --json @- "https://boat.dev/api/v1/environments/$(boat env info ${environment} --json | jq -r .environment.id)" | jq -e .environment.latestVersionNumber`,
-            ].join('\n'),
-            delete: `boat env rm ${environment}`,
-            stdin: jsonStringify(variables),
-        }),
-    );
+    const createCommand = (resource: string, args: Pick<local.CommandArgs, 'create' | 'update' | 'delete' | 'stdin'>) => new local.Command(resource, { ...args, environment: sandbox.credentials }).stdout;
+    const sandboxEnvironments = Record.map(sandbox.environments, (variables, environment) => {
+        const sync = [
+            'set -eu',
+            `boat env info ${environment} >/dev/null 2>&1 || boat env new ${environment} --safe-for-third-parties false >/dev/null`,
+            `id=$(boat env info ${environment} --json | jq -r .environment.id)`,
+            `body=$(jq '{safeForThirdParties: false, passSecrets: true, passGithub: false, passSandboxCredentials: false, passAgentsCredentials: false, secretFiles: (if has("DOCKER_AUTH_CONFIG") then [{path: ".docker/config.json", contents: .DOCKER_AUTH_CONFIG}] else [] end), repositories: [], envContents: (to_entries | map("\\(.key)=\\(.value)") | join("\\n"))}')`,
+            `response=$(printf '%s' "$body" | curl -fsS -X PUT -H "Authorization: Bearer $BOAT_API_KEY" --json @- "https://boat.dev/api/v1/environments/$id")`,
+            `printf '%s' "$response" | jq -e .environment.latestVersionNumber`,
+            `boat env upgrade ${environment} >/dev/null`,
+        ].join('\n');
+        return createCommand(`boat-${environment}`, { create: sync, update: sync, delete: `boat env rm ${environment}`, stdin: jsonStringify(variables) });
+    });
 
     // --- [CERTIFICATES]
 
@@ -152,6 +154,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         identityProvider: new ZeroTrustAccessIdentityProvider('onetimepin', { accountId, name: 'One-time PIN', type: 'onetimepin', config: {} }, { protect: true }).id,
         serviceAccountTokenCreators: workloadIdentityFederation.impersonation.members,
         sandboxes: {
+            builder: createCommand('boat-bp-builder', { create: 'boat env info bp-builder >/dev/null 2>&1 || boat env new bp-builder --safe-for-third-parties true >/dev/null', delete: 'boat env rm bp-builder' }),
             environments: sandboxEnvironments,
             telemetry: createCommand('boat-telemetry', { create: `boat telemetry set https://otlp.${inventory.domain}`, delete: 'boat telemetry unset' }),
             runners: createCommand(`boat-ci-${owner}`, { create: `boat ci public ${owner} on --users ${owner}`, delete: `boat ci public ${owner} off` }),
