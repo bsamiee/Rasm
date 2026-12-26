@@ -156,7 +156,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         sandboxes: {
             builder: createCommand('boat-bp-builder', { create: 'boat env info bp-builder >/dev/null 2>&1 || boat env new bp-builder --safe-for-third-parties true >/dev/null', delete: 'boat env rm bp-builder' }),
             environments: sandboxEnvironments,
-            telemetry: createCommand('boat-telemetry', { create: `boat telemetry set https://otlp.${inventory.domain}`, delete: 'boat telemetry unset' }),
+            telemetry: createCommand('boat-telemetry', { create: `boat telemetry set ${inventory.otlpUrl}`, delete: 'boat telemetry unset' }),
             runners: createCommand(`boat-ci-${owner}`, { create: `boat ci public ${owner} on --users ${owner}`, delete: `boat ci public ${owner} off` }),
         },
         release: {
