@@ -158,10 +158,12 @@ const analyzeExecutor = executor.batch(
             );
             const reached = new Includes({ root });
             const indexed = (shaders: (typeof sources)[number]['shaders']) => new Map(shaders.map((shader) => [hashObject(shader), shader] as const));
-            const reads = (path: string) => ({ unit, words }: { readonly unit: string; readonly words: readonly string[] }) => {
-                const below = (file: string) => NxWorkspace.isContained(relative(path, file));
-                return below(unit) || reached.from(unit, words).some(below);
-            };
+            const reads =
+                (path: string) =>
+                ({ unit, words }: { readonly unit: string; readonly words: readonly string[] }) => {
+                    const below = (file: string) => NxWorkspace.isContained(relative(path, file));
+                    return below(unit) || reached.from(unit, words).some(below);
+                };
             const tasks = sources.map(({ id, paths, shaders }) => {
                 const all = indexed(shaders);
                 const found = paths.map((path) => {
@@ -178,15 +180,16 @@ const analyzeExecutor = executor.batch(
                 .toArray();
             const owners = new Set(batch.map(({ project }) => project.name));
             const peers = Record.values(requested).filter(({ target }) => !owners.has(target.project) && batch.some((task) => task.target === target.target));
-            const missing = uncovered.filter((path) =>
-                !peers.some(({ target: { project, target, configuration }, overrides }) => {
-                    const configured = projectGraph.nodes[project]?.data.targets?.[target];
-                    const peer = readers({ ...configured?.options, ...configured?.configurations?.[configuration ?? ''], ...overrides });
-                    return Option.exists(peer, ({ groups, __unparsed__ }) =>
-                        __unparsed__.some((file) => relative(root, resolve(root, file)) === path) &&
-                        groups.some(({ units, includes, options }) => units.some((unit) => reads(path)({ unit, words: [...includes.map((folder) => `-I${resolve(root, folder)}`), ...options] }))),
-                    );
-                }),
+            const missing = uncovered.filter(
+                (path) =>
+                    !peers.some(({ target: { project, target, configuration }, overrides }) => {
+                        const configured = projectGraph.nodes[project]?.data.targets?.[target];
+                        const peer = readers({ ...configured?.options, ...configured?.configurations?.[configuration ?? ''], ...overrides });
+                        return Option.exists(
+                            peer,
+                            ({ groups, __unparsed__ }) => __unparsed__.some((file) => relative(root, resolve(root, file)) === path) && groups.some(({ units, includes, options }) => units.some((unit) => reads(path)({ unit, words: [...includes.map((folder) => `-I${resolve(root, folder)}`), ...options] }))),
+                        );
+                    }),
             );
             yield* missing.length === 0 ? Effect.void : NxError.of({ _tag: 'Refused', detail: `no shader of ${[...owners].join(', ')} is there or includes a file there` }, missing.join(', '));
 

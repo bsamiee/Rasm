@@ -198,7 +198,7 @@ describe('analyze executor', () => {
     });
 
     it.for([
-        { case: 'nested counts from memory that end at a constant', rows: 'metal::min(record.count, 64U)', columns: 'metal::clamp(record.inner, 1U, 256U)' },
+        { case: 'nested counts from memory that end at a constant', rows: 'metal::min(record.count, 64U)', columns: 'metal::min(metal::max(record.inner, 1U), 256U)' },
         { case: 'a count chosen between two constants', rows: '(record.count > 1U ? 8U : 4U)', columns: '4U' },
         { case: 'a count converted from a float before its limit', rows: 'metal::min(uint(as_type<float>(record.count)), 64U)', columns: '4U' },
     ])('passes $case, beside a walk that ends early', async ({ rows, columns }, { analyzing }) => {

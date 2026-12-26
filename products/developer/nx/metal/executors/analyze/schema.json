@@ -10,7 +10,7 @@
             "items": {
                 "type": "object",
                 "properties": {
-                    "units": { "type": "array", "minItems": 1, "description": "Workspace-relative .metal translation units to compile and analyze", "items": { "type": "string" } },
+                    "units": { "type": "array", "minItems": 1, "description": "Workspace-relative .metal translation units to compile and analyze", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
                     "includes": { "type": "array", "description": "Workspace-relative include search directories passed as -I", "default": [], "items": { "type": "string" } },
                     "pkgConfig": { "type": "array", "description": "pkg-config modules supplying system header and framework search paths", "default": [], "items": { "type": "string", "minLength": 1 } },
                     "options": { "type": "array", "description": "Metal compiler options supplied by the owning target", "default": [], "items": { "type": "string", "minLength": 1 } }
@@ -19,7 +19,13 @@
                 "additionalProperties": true
             }
         },
-        "cmake": { "type": "object", "description": "CMake tree and preset supplying commands for selected shaders", "properties": { "tree": { "type": "string" }, "preset": { "type": "string", "minLength": 1 }, "units": { "type": "array", "items": { "type": "string" } } }, "required": ["tree", "preset", "units"] },
+        "cmake": {
+            "type": "object",
+            "properties": { "tree": { "type": "string" }, "preset": { "type": "string", "minLength": 1 }, "units": { "type": "array", "items": { "type": "string" } } },
+            "required": ["tree", "preset", "units"],
+            "additionalProperties": true,
+            "description": "CMake tree and preset supplying commands for selected shaders"
+        },
         "instructions": { "type": "number", "description": "Estimated per-thread AIR instruction budget. The count follows the longest path one thread can take. Groups can execute several divergent arms", "default": 21300000 },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },

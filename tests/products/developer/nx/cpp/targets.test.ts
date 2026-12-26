@@ -44,9 +44,9 @@ describe('build', () => {
 
     test('depends on the build of each project its targets link', async ({ graphed }) => {
         const graph = await graphed(TREE);
-
         const { dependencies, tasks } = createTaskGraph(graph, {}, ['tool'], ['build'], undefined, {});
-        expect(dependencies['tool:build:default']).toStrictEqual(['core:build:default']);
+
+        expect(dependencies['tool:build:default']).toStrictEqual([{ id: 'core:build:default' }]);
         expect(Record.keys(tasks).toSorted()).toStrictEqual(['core:build:default', 'tool:build:default']);
     });
 

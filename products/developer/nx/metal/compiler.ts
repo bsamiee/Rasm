@@ -76,9 +76,7 @@ const MetalCompiler = Object.assign(
             const files = inputs.map(located);
             const options = flags.filter(Boolean);
             return yield* remember(hashObject([identity, 'link', options, files]), (output) =>
-                seat(Effect.all([Clock.currentTimeMillis, xcrun(['metal', ...options, ...files, '-o', output])])).pipe(
-                    Effect.map(([started, ended]) => ({ started, text: ended.stderr, failed: !ended.hasExitCode(0), files: ended.hasExitCode(0) ? Option.some(files) : Option.none() })),
-                ),
+                seat(Effect.all([Clock.currentTimeMillis, xcrun(['metal', ...options, ...files, '-o', output])])).pipe(Effect.map(([started, ended]) => ({ started, text: ended.stderr, failed: !ended.hasExitCode(0), files: ended.hasExitCode(0) ? Option.some(files) : Option.none() }))),
             );
         });
         return { xcrun, seat, remember, link, compile: compiling(['-fno-finite-loops', '-gline-tables-only', '-frecord-sources', '-c'], textures), analyze: compiling(['--analyze', '--analyzer-output', 'text'], () => Effect.succeed([])) };

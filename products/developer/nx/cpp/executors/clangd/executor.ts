@@ -16,10 +16,10 @@ const clangdExecutor = executor(
         const { files, diagnose } = yield* Clangd(root, database);
         const matches = yield* Effect.validate(Array.dedupe(words), (word) => {
             const path = relative(root, resolve(root, word));
-            return Array.match(files.filter((file) => NxWorkspace.isContained(path) && NxWorkspace.isContained(relative(path, file))), {
-                onEmpty: () => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'no clangd inputs match this path' }, word)),
-                onNonEmpty: Effect.succeed,
-            });
+            return Array.match(
+                files.filter((file) => NxWorkspace.isContained(path) && NxWorkspace.isContained(relative(path, file))),
+                { onEmpty: () => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'no clangd inputs match this path' }, word)), onNonEmpty: Effect.succeed },
+            );
         });
         const chosen = Array.match(matches, { onEmpty: () => files, onNonEmpty: (groups) => Array.dedupe(groups.flat()) });
         const told = yield* Effect.forEach(chosen, diagnose, { concurrency: Number.min(parallel, ContentStore.places) });

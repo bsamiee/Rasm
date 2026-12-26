@@ -21,14 +21,15 @@ process.exitCode = await NxRuntime(
         const separator = words.indexOf('--');
         const { at, files, text, failed } = yield* linking
             ? link(words.slice(separator + 1), separator === -1 ? [] : words.slice(0, separator))
-            : compile(relative(root, unit), words.filter((word) => word !== STRIP));
+            : compile(
+                  relative(root, unit),
+                  words.filter((word) => word !== STRIP),
+              );
         const place = Effect.gen(function* () {
             const directory = dirname(output);
             yield* fs.makeDirectory(directory, { recursive: true });
             const staged = resolve(yield* fs.makeTempDirectoryScoped({ directory }), basename(output));
-            yield* !linking && words.includes(STRIP)
-                ? xcrun(['metal-opt', STRIP, at, '-o', staged], { accepts: (result) => result.hasExitCode(0) })
-                : Effect.tryPromise({ try: () => copyFile(at, staged, constants.COPYFILE_FICLONE), catch: (cause) => NxError.of({ _tag: 'Refused' }, output, cause) });
+            yield* !linking && words.includes(STRIP) ? xcrun(['metal-opt', STRIP, at, '-o', staged], { accepts: (result) => result.hasExitCode(0) }) : Effect.tryPromise({ try: () => copyFile(at, staged, constants.COPYFILE_FICLONE), catch: (cause) => NxError.of({ _tag: 'Refused' }, output, cause) });
             const now = (yield* Clock.currentTimeMillis) / 1000;
             yield* fs.utimes(staged, now, now);
             const read = Record.keys(files).map((file) => makePath(resolve(root, file)));

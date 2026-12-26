@@ -38,15 +38,35 @@ class Includes extends Data.Class<{ readonly root: string }> {
         const headers = [...folders('-I'), ...environment(Includes.environment[0]), ...folders('-isystem'), ...SYSTEM[Includes.language(file)].flatMap(environment), ...folders('-idirafter')];
         const quoted = [...folders('-iquote'), ...headers];
         const embedded = folders('--embed-dir=');
-        const directives = (at: string) => this.#directives.getOrInsertComputed(at, (path) => readFileSync(join(root, path), 'utf-8').matchAll(INCLUDE).map(({ groups }) => groups).toArray());
+        const directives = (at: string) =>
+            this.#directives.getOrInsertComputed(at, (path) =>
+                readFileSync(join(root, path), 'utf-8')
+                    .matchAll(INCLUDE)
+                    .map(({ groups }) => groups)
+                    .toArray(),
+            );
         const resolveFrom = (at: string, local: readonly string[], angled: readonly string[]) => (groups: RegExpExecArray['groups']) => {
             const search = UndefinedOr.match(groups?.['quoted'], { onDefined: () => [dirname(at), ...local], onUndefined: () => angled });
             const path = groups?.['quoted'] ?? groups?.['angled'] ?? '';
-            const found = search.values().map((folder) => resolve(root, folder, path)).find((candidate) => statSync(candidate, { throwIfNoEntry: false })?.isFile() === true);
+            const found = search
+                .values()
+                .map((folder) => resolve(root, folder, path))
+                .find((candidate) => statSync(candidate, { throwIfNoEntry: false })?.isFile() === true);
             return Array.fromNullishOr(found).map(this.located).filter(NxWorkspace.isContained);
         };
-        const files = Traversal.from([file], (at) => directives(at).filter((groups) => groups?.['embed'] === undefined).flatMap(resolveFrom(at, quoted, headers)));
-        return Array.dedupe([...files, ...files.flatMap((at) => directives(at).filter((groups) => groups?.['embed'] !== undefined).flatMap(resolveFrom(at, embedded, embedded)))]);
+        const files = Traversal.from([file], (at) =>
+            directives(at)
+                .filter((groups) => groups?.['embed'] === undefined)
+                .flatMap(resolveFrom(at, quoted, headers)),
+        );
+        return Array.dedupe([
+            ...files,
+            ...files.flatMap((at) =>
+                directives(at)
+                    .filter((groups) => groups?.['embed'] !== undefined)
+                    .flatMap(resolveFrom(at, embedded, embedded)),
+            ),
+        ]);
     }
 }
 

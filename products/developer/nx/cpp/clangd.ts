@@ -62,7 +62,7 @@ const frames = (held: Buffer, piece: Uint8Array) => {
         const start = end + HEADER_END.length;
         const length = CONTENT_LENGTH.exec(chunk.toString('ascii', offset, end))?.groups?.['length'];
         const next = start + Number(length ?? 0);
-        return end === -1 || next > chunk.length ? Option.none() : Option.some([{ next, message: decodePublished(chunk.toString('utf8', start, next)) }, next] as const);
+        return end === -1 || next > chunk.length ? Option.none() : Option.some([{ next, message: decodePublished(chunk.toString('utf-8', start, next)) }, next] as const);
     });
     return [chunk.subarray(messages.at(-1)?.next ?? 0), Array.getSomes(messages.map(Struct.get('message')))] as const;
 };
@@ -89,16 +89,18 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
         const result = yield* runProcess(['nice', 'clang-scan-deps', '-j', '1', '-format=experimental-full', '--', ...flags], { cwd: directory });
         const report = yield* decodeScan(result.stdout);
         const inputs = [...report.modules, ...report['translation-units'].flatMap(Struct.get('commands'))];
-        return Array.dedupe(inputs.flatMap(Struct.get('file-deps')).filter((path) => !NxWorkspace.isStorePath(path)).map((path) => located(resolve(directory, path))));
+        return Array.dedupe(
+            inputs
+                .flatMap(Struct.get('file-deps'))
+                .filter((path) => !NxWorkspace.isStorePath(path))
+                .map((path) => located(resolve(directory, path))),
+        );
     }, Effect.option);
 
     const openWorker = Effect.fnUntraced(function* (directory: string | undefined) {
         const inbox = yield* Queue.unbounded<string, Cause.Done>();
         const versions = MutableRef.make(0);
-        const opening = [
-            framed('initialize', { processId: null, rootUri: pathToFileURL(root).href, capabilities: { textDocument: { publishDiagnostics: { relatedInformation: true, versionSupport: true } } } }, 1),
-            framed('initialized', {}),
-        ].join('');
+        const opening = [framed('initialize', { processId: null, rootUri: pathToFileURL(root).href, capabilities: { textDocument: { publishDiagnostics: { relatedInformation: true, versionSupport: true } } } }, 1), framed('initialized', {})].join('');
         yield* Queue.offer(inbox, opening);
         const databases = Array.fromNullishOr(directory).map((path) => `--compile-commands-dir=${path}`);
         const handle = yield* ChildProcess.make('nice', ['clangd', ...databases, '--query-driver=/usr/bin/clang', '-j=1', '--background-index=false', '--pch-storage=memory', '--log=error'], {
@@ -109,7 +111,10 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
             forceKillAfter: '100 millis',
         }).pipe(Effect.provide(ProcessInheritance.layer()));
         yield* Effect.addFinalizer(() => Queue.end(inbox));
-        const published = yield* handle.stdout.pipe(Stream.mapAccum(() => Buffer.alloc(0), frames), Stream.toQueue({ capacity: 'unbounded' }));
+        const published = yield* handle.stdout.pipe(
+            Stream.mapAccum(() => Buffer.alloc(0), frames),
+            Stream.toQueue({ capacity: 'unbounded' }),
+        );
         return Effect.fnUntraced(function* (file: string) {
             const target = join(root, file);
             const uri = pathToFileURL(target).href;
@@ -126,20 +131,18 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
     const diagnosed = Effect.fnUntraced(function* (file: string, config?: string) {
         const directory = UndefinedOr.map(config, (path) => dirname(resolve(root, path)));
         const { params } = yield* Pool.use(workers, (worker) =>
-            ScopedCache.get(worker, directory).pipe(Effect.flatMap((read) => read(file)), Effect.onError(() => Pool.invalidate(workers, worker))),
+            ScopedCache.get(worker, directory).pipe(
+                Effect.flatMap((read) => read(file)),
+                Effect.onError(() => Pool.invalidate(workers, worker)),
+            ),
         );
         return params.diagnostics
             .flatMap(({ range: { start }, severity = 1, code, message, relatedInformation = [] }) => [
                 `${file}:${start.line + 1}:${start.character + 1}: ${LEVELS[severity - 1] ?? 'hint'}: ${message}${UndefinedOr.map(code, (value) => ` [${value}]`) ?? ''}\n`,
-                ...relatedInformation.map(
-                    ({
-                        location: {
-                            uri: at,
-                            range: { start: place },
-                        },
-                        message: detail,
-                    }) => `${located(fileURLToPath(at))}:${place.line + 1}:${place.character + 1}: notice: ${detail}\n`,
-                ),
+                ...relatedInformation.map((related) => {
+                    const { uri, range } = related.location;
+                    return `${located(fileURLToPath(uri))}:${range.start.line + 1}:${range.start.character + 1}: notice: ${related.message}\n`;
+                }),
             ])
             .join('');
     });
@@ -154,28 +157,37 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
             const config = UndefinedOr.match(rows, { onUndefined: () => configs.find((path) => basename(path) === 'compile_flags.txt'), onDefined: () => database });
             const invocation = yield* UndefinedOr.match(rows, {
                 onUndefined: () => Effect.when(standalone(file, config), Effect.succeed(config !== undefined || database === undefined)).pipe(Effect.orElseSucceed(() => Option.none())),
-                onDefined: (candidates) => Option.liftPredicate(candidates, Predicate.isTupleOf(1)).pipe(
-                    Option.map(([row]) => Match.value(row).pipe(
-                        Match.when({ command: Match.string }, ({ command }) => Includes.parse(command)),
-                        Match.orElse((entry) => Effect.succeed(entry.arguments)),
-                        Effect.map((flags: readonly string[]) => ({ directory: resolve(root, row.directory), flags })),
-                    )),
-                    Effect.transposeOption,
-                    Effect.orElseSucceed(() => Option.none()),
-                ),
+                onDefined: (candidates) =>
+                    Option.liftPredicate(candidates, Predicate.isTupleOf(1)).pipe(
+                        Option.map(([row]) =>
+                            Match.value(row).pipe(
+                                Match.when({ command: Match.string }, ({ command }) => Includes.parse(command)),
+                                Match.orElse((entry) => Effect.succeed(entry.arguments)),
+                                Effect.map((flags: readonly string[]) => ({ directory: resolve(root, row.directory), flags })),
+                            ),
+                        ),
+                        Effect.transposeOption,
+                        Effect.orElseSucceed(() => Option.none()),
+                    ),
             });
             const read = diagnosed(file, config);
             const report = yield* Option.match(invocation, {
                 onNone: () => Effect.map(seat(read), (text) => ({ text, reused: false })),
-                onSome: ({ directory, flags }) => remember(hashObject([identity, file, configs, located(directory), flags.map(normalized)]), () =>
-                    seat(Effect.gen(function* () {
-                        const started = yield* Clock.currentTimeMillis;
-                        const text = yield* read;
-                        const paths = yield* scan(directory, flags);
-                        const files = paths.pipe(Option.filter((dependencies) => dependencies.includes(file)), Option.map((dependencies) => [...dependencies, ...configs]));
-                        return { started, text, failed: text !== '', files };
-                    })),
-                ),
+                onSome: ({ directory, flags }) =>
+                    remember(hashObject([identity, file, configs, located(directory), flags.map(normalized)]), () =>
+                        seat(
+                            Effect.gen(function* () {
+                                const started = yield* Clock.currentTimeMillis;
+                                const text = yield* read;
+                                const paths = yield* scan(directory, flags);
+                                const files = paths.pipe(
+                                    Option.filter((dependencies) => dependencies.includes(file)),
+                                    Option.map((dependencies) => [...dependencies, ...configs]),
+                                );
+                                return { started, text, failed: text !== '', files };
+                            }),
+                        ),
+                    ),
             });
             return { file, text: report.text, reused: report.reused };
         }),
