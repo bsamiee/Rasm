@@ -149,7 +149,13 @@
 
     <!-- [GENERATED_SOURCES] -->
 
-    <Target Name="GenerateBindings" DependsOnTargets="ListIncludedHeaders" Inputs="@(BindingHeader);@(_IncludedHeader);@(_BindingInputs);@(_BindingSource);$(MSBuildThisFileFullPath);$(MSBuildThisFileDirectory)ClangSharp.InlineArrays.sed" Outputs="$(_BindingOutputDir)%(MethodClassName).headers">
+    <Target Name="ResolveBindingResources" Condition="'@(BindingHeader)' != ''">
+        <Exec Command="clang++ -print-resource-dir" ConsoleToMSBuild="true" StandardOutputImportance="low">
+            <Output TaskParameter="ConsoleOutput" PropertyName="_BindingResources" />
+        </Exec>
+    </Target>
+
+    <Target Name="GenerateBindings" DependsOnTargets="ListIncludedHeaders;ResolveBindingResources" Inputs="@(BindingHeader);@(_IncludedHeader);@(_BindingInputs);@(_BindingSource);$(MSBuildThisFileFullPath);$(MSBuildThisFileDirectory)ClangSharp.InlineArrays.sed" Outputs="$(_BindingOutputDir)%(MethodClassName).headers">
         <PropertyGroup>
             <_BindingClass>%(BindingHeader.MethodClassName)</_BindingClass>
             <_BindingNamespace>@(_BindingSet->WithMetadataValue('MethodClassName', '$(_BindingClass)')->'%(Namespace)')</_BindingNamespace>
@@ -157,9 +163,6 @@
             <_BindingScratchDir>$(_BindingFile)/</_BindingScratchDir>
         </PropertyGroup>
         <WriteLinesToFile File="$(_BindingScratchDir)headers" Lines="@(BindingHeader->'%(FullPath)')" Overwrite="true" /> <!-- Clang appends each header it includes -->
-        <Exec Command="clang++ -print-resource-dir" ConsoleToMSBuild="true" StandardOutputImportance="low">
-            <Output TaskParameter="ConsoleOutput" PropertyName="_BindingResources" />
-        </Exec>
         <Exec Command="ClangSharpPInvokeGenerator @$(_BindingClass).inputs --resource-directory=&quot;$(_BindingResources)&quot;" WorkingDirectory="$(_BindingOutputDir)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
         <Exec Command="sed -E -f &quot;$(MSBuildThisFileDirectory)ClangSharp.InlineArrays.sed&quot; source &gt; rows &amp;&amp; mv rows source" WorkingDirectory="$(_BindingScratchDir)" />
         <ReadLinesFromFile File="$(_BindingScratchDir)headers">
@@ -193,7 +196,7 @@
             </_BindingWidth>
         </ItemGroup>
 
-        <WriteLinesToFile File="$(_BindingFile).Widths.g.cs" Lines="namespace $(_BindingNamespace)%3B;static partial class $(_BindingClass) {;@(_BindingWidth->'    private const int %(Declaration) = 1 / (sizeof(%(Qualified)) == sizeof(%(Width)) ? 1 : 0)%3B');}" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(_BindingFile).Widths.g.cs" Lines="// &lt;auto-generated /&gt;;namespace $(_BindingNamespace)%3B;static partial class $(_BindingClass) {;@(_BindingWidth->'    private const int %(Declaration) = 1 / (sizeof(%(Qualified)) == sizeof(%(Width)) ? 1 : 0)%3B');}" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <GetFileHash Files="$(_BindingScratchDir)source">
             <Output TaskParameter="Hash" PropertyName="_GeneratedHash" />
         </GetFileHash>
@@ -232,6 +235,7 @@
         </ReadLinesFromFile>
         <Error Condition="'$(_BuiltDigest)' != '' and !$(_BuiltDigest.Equals('$(_InterfaceDigest)', StringComparison.OrdinalIgnoreCase))" Text="@(_BuiltDigestFile->'%(RootDir)%(Directory)%(Filename)') was built from older headers than $(MSBuildProjectName) binds, and nx build @(_BuiltDigestFile->'%(NxImplicitDependency)') writes the newer one" />
         <ItemGroup>
+            <_DigestLine Include="// &lt;auto-generated /&gt;" />
             <_DigestLine Include="using Rasm.ClangSharp%3B" Condition="'@(_BindingLibrary->'%(Bundled)')' == 'true'" />
             <_DigestLine Include="@(_BindingLibrary->'namespace %(Namespace)%3B')" />
             <_DigestLine Include="static partial class $(_DigestClass) {" />
@@ -254,14 +258,26 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="StampLayout" BeforeTargets="BeforeCompile;CoreCompile" DependsOnTargets="GetLayoutHeaders" Condition="'@(BindingHeader->WithMetadataValue(`Layout`, `true`))' != '' and '$(DesignTimeBuild)' != 'true'">
+    <Target Name="ListLayoutHeaders" DependsOnTargets="GetLayoutHeaders" Condition="'@(BindingHeader->WithMetadataValue(`Layout`, `true`))' != '' and '$(DesignTimeBuild)' != 'true'">
+        <ReadLinesFromFile File="$(IntermediateOutputPath)layout.headers" Condition="Exists('$(IntermediateOutputPath)layout.headers')">
+            <Output TaskParameter="Lines" PropertyName="_LayoutTransitiveLines" />
+        </ReadLinesFromFile>
+        <ItemGroup Condition="'$(_LayoutTransitiveLines)' != ''">
+            <_LayoutTransitiveHeader Include="$([MSBuild]::Unescape('$(_LayoutTransitiveLines)'))" KeepDuplicates="false" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="StampLayout" BeforeTargets="BeforeCompile;CoreCompile" DependsOnTargets="ListLayoutHeaders" Condition="'@(BindingHeader->WithMetadataValue(`Layout`, `true`))' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(_LayoutHeader);@(_LayoutTransitiveHeader);@(_InterfaceDigestScript);$(MSBuildThisFileFullPath)" Outputs="$(IntermediateOutputPath)layout.g.cs;$(IntermediateOutputPath)layout.headers">
         <PropertyGroup>
             <_LayoutRoot>@(BindingHeader->WithMetadataValue('Layout', 'true')->'%(IncludeDirectory)'->Distinct())</_LayoutRoot>
         </PropertyGroup>
-        <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_LayoutHeader)&quot; &quot;-Dinterface_root:PATH=$(_LayoutRoot)&quot; -Dinterface_output:STRING=layout.g.cs &quot;-Dinterface_content:STRING=[assembly: System.Reflection.AssemblyMetadata(\&quot;layout\&quot;, \&quot;@digest@\&quot;)]&quot; -P &quot;@(_InterfaceDigestScript)&quot;" WorkingDirectory="$(IntermediateOutputPath)" StandardOutputImportance="low" />
+        <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_LayoutHeader)&quot; &quot;-Dinterface_root:PATH=$(_LayoutRoot)&quot; &quot;-Dinterface_output:STRING=layout.g.cs;layout.headers&quot; &quot;-Dinterface_content:STRING=// &lt;auto-generated /&gt;\n[assembly: System.Reflection.AssemblyMetadata(\&quot;layout\&quot;, \&quot;@digest@\&quot;)];@headers@&quot; -P &quot;@(_InterfaceDigestScript)&quot;" WorkingDirectory="$(IntermediateOutputPath)" StandardOutputImportance="low" />
+    </Target>
+
+    <Target Name="IncludeLayoutStamp" AfterTargets="StampLayout" BeforeTargets="BeforeCompile;CoreCompile" Condition="'@(BindingHeader->WithMetadataValue(`Layout`, `true`))' != '' and '$(DesignTimeBuild)' != 'true'">
         <ItemGroup>
             <Compile Include="$(IntermediateOutputPath)layout.g.cs" />
-            <FileWrites Include="$(IntermediateOutputPath)layout.g.cs" />
+            <FileWrites Include="$(IntermediateOutputPath)layout.g.cs;$(IntermediateOutputPath)layout.headers" />
         </ItemGroup>
     </Target>
 

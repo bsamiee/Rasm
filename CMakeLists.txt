@@ -34,10 +34,17 @@ list(APPEND CMAKE_PROJECT_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/.config/cmake/pac
 
 if(CMAKE_CXX_CLANG_TIDY)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS .clang-tidy)
-    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/.clang-tidy" digest)
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/.clang-tidy" tidy_config)
+    string(REGEX REPLACE "(^|\n)[ \t]*#[^\n]*" "" tidy_config "${tidy_config}")
+    string(REGEX REPLACE "\n[ \t]*\n+" "\n" tidy_config "${tidy_config}")
+    string(SHA256 digest "${tidy_config}")
     foreach(language IN ITEMS C CXX OBJC OBJCXX)
         list(APPEND CMAKE_${language}_CLANG_TIDY "--extra-arg=-DCLANG_TIDY_CONFIG=${digest}")
     endforeach()
+    set(c_excluded_custom
+        -custom-atomic-order,-custom-const-cast,-custom-copying-move,-custom-dangling-member-projection,-custom-eager-fallback,-custom-enumerator-fallback,-custom-fixed-member,-custom-impure-step,-custom-index-sequence,-custom-lambda-state,-custom-leading-return,-custom-loop-accumulator,-custom-member-visit,-custom-named-discard,-custom-nullable-pointer,-custom-objc-error-order,-custom-object-pointer-bit-cast,-custom-pair-signature,-custom-positional-table,-custom-presence-filter,-custom-rtti,-custom-self-assignment,-custom-special-members,-custom-tested-optional,-custom-throw-expression,-custom-throwing-member,-custom-try-boundary,-custom-type-test,-custom-union-access,-custom-unscoped-enum,-custom-untested-downcast,-custom-variant-access
+    )
+    list(TRANSFORM CMAKE_C_CLANG_TIDY REPLACE "^--checks=custom-\\*$" "--checks=custom-*,${c_excluded_custom}")
     list(APPEND CMAKE_CXX_CLANG_TIDY "--exclude-header-filter=[.]h$")
     list(APPEND CMAKE_OBJCXX_CLANG_TIDY "--exclude-header-filter=[.]h$")
 endif()

@@ -55,8 +55,11 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
 
         internal IEnumerable<Diagnostic> Find(IOperation operation, OperationAnalysisContext analysis)
             => ThrowingMethod(operation) is { } method
-                && (RefusedSibling(operation, method, analysis) ?? (operation is IInvocationOperation call && IsDeclaredInTree(method, call) && TakesCallerInput(call, method, analysis)
-                    ? ForwardedSibling(method, analysis.CancellationToken)
+                && (RefusedSibling(operation, method, analysis) ?? (operation is IInvocationOperation call && IsDeclaredInTree(method, call)
+                    && IsInSource(method) && IsNonVirtual(method)
+                    && ForwardedSibling(method, analysis.CancellationToken) is { } forwarded
+                    && TakesCallerInput(call, method, analysis)
+                    ? forwarded
                     : null)) is { } sibling
                 && EnclosingMember(analysis.ContainingSymbol) is var caller && !IsSame(caller, sibling) && !(IsParse(method) && caller is IMethodSymbol outer && IsParse(outer))
                 && host.Compilation.IsSymbolAccessibleWithin(sibling, analysis.ContainingSymbol.ContainingType ?? (ISymbol)host.Compilation.Assembly)
@@ -64,7 +67,10 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
                     : [];
 
         internal IMethodSymbol? CrossFileMethod(IInvocationOperation call, OperationAnalysisContext analysis)
-            => ThrowingMethod(call) is { } method && !IsDeclaredInTree(method, call) && TakesCallerInput(call, method, analysis) && RefusedSibling(call, method, analysis) is null
+            => ThrowingMethod(call) is { } method && !IsDeclaredInTree(method, call)
+                && IsInSource(method) && IsNonVirtual(method)
+                && ForwardedSibling(method, analysis.CancellationToken) is not null
+                && TakesCallerInput(call, method, analysis) && RefusedSibling(call, method, analysis) is null
                 ? method.OriginalDefinition
                 : null;
 

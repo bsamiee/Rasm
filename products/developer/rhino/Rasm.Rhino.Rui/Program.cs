@@ -17,7 +17,7 @@ internal static class Program {
                 .Match(Succ: static _ => [], Fail: RuiReason.Diagnostics);
     }
 
-    private sealed class PlugInContext(string[] references) : AssemblyLoadContext(nameof(PlugInContext), isCollectible: true) {
+    private sealed class PlugInContext(string[] references, bool collectible) : AssemblyLoadContext(nameof(PlugInContext), isCollectible: collectible) {
         private static readonly FrozenSet<string> s_shared =
             $"{AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")}".Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
                 .Where(static path => !path.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase))
@@ -38,20 +38,20 @@ internal static class Program {
                 .FirstOrDefault(static handle => handle != 0);
     }
 
-    public static int Main(string[] args) => Run(args, Console.Error);
+    public static int Main(string[] args) => Run(args, Console.Error, collectible: false);
 
-    internal static int Run(string[] args, TextWriter diagnostics) {
+    internal static int Run(string[] args, TextWriter diagnostics, bool collectible = true) {
         string origin = args is [var project, _, _, _] ? project : AppDomain.CurrentDomain.FriendlyName;
         (string Code, string Message)[] errors = args is [_, var plugIn, var rui, var references] && args.All(static path => Path.IsPathFullyQualified(path))
-            ? Generate(plugIn, rui, references)
+            ? Generate(plugIn, rui, references, collectible)
             : [(RuiReason.ArgumentsCode, RuiReason.ArgumentsMessage)];
         diagnostics.Write(string.Concat(errors.Select(error => $"{origin} : error {error.Code} : {error.Message}{diagnostics.NewLine}")));
         return errors.Length is 0 ? 0 : 1;
     }
 
-    private static (string Code, string Message)[] Generate(string plugIn, string rui, string references) {
+    private static (string Code, string Message)[] Generate(string plugIn, string rui, string references, bool collectible) {
         try {
-            PlugInContext context = new(File.ReadAllLines(references));
+            PlugInContext context = new(File.ReadAllLines(references), collectible);
             try {
                 using AssemblyLoadContext.ContextualReflectionScope scope = context.EnterContextualReflection();
                 Func<string, string, (string Code, string Message)[]> write = Writer.Write;
@@ -61,7 +61,7 @@ internal static class Program {
                     _ => [(RuiReason.UnloadableCode, $"{entry.Name} {RuiReason.UnloadableMessage}")],
                 };
             } finally {
-                context.Unload();
+                if (collectible) context.Unload();
             }
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException or BadImageFormatException
             or TypeLoadException or TypeInitializationException or MissingMemberException) {

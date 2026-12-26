@@ -138,7 +138,9 @@ function(target_metallib target)
     string(REGEX REPLACE "^.+$" CODEGEN codegen "${library_EMBEDDED_IN}")
     add_custom_command(
         OUTPUT "${output}"
-        COMMAND "${xcrun}" --sdk macosx metal "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" "$<${debug_info}:-frecord-sources>" ${air_files} -o "${output}"
+        COMMAND
+            "${node}" "${CMAKE_SOURCE_DIR}/products/developer/nx/metal/compile.node.ts" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}"
+            "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" "$<${debug_info}:-frecord-sources>" -- ${air_files}
         DEPENDS ${air_files} ${codegen}
         COMMAND_EXPAND_LISTS
         VERBATIM

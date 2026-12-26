@@ -210,6 +210,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
                         rowOf('build', {
                             weight: buildWeight(workflows),
                             cache: true,
+                            dependsOn: [`^${targetName('build')}`],
                             ...configurationsOf(workflows, ({ configure, folder, step }) => ({
                                 tree,
                                 steps: [step],

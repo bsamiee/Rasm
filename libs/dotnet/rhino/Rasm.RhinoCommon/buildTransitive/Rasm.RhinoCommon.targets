@@ -87,15 +87,12 @@
         <_IconTone Include="$(_IconDir)light.css" Color="$(RhinoIconColor)" Condition="'@(RhinoIcon)' != ''" />
         <_IconTone Include="$(_IconDir)dark.css" Color="$(RhinoIconDarkColor)" Condition="'@(RhinoIcon)' != ''" />
         <RhinoIcon Update="@(RhinoIcon)" Master="%(FullPath)" />
-        <_ThemedIcon Include="@(RhinoIcon->'$(_IconDir)%(Filename)%(Extension)')" Stylesheet="$(_IconDir)light.css" />
-        <_ThemedIcon Include="@(RhinoIcon->'$(_IconDir)%(Filename)_darkmode%(Extension)')" Stylesheet="$(_IconDir)dark.css" />
-        <_ResourceIcon Include="@(RhinoIcon->'$(_IconDir)icons/%(Filename)%(Extension)')" Stylesheet="$(_IconDir)light.css" />
-        <_ResourceIcon Include="@(RhinoIcon->'$(_IconDir)icons/%(Filename).dark%(Extension)')" Stylesheet="$(_IconDir)dark.css" />
-        <_ThemedIcon Include="@(_ResourceIcon)" />
-        <EmbeddedResource Include="@(_ThemedIcon)" Exclude="@(_ResourceIcon)" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
-        <EmbeddedResource Include="@(_ResourceIcon)" LogicalName="icons/%(Filename)%(Extension)" WithCulture="false" />
-        <FileWrites Include="@(_ThemedIcon);@(_IconTone)" />
-        <NxRuntimeInput Include="usvg --version" Condition="'@(_ThemedIcon)' != ''" />
+        <_PaintedIcon Include="@(RhinoIcon->'$(_IconDir)%(Filename)%(Extension)')" Stylesheet="$(_IconDir)light.css" ResourcePath="$(_IconDir)icons/%(Filename)%(Extension)" />
+        <_PaintedIcon Include="@(RhinoIcon->'$(_IconDir)%(Filename)_darkmode%(Extension)')" Stylesheet="$(_IconDir)dark.css" ResourcePath="$(_IconDir)icons/%(Filename).dark%(Extension)" />
+        <EmbeddedResource Include="@(_PaintedIcon)" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
+        <EmbeddedResource Include="@(_PaintedIcon->'%(ResourcePath)')" LogicalName="icons/%(Filename)%(Extension)" WithCulture="false" />
+        <FileWrites Include="@(_PaintedIcon);@(_PaintedIcon->'%(ResourcePath)');@(_IconTone)" />
+        <NxRuntimeInput Include="usvg --version" Condition="'@(_PaintedIcon)' != ''" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
@@ -115,8 +112,13 @@
         <WriteLinesToFile File="%(_IconTone.FullPath)" Lines="svg { color: %(_IconTone.Color) } $(_IconParts)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
-    <Target Name="PaintIcons" BeforeTargets="CoreCompile" DependsOnTargets="WriteIconTones" Condition="'@(_ThemedIcon)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="%(_ThemedIcon.Master);%(_ThemedIcon.Stylesheet)" Outputs="%(_ThemedIcon.FullPath)">
-        <Exec Command="usvg --stylesheet &quot;%(_ThemedIcon.Stylesheet)&quot; &quot;%(_ThemedIcon.Master)&quot; &quot;%(_ThemedIcon.FullPath)&quot;" LogStandardErrorAsError="true" />
+    <Target Name="PaintIcons" BeforeTargets="CoreCompile" DependsOnTargets="WriteIconTones" Condition="'@(_PaintedIcon)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(_PaintedIcon->'%(Master)');@(_IconTone)" Outputs="@(_PaintedIcon->'%(FullPath)')">
+        <Exec Condition="$([MSBuild]::IsOSUnixLike())" Command="printf '%s\0' @(_PaintedIcon->'&quot;%(Stylesheet)&quot; &quot;%(Master)&quot; &quot;%(FullPath)&quot;', ' ') | xargs -0 -n 3 -P $([System.Environment]::ProcessorCount) sh -c 'usvg --stylesheet &quot;$1&quot; &quot;$2&quot; &quot;$3&quot;' _" LogStandardErrorAsError="true" />
+        <Exec Condition="!$([MSBuild]::IsOSUnixLike())" Command="usvg --stylesheet &quot;%(_PaintedIcon.Stylesheet)&quot; &quot;%(_PaintedIcon.Master)&quot; &quot;%(_PaintedIcon.FullPath)&quot;" LogStandardErrorAsError="true" />
+    </Target>
+
+    <Target Name="StageResourceIcons" AfterTargets="PaintIcons" BeforeTargets="CoreCompile" DependsOnTargets="PaintIcons" Condition="'@(_PaintedIcon)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(_PaintedIcon->'%(FullPath)')" Outputs="@(_PaintedIcon->'%(ResourcePath)')">
+        <Copy SourceFiles="@(_PaintedIcon->'%(FullPath)')" DestinationFiles="@(_PaintedIcon->'%(ResourcePath)')" SkipUnchangedFiles="true" />
     </Target>
 
     <Target Name="EmbedPlugInMessages" BeforeTargets="AssignTargetPaths" Condition="'$(_IsRhinoPlugInOutput)' == 'true'">
@@ -341,8 +343,10 @@
             <_YakKeywordCandidate Include="guid:$(PlugInId.ToLowerInvariant())" Condition="'$(PlugInId)' != ''" />
             <_YakKeywordCandidate Include="@(YakKeyword)" Condition="'@(YakKeyword)' != ''" />
             <_YakKeywordCandidate Include="@(_YakKeywordFileLine)" Condition="'@(_YakKeywordFileLine)' != ''" />
+            <_YakDistinctKeyword Include="@(_YakKeywordCandidate->Distinct())" Condition="'@(_YakKeywordCandidate)' != ''" />
+            <_YakSortedKeyword Include="@(_YakDistinctKeyword)" Condition="'@(_YakDistinctKeyword->Count())' == '1'" />
         </ItemGroup>
-        <SortYakKeywords Keywords="@(_YakKeywordCandidate)" Condition="'@(_YakKeywordCandidate)' != ''">
+        <SortYakKeywords Keywords="@(_YakDistinctKeyword)" Condition="'@(_YakDistinctKeyword->Count())' &gt; '1'">
             <Output TaskParameter="Sorted" ItemName="_YakSortedKeyword" />
         </SortYakKeywords>
         <ItemGroup>
@@ -396,10 +400,13 @@
                     %(PlugInShell.References);%(PlugInShell.Resources);@(ReferencePath);@(AdditionalFiles);@(Analyzer);@(EditorConfigFiles);
                     $(ResolvedCodeAnalysisRuleSet);$(KeyOriginatorFile)"
             Outputs="%(PlugInShell.FullPath);%(PlugInShell.Symbols)">
+        <ItemGroup>
+            <_PlugInShellAnalyzer Include="@(Analyzer->WithMetadataValue('Filename', 'Rasm.RhinoCommon.Shells'))" />
+        </ItemGroup>
         <Csc
             AdditionalFiles="@(AdditionalFiles)"
             AnalyzerConfigFiles="@(EditorConfigFiles)"
-            Analyzers="@(Analyzer)"
+            Analyzers="@(_PlugInShellAnalyzer)"
             CheckForOverflowUnderflow="$(CheckForOverflowUnderflow)"
             ChecksumAlgorithm="$(ChecksumAlgorithm)"
             CodeAnalysisRuleSet="$(ResolvedCodeAnalysisRuleSet)"
@@ -429,6 +436,7 @@
             References="@(ReferencePath);%(PlugInShell.References)"
             Resources="%(PlugInShell.Resources)"
             RuntimeMetadataVersion="$(RuntimeMetadataVersion)"
+            SharedCompilationId="$(SharedCompilationId)"
             SkipAnalyzers="$(_SkipAnalyzers)"
             Sources="%(PlugInShell.Sources);$(TargetFrameworkMonikerAssemblyAttributesPath)"
             SubsystemVersion="$(SubsystemVersion)"

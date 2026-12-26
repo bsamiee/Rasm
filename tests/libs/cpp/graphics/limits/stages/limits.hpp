@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "subject.hpp"
@@ -50,5 +51,13 @@ auto listed(const Subject& subject, const std::vector<std::byte>& record, const 
 // --- [VERDICTS]
 
 auto outliers(std::span<const float> lanes, std::span<const Property> properties) -> std::vector<Outlier>;
+
+// --- [LAWS]
+
+auto expect_bounded_at_limits(const Subject& subject) -> void;
+
+auto expect_return_past_limits(const Subject& subject) -> void;
+
+auto subject(std::string_view name) -> const Subject&;
 
 }

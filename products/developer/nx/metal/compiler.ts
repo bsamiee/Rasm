@@ -31,6 +31,8 @@ const dependencies = (root: string, rule: string) =>
 const MetalCompiler = Effect.fnUntraced(function* (root: string, stated?: string) {
     const fs = yield* FileSystem.FileSystem;
     const { seat, remember } = yield* ContentStore(root);
+    const prefixes = Array.dedupe([`${realpathSync(root)}/`, `${root}/`]).toSorted((left, right) => right.length - left.length);
+    const normalize = (word: string) => prefixes.reduce((held, prefix) => held.replaceAll(prefix, ''), word).replace(/(?<=.)\/$/v, '');
     const xcrun = (words: Array.NonEmptyReadonlyArray<string>, options?: Parameters<typeof runProcess<never, never>>[1]) => runProcess(['nice', 'xcrun', '--sdk', 'macosx', ...words], { cwd: root, accepts: ({ status }) => status._tag === 'Exited', ...options });
     const queried = Effect.map(
         Effect.forEach([['--show-sdk-build-version'], ['metal', '--version']] as const, (words) => xcrun(words)),
@@ -51,17 +53,23 @@ const MetalCompiler = Effect.fnUntraced(function* (root: string, stated?: string
     });
     const compiling = (mode: readonly string[], modules: (options: readonly string[]) => Effect.Effect<readonly string[], Effect.Error<ReturnType<typeof textures>>, Effect.Services<ReturnType<typeof textures>>>) =>
         Effect.fnUntraced(function* (unit: string, words: readonly string[]) {
-            const [searched, options] = Array.partition(
-                words.map((word) => word.replace(`${root}/`, '').replace(/(?<=.)\/$/v, '')),
-                (word) => (SEARCH.test(word) ? Result.succeed(word) : Result.fail(word)),
-            );
+            const [searched, options] = Array.partition(words.map(normalize), (word) => (SEARCH.test(word) ? Result.succeed(word) : Result.fail(word)));
             const search = Array.dedupe(searched);
             const source = unit.endsWith('.metal') ? [unit] : ['-include', unit, '-x', 'metal', '/dev/null'];
             return yield* remember(hashObject([toolchain, mode, options.toSorted(), search, unit]), (output) =>
                 Effect.flatMap(modules(options), (loaded) => invoke([...options, ...search, ...loaded, ...mode, ...source], output)).pipe(Effect.map((made) => ({ ...made, files: Option.filter(made.files, (files) => files.includes(located(root, unit))) }))),
             );
         });
-    return { xcrun, seat, remember, compile: compiling(['-fno-finite-loops', '-gline-tables-only', '-frecord-sources', '-c'], textures), analyze: compiling(ANALYSIS, () => Effect.succeed([])) };
+    const link = Effect.fnUntraced(function* (inputs: readonly string[], words: readonly string[]) {
+        const flags = words.filter(String.isNonEmpty).toSorted();
+        const digests = inputs.map(hashFile);
+        return yield* remember(hashObject([toolchain, 'link', flags, digests]), (output) =>
+            seat(Effect.all([Clock.currentTimeMillis, xcrun(['metal', ...flags, ...inputs, '-o', output])])).pipe(
+                Effect.map(([started, ended]) => ({ started, text: ended.stderr, failed: !ended.hasExitCode(0), files: ended.hasExitCode(0) && inputs.every((file, index) => digests[index] !== null && hashFile(file) === digests[index]) ? Option.some([]) : Option.none() })),
+            ),
+        );
+    });
+    return { xcrun, seat, remember, link, compile: compiling(['-fno-finite-loops', '-gline-tables-only', '-frecord-sources', '-c'], textures), analyze: compiling(ANALYSIS, () => Effect.succeed([])) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

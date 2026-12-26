@@ -15,18 +15,20 @@ file(GLOB stages CONFIGURE_DEPENDS "${materials}/*/stages.metal")
 
 # --- [SUPPORT] --------------------------------------------------------------------------
 
-add_library(rasm-stage-limits STATIC limits.cpp)
+add_library(rasm-stage-limits STATIC limits.cpp laws.cpp)
 target_sources(rasm-stage-limits PUBLIC FILE_SET HEADERS FILES limits.hpp subject.hpp)
+target_link_libraries(rasm-stage-limits PRIVATE rasm-test-catch2)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
+set(stage_pch_owner "")
 foreach(source IN LISTS stages)
     cmake_path(GET source PARENT_PATH folder)
     cmake_path(GET folder FILENAME family)
     set(tests rasm-${family}-limits-tests)
     set(listing "${CMAKE_CURRENT_BINARY_DIR}/${family}.json")
     set(rows "${CMAKE_CURRENT_BINARY_DIR}/${family}.inc")
-    set(cases "${CMAKE_CURRENT_BINARY_DIR}/${family}_cases.inc")
+    set(cases "${CMAKE_CURRENT_BINARY_DIR}/${family}_cases.cpp")
     add_custom_command(
         OUTPUT "${rows}" "${cases}"
         BYPRODUCTS "${listing}"
@@ -37,9 +39,17 @@ foreach(source IN LISTS stages)
         CODEGEN
         VERBATIM
     )
-    add_executable(${tests} stages_test.cpp "${cases}")
-    target_compile_definitions(${tests} PRIVATE "CASES=\"${cases}\"")
+    add_executable(${tests} "${cases}")
     target_link_libraries(${tests} PRIVATE rasm-stage-limits rasm-shading)
     target_metal_sources(${tests} SOURCES stages.cpp INCLUDES "${libraries}" "${CMAKE_CURRENT_SOURCE_DIR}" DEFINITIONS "STAGES=\"${source}\"" "ROWS=\"${rows}\"" DEPENDS "${rows}")
     catch2_suite(${tests} TIMEOUT 300)
+    if(NOT CMAKE_DISABLE_PRECOMPILE_HEADERS)
+        set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/${tests}/stages.ii" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+        if(NOT stage_pch_owner)
+            target_precompile_headers(${tests} PRIVATE <catch2/catch_test_macros.hpp>)
+            set(stage_pch_owner ${tests})
+        else()
+            target_precompile_headers(${tests} REUSE_FROM ${stage_pch_owner})
+        endif()
+    endif()
 endforeach()

@@ -11,15 +11,72 @@ namespace Taraz.CSharp.Declarations;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ShadowedNameRule() : CompilationStartAnalyzer(Descriptors.ShadowedName) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => [
-            new AnalyzerAction.Syntax([SyntaxKind.QualifiedName, SyntaxKind.SimpleMemberAccessExpression, SyntaxKind.AliasQualifiedName], static (node, analysis)
+    private sealed class ScopeCache(CompilationStart host) {
+        private readonly ImmutableHashSet<string> _assemblyNames = CollectAssemblyNames(host.Compilation.Assembly);
+        private readonly ConcurrentDictionary<SyntaxTree, ImmutableHashSet<string>> _treeNames = new();
+        private readonly ConcurrentDictionary<SyntaxNode, ImmutableHashSet<INamespaceOrTypeSymbol>> _imports = new();
+
+        internal bool MayShadow(SyntaxTree tree, string name, CancellationToken token)
+            => _assemblyNames.Contains(name) || _treeNames.GetOrAdd(tree, source => CollectTreeNames(source, token)).Contains(name);
+
+        internal bool IsImported(SyntaxNode use, INamespaceOrTypeSymbol owner, SemanticModel model, CancellationToken token)
+            => _imports.GetOrAdd(
+                use.Ancestors().FirstOrDefault(static ancestor => ancestor is BaseNamespaceDeclarationSyntax) ?? use.SyntaxTree.GetRoot(token),
+                _ => [
+                    with(DeclarationComparer.s_shared),
+                    .. model.GetImportScopes(use.SpanStart, token).SelectMany(static scope => scope.Imports).Select(static import => import.NamespaceOrType),
+                ]).Contains(owner);
+
+        private static ImmutableHashSet<string> CollectAssemblyNames(IAssemblySymbol assembly)
+            => [
+                with(StringComparer.Ordinal),
+                "value", "field",
+                .. TraverseBreadthFirst<INamespaceOrTypeSymbol>([assembly.GlobalNamespace], static container => container switch {
+                    INamespaceSymbol space => space.GetMembers(),
+                    INamedTypeSymbol type => type.GetTypeMembers(),
+                    _ => [],
+                }, DeclarationComparer.s_shared).OfType<INamedTypeSymbol>().SelectMany(static type => (IEnumerable<string>)[
+                    type.Name,
+                    .. type.TypeParameters.Select(static parameter => parameter.Name),
+                    .. type.GetMembers().SelectMany(static member => member is IMethodSymbol method
+                        ? method.TypeParameters.Select(static parameter => parameter.Name).Prepend(member.Name)
+                        : [member.Name]),
+                ]),
+            ];
+
+        private static ImmutableHashSet<string> CollectTreeNames(SyntaxTree tree, CancellationToken token)
+            => [
+                with(StringComparer.Ordinal),
+                .. tree.GetRoot(token).DescendantNodes().Select(static node => node switch {
+                    ParameterSyntax parameter => parameter.Identifier.ValueText,
+                    VariableDeclaratorSyntax variable => variable.Identifier.ValueText,
+                    SingleVariableDesignationSyntax designation => designation.Identifier.ValueText,
+                    ForEachStatementSyntax loop => loop.Identifier.ValueText,
+                    CatchDeclarationSyntax caught => caught.Identifier.ValueText,
+                    LocalFunctionStatementSyntax local => local.Identifier.ValueText,
+                    TypeParameterSyntax parameter => parameter.Identifier.ValueText,
+                    FromClauseSyntax from => from.Identifier.ValueText,
+                    LetClauseSyntax let => let.Identifier.ValueText,
+                    JoinClauseSyntax join => join.Identifier.ValueText,
+                    JoinIntoClauseSyntax into => into.Identifier.ValueText,
+                    QueryContinuationSyntax continuation => continuation.Identifier.ValueText,
+                    _ => null,
+                }).OfType<string>(),
+            ];
+    }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        ScopeCache scopes = host.Table(static start => new ScopeCache(start));
+        return [
+            new AnalyzerAction.Syntax([SyntaxKind.QualifiedName, SyntaxKind.SimpleMemberAccessExpression, SyntaxKind.AliasQualifiedName], (node, analysis)
                 => node is ExpressionSyntax use && Split(use) is (var qualifier, { } name)
+                    && scopes.MayShadow(use.SyntaxTree, name.Identifier.ValueText, analysis.CancellationToken)
                     && !use.AncestorsAndSelf().Any(static part => part is UsingDirectiveSyntax || (part.Parent is BaseNamespaceDeclarationSyntax declaration && declaration.Name == part))
-                    && HidingSymbol(use, qualifier, name, analysis.SemanticModel, analysis.CancellationToken) is { } symbol
+                    && HidingSymbol(use, qualifier, name, scopes, analysis.SemanticModel, analysis.CancellationToken) is { } symbol
                         ? [Diagnostic.Create(Descriptors.ShadowedName, use.GetLocation(), use, symbol.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat))]
                         : []),
         ];
+    }
 
     private static (ExpressionSyntax? Qualifier, SimpleNameSyntax? Name) Split(ExpressionSyntax use)
         => use switch {
@@ -29,14 +86,18 @@ public sealed class ShadowedNameRule() : CompilationStartAnalyzer(Descriptors.Sh
             _ => (null, null),
         };
 
-    private static ISymbol? HidingSymbol(ExpressionSyntax use, ExpressionSyntax? qualifier, SimpleNameSyntax name, SemanticModel model, CancellationToken token)
+    private static ISymbol? HidingSymbol(ExpressionSyntax use, ExpressionSyntax? qualifier, SimpleNameSyntax name, ScopeCache scopes, SemanticModel model, CancellationToken token)
         => Iterate(qualifier, static part => Split(part).Qualifier).LastOrDefault() is var root
         && root is null or (TypeSyntax and not AliasQualifiedNameSyntax { Alias.Identifier.RawKind: not (int)SyntaxKind.GlobalKeyword })
         && (qualifier is null ? null : model.GetSymbolInfo(qualifier, token).Symbol) is var owner && (qualifier is null || owner is INamespaceOrTypeSymbol)
         && model.GetSymbolInfo(name, token).Symbol is { } target && !IsInSource(target)
-        && (owner is null ? target is INamespaceOrTypeSymbol : target is not INamespaceSymbol
-            && (model.GetImportScopes(use.SpanStart, token).Any(scope => scope.Imports.Any(import => IsSame(import.NamespaceOrType, owner)))
-                || (owner is INamespaceSymbol && ContainingSymbols(model.GetEnclosingSymbol(use.SpanStart, token)).Any(container => IsSame(container, owner)))))
+        && (owner switch {
+            null => target is INamespaceOrTypeSymbol,
+            INamespaceOrTypeSymbol container => target is not INamespaceSymbol
+                && (scopes.IsImported(use, container, model, token)
+                    || (container is INamespaceSymbol && ContainingSymbols(model.GetEnclosingSymbol(use.SpanStart, token)).Any(enclosing => IsSame(enclosing, container)))),
+            _ => false,
+        })
         && (root is not IdentifierNameSyntax identifier || model.GetAliasInfo(identifier, token) is null)
             ? (SyntaxFacts.IsInNamespaceOrTypeContext(use)
                 ? model.LookupNamespacesAndTypes(use.SpanStart, name: name.Identifier.ValueText)
