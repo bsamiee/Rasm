@@ -1,1 +1,6 @@
-{ "name": "orchestration", "description": "Upstream integration, Antigravity CLI tasks and council reviews across models", "author": { "name": "Bardia Samiee" }, "interface": { "displayName": "Orchestration", "shortDescription": "Upstream integration, Antigravity tasks and council reviews", "brandColor": "#090909" } }
+{
+    "name": "orchestration",
+    "description": "Project development and rebuilds, upstream integration, Antigravity CLI tasks and council reviews across models",
+    "author": { "name": "Bardia Samiee" },
+    "interface": { "displayName": "Orchestration", "shortDescription": "Projects, upstream integration, Antigravity and council reviews", "brandColor": "#090909" }
+}
