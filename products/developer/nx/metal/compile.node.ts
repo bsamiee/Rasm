@@ -1,8 +1,8 @@
-import { constants, copyFile } from 'node:fs/promises';
 import { basename, dirname, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { NxError } from '@rasm/nx/errors';
 import { NxRuntime } from '@rasm/nx/runtime';
+import { cloneFile } from '@rasm/process/clone-file.node';
 import { Clock, Console, Effect, FileSystem, Record } from 'effect';
 import { MetalCompiler } from '#/compiler';
 
@@ -29,7 +29,7 @@ process.exitCode = await NxRuntime(
             const directory = dirname(output);
             yield* fs.makeDirectory(directory, { recursive: true });
             const staged = resolve(yield* fs.makeTempDirectoryScoped({ directory }), basename(output));
-            yield* !linking && words.includes(STRIP) ? xcrun(['metal-opt', STRIP, at, '-o', staged], { accepts: (result) => result.hasExitCode(0) }) : Effect.tryPromise({ try: () => copyFile(at, staged, constants.COPYFILE_FICLONE), catch: (cause) => NxError.of({ _tag: 'Refused' }, output, cause) });
+            yield* !linking && words.includes(STRIP) ? xcrun(['metal-opt', STRIP, at, '-o', staged], { accepts: (result) => result.hasExitCode(0) }) : cloneFile(at, staged).pipe(Effect.mapError((cause) => NxError.of({ _tag: 'Refused' }, output, cause)));
             const now = (yield* Clock.currentTimeMillis) / 1000;
             yield* fs.utimes(staged, now, now);
             const read = Record.keys(files).map((file) => makePath(resolve(root, file)));

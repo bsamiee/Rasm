@@ -93,14 +93,14 @@ const buildExecutor = executor.batch(
                             Option.match(decodeOutcome(line), {
                                 onNone: () => Ref.update(rows, Chunk.append({ line, ended: [], success: false })),
                                 onSome: ({ project, ...outcome }) => {
-                                    const ended = group.filter(({ file: projectFile }) => relative(projectFile, project) === '' && (outcome.success || String.isNonEmpty(outcome.terminalOutput)));
+                                    const ended = group.filter((member) => relative(member.file, project) === '' && (outcome.success || String.isNonEmpty(outcome.terminalOutput)));
                                     return Effect.andThen(
                                         Ref.update(rows, Chunk.append({ line: '', ended, success: outcome.success })),
                                         Effect.forEach(ended, ({ result }) => Deferred.succeed(result, Option.some(outcome)), { discard: true }),
                                     );
                                 },
                             });
-                        const execution = yield* runProcess(command, { cwd: root, env: MsbuildAnalyzer.environment, accepts: Function.constTrue, onLine: (line, from) => (from === 'stderr' ? attribute(line) : Effect.void) });
+                        const execution = yield* runProcess(command, { cwd: root, env: { ...MsbuildAnalyzer.environment, TMPDIR: yield* fs.makeTempDirectoryScoped() }, accepts: Function.constTrue, onLine: (line, from) => (from === 'stderr' ? attribute(line) : Effect.void) });
                         const { stdout } = execution;
                         const read = Chunk.toReadonlyArray(yield* Ref.get(rows));
                         const succeeded = execution.hasExitCode(0);

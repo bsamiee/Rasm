@@ -17,7 +17,7 @@ const Reply = Schema.Struct({
         Schema.Struct({
             attachmentsDir: Schema.String,
             seedFlag: Schema.NonEmptyString,
-            ...Struct.Record(['reports', 'triggers', 'globs'], Schema.Array(Schema.String)),
+            ...Struct.Record(['cacheDirs', 'reports', 'triggers', 'globs'], Schema.Array(Schema.String)),
             hasProjects: Schema.Boolean,
             projects: Schema.Array(
                 Schema.Struct({ ...Struct.Record(['name', 'dir'], Schema.String), maxWorkers: Schema.Int, ...Struct.Record(['loaded', 'setup', 'outputs', 'providers'], Schema.Array(Schema.String)), benchmark: Schema.Struct({ ...FilePatterns.fields, provider: Schema.optionalKey(Schema.String) }), test: FilePatterns }),
@@ -92,7 +92,7 @@ const plugin = Plugin({
                                                   home: substitute(project.home),
                                                   folders: NxWorkspace.ancestors(posix.join(root, 'package.json')),
                                                   setup: project.setup.map(substitute).filter((setupFile) => existsSync(join(workspaceRoot, setupFile))),
-                                                  written: project.outputs.map(substitute),
+                                                  outputs: project.outputs.map(substitute),
                                               };
                                           }),
                                       ),
@@ -130,11 +130,11 @@ const plugin = Plugin({
                                   const pools = Record.toEntries(Array.groupBy(group, ({ providers }): string => (providers.length > 0 ? 'browser' : 'node'))).flatMap(([pool, poolProjects]) => {
                                       const names = new Set(poolProjects.map(Struct.get('name')));
                                       const run = tests.filter((patterns) => names.has(patterns.name) && patterns.included.length > 0 && (patterns.files.length > 0 || (benchPatterns.length === 0 && Option.isNone(benchExecutor))));
-                                      return run.length > 0 ? [{ pool, poolProjects, projects: Array.dedupe(run.map(Struct.get('name'))), files: new Set(run.flatMap(Struct.get('files'))) }] : [];
+                                      return run.length > 0 ? [{ pool, poolProjects, projectNames: Array.dedupe(run.map(Struct.get('name'))), files: new Set(run.flatMap(Struct.get('files'))) }] : [];
                                   });
                                   const buildDeps = implicitDependencies.length > 0 ? [{ projects: implicitDependencies, target: targetName('build') }] : [];
                                   const targets = [
-                                      ...pools.map(({ pool, poolProjects, projects: projectNames, files }) => {
+                                      ...pools.map(({ pool, poolProjects, projectNames, files }) => {
                                           const hasMixedPools = pools.length > 1;
                                           const providers = Array.dedupe(poolProjects.flatMap(Struct.get('providers')));
                                           const stepOptions = step(projectNames, hasMixedPools && output !== undefined ? posix.join(output, pool) : output);
@@ -202,10 +202,7 @@ const plugin = Plugin({
                                           ...nodes,
                                           [owner]: {
                                               ...nodes[owner],
-                                              clean: {
-                                                  cacheCommands: [{ command: Array.make('vitest', '--clearCache', '--config', posix.basename(file)), cwd: folder }],
-                                                  metadata: { description: `Under configuration cache, empties every Vitest cache of ${file}`, help: Plugin.help(`${commands().exec} vitest --help`, '--clearCache') },
-                                              },
+                                              clean: { cachePatterns: Array.dedupe(suite.cacheDirs.map(relativize).filter((path) => path !== '.' && NxWorkspace.isContained(path))).map(escapeGlob), metadata: { description: `Under configuration cache, empties every Vitest and Vite cache of ${file}` } },
                                           },
                                       }),
                                   }),
@@ -213,7 +210,7 @@ const plugin = Plugin({
                                   sources: [...config.sources, ...projectNodes.flatMap(Struct.get('tsconfigs')).map(escapeGlob)],
                                   listings,
                                   folders: [...NxWorkspace.ancestors(file), ...projects.flatMap(Struct.get('folders'))],
-                                  environment: ['NODE_ENV', 'ARTIFACTS_DIR', ...(projects.some(({ providers }) => providers.length > 0) ? ['CI'] : [])],
+                                  environment: ['NODE_ENV', 'ARTIFACTS_DIR', 'CACHE_DIR', 'VITEST_FS_MODULE_CACHE_PATH', ...(projects.some(({ providers }) => providers.length > 0) ? ['CI'] : [])],
                               };
                           }),
                       });

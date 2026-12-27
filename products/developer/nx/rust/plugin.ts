@@ -87,11 +87,11 @@ const plugin = Plugin({
         const relativize = (path: string) => Option.getOrElse(Option.liftPredicate(NxWorkspace.relativize(realRoot, path), NxWorkspace.isContained), () => context.relativize(path));
 
         const inferWorkspace = Effect.fnUntraced(function* (file: string, described: string) {
-            const { workspace_root, target_directory, metadata, packages } = yield* NxWorkspace.decode(Metadata, file)(described);
-            const cwd = relativize(workspace_root);
+            const workspace = yield* NxWorkspace.decode(Metadata, file)(described);
+            const cwd = relativize(workspace.workspace_root);
             const manifest = posix.join(cwd, MANIFEST);
-            const targetDir = relativize(target_directory);
-            const crates = packages.map(({ manifest_path, metadata: packageMetadata, targets, dependencies, readme, ...pkg }) => {
+            const targetDir = relativize(workspace.target_directory);
+            const crates = workspace.packages.map(({ manifest_path, metadata, targets, dependencies, readme, ...pkg }) => {
                 const manifestPath = relativize(manifest_path);
                 const root = NxWorkspace.normalizeRoot(posix.dirname(manifestPath));
                 const grouped = Array.groupBy(targets, ({ kind: [kind] }) => (NAMED_KINDS.has(kind) ? kind : 'lib'));
@@ -102,8 +102,8 @@ const plugin = Plugin({
                     root,
                     targetsOf,
                     artifactTargets: targetsOf('lib', 'bin').filter((target) => Array.difference(target.crate_types, INTERMEDIATES).length > 0),
-                    nx: packageMetadata?.nx ?? { implicitDependencies: [], tags: [], platforms: [], targets: {} },
-                    sheared: packageMetadata?.['cargo-shear'] !== undefined,
+                    nx: metadata?.nx ?? { implicitDependencies: [], tags: [], platforms: [], targets: {} },
+                    sheared: metadata?.['cargo-shear'] !== undefined,
                     dependencies: new Set(dependencies.map(Struct.get('name'))),
                     pathDependencies: dependencies.flatMap(({ path }) => Array.fromNullishOr(path).map(relativize)),
                     normalizable: dependencies.every(({ kind, req, source }) => kind === 'dev' || req !== '*' || source?.startsWith('git+') === false),
@@ -135,7 +135,7 @@ const plugin = Plugin({
             const lockFiles = [lockfile].filter(NxWorkspace.isContained);
             const hasDigests = unified && NxWorkspace.isContained(targetDir) && lockFiles.length > 0 && (isProject(cwd) || roots.includes(cwd));
             const identity = (folder: string, features: 'product' | 'development') => (hasDigests ? [{ dependentTasksOutputFiles: posix.join(escapeGlob(resolveDir), escapeGlob(folder), features) }] : []);
-            const libraries = metadata?.dylint?.libraries ?? [];
+            const libraries = workspace.metadata?.dylint?.libraries ?? [];
             const dylint = libraries.length > 0 && process.platform !== 'win32';
             const [libraryFolders, gitLibraries] = Array.partition(dylint ? libraries : [], (row) => ('path' in row ? Result.succeed(NxWorkspace.normalizeRoot(posix.join(cwd, row.path))) : Result.fail(posix.basename(row.pattern))));
             const localLibraries = yield* Effect.forEach(
@@ -170,7 +170,7 @@ const plugin = Plugin({
                 roots,
                 crates.flatMap(({ root, pathDependencies }) => pathDependencies.map((path) => [root, path] as const)),
             );
-            const sheared = metadata?.['cargo-shear'] !== undefined || crates.some(Struct.get('sheared'));
+            const sheared = workspace.metadata?.['cargo-shear'] !== undefined || crates.some(Struct.get('sheared'));
             const targetDirs = [targetDir].filter(NxWorkspace.isContained);
             const dependsOnDigest = hasDigests ? { dependsOn: [{ projects: [NxWorkspace.projectSelector(cwd)], target: context.targetName('resolve') }] } : {};
             const cargoTarget = (help: string, cargoOptions: (typeof cargoExecutor)['options']['Encoded'], extra: Partial<TargetConfiguration> = {}): TargetConfiguration => ({
@@ -195,7 +195,7 @@ const plugin = Plugin({
                 metadata: { help: Plugin.help('cargo shear --help', '--expand') },
             });
             const dylintInputs = dylint ? [...localLibraries.flatMap(Struct.get('inputs')), ...filesets(workspaceConfig(CONFIGS.dylint)), { env: 'DYLINT_LIBRARY_PATH' }, { env: 'DYLINT_RUSTFLAGS' }, { runtime: 'cargo dylint --version' }] : [];
-            const cleaning = (scope: readonly string[]) => ({ cwd, commands: [Array.make('cargo', 'clean', ...scope)], parallelism: false, metadata: { help: Plugin.help('cargo clean --help', '--dry-run') } });
+            const cleaning = (scope: readonly string[]) => ({ cwd, cacheCommands: [Array.make('cargo', 'clean', ...scope)], parallelism: false, metadata: { help: Plugin.help('cargo clean --help', '--dry-run') } });
             const upgrades = Array.map(Array.make(Array.make('cargo', 'upgrade', '--incompatible', 'allow', '--ignore-rust-version', '--recursive=false'), Array.make('cargo', 'update')), (apply) => ({ apply, preview: Array.append(apply, '--dry-run') }));
             const workspaceTargets: readonly Plugin['TargetRow'][] = [
                 ...(sheared
@@ -237,7 +237,7 @@ const plugin = Plugin({
                 const docFlags = flagsOf('doc');
                 const lintTargets = [...defaultTargetFlags, ...testFlags, ...benchFlags];
                 const benchmarks = targetsOf('bench').map((target) => ({ name: target.name, profile: Option.getOrElse(decodeProfile(target.name), () => 'timing' as const) }));
-                const usesHarness = benchmarks.some(({ profile: harness }) => harness !== 'timing') || crate.dependencies.has('criterion');
+                const usesHarness = benchmarks.some((benchmark) => benchmark.profile !== 'timing') || crate.dependencies.has('criterion');
                 const installable = versioned && targetsOf('bin').length > 0;
                 const releaseProfile = nx.releaseProfile ?? (installable && 'dist' in profile ? 'dist' : 'release');
                 const reachableRoots = new Set(graph.reachable([root]));
@@ -322,7 +322,7 @@ const plugin = Plugin({
                                         inputs: benchInputs,
                                         ...dependsOnDigest,
                                         options: { cwd, package: name, targets: benchmarks, outputPath: context.resolveOutput(options.benchmarkPath ?? posix.join(targetDir, 'bench', '{projectName}'), root, projectName) },
-                                        configurations: Record.fromIterableWith(benchmarks, ({ profile: mode }) => [mode, { profile: mode }]),
+                                        configurations: Record.fromIterableWith(benchmarks, (benchmark) => [benchmark.profile, { profile: benchmark.profile }]),
                                     })
                                   : { verb: 'bench', target: cargoTarget('bench', { ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { parallelism: false, inputs: benchInputs }) },
                           ]),
@@ -420,9 +420,7 @@ const plugin = Plugin({
                     : runProcess(['cargo', 'metadata', '--no-deps', '--format-version', '1'], { cwd: join(workspaceRoot, posix.dirname(file)) }).pipe(
                           Effect.asSome,
                           Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-                          Effect.flatMap((described) =>
-                              Option.match(described, { onNone: () => Effect.succeed<Inference>({ manifest: file, manifests: missed, result: { warnings: [`no project from any ${MANIFEST}: no cargo on PATH`] } }), onSome: ({ stdout }) => Effect.map(inferWorkspace(file, stdout), (owner): Inference => owner) }),
-                          ),
+                          Effect.flatMap((described) => Option.match(described, { onNone: () => Effect.succeed<Inference>({ manifest: file, manifests: missed, result: { warnings: [`no project from any ${MANIFEST}: no cargo on PATH`] } }), onSome: ({ stdout }) => inferWorkspace(file, stdout) })),
                           Effect.result,
                           Effect.map((owner) => new Map([...ownersByManifest, ...[file, ...Result.match(owner, { onFailure: Array.empty<string>, onSuccess: Struct.get('manifests') })].map((manifestFile) => [manifestFile, owner] as const)])),
                       ),

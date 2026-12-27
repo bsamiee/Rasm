@@ -31,7 +31,8 @@ const plugin = Plugin({
     technology: 'playwright',
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: (_missed, context) => {
-        const { options, workspaceRoot, commands, nxExecutor, targetName, isProject, relativize, readProjectSettings, resolveOutput, browserInputs } = context;
+        const { options, workspaceRoot, configFiles, commands, nxExecutor, targetName, isProject, relativize, readProjectSettings, resolveOutput, browserInputs } = context;
+        const primaryCacheOwner = configFiles.toSorted().find((file) => isProject(posix.dirname(file)));
         return (file: string) => {
             const home = posix.dirname(file);
             return isProject(home)
@@ -70,7 +71,7 @@ const plugin = Plugin({
                           return suites.filter(({ name }) => names.has(name));
                       };
                       const packClosure = new Set(reach(packSuites).map(Struct.get('name')));
-                      const testSuites = packSuites.length > 0 ? suites.filter(({ name, default: selectable, files }) => selectable && files.length > 0 && !packClosure.has(name)) : suites;
+                      const testSuites = packSuites.length > 0 ? suites.filter((suite) => suite.default && suite.files.length > 0 && !packClosure.has(suite.name)) : suites;
                       const hasVitest = [home, ...(NxWorkspace.dependencyNames(sections).includes('vitest') ? NxWorkspace.ancestors(home) : [])].some((dir) => Plugin.hasConfig(join(workspaceRoot, dir), 'vitest'));
                       const dependsOn = [...config.dependsOn, `^${targetName('build')}`, ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, servers) => ({ projects: Array.dedupe(servers.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const }))];
                       const envInputs = [...Array.difference(resolved.environment, ['CI', 'GITHUB_ACTIONS']), ...(resolved.hasWebServer ? ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'NODE_EXTRA_CA_CERTS'] : [])].map((name) => ({ env: name }));
@@ -130,14 +131,17 @@ const plugin = Plugin({
                           projects: {
                               [home]: {
                                   targets,
-                                  clean: {
-                                      cacheCommands: [{ command: Array.make('playwright', 'clear-cache'), cwd: home }],
-                                      metadata: { description: 'Under configuration cache, empties the Playwright transform cache every config shares', help: Plugin.help(`${commands().exec} playwright clear-cache --help`, '--config', '<file>') },
-                                  },
+                                  ...(file === primaryCacheOwner && {
+                                      clean: {
+                                          cacheCommands: [{ command: Array.make('playwright', 'clear-cache'), cwd: home }],
+                                          metadata: { description: 'Under configuration cache, empties the Playwright transform cache every config shares', help: Plugin.help(`${commands().exec} playwright clear-cache --help`, '--config', '<file>') },
+                                      },
+                                  }),
                               },
                           },
                           sources: config.sources,
-                          listings: [...suiteGlobs, Plugin.configFile('vitest')],
+                          folders: configFiles.map(posix.dirname),
+                          listings: [...suiteGlobs, Plugin.configFile('playwright'), Plugin.configFile('vitest')],
                           installed: config.installed,
                           environment: resolved.environment,
                           warnings: unparsed.flatMap((line) => (NX_COMMAND.test(line) ? [`${file}: webServer command "${line}" names no Nx task, so ${targetName('test')} waits for none`] : [])),

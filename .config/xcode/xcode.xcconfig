@@ -7,11 +7,11 @@ MACOSX_DEPLOYMENT_TARGET = 27.0
 
 CLANG_MODULES_PRUNE_AFTER = 172800
 COMPILATION_CACHE_CAS_PATH = $(CCHROOT)/CompilationCache.noindex
-COMPILATION_CACHE_ENABLE_CACHING = YES
+COMPILATION_CACHE_ENABLE_CACHING = NO
 SWIFT_ENABLE_PREFIX_MAPPING = YES
 SWIFT_ENABLE_PROJECT_PREFIX_MAPPING = YES
-SWIFT_OTHER_PREFIX_MAPPINGS = $(WORKSPACE_DIR:dir:standardizepath:dir:standardizepath)=/^checkout $(OBJROOT)=/^objroot $(BUILD_DIR:dir:standardizepath:dir:standardizepath:dir:standardizepath)/SourcePackages=/^packages
-OTHER_SWIFT_FLAGS = $(inherited) -debug-prefix-map "/^toolchain=$(TOOLCHAIN_DIR)"
+SWIFT_OTHER_PREFIX_MAPPINGS = $(WORKSPACE_DIR:dir:standardizepath:dir:standardizepath)=/^checkout $(OBJROOT)=/^objroot $(HOME)/Library/Caches/swift/SourcePackages=/^packages
+OTHER_SWIFT_FLAGS = $(inherited) -debug-prefix-map "$(TOOLCHAIN_DIR)=/^toolchain"
 
 // --- [COMPILATION] ---------------------------------------------------------------------
 

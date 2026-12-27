@@ -14,7 +14,7 @@ const signal = ({ httpServer }: ViteDevServer | PreviewServer): void => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const nxTask = ({ inputs = [], outputs = [], readySignal = false }: { readonly inputs?: readonly NonNullable<TargetConfiguration['inputs']>[number][] | undefined; readonly outputs?: readonly string[] | undefined; readonly readySignal?: boolean | undefined }): Plugin => ({
-    name: '@rasm/vite/nx-task',
+    name: 'vite/nx-task',
     api: { nx: { inputs, outputs, readySignal } },
     ...(readySignal && { configureServer: signal, configurePreviewServer: signal }),
 });

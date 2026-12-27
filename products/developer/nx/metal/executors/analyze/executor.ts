@@ -61,7 +61,7 @@ const gathered = (shaders: readonly { readonly unit: string; readonly findings: 
         .map(({ text, unit, stopped }) => `${text}stops ${stopped > 1 ? `${stopped} files` : unit}\n`);
 
 const analysis = Effect.fnUntraced(function* (root: string) {
-    const { xcrun, seat, remember, compile, analyze } = yield* MetalCompiler(root);
+    const { xcrun, seat, sidecar, compile, analyze } = yield* MetalCompiler(root);
     const inspected = Effect.fnUntraced(function* (unit: string, instructions: number, at: string) {
         const air = yield* xcrun(['metal-opt', '-S', at, '-o', '-']);
         const counted = air.hasExitCode(0) ? yield* xcrun(['metal-opt', ...Air.counting], { stdin: Stream.encodeText(Stream.make(Air.native(air.stdout))) }) : air;
@@ -89,13 +89,13 @@ const analysis = Effect.fnUntraced(function* (root: string) {
                 };
             }),
         ];
-        return { started: 0, text: yield* encodeFindings(failed ? diagnosed(root, unit, { text: counted.stderr, failed }) : refused), failed, files: failed ? Option.none() : Option.some([]) };
+        return { text: yield* encodeFindings(failed ? diagnosed(root, unit, { text: counted.stderr, failed }) : refused), failed };
     });
     return Effect.fnUntraced(function* <S extends { readonly unit: string; readonly words: readonly string[]; readonly instructions: number }>(shader: S) {
         const { unit, words, instructions } = shader;
         const compiled = yield* compile(unit, words);
         const read = Effect.gen(function* () {
-            const [counted, analyzed] = yield* Effect.all([remember(hashObject([INSPECTION, instructions, unit, hashFile(compiled.at)]), () => seat(inspected(unit, instructions, compiled.at))), analyze(unit, words)], { concurrency: 'unbounded' });
+            const [counted, analyzed] = yield* Effect.all([sidecar(compiled.at, hashObject([INSPECTION, instructions]), () => seat(inspected(unit, instructions, compiled.at))), analyze(unit, words)], { concurrency: 'unbounded' });
             return [...(yield* decodeFindings(counted.text)), ...diagnosed(root, unit, analyzed)];
         });
         const findings = compiled.failed ? [] : yield* read;
@@ -196,11 +196,11 @@ const analyzeExecutor = executor.batch(
 
             // --- [ANALYSIS]
 
-            const units = new Map(tasks.flatMap(({ units: owned }) => [...owned]));
+            const shaders = new Map(tasks.flatMap(({ units }) => [...units]));
             const check = yield* analysis(root);
-            const analyzed = new Map(yield* Effect.forEach(units, ([key, shader]) => Effect.map(check(shader), (report) => [key, report] as const), each));
-            return tasks.map(({ id, total, units: owned }) => {
-                const covered = owned
+            const analyzed = new Map(yield* Effect.forEach(shaders, ([key, shader]) => Effect.map(check(shader), (report) => [key, report] as const), each));
+            return tasks.map(({ id, total, units }) => {
+                const covered = units
                     .keys()
                     .flatMap((key) => Array.fromNullishOr(analyzed.get(key)))
                     .toArray();

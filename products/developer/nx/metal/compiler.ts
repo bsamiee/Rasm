@@ -8,7 +8,8 @@ import { ContentStore } from '@rasm/nx-cpp/content-store';
 import { Includes } from '@rasm/nx-cpp/includes';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Clock, Effect, FileSystem, Option, Predicate, Struct } from 'effect';
+import { Array, Clock, Effect, FileSystem, Option, Predicate, String, Struct } from 'effect';
+import { UserDirectories } from 'effect/persistence';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -19,10 +20,19 @@ const DRIVER = [import.meta.url, import.meta.resolve('@rasm/nx-cpp/includes')].m
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const stripLlvm = (args: readonly string[]) =>
+    Array.mapAccum(args, false, (skip, word) => {
+        const flag = word === '-mllvm';
+        return [!skip && flag, skip || flag ? [] : [word]] as const;
+    })[1].flat();
+
 const MetalCompiler = Object.assign(
     Effect.fnUntraced(function* (root: string, stated?: string) {
         const fs = yield* FileSystem.FileSystem;
-        const { seat, remember } = yield* ContentStore(root);
+        const base = Array.findFirst([process.env['METAL_AIR_CACHE_DIR'], process.env['CCHROOT']].filter(Predicate.isNotUndefined), String.isNonEmpty);
+        const cacheName = 'metal-air';
+        const metalCache = yield* Option.match(base, { onNone: () => UserDirectories.make().cache(cacheName), onSome: (dir) => Effect.succeed(join(dir, cacheName)) });
+        const { seat, remember, sidecar } = yield* ContentStore(root, join(metalCache, 'places'));
         const includes = new Includes({ root });
         const located = (path: string) => includes.located(resolve(root, path));
         const xcrun = (words: Array.NonEmptyReadonlyArray<string>, options?: Parameters<typeof runProcess<never, never>>[1]) => runProcess(['nice', 'xcrun', '--sdk', 'macosx', ...words], { cwd: root, accepts: ({ status }) => status._tag === 'Exited', ...options });
@@ -57,7 +67,7 @@ const MetalCompiler = Object.assign(
         });
         const compiling = (mode: readonly string[], modules: (options: readonly string[]) => Effect.Effect<readonly string[], Effect.Error<ReturnType<typeof textures>>, Effect.Services<ReturnType<typeof textures>>>) =>
             Effect.fnUntraced(function* (unit: string, words: readonly string[]) {
-                const [, flags] = Array.mapAccum(words, false, (operand, word) => {
+                const [, flags] = Array.mapAccum(words.filter(Boolean), false, (operand, word) => {
                     const prefix = operand ? undefined : Includes.prefix(word);
                     const path = word.slice(prefix?.length ?? 0);
                     const search = operand || prefix !== undefined;
@@ -65,11 +75,11 @@ const MetalCompiler = Object.assign(
                     return [prefix === word, { value, search }] as const;
                 });
                 const options = flags.map(Struct.get('value'));
-                const moduleOptions = flags.flatMap(({ value, search }) => (search ? [] : [value]));
+                const moduleOptions = stripLlvm(flags.flatMap(({ value, search }) => (search ? [] : [value])));
                 const source = unit.endsWith('.metal') ? [unit] : ['-include', unit, '-x', 'metal', '/dev/null'];
-                return yield* remember(hashObject([identity, headers, mode, options, unit]), (output) =>
-                    Effect.flatMap(modules(moduleOptions), (loaded) => invoke([...options, ...loaded, ...mode, ...source], output)).pipe(Effect.map((made) => ({ ...made, files: Option.filter(made.files, (files) => files.includes(located(unit))) }))),
-                );
+                const loaded = yield* modules(moduleOptions);
+                const args = [...options, ...loaded, ...mode, ...source];
+                return yield* remember(hashObject([identity, headers, args]), (output) => invoke(args, output).pipe(Effect.map((made) => ({ ...made, files: Option.filter(made.files, (files) => files.includes(located(unit))) }))));
             });
         const link = Effect.fnUntraced(function* (inputs: readonly string[], flags: readonly string[]) {
             const files = inputs.map(located);
@@ -78,7 +88,7 @@ const MetalCompiler = Object.assign(
                 seat(Effect.all([Clock.currentTimeMillis, xcrun(['metal', ...options, ...files, '-o', output])])).pipe(Effect.map(([started, ended]) => ({ started, text: ended.stderr, failed: !ended.hasExitCode(0), files: ended.hasExitCode(0) ? Option.some(files) : Option.none() }))),
             );
         });
-        return { xcrun, seat, remember, link, compile: compiling(['-fno-finite-loops', '-gline-tables-only', '-frecord-sources', '-c'], textures), analyze: compiling(['--analyze', '--analyzer-output', 'text'], () => Effect.succeed([])) };
+        return { xcrun, seat, remember, sidecar, link, compile: compiling(['-fno-finite-loops', '-gline-tables-only', '-frecord-sources', '-c'], textures), analyze: compiling(['--analyze', '--analyzer-output', 'text'], () => Effect.succeed([])) };
     }),
     { environment: ENVIRONMENT, textures: TEXTURES },
 );

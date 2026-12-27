@@ -87,7 +87,7 @@ private struct SharedObject: Codable, Sendable {
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
             try PropertyListEncoder().encode(self).write(to: url, options: .atomic)
         }
-        folder.versions.dropFirst(6).forEach { try? manager.removeItem(at: $0) }
+        folder.versions.dropFirst().forEach { try? manager.removeItem(at: $0) }
     }
 }
 
@@ -196,7 +196,9 @@ extension URL {
         }
 
         let baseDirectory = [environment["METAL_AIR_CACHE_DIR"], environment["CCHROOT"]].compactMap(\.self).first { !$0.isEmpty }
-        let store = (baseDirectory.map { URL(filePath: $0, directoryHint: .isDirectory) } ?? manager.temporaryDirectory).appending(component: "metal-air", directoryHint: .isDirectory).resolvedURL
+        let xdgCache = environment["XDG_CACHE_HOME"].flatMap { $0.isEmpty ? nil : URL(filePath: $0, directoryHint: .isDirectory) }
+        let fallbackDirectory = xdgCache ?? manager.urls(for: .cachesDirectory, in: .userDomainMask).first ?? manager.temporaryDirectory
+        let store = (baseDirectory.map { URL(filePath: $0, directoryHint: .isDirectory) } ?? fallbackDirectory).appending(component: "metal-air", directoryHint: .isDirectory).resolvedURL
         let excluded = [URL(filePath: toolchain[4], directoryHint: .isDirectory).resolvedURL, store.appending(component: "pcm", directoryHint: .isDirectory)].map(\.directoryPrefix)
         let dependencyOptions = ["-MP", "-MT", "shader"]
         let unchanged: Set<String>
@@ -294,9 +296,10 @@ extension URL {
 
     private func textureModule(in store: URL, metal: Tool, identity: [String], options: [String], inputs: [String: Data]) async throws(CompilerError) -> [String] {
         let search = ["-I", "-isystem", "-F"]
+        let ignored = search + ["-mllvm"]
         let flags = options.enumerated().compactMap { index, argument in
-            let path = index > 0 && search.contains(options[index - 1])
-            return path || search.contains(where: argument.hasPrefix) ? nil : argument
+            let path = index > 0 && ignored.contains(options[index - 1])
+            return path || ignored.contains(where: argument.hasPrefix) ? nil : argument
         }
         let configuration = flags.enumerated().compactMap { index, argument in index > 0 && flags[index - 1] == "--config" ? argument : nil }
         let sources = module.map { URL(filePath: $0) }

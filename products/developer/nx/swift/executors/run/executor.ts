@@ -52,16 +52,20 @@ const runExecutor = executor(
             .annotate({ description: 'Folders of the modules the Swift sources of the checks read, and invocations run to refresh compilerLog when it lacks a checked source or a source it lists below folders changed after it' }),
         outputs: executor.outputs,
     }).annotate({ description: 'Runs prerequisites in order without NX_ variables and with git status.branch off, collecting all failures across independent tests and checks' }),
-    function* ({ commands, checks, timeLimit, results = [], stage, sdk, compilerLog, refresh, __unparsed__: extraArguments }, { root }) {
+    function* ({ commands, checks, timeLimit, results = [], stage, sdk, compilerLog, refresh, __unparsed__ }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const terminal = (yield* Stdio.Stdio).stdout({ endOnDone: false });
         const read = (argv: Array.NonEmptyReadonlyArray<string>) => Effect.map(runDeveloperTool(argv, { cwd: root }), ({ stdout }) => stdout.trim());
         const clangFlags = sdk === undefined ? [] : ['--', '-isysroot', yield* read(['xcrun', '--sdk', sdk, '--show-sdk-path']), '-resource-dir', yield* read(['xcrun', '--sdk', sdk, 'clang', '-print-resource-dir'])];
-        const [[program] = []] = [...commands, ...checks];
+        const program = commands[0]?.[0] ?? checks[0]?.[0];
+        const products = (rows: typeof commands, action: string) => new Set(rows.filter((argv) => argv.includes(action)).flatMap((argv) => argv.filter((_, index) => argv[index - 1] === '-testProductsPath').map((path) => resolve(root, path))));
+        const paired = products(commands, 'build-for-testing').intersection(products(checks, 'test-without-building'));
+        const staged = new Map(yield* Effect.forEach(paired, (path) => Effect.map(fs.makeTempDirectoryScoped({ prefix: 'swift-products-' }), (folder) => [path, join(folder, basename(path))] as const)));
         const invoke = (argv: Array.NonEmptyReadonlyArray<string>, { added = [], ...options }: { readonly added?: readonly string[] } & Pick<NonNullable<Parameters<typeof runDeveloperTool>[1]>, 'stdout' | 'timeout'> = {}) => {
-            const command = argv[0] === 'clang-tidy-cache' && extraArguments.length > 0 ? (['clang-tidy', ...argv.slice(2)] as const) : argv;
+            const words: Array.NonEmptyReadonlyArray<string> = argv[0] === 'clang-tidy-cache' && __unparsed__.length > 0 ? ['clang-tidy', ...argv.slice(2)] : argv;
+            const command = Array.map(words, (word, index) => (words[index - 1] === '-testProductsPath' ? (staged.get(resolve(root, word)) ?? word) : word));
             const run = command.includes('test-without-building') ? runTests : runDeveloperTool;
-            return run([...command, ...(argv.includes('--') ? clangFlags.slice(1) : clangFlags), ...(argv[0] === program ? extraArguments : []), ...added], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...options });
+            return run([...command, ...(argv.includes('--') ? clangFlags.slice(1) : clangFlags), ...(argv[0] === program ? __unparsed__ : []), ...added], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...options });
         };
         const invocations = UndefinedOr.map(compilerLog, (log) => resolve(root, log));
         const sources = new Map(
@@ -100,9 +104,9 @@ const runExecutor = executor(
             const compilation = yield* Effect.exit(Effect.forEach(round, (argv) => invoke(argv, { stdout: teeSink }), { discard: true }));
             const records = yield* Effect.filter(
                 yield* readInvocations(outputLog, log),
-                ({ sources: compiledSources }) =>
+                (record) =>
                     Effect.map(
-                        Effect.forEach(compiledSources, (source) => fs.exists(source)),
+                        Effect.forEach(record.sources, (source) => fs.exists(source)),
                         (present) => present.length > 0 && present.every(Boolean),
                     ),
                 { concurrency: 'unbounded' },

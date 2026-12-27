@@ -99,8 +99,8 @@ const plugin = Plugin({
         };
         const results = {
             ...Record.map(evaluation.solutions, (answer, file) => () => {
-                const { members: solutionMembers, inputs, upgrade, configurations } = answer;
-                const members = solutionMembers.filter(NxWorkspace.isContained);
+                const { inputs, upgrade, configurations } = answer;
+                const members = answer.members.filter(NxWorkspace.isContained);
                 const root = posix.dirname(file);
                 const solution = posix.basename(file);
                 const declared = Array.dedupe([file, ...inputs, ...members]).map((path) => NxWorkspace.fileset(path));
@@ -116,7 +116,7 @@ const plugin = Plugin({
                                     weight: context.cores,
                                     options: { cwd: root, commands: [{ executor: context.executor('upgrade'), options: { solution: file, ...(rollbackFile !== undefined && { workloads: rollbackFile }) } }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
                                     inputs: Array.dedupe([...declared, ...[...upgrade, ...Array.fromNullishOr(rollbackFile)].map((path) => NxWorkspace.fileset(path))]),
-                                    description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow${rollbackFile === undefined ? '' : ` and the workload manifests ${rollbackFile} pins to the newest releases of their feature bands`}, then removes the compiler cache, restores the moved versions and updates lock files`,
+                                    description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow${rollbackFile === undefined ? '' : ` and the workload manifests ${rollbackFile} pins to the newest releases of their feature bands`}, then restores the moved versions and updates lock files`,
                                 }),
                             ],
                         },
@@ -234,6 +234,7 @@ const plugin = Plugin({
                                                 command: ['msbuild', ...build, `-p:Configuration=${configuration}`],
                                                 outputs: [...outputs.map(escapeGlob), ...documents],
                                             })),
+                                            cache: runtimeHost === null,
                                             dependsOn: prerequisites,
                                             metadata: { description: `${node.publishable ? 'Publishes' : 'Builds'} ${node.name} with MSBuild` },
                                         },
@@ -292,11 +293,11 @@ const plugin = Plugin({
                                           ]
                                         : []),
                                     ...node.benches.map(({ benchmarks, platforms }) => {
-                                        const configured = ({ configuration, arguments: words, suite }: (typeof benchmarks)[number]) => ({
-                                            configuration,
-                                            frameworks: Array.dedupe(benchmarks.filter((each) => each.configuration === configuration).map(Struct.get('framework'))),
-                                            arguments: words,
-                                            suite: [node.name, suite].filter(String.isNonEmpty).join('.'),
+                                        const configured = (benchmark: (typeof benchmarks)[number]) => ({
+                                            configuration: benchmark.configuration,
+                                            frameworks: Array.dedupe(benchmarks.filter((each) => each.configuration === benchmark.configuration).map(Struct.get('framework'))),
+                                            arguments: benchmark.arguments,
+                                            suite: [node.name, benchmark.suite].filter(String.isNonEmpty).join('.'),
                                         });
                                         const row = Plugin.bench(context, {
                                             weight: context.cores,

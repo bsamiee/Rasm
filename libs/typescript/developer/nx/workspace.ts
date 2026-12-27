@@ -119,7 +119,7 @@ const availableCpus = (): number => {
 };
 
 const NxWorkspace = {
-    Current: Context.Reference('@rasm/nx/workspace/Current', { defaultValue: () => workspaceRoot }),
+    Current: Context.Reference('nx/workspace/Current', { defaultValue: () => workspaceRoot }),
     MANIFESTS: ['package.json', 'pnpm-workspace.yaml', 'lerna.json'] as const,
     ownManifest: readPackageManifest(import.meta.url),
     listOf: <S extends Schema.Constraint>(item: S) => Schema.Array(item).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),

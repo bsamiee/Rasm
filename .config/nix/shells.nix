@@ -355,7 +355,7 @@
               PLAYWRIGHT_TRANSFORM_CACHE_DIR = "$PRJ_ROOT/.cache/.build/playwright/transform";
             }
             // lib.optionalAttrs isDarwin {
-              PLAYWRIGHT_BROWSERS_PATH = "\${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}";
+              PLAYWRIGHT_BROWSERS_PATH = "\${PLAYWRIGHT_BROWSERS_PATH:-\${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}";
             }
             // lib.mergeAttrsList (map (package: package.variables) loader);
             setup.browsers = {

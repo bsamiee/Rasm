@@ -71,23 +71,16 @@
                 "options": {
                     "commands": [
                         {
-                            "executor": "@rasm/nx:run",
-                            "options": {
-                                "commands": [
-                                    {
-                                        "command": [
-                                            "node",
-                                            "write-sdk.ts"
-                                        ],
-                                        "when": [
-                                            "test",
-                                            "-x",
-                                            "/usr/bin/xcrun"
-                                        ]
-                                    }
-                                ],
-                                "cwd": "{projectRoot}"
-                            }
+                            "apply": [
+                                "node",
+                                "write-sdk.ts"
+                            ],
+                            "when": [
+                                "test",
+                                "-x",
+                                "/usr/bin/xcrun"
+                            ],
+                            "cwd": "{projectRoot}"
                         }
                     ]
                 },

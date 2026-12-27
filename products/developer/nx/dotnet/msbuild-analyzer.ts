@@ -7,7 +7,7 @@ import { NxError } from '@rasm/nx/errors';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Boolean, Cache, Config, Effect, FileSystem, Iterable, Option, Schema, Stream, Struct } from 'effect';
+import { Array, Boolean, Cache, Config, Effect, FileSystem, Iterable, Option, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { ChildProcess } from 'effect/process';
 import { sharedDataDirectory } from 'nx/src/utils/cache-directory';
@@ -16,11 +16,14 @@ import which from 'which';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ENVIRONMENT = { DOTNET_CLI_USE_MSBUILD_SERVER: '0', DOTNET_EnableDiagnostics_IPC: '0' } as const;
+const ENVIRONMENT = { DOTNET_CLI_USE_MSBUILD_SERVER: '0', MSBUILDDISABLENODEREUSE: '1', DOTNET_EnableDiagnostics_IPC: '0', DOTNET_EnableDiagnostics_Debugger: '0' } as const;
 const MAX_CPU_COUNT = 'NX_DOTNET_MAX_CPU_COUNT';
 const PACKAGED = fileURLToPath(import.meta.resolve('#/msbuild/dist/MsbuildAnalyzer.dll'));
 const PROJECT = format({ dir: dirname(dirname(PACKAGED)), name: parse(PACKAGED).name, ext: '.csproj' });
 const SDK_ROW = /^(?<version>\S+) \[(?<folder>.+)\]$/gmv;
+const Marker = Schema.fromJsonString(Schema.Struct({ key: Schema.String, root: Schema.String }));
+const decodeMarker = Schema.decodeUnknownOption(Marker);
+const encodeMarker = Schema.encodeEffect(Marker);
 const sdkVersions = Cache.make({ lookup: (cwd: string) => Effect.map(runProcess(['dotnet', '--version'], { cwd, env: ENVIRONMENT }), ({ stdout }) => stdout.trim()), capacity: Number.POSITIVE_INFINITY, requireServicesAt: 'lookup' }).pipe(Effect.runSync);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -40,13 +43,18 @@ const locateEvaluator = Effect.fnUntraced(function* (workspaceRoot: string) {
     const editable = source && NxWorkspace.isContained(folder);
     const shipped = packaged ? Effect.succeed({ dotnet, binary: PACKAGED, sources: [], installed: [PACKAGED] }) : missing(NxWorkspace.relativize(workspaceRoot, PACKAGED));
     const published = Effect.gen(function* () {
-        const sources = [posix.join(escapeGlob(folder), '{*.csproj,**/*.cs,packages.lock.json}'), ...settingsGlobs(folder), '.config/dotnet/*.{props,targets,globalconfig}', '**/buildTransitive/*.targets'];
+        const sources = [posix.join(escapeGlob(folder), '{*.csproj,**/*.cs,**/*.props,**/*.targets,packages.lock.json}'), ...settingsGlobs(folder), '.config/dotnet/*.{props,targets,globalconfig}', '**/buildTransitive/*.{props,targets}'];
         const options = ['-property:RunAnalyzers=false'];
         const [host, sdk, digest] = yield* Effect.all([fs.realPath(dotnet), Cache.get(sdkVersions, workspaceRoot), Effect.promise(() => hashWithWorkspaceContext(workspaceRoot, sources))], { concurrency: 'unbounded' });
         const store = join(dirname(sharedDataDirectory(workspaceRoot, 'cache')), parse(PROJECT).name);
-        const directory = join(store, hashArray([host, sdk, platform, arch, ...options, digest]));
+        const key = hashArray([host, sdk, platform, arch, ...options, digest]);
+        const directory = join(store, key);
+        const active = join(store, 'active');
+        const marker = join(active, hashArray([workspaceRoot]));
         const binary = join(directory, basename(PACKAGED));
         const absent = Effect.map(fs.exists(binary), Boolean.not);
+        const [hasBinary, existingMarker] = yield* Effect.all([fs.exists(binary), NxWorkspace.readOptional(marker).pipe(Effect.map(Option.flatMap(decodeMarker)))], { concurrency: 'unbounded' });
+        const needsSync = !hasBinary || !Option.exists(existingMarker, (entry) => entry.key === key && entry.root === workspaceRoot);
         const publish = Effect.gen(function* () {
             const stage = yield* fs.makeTempDirectoryScoped({ directory: store });
             const output = join(stage, 'publish');
@@ -54,7 +62,29 @@ const locateEvaluator = Effect.fnUntraced(function* (workspaceRoot: string) {
             yield* fs.remove(directory, { recursive: true, force: true });
             yield* fs.rename(output, directory);
         });
-        yield* NxRuntime.lock(`${directory}.lock`).pipe(Effect.andThen(Effect.when(publish, absent)), Effect.when(absent));
+        const prune = Effect.gen(function* () {
+            yield* fs.makeDirectory(active, { recursive: true });
+            yield* Effect.gen(function* () {
+                const staged = yield* fs.makeTempFileScoped({ directory: store });
+                yield* fs.writeFileString(staged, yield* encodeMarker({ key, root: workspaceRoot }));
+                yield* fs.rename(staged, marker);
+            }).pipe(Effect.scoped);
+            const names = yield* NxWorkspace.listOptional(active);
+            const surviving = yield* Effect.forEach(
+                names,
+                Effect.fnUntraced(function* (name) {
+                    const file = join(active, name);
+                    const decoded = Option.flatMap(yield* NxWorkspace.readOptional(file), decodeMarker);
+                    const alive = yield* Option.match(decoded, { onNone: () => Effect.succeed(false), onSome: (entry) => fs.exists(entry.root) });
+                    return yield* alive ? Effect.succeed(Option.map(decoded, Struct.get('key'))) : Effect.as(fs.remove(file, { force: true }), Option.none<string>());
+                }),
+                { concurrency: 'unbounded' },
+            );
+            const live = new Set([key, ...Array.getSomes(surviving)]);
+            const entries = (yield* NxWorkspace.listOptional(store)).filter((name) => name !== 'active' && name !== 'lock' && !live.has(name));
+            yield* Effect.forEach(entries, (name) => fs.remove(join(store, name), { recursive: true, force: true }), { discard: true });
+        });
+        yield* needsSync ? NxRuntime.lock(join(store, 'lock')).pipe(Effect.andThen(Effect.when(Effect.scoped(publish), absent)), Effect.andThen(prune), Effect.scoped) : Effect.void;
         return { dotnet, binary, sources, installed: [] };
     });
     return yield* editable ? Effect.scoped(published) : shipped;

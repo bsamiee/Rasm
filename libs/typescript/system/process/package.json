@@ -12,6 +12,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./clone-file.node": "./clone-file.node.ts",
         "./detached": "./detached.ts",
         "./errors": "./errors.ts",
         "./inheritance": "./inheritance.ts",

@@ -1,10 +1,10 @@
-import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import process, { platform } from 'node:process';
 import { install } from '@rasm/nx/delivery/install';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { runProcess } from '@rasm/process/run';
 import { Array, Config, Effect, FileSystem, Function, Predicate, Record } from 'effect';
+import { UserDirectories } from 'effect/persistence';
 import type { ChildProcess, CommandLine } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -27,7 +27,7 @@ const runDeveloperTool = Object.assign(
     Effect.fnUntraced(function* <E = never, R = never>(argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: Parameters<typeof runProcess<E, R>>[1]) {
         const fs = yield* FileSystem.FileSystem;
         const expanded: readonly [program: string, ...args: readonly CommandLine.Word[]] =
-            argv[0] === 'xcodebuild' && argv.includes('-derivedDataPath') && !argv.includes('-clonedSourcePackagesDirPath') ? [...argv, '-clonedSourcePackagesDirPath', join(process.env['XDG_CACHE_HOME'] ?? join(homedir(), '.cache'), 'swift', 'SourcePackages')] : argv;
+            argv[0] === 'xcodebuild' && argv.includes('-derivedDataPath') && !argv.includes('-clonedSourcePackagesDirPath') ? [...argv, '-clonedSourcePackagesDirPath', join(yield* UserDirectories.make().cache('swift'), 'SourcePackages')] : argv;
         const valuesOf = (flag: string) => expanded.flatMap((word, index) => (word === flag ? expanded.slice(index + 1, index + 2).filter(Predicate.isString) : [])).map((path) => resolve(options?.cwd ?? '.', path));
         const products = expanded.includes('build-for-testing') ? valuesOf('-testProductsPath').at(-1) : undefined;
         const locks = Array.dedupe(LOCKED_FLAGS.flatMap(valuesOf)).toSorted();

@@ -10,7 +10,7 @@ const NODE_MODULES = /(?:^|[\/\\])node_modules(?:[\/\\]|$)/v;
 
 const buildDefaults = ({ allow = () => false }: { readonly allow?: ((log: Rolldown.RolldownLog) => boolean) | undefined } = {}): Plugin => {
     const plugin: Plugin = {
-        name: '@rasm/vite/build-defaults',
+        name: 'vite/build-defaults',
         apply: 'build',
         sharedDuringBuild: true,
         config: () => ({ worker: { plugins: () => [plugin] } }),

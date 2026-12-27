@@ -44,6 +44,13 @@ const resolveVitestConfig = Effect.fnUntraced(function* ({ entry }: { readonly e
                 loaded: vitestConfig.configFileDependencies,
                 suite: {
                     attachmentsDir,
+                    cacheDirs: Array.dedupe(
+                        [
+                            vitestConfig.cacheDir,
+                            ...Array.fromNullishOr(vitestConfig.test.fsModuleCachePath).map((dir) => resolve(root, dir)),
+                            ...ownProjects.flatMap(({ viteConfig, projectConfig }) => [viteConfig.cacheDir, ...Array.fromNullishOr(projectConfig.fsModuleCachePath).map((dir) => resolve(projectConfig.root, dir))]),
+                        ].filter(Predicate.isString),
+                    ),
                     seedFlag: Object.hasOwn(vitestConfig.test, 'seed') ? '--seed' : '--sequence.seed',
                     reports: reporters.flatMap((reporter) => {
                         const [name, options] = Array.isArray(reporter) ? reporter : [reporter, {}];

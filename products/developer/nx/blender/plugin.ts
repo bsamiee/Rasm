@@ -1,6 +1,5 @@
 import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
-import { wheelPlatforms } from '@rasm/nx-python';
 import { UvWorkspace } from '@rasm/nx-python/uv-workspace';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -78,7 +77,7 @@ const plugin = Plugin({
             const ownerRef = NxWorkspace.projectSelector(root);
             const closure = owner === undefined ? [] : (workspaces.get(owner)?.localDependencies(root) ?? []);
             const lock = yield* BlenderManifest.readLock(workspaceRoot, owner);
-            const { platforms: supportedPlatforms } = declared.requiredPlatforms(lock);
+            const supportedPlatforms = declared.requiredPlatforms(lock).platforms;
             const platforms = systems(supportedPlatforms);
             const runningPlatforms = Option.match(
                 Option.filter(BlenderManifest.runningPlatform, (running) => supportedPlatforms.includes(running)),
@@ -86,7 +85,7 @@ const plugin = Plugin({
             );
             const splitPack = runningPlatforms.length < supportedPlatforms.length;
             const releasePack = !isProbe && splitPack;
-            const wheels = releasePack && closure.length > 0 ? yield* wheelPlatforms(context, closure, file) : [];
+            const wheels = releasePack && closure.length > 0 ? yield* UvWorkspace.wheelPlatforms(context, closure, file) : [];
             const releasePlatforms = systems(Array.intersection(supportedPlatforms, Array.getSomes(wheels.map(BlenderManifest.platform))));
             const outputPath = resolveOutput(options.outputPath, root, projectName);
             const archives = (selected: readonly string[]) => ['', ...Array.match(selected, { onEmpty: () => ['-*'], onNonEmpty: Array.map((each) => `-${each.replaceAll('-', '_')}`) })].map((suffix) => globIn(outputPath, `${escapeGlob(`${declared.id}-${declared.version}`)}${suffix}.zip`));

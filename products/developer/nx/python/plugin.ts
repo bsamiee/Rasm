@@ -2,13 +2,11 @@ import { globSync, lstatSync, readlinkSync, realpathSync, statSync } from 'node:
 import { devNull } from 'node:os';
 import { dirname, join, posix, resolve } from 'node:path';
 import process from 'node:process';
-import { type CreateNodesContext, escapeGlob, hashArray, type TargetConfiguration } from '@nx/devkit';
+import { escapeGlob, hashArray, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { NxError } from '@rasm/nx/errors';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, FileSystem, Function, Glob, Number, Option, Order, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
-import { Ini, Toml } from 'effect/encoding';
+import { Array, Effect, Function, Glob, Number, Option, Order, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import { UvEnvironment } from '#/uv-environment';
 import { UvWorkspace } from '#/uv-workspace';
 
@@ -38,21 +36,9 @@ const PURE_BACKENDS = /^(?:flit_core|hatchling|uv_build)(?:\.|$)/v;
 const strings = Schema.Array(Schema.String);
 const Patterns = Schema.Struct({ python_files: Schema.Union([Schema.String, strings]).pipe(Schema.optionalKey), timeout: Schema.optionalKey(Schema.Unknown) });
 const PytestSettings = Patterns.mapFields(Struct.assign({ ini_options: Schema.optionalKey(Patterns), pytest: Schema.optionalKey(Patterns) }));
-const StringMap = Schema.Record(Schema.String, Schema.String);
-const ProjectTable = Schema.Struct({
-    ...Struct.Record(['version', 'requires-python'] as const, Schema.optionalKey(Schema.String)),
-    ...Struct.Record(['classifiers', 'dynamic'] as const, Schema.optionalKey(strings)),
-    ...Struct.Record(['scripts', 'gui-scripts'] as const, Schema.optionalKey(StringMap)),
-    'entry-points': Schema.Record(Schema.String, StringMap).pipe(Schema.optionalKey),
-});
-const UvTool = Schema.Struct({ environments: NxWorkspace.listOf(Schema.String), conflicts: Schema.optionalKey(Schema.Unknown), index: Schema.Struct({ name: Schema.optionalKey(Schema.String), 'publish-url': Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) });
-const Hooked = Schema.Struct({ hooks: Schema.Struct({ custom: Schema.Struct({ projects: NxWorkspace.listOf(Schema.NonEmptyString), ...Struct.Record(['platform', 'configuration'] as const, Schema.optionalKey(Schema.NonEmptyString)) }).pipe(Schema.optionalKey) }).pipe(Schema.optionalKey) });
-const HatchTool = Schema.Struct({ build: Schema.Struct({ ...Hooked.fields, 'dev-mode-dirs': Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey), targets: Schema.Struct(Struct.Record(['sdist', 'wheel'] as const, Schema.optionalKey(Hooked))).pipe(Schema.optionalKey) }).pipe(Schema.optionalKey) });
-const Pyproject = Schema.Struct({ project: Schema.optionalKey(ProjectTable), 'build-system': Schema.optionalKey(Schema.Struct({ 'build-backend': Schema.optionalKey(Schema.String) })), tool: Schema.Struct({ uv: Schema.optionalKey(UvTool), hatch: Schema.optionalKey(HatchTool) }).pipe(Schema.optionalKey) });
 const MypyWorkers = Schema.Union([Schema.Literal('auto'), Schema.Int, Schema.FiniteFromString.check(Schema.isInt())]);
 const MypySettings = Schema.Struct({ platform: Schema.optionalKey(Schema.String), disable_error_code: Schema.Union([strings, Schema.String]).pipe(Schema.optionalKey), num_workers: Schema.optionalKey(MypyWorkers) });
 
-const decodePyproject = Schema.decodeUnknownOption(Pyproject);
 const decodePytest = Schema.decodeUnknownOption(PytestSettings);
 const decodeMypy = Schema.decodeUnknownOption(MypySettings);
 const decodeMypyWorkers = Schema.decodeUnknownOption(MypyWorkers);
@@ -87,38 +73,6 @@ const resolveEditables = (workspaceRoot: string, dir: string) => {
         }),
     };
 };
-const readSettings = (file: string) =>
-    FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(
-        Effect.flatMap((text) => (posix.extname(file) === '.toml' ? Effect.fromResult(Toml.parse(text)) : Effect.succeed(Ini.parse(text)))),
-        Effect.map((table) => {
-            const doc = posix.basename(file) === MANIFEST ? Option.getOrUndefined(decodePyproject(table)) : undefined;
-            const hatch = doc?.tool?.hatch?.build;
-            const { sdist, wheel } = hatch?.targets ?? {};
-            const hooked = [hatch, sdist, wheel].some((target) => target?.hooks !== undefined);
-            const producer = (target: typeof Hooked.Type | undefined) => {
-                const custom = target?.hooks?.custom ?? hatch?.hooks?.custom;
-                return custom !== undefined && custom.projects.length > 0 ? custom : undefined;
-            };
-            const binary = producer(wheel);
-            const builds = Array.dedupe([producer(sdist), binary].filter(Predicate.isNotUndefined));
-            return { table, doc, hooked, builds, platform: binary?.platform };
-        }),
-        Effect.cached,
-        Effect.runSync,
-    );
-const settingsByGraph = new WeakMap<CreateNodesContext['nxJsonConfiguration'], Map<string, ReturnType<typeof readSettings>>>();
-const parseManyWith = ({ nxJsonConfiguration, workspaceRoot }: Pick<CreateNodesContext, 'nxJsonConfiguration' | 'workspaceRoot'>, fileList: readonly string[], source: string) => {
-    const settings = settingsByGraph.getOrInsertComputed(nxJsonConfiguration, () => new Map());
-    return Effect.validate(fileList, (file) => settings.getOrInsertComputed(join(workspaceRoot, file), readSettings).pipe(Effect.mapBoth({ onFailure: (cause) => ({ file, cause }), onSuccess: (value) => [file, value] as const })), { concurrency: 'unbounded' }).pipe(
-        Effect.mapError((failures) => NxError.of({ _tag: 'Undecodable', detail: failures.map(({ file, cause }) => `${file}: ${cause.message}`).join(', ') }, source)),
-    );
-};
-const wheelPlatforms = (context: Pick<CreateNodesContext, 'nxJsonConfiguration' | 'workspaceRoot'>, roots: readonly string[], source: string) =>
-    parseManyWith(
-        context,
-        roots.map((root) => posix.join(root, MANIFEST)),
-        source,
-    ).pipe(Effect.map((entries) => Array.dedupe(entries.flatMap(([, { platform }]) => Array.fromNullishOr(platform)))));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -161,7 +115,7 @@ const plugin = Plugin({
         const loadLock = Effect.fnUntraced(function* (lock: string) {
             const root = posix.dirname(lock);
             const rootManifest = posix.join(root, MANIFEST);
-            const rootEntries = yield* parseManyWith(context, [rootManifest], lock);
+            const rootEntries = yield* UvWorkspace.settings(context, [rootManifest], lock);
             const uvWorkspace = yield* UvWorkspace.read(context, root);
             const { localPackages, members, outdatedReason } = uvWorkspace;
             const localRoots = new Set(Record.values(localPackages));
@@ -169,7 +123,7 @@ const plugin = Plugin({
             const projectRoots = projects.map(Struct.get('root'));
             const configFolders = new Set([...projectRoots.flatMap(NxWorkspace.ancestorsOrSelf), ...localRoots]);
             const configFiles = settingPaths.filter((file) => file !== rootManifest && CONFIGS.has(posix.basename(file)) && configFolders.has(posix.dirname(file)));
-            const tables = new Map([...rootEntries, ...(yield* parseManyWith(context, configFiles, lock))]);
+            const tables = new Map([...rootEntries, ...(yield* UvWorkspace.settings(context, configFiles, lock))]);
             const rootParsed = tables.get(rootManifest)?.doc;
             const { environments = [], conflicts, index = [] } = rootParsed?.tool?.uv ?? {};
             const declaredTargets = Array.getSomes(environments.map((entry) => Option.map(NxWorkspace.platform(entry), (platform) => ({ platform, arch: Option.getOrUndefined(NxWorkspace.architecture(entry)) }))));
@@ -483,7 +437,7 @@ const plugin = Plugin({
                 };
                 const suites = Array.getSomes(Record.values(tasks));
                 const cacheFolders = member.root === shallowest ? [...Array.fromNullishOr(environmentPath), ...['mypy', 'pytest'].map((tool) => posix.join(context.cacheRoot, tool, 'nx'))] : [...(isUvRoot ? [cachePath('mypy')] : []), ...[...checkTasks, ...suites].flatMap(Struct.get('cacheFolders'))];
-                const cachePatterns = [...leaves.map((l) => posix.join(Glob.escape(l), '**', '__pycache__')), ...(isUvRoot ? [Glob.escape(posix.join(member.root, '.venv'))] : []), ...Array.dedupe(cacheFolders).map((path) => Glob.escape(path))];
+                const cachePatterns = [...leaves.map((l) => posix.join(Glob.escape(l), '**', '__pycache__')), ...(isUvRoot && environmentPath === undefined ? [Glob.escape(posix.join(member.root, '.venv'))] : []), ...Array.dedupe(cacheFolders).map((path) => Glob.escape(path))];
                 const clean = { ...(packaged && outputPath !== undefined && { patterns: [Glob.escape(outputPath)] }), cachePatterns };
                 const dependencyProjects = Array.dedupe(
                     uvWorkspace
@@ -577,11 +531,11 @@ const plugin = Plugin({
                     const flags = [...(includes('hypothesis') ? ['--hypothesis-seed'] : []), ...(includes('pytest-randomly') ? ['--randomly-seed'] : [])];
                     return { verb: isHostHarness ? 'test-host' : 'test', ...(platforms.length > 0 && { platforms }), ...(flags.length > 0 && { randomSeed: { flags } }), target: { ...target, ...(isHostHarness && { cache: false, parallelism: false }) } };
                 });
-                const bench = Option.toArray(tasks.bench).map(({ environment: selected, row: { target } }) =>
+                const bench = Option.toArray(tasks.bench).map((task) =>
                     Plugin.bench(context, {
-                        inputs: target.inputs,
+                        inputs: task.row.target.inputs,
                         options: {
-                            ...selected,
+                            ...task.environment,
                             locked: true,
                             targets: leaves.map((leaf) => NxWorkspace.relativize(root, leaf)),
                             cacheDir: cachePath('pytest'),
@@ -615,11 +569,16 @@ const plugin = Plugin({
                 environment: ['UV_*', MYPY_WORKERS],
                 executables: ['uv'],
                 warnings: Array.fromNullishOr(outdatedReason).map((reason) => `no checker, test, or build target from ${lock}: ${reason}`),
-                projects: Record.fromIterableWith(definitions, ({ root: memberRoot, checks, clean: { cachePatterns, ...clean }, project }) => {
-                    const patterns = Array.dedupe([...cachePatterns, ...(memberRoot === root ? sharedPatterns : [])]);
-                    const ownerChecksTarget = memberRoot !== root && checks && ownerDependencies.length > 0 ? [{ name: context.targetName('check'), technology: null, target: { dependsOn: ['...', ...ownerDependencies] } satisfies TargetConfiguration }] : [];
+                projects: Record.fromIterableWith(definitions, (definition) => {
+                    const {
+                        checks,
+                        clean: { cachePatterns, ...clean },
+                        project,
+                    } = definition;
+                    const patterns = Array.dedupe([...cachePatterns, ...(definition.root === root ? sharedPatterns : [])]);
+                    const ownerChecksTarget = definition.root !== root && checks && ownerDependencies.length > 0 ? [{ name: context.targetName('check'), technology: null, target: { dependsOn: ['...', ...ownerDependencies] } satisfies TargetConfiguration }] : [];
                     const cleanOptions = { ...clean, ...(patterns.length > 0 && { cachePatterns: patterns }) };
-                    return [memberRoot, { ...project, targets: [...project.targets, ...ownerChecksTarget], ...(Struct.keys(cleanOptions).length > 0 && { clean: cleanOptions }) }] as const;
+                    return [definition.root, { ...project, targets: [...project.targets, ...ownerChecksTarget], ...(Struct.keys(cleanOptions).length > 0 && { clean: cleanOptions }) }] as const;
                 }),
             };
         });
@@ -629,5 +588,4 @@ const plugin = Plugin({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { wheelPlatforms };
 export default plugin;

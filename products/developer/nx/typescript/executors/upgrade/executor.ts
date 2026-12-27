@@ -1,4 +1,4 @@
-import { join, posix, resolve } from 'node:path';
+import { dirname, join, posix, resolve } from 'node:path';
 import { detectPackageManager } from '@nx/devkit';
 import { getCatalogManager, getLockFileName, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
@@ -26,17 +26,17 @@ const decodeRelease = Schema.decodeUnknownEffect(Schema.Struct({ deprecated: Sch
 
 const read = (map: CST.Token | undefined) => {
     const items: readonly CST.CollectionItem[] = CST.isCollection(map) ? map.items : [];
-    return items.flatMap(({ key, value }) => (key === undefined || key === null || value === undefined ? [] : Array.fromNullishOr(CST.resolveAsScalar(key)).map(({ value: name }) => ({ name, key, token: value }))));
+    return items.flatMap(({ key, value }) => (key === undefined || key === null || value === undefined ? [] : Array.fromNullishOr(CST.resolveAsScalar(key)).map((entry) => ({ name: entry.value, key, token: value }))));
 };
 
 const pinRows = (token: CST.Token | undefined): readonly (ReturnType<typeof read>[number] & { readonly kind: (typeof KINDS)[string] })[] =>
     token?.type === 'document'
         ? pinRows(token.value)
-        : read(token).flatMap(({ name, token: section }) => {
-              const groups = name === 'catalogs' ? read(section).map(Struct.get('token')) : [section];
-              const kind = name === 'catalogs' ? 'catalog' : KINDS[name];
+        : read(token).flatMap((section) => {
+              const groups = section.name === 'catalogs' ? read(section.token).map(Struct.get('token')) : [section.token];
+              const kind = section.name === 'catalogs' ? 'catalog' : KINDS[section.name];
               const rows = groups.flatMap(read).flatMap((row) => (kind === undefined ? [] : [{ ...row, kind }]));
-              return name === 'workspaces' ? pinRows(section) : rows;
+              return section.name === 'workspaces' ? pinRows(section.token) : rows;
           });
 
 const scalar = (token: CST.Token) => Option.fromNullishOr(CST.resolveAsScalar(token)).pipe(Option.map(({ value }) => value));
@@ -150,11 +150,21 @@ const upgradeExecutor = executor(
             const direct = new Map(moves.map(([pin, head]) => [pin.token, `${pin.aliasPrefix}${SemVer.format(head.version)}`] as const));
             const newManifests = yield* Effect.forEach(moves, ([{ registry }, { version }]) => Cache.get(manifests, [registry, SemVer.format(version)] as const), { concurrency: 'unbounded' });
             const exactDependencies = newManifests.flatMap(({ dependencies = {} }) => Record.toEntries(dependencies).flatMap(([name, spec]) => Option.toArray(exact(name, spec))));
-            const patchMoves = rows.flatMap(({ kind, name }) => (kind === 'patch' ? exactDependencies.filter(({ registry }) => registry === name.slice(0, name.lastIndexOf('@'))).map((next) => [name, next] as const) : []));
+            const patchMoves = rows
+                .flatMap(({ kind, key }) => (kind === 'patch' ? Option.toArray(scalar(key)) : []))
+                .flatMap((name) => {
+                    const at = name.lastIndexOf('@');
+                    const packageName = name.slice(0, at);
+                    const before = at > 0 ? Result.getSuccess(SemVer.parse(name.slice(at + 1))) : Option.none<SemVer.SemVer>();
+                    return Option.toArray(before).flatMap((current) => {
+                        const candidates = exactDependencies.filter(({ registry, version }) => registry === packageName && SemVer.Order(version, current) > 0 && version.major === current.major && (current.major > 0 || version.minor === current.minor));
+                        return Array.match(candidates, { onEmpty: () => [], onNonEmpty: (list) => [[name, Array.max(list, Order.mapInput(SemVer.Order, Struct.get('version')))] as const] });
+                    });
+                });
             const selectors = new Map(
-                [...patchMoves, ...moves.map(([{ registry, version: before }, { version }]) => [`${registry}@${SemVer.format(before)}`, { registry, version }] as const)].map(([before, { registry, version }]) => {
+                [...patchMoves, ...moves.map(([pin, { version }]) => [`${pin.registry}@${SemVer.format(pin.version)}`, { registry: pin.registry, version }] as const)].map(([before, { registry, version }]) => {
                     const versionText = SemVer.format(version);
-                    return [before, { version: versionText, selector: `${registry}@${versionText}` }] as const;
+                    return [before, { suffix: before.slice(before.lastIndexOf('@')), version: versionText, selector: `${registry}@${versionText}` }] as const;
                 }),
             );
             const catalogs = Map.groupBy(
@@ -168,7 +178,6 @@ const upgradeExecutor = executor(
                             Option.flatMap((previous) => Option.map(revise(previous), (value) => ({ ...row, token, previous, value }))),
                             Option.toArray,
                         );
-                    const selector = Option.flatMapNullishOr(scalar(row.key), (key) => selectors.get(key));
                     return Match.value(row.kind).pipe(
                         Match.whenOr('catalog', 'dependency', (kind) =>
                             edit(row.token, (previous) =>
@@ -185,7 +194,15 @@ const upgradeExecutor = executor(
                             ),
                         ),
                         Match.when('override', () => edit(row.key, (previous) => Option.some(previous.replaceAll(/(?<=^|>)[^>]+(?=>)/gv, (parent) => selectors.get(parent)?.selector ?? parent)))),
-                        Match.when('patch', () => [...edit(row.key, () => Option.map(selector, Struct.get('selector'))), ...edit(row.token, (path) => Option.map(selector, ({ version }) => path.replace(row.name.slice(row.name.lastIndexOf('@')), `@${version}`)))]),
+                        Match.when('patch', () =>
+                            Option.toArray(Option.flatMapNullishOr(scalar(row.key), (key) => selectors.get(key))).flatMap(({ selector, suffix, version }) => [
+                                ...edit(row.key, () => Option.some(selector)),
+                                ...edit(row.token, (path) => {
+                                    const pos = path.lastIndexOf(suffix);
+                                    return pos === -1 ? Option.none() : Option.some(`${path.slice(0, pos)}@${version}${path.slice(pos + suffix.length)}`);
+                                }),
+                            ]),
+                        ),
                         Match.orElse(() => []),
                     );
                 })
@@ -198,15 +215,21 @@ const upgradeExecutor = executor(
             );
             const edits = dryRun ? [] : changes;
             yield* Effect.forEach(edits, ({ token, key, value }) => Effect.sync(() => CST.setScalarValue(token, value, { implicitKey: token === key })), { discard: true });
-            yield* Effect.forEach(new Map(edits.map(({ file, tokens }) => [file, tokens])), ([file, tokens]) => fs.writeFileString(join(root, file), tokens.map((token) => CST.stringify(token)).join('')), { discard: true });
+            const patches = edits
+                .filter(({ kind, token, key }) => kind === 'patch' && token !== key)
+                .map(({ file, previous, value }) => {
+                    const directory = resolve(root, posix.dirname(file));
+                    return [resolve(directory, previous), resolve(directory, value)] as const;
+                });
+            yield* Effect.forEach(Array.dedupe(patches), ([from, to]) => (from === to ? Effect.void : fs.rename(from, to)), { discard: true });
             yield* Effect.forEach(
-                edits.filter(({ kind, token, key }) => kind === 'patch' && token !== key),
-                ({ file, previous, value }) => {
-                    const directory = posix.dirname(file);
-                    const from = resolve(root, directory, previous);
-                    const to = resolve(root, directory, value);
-                    return from === to ? Effect.void : fs.rename(from, to);
-                },
+                new Map(edits.map(({ file, tokens }) => [file, tokens])),
+                Effect.fnUntraced(function* ([file, tokens]) {
+                    const destination = join(root, file);
+                    const staged = yield* fs.makeTempFileScoped({ directory: dirname(destination) });
+                    yield* fs.writeFileString(staged, tokens.map((token) => CST.stringify(token)).join(''));
+                    yield* fs.rename(staged, destination);
+                }, Effect.scoped),
                 { discard: true },
             );
             return { moves, outside: Array.dedupe(edits.filter(Struct.get('outside')).map(({ file }) => posix.dirname(file))), failures };

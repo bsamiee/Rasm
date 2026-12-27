@@ -1,8 +1,8 @@
-import { constants, cp } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import { install } from '@rasm/nx/delivery/install';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
+import { cloneFile } from '@rasm/process/clone-file.node';
 import { runProcess } from '@rasm/process/run';
 import { Cause, Effect, FileSystem, PathFilter, Schema } from 'effect';
 import { findPlugInFolder } from '#/find-plug-in-folder';
@@ -29,7 +29,7 @@ const packExecutor = executor(
         const publishRoot = yield* findPlugInFolder(context, source);
         const destination = resolve(context.root, outputPath);
         const stage = yield* fs.makeTempDirectoryScoped();
-        yield* Effect.tryPromise({ try: () => cp(publishRoot, stage, { recursive: true, dereference: true, mode: constants.COPYFILE_FICLONE, filter: (path) => extname(path).toLowerCase() !== '.yak' }), catch: (cause) => new Cause.UnknownError(cause, `Failed to stage Yak package from ${publishRoot}`) });
+        yield* cloneFile(publishRoot, stage, { recursive: true, dereference: true, filter: (path) => extname(path).toLowerCase() !== '.yak' }).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `Failed to stage Yak package from ${publishRoot}`)));
         yield* runProcess(['yak', 'build', '--platform', platform, ...__unparsed__], { cwd: stage });
         const builtArchive = yield* NxError.single(yield* fs.glob(YAK_ARCHIVES, { root: stage }), 'archive of yak build', context.project.name);
         const name = yield* Effect.fromNullishOr(packageName(builtArchive)).pipe(Effect.mapError(() => new Cause.IllegalArgumentError(`Invalid Yak archive filename: ${builtArchive}`)));

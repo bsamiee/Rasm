@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { constants, copyFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { patch } from '@decimalturn/toml-patch';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
@@ -8,8 +7,8 @@ import { install } from '@rasm/nx/delivery/install';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
+import { cloneFile } from '@rasm/process/clone-file.node';
 import { runProcess } from '@rasm/process/run';
-import { systemError } from '@rasm/process/system-error';
 import { Array, Effect, FileSystem, Glob, Option, Path, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
@@ -38,7 +37,8 @@ const packExecutor = executor(
         wheelStore: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory holding downloaded third-party wheels by SHA-256, defaulting to blender/wheels in the cache folder of the user' })),
         builderIdentity: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Graph-stamped SHA-256 digest of blender_ext.py for cache keying' })),
     }).annotate({ description: 'Builds Blender extension archives from blender_manifest.toml via blender_ext.py, one per selected platform, bundling the wheels local packages built and the locked registry wheels' }),
-    function* ({ outputPath, workspace, platforms: requested, hostDistributions = [], wheelStore, __unparsed__ }, { files, project, projectGraph, root }) {
+    function* (options, { files, project, projectGraph, root }) {
+        const { outputPath, workspace, hostDistributions = [], wheelStore, __unparsed__ } = options;
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const owner = path.join(root, workspace ?? project.data.root);
         const output = path.resolve(root, outputPath);
@@ -51,7 +51,7 @@ const packExecutor = executor(
         );
         const declared = yield* NxWorkspace.decode(BlenderManifest, manifest, BlenderManifest.decoding)(text);
         const required = declared.requiredPlatforms(lock);
-        const platforms: readonly string[] = requested ?? required.platforms;
+        const platforms: readonly string[] = options.platforms ?? required.platforms;
         const unsupported = required.platforms.length === 0 ? [] : Array.difference(platforms, required.platforms);
         yield* unsupported.length > 0 ? NxError.of({ _tag: 'Unsupported', expected: required.platforms.join(', '), actual: unsupported.join(', ') }, manifest) : Effect.void;
         const environments = Record.filter(required.environments, (_, each) => platforms.includes(each));
@@ -102,7 +102,7 @@ const packExecutor = executor(
                         });
                         yield* storedDigest === sha256 ? Effect.void : download;
                         const destination = path.join(stage, 'wheels', file);
-                        yield* Effect.tryPromise({ try: () => copyFile(cached, destination, constants.COPYFILE_FICLONE), catch: systemError({ module: 'FileSystem', method: 'copyFile', pathOrDescriptor: `${cached} -> ${destination}` }) });
+                        yield* cloneFile(cached, destination);
                     }, Effect.scoped),
                     { concurrency: 16, discard: true },
                 );

@@ -42,7 +42,7 @@ const emitFiles = ({
             ),
         );
     return {
-        name: '@rasm/vite/emit-files',
+        name: 'vite/emit-files',
         sharedDuringBuild: true,
         applyToEnvironment: ({ config }) => config.consumer === consumer,
         ...(consumer === 'client' && {

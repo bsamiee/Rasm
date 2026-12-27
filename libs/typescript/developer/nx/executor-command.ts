@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import process from 'node:process';
 import { runProcess } from '@rasm/process/run';
-import { Array, Console, Duration, Effect, Function, Predicate, type Record, Schema, SchemaTransformation, UndefinedOr } from 'effect';
+import { Array, Console, Duration, Effect, Function, Option, Predicate, type Record, Schema, SchemaTransformation, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { npmRunPathEnv } from 'npm-run-path';
 
@@ -18,10 +18,10 @@ class ExecutorCommand extends Schema.Opaque<ExecutorCommand>()(
         when: entry.when,
     });
     static readonly run = (entry: ExecutorCommand, options: Parameters<typeof ExecutorCommand.resolve>[1] & { readonly root: string; readonly dryRun?: boolean }) => {
-        const { command, cwd: folder, env } = ExecutorCommand.resolve(entry, options);
-        const cwd = resolve(options.root, folder);
-        const spawned = { cwd, env: npmRunPathEnv({ cwd, env: { ...process.env, ...env } }) };
-        const line = CommandLine.display(command);
+        const resolved = ExecutorCommand.resolve(entry, options);
+        const cwd = resolve(options.root, resolved.cwd);
+        const spawned = { cwd, env: npmRunPathEnv({ cwd, env: { ...process.env, ...resolved.env } }) };
+        const line = CommandLine.display(resolved.command);
         const { planned, allowed } = UndefinedOr.match(entry.when, {
             onUndefined: () => ({ planned: line, allowed: Effect.succeed(true) }),
             onDefined: (probe) => {
@@ -36,7 +36,7 @@ class ExecutorCommand extends Schema.Opaque<ExecutorCommand>()(
                 };
             },
         });
-        return options.dryRun === true ? Console.log(`would run: ${planned}`) : runProcess(command, { ...spawned, stdout: 'inherit', stderr: 'inherit', forceKillAfter: Duration.infinity }).pipe(Effect.when(allowed), Effect.asVoid);
+        return options.dryRun === true ? Effect.as(Console.log(`would run: ${planned}`), false) : runProcess(resolved.command, { ...spawned, stdout: 'inherit', stderr: 'inherit', forceKillAfter: Duration.infinity }).pipe(Effect.when(allowed), Effect.map(Option.isSome));
     };
 }
 

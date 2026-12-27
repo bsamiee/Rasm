@@ -6,10 +6,12 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN, validRange } from '@renovatebot/pep440';
 import { Array, Effect, FileSystem, Formatter, Function, Option, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Ini, Toml } from 'effect/encoding';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const LOCK = 'uv.lock';
+const MANIFEST = 'pyproject.toml';
 const SEPARATORS = /[\-._]+/gv;
 const CLAUSES = new RegExp(RANGE_PATTERN, 'giu');
 const UNSUPPORTED_TAG = /^(?:android|ios|maccatalyst|musllinux|tvos)_/iv;
@@ -42,8 +44,22 @@ const Metadata = Schema.Struct({
     ),
 }).pipe(Schema.fromJsonString);
 
+const StringMap = Schema.Record(Schema.String, Schema.String);
+const ProjectTable = Schema.Struct({
+    ...Struct.Record(['version', 'requires-python'] as const, Schema.optionalKey(Schema.String)),
+    ...Struct.Record(['classifiers', 'dynamic'] as const, Schema.optionalKey(Schema.Array(Schema.String))),
+    ...Struct.Record(['scripts', 'gui-scripts'] as const, Schema.optionalKey(StringMap)),
+    'entry-points': Schema.Record(Schema.String, StringMap).pipe(Schema.optionalKey),
+});
+const UvTool = Schema.Struct({ environments: NxWorkspace.listOf(Schema.String), conflicts: Schema.optionalKey(Schema.Unknown), index: Schema.Struct({ name: Schema.optionalKey(Schema.String), 'publish-url': Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) });
+const Hooked = Schema.Struct({ hooks: Schema.Struct({ custom: Schema.Struct({ projects: NxWorkspace.listOf(Schema.NonEmptyString), ...Struct.Record(['platform', 'configuration'] as const, Schema.optionalKey(Schema.NonEmptyString)) }).pipe(Schema.optionalKey) }).pipe(Schema.optionalKey) });
+const HatchTool = Schema.Struct({ build: Schema.Struct({ ...Hooked.fields, 'dev-mode-dirs': Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey), targets: Schema.Struct(Struct.Record(['sdist', 'wheel'] as const, Schema.optionalKey(Hooked))).pipe(Schema.optionalKey) }).pipe(Schema.optionalKey) });
+const Pyproject = Schema.Struct({ project: Schema.optionalKey(ProjectTable), 'build-system': Schema.optionalKey(Schema.Struct({ 'build-backend': Schema.optionalKey(Schema.String) })), tool: Schema.Struct({ uv: Schema.optionalKey(UvTool), hatch: Schema.optionalKey(HatchTool) }).pipe(Schema.optionalKey) });
+const decodePyproject = Schema.decodeUnknownOption(Pyproject);
+
 class UvWorkspace {
     static readonly #graphs = new WeakMap<object, Map<string, ReturnType<typeof readWorkspace>>>();
+    static readonly #settingsByGraph = new WeakMap<CreateNodesContext['nxJsonConfiguration'], Map<string, ReturnType<typeof readSettings>>>();
     readonly id: string;
     readonly outdatedReason: string | undefined;
     readonly members: readonly { readonly id: string; readonly name: string; readonly root: string }[];
@@ -183,9 +199,41 @@ class UvWorkspace {
     // --- [READING]
 
     static readonly read = ({ nxJsonConfiguration, workspaceRoot }: Pick<CreateNodesContext, 'nxJsonConfiguration' | 'workspaceRoot'>, root: string) => UvWorkspace.#graphs.getOrInsertComputed(nxJsonConfiguration, () => new Map()).getOrInsertComputed(join(workspaceRoot, root), () => readWorkspace(workspaceRoot, root));
+    static readonly settings = ({ nxJsonConfiguration, workspaceRoot }: Pick<CreateNodesContext, 'nxJsonConfiguration' | 'workspaceRoot'>, fileList: readonly string[], source: string) => {
+        const settings = UvWorkspace.#settingsByGraph.getOrInsertComputed(nxJsonConfiguration, () => new Map());
+        return Effect.validate(fileList, (file) => settings.getOrInsertComputed(join(workspaceRoot, file), readSettings).pipe(Effect.mapBoth({ onFailure: (cause) => ({ file, cause }), onSuccess: (value) => [file, value] as const })), { concurrency: 'unbounded' }).pipe(
+            Effect.mapError((failures) => NxError.of({ _tag: 'Undecodable', detail: failures.map(({ file, cause }) => `${file}: ${cause.message}`).join(', ') }, source)),
+        );
+    };
+    static readonly wheelPlatforms = (context: Pick<CreateNodesContext, 'nxJsonConfiguration' | 'workspaceRoot'>, roots: readonly string[], source: string) =>
+        UvWorkspace.settings(
+            context,
+            roots.map((root) => posix.join(root, MANIFEST)),
+            source,
+        ).pipe(Effect.map((entries) => Array.dedupe(entries.flatMap(([, { platform }]) => Array.fromNullishOr(platform)))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const readSettings = (file: string) =>
+    FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(
+        Effect.flatMap((text) => (posix.extname(file) === '.toml' ? Effect.fromResult(Toml.parse(text)) : Effect.succeed(Ini.parse(text)))),
+        Effect.map((table) => {
+            const doc = posix.basename(file) === MANIFEST ? Option.getOrUndefined(decodePyproject(table)) : undefined;
+            const hatch = doc?.tool?.hatch?.build;
+            const { sdist, wheel } = hatch?.targets ?? {};
+            const hooked = [hatch, sdist, wheel].some((target) => target?.hooks !== undefined);
+            const producer = (target: typeof Hooked.Type | undefined) => {
+                const custom = target?.hooks?.custom ?? hatch?.hooks?.custom;
+                return custom !== undefined && custom.projects.length > 0 ? custom : undefined;
+            };
+            const binary = producer(wheel);
+            const builds = Array.dedupe([producer(sdist), binary].filter(Predicate.isNotUndefined));
+            return { table, doc, hooked, builds, platform: binary?.platform };
+        }),
+        Effect.cached,
+        Effect.runSync,
+    );
 
 const readWorkspace = (workspaceRoot: string, root: string) => {
     const lock = posix.join(root, LOCK);
@@ -195,7 +243,7 @@ const readWorkspace = (workspaceRoot: string, root: string) => {
     return uv('metadata', '--project', '.', '--frozen', '--output-version', 'preview', '--quiet').pipe(
         Effect.flatMap(({ stdout }) => NxWorkspace.decode(Metadata, lock)(stdout)),
         Effect.tap(({ members }) =>
-            FileSystem.FileSystem.use((fs) => Effect.filter(members, ({ path }) => Effect.map(fs.exists(join(path, 'pyproject.toml')), (exists) => !exists), { concurrency: 'unbounded' })).pipe(
+            FileSystem.FileSystem.use((fs) => Effect.filter(members, ({ path }) => Effect.map(fs.exists(join(path, MANIFEST)), (exists) => !exists), { concurrency: 'unbounded' })).pipe(
                 Effect.filterOrFail(Array.isReadonlyArrayEmpty, (missingMembers) => NxError.of({ _tag: 'Mismatch', expected: 'the members of the workspace, run uv lock', actual: `${missingMembers.map(Struct.get('name')).join(', ')} without a pyproject.toml` }, lock)),
             ),
         ),

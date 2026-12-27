@@ -14,7 +14,7 @@ const singleExecutable = ({
     entry,
     name,
     node,
-    execArgv = ['--enable-source-maps', '--disable-warning=ExperimentalWarning', '--report-compact', '--report-exclude-env', '--report-filename=stderr', '--report-on-fatalerror', '--report-uncaught-exception'],
+    execArgv = ['--enable-source-maps', '--disable-warning=ExperimentalWarning', '--no-turbo-fast-api-calls', '--report-compact', '--report-exclude-env', '--report-filename=stderr', '--report-on-fatalerror', '--report-uncaught-exception'],
     execArgvExtension = 'none',
     finish = platform === 'darwin'
         ? [
@@ -36,7 +36,7 @@ const singleExecutable = ({
     const files = { bundle: `${name}.mjs`, main: `${name}.main.mjs`, archive: `${name}.zip`, config: 'sea.json', executable: `${name}${extname(binary)}` };
     return {
         ...nxTask({ inputs: [{ runtime: identity }, ...(Predicate.isObject(node) ? [node] : [])] }),
-        name: '@rasm/vite/single-executable',
+        name: 'vite/single-executable',
         apply: 'build',
         config(userConfig) {
             Object.assign(

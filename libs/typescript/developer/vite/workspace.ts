@@ -5,12 +5,12 @@ import { normalizePath, type Plugin, searchForWorkspaceRoot } from 'vite';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const workspace = ({ cacheDir = process.env['CACHE_DIR'] ?? '.cache' }: { readonly cacheDir?: string | undefined } = {}): Plugin => ({
-    name: '@rasm/vite/workspace',
+    name: 'vite/workspace',
     sharedDuringBuild: true,
-    config({ root = '.', cacheDir: userCacheDir, experimental }) {
-        const folder = resolve(root);
+    config(config) {
+        const folder = resolve(config.root ?? '.');
         const top = searchForWorkspaceRoot(folder);
-        return { cacheDir: userCacheDir ?? resolve(top, cacheDir, 'vite', 'node_modules', relative(top, folder)), experimental: { importAttributes: experimental?.importAttributes ?? true } };
+        return { cacheDir: config.cacheDir ?? resolve(top, cacheDir, 'vite', 'node_modules', relative(top, folder)), experimental: { importAttributes: config.experimental?.importAttributes ?? true } };
     },
     options: (options) => ({ ...options, experimental: { lazyBarrel: true, ...options.experimental } }),
     outputOptions(options) {
