@@ -348,7 +348,8 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tes
 - Presets, checkouts and `nx check` share each compiled shader through one store keyed by the content of every file read and the flags
 - Compiles and clangd take one of `cores / 2` places every run on the machine shares, and two runs asking for one shader share its compile
 - Explicit `SOURCES` use the include roots of all `INCLUDE_TARGETS`. Otherwise each provider's `kernels` set compiles with its own include roots
-- When shader sources declare material stages, the listing combines those sources with the headers named by `INTERFACE`
+- The materials project supplies its stage declarations and public headers in `INTERFACE`. Other shader libraries skip the listing scan
+- The precompiled textures module records the SDK modules it imports in its dependency file. Their signatures can change when the system rebuilds the module cache
 - Fixtures open the shader library at the path their target supplies. `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`
 - Metal support and Metal suites build and run on Apple silicon
 - Fuzz harnesses link `compiler-rt::fuzzer`, which adds the compiler's fuzzer headers through `-idirafter`, after clang-tidy's own resource headers

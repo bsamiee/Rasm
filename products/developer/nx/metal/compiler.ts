@@ -52,7 +52,7 @@ const MetalCompiler = Object.assign(
         const headers = Array.map(['module.modulemap', 'textures.h'], (name) => hashFile(join(TEXTURES, name)));
         const textures = Effect.fnUntraced(function* (options: readonly string[]) {
             const copied = yield* remember(hashObject(headers), (output) => Effect.as(fs.copy(TEXTURES, output), { started: 0, text: '', failed: false, files: Option.some([]) }));
-            return yield* remember(hashObject([identity, headers, options]), (output) => invoke([...options, VALIDATED, '-Xclang', '-emit-module', '-Xclang', '-fmodule-name=textures', '-x', 'metal', '-c', join(copied.at, 'module.modulemap')], output)).pipe(
+            return yield* remember(hashObject([identity, headers, options]), (output) => invoke([...options, VALIDATED, '-Xclang', '-module-file-deps', '-Xclang', '-emit-module', '-Xclang', '-fmodule-name=textures', '-x', 'metal', '-c', join(copied.at, 'module.modulemap')], output)).pipe(
                 Effect.map(({ at, failed }) => (failed ? [] : [VALIDATED, '-Xclang', `-fmodule-file=${at}`])),
             );
         });
