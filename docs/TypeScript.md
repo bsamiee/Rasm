@@ -92,7 +92,7 @@ Root configs hold one TypeScript program per runtime, and packages hold none. Vi
 |  [04]   | `.config/typescript/browser.json`      | Web page libraries and apps, browser tests and benchmarks                |
 |  [05]   | `.config/typescript/extension.json`    | Chrome extensions                                                        |
 |  [06]   | `.config/typescript/workerd.json`      | Cloudflare Workers and their tests                                       |
-|  [07]   | `.config/typescript/node.json`         | Tooling, Node libraries, tests, `*.{node,config}.ts` and `codegen.ts`    |
+|  [07]   | `.config/typescript/node.json`         | Node libraries, sidecar JS, tests, `*.{node,config}.ts` and `codegen.ts` |
 |  [08]   | `.config/typescript/page.json`         | Node code reading page or extension types (Playwright, DOM replacements) |
 |  [09]   | `.config/typescript/extendscript.json` | `*.es5.ts` for ExtendScript                                              |
 |  [10]   | `.config/typescript/uxp.json`          | UXP plugins and each shared library they load                            |

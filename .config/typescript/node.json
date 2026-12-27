@@ -1,6 +1,6 @@
 {
     "extends": "./base.json",
-    "compilerOptions": { "allowArbitraryExtensions": true, "types": ["node"] },
+    "compilerOptions": { "allowArbitraryExtensions": true, "allowJs": true, "types": ["node"] },
     "files": ["../../tests/support/typescript/adobe/contracts/acrobat.ts"],
     "include": [
         "../../*.ts",
@@ -14,6 +14,7 @@
         "../../libs/typescript/messaging/schema-registry/**/*.ts",
         "../../libs/typescript/network/ssh/**/*.ts",
         "../../libs/typescript/terminal/**/*.ts",
+        "../../plugins/*/*/sidecars/**/*.js",
         "../../plugins/shared/*/skills/*/scripts/*.ts",
         "../../products/apps/adobe/atelier/**/*.ts",
         "../../products/developer/**/*.ts",

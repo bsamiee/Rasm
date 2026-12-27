@@ -5,7 +5,6 @@ import { glob, open, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
-import { promisify } from 'node:util';
 import { locks } from 'node:worker_threads';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -17,7 +16,6 @@ const layouts = [
 ];
 const controller = new AbortController();
 const { signal } = controller;
-const notify = promisify(execFile);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,9 +23,9 @@ const notify = promisify(execFile);
 
 const report =
     (subject, absent = ['ENOENT', 'ENOTDIR', 'EISDIR']) =>
-    (error) => {
-        const message = error.stderr?.trim() || error.message;
-        return !signal.aborted && !absent.includes(error.code) && process.stderr.write(`[swarm_notifier] ${subject}: ${message}\n`);
+    (error, _stdout, stderr) => {
+        const output = error && !signal.aborted && !absent.includes(error.code) ? process.stderr : undefined;
+        output?.write(`[swarm_notifier] ${subject}: ${stderr?.trim() || error.message}\n`);
     };
 
 const decode = (text) => {
@@ -62,11 +60,13 @@ const deliver = async ({ path, posts }) => {
         .forEach(({ heading, sent, index }) => {
             sent.entries()
                 .filter(([, until]) => until <= now)
-                .forEach(([key]) => sent.delete(key));
+                .forEach(([key]) => {
+                    sent.delete(key);
+                });
             sent.set(swarm, now + cooldown);
             const line = posts[index].text.replaceAll(/\s+/gv, ' ');
             const excerpt = [line, `${line.slice(0, 139).replace(/[\u{D800}-\u{DBFF}]$/v, '')}…`].find((text) => text.length <= 140);
-            notify('osascript', ['-e', 'on run argv\n  display notification (item 3 of argv) with title (item 1 of argv) subtitle (item 2 of argv)\nend run', heading, subtitle, excerpt], { signal }).catch(report('osascript failed', []));
+            execFile('osascript', ['-e', 'on run argv\n  display notification (item 3 of argv) with title (item 1 of argv) subtitle (item 2 of argv)\nend run', heading, subtitle, excerpt], { signal }, report('osascript failed', []));
         });
 };
 
@@ -125,10 +125,9 @@ const follow = (root) => {
             const [head, ...suffix] = (name ?? '').split(sep);
             ready.then(() => watchers.get(key)?.routes.get(head)?.(suffix.join(sep))).catch(issue);
         });
-        watcher.once('error', (error) => {
+        watcher.once('error', issue).once('error', () => {
             watchers.delete(key);
-            issue(error);
-            refresh();
+            refresh().catch(issue);
         });
         watchers.forEach((entry) => {
             entry.watcher.close();
@@ -146,8 +145,8 @@ const follow = (root) => {
                 .find(({ info }) => info?.isDirectory());
             const key = identity(target.info);
             return watchers.getOrInsertComputed(key, () => connect(target.path, key, consume)).ready;
-        }).catch(report(`following ${root}`));
-    return refresh(baseline);
+        });
+    return refresh(baseline).catch(report(`following ${root}`));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
