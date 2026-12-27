@@ -8,7 +8,7 @@ Each kind takes its liveness test, and a path failing every live condition is st
 
 | [INDEX] | [KIND]         | [LIVE_WHEN]                                                                         |
 | :-----: | :------------- | :---------------------------------------------------------------------------------- |
-|  [01]   | Socket         | `netstat -anv -f unix` lists its path, its `process:pid` column naming the binder   |
+|  [01]   | Socket         | Kernel lists the path (`netstat -anv -f unix` on macOS, `ss -Hxap` on Linux)        |
 |  [02]   | PID-named path | `kill -0 <pid>` succeeds or answers EPERM, and that process started before the path |
 |  [03]   | Pipe           | `lsof <path>` prints a row, or its PID and start parts match a live process         |
 |  [04]   | Lock           | `lsof <path>` prints a row, or the PID it names answers `kill -0`                   |
@@ -18,8 +18,8 @@ Each kind takes its liveness test, and a path failing every live condition is st
 Tests read these facts:
 - Age, name shape, and an empty `lsof` each prove nothing alone, and every test pairs a holder read with a producer read
 - Own UID alone qualifies, and type, owner, inode, and birth time are read again right before removal
-- CoreCLR debugger pipes stay out of `lsof`, and their names hold the PID and start time to match
-- VM and hypervisor control sockets go with their VM stopped through its tool, as a connect to a Lima `_fd.sock` crashed its network proxy
+- CoreCLR debugger pipes can lack an open descriptor. Match the PID and start time in the name to the process
+- Use the VM manager to stop guests and release control sockets. Connection probes can crash the network proxy
 - Holders of a tree print as PIDs from one `lsof` read, faster than `lsof +D <dir>`, and `sudo -n` adds other accounts' holders
 - Producer start comes from `ps -o lstart=`, which `fd` takes once `date` rewrites it, and the second read prints a change after it
 
@@ -45,22 +45,27 @@ comm -23 <(fd -t s -d 1 -o "$(id -un)" . /private/tmp "$(realpath "${TMPDIR}")" 
 
 Sockets pile up when a server never unlinks its path or dies by KILL, in `/private/tmp` (`/tmp` links to it), `$TMPDIR`, `~/.local/state/<tool>`, and repository roots:
 
-| [INDEX] | [FAMILY]                                   | [PRODUCER]                                | [FIX]                                  |
-| :-----: | :----------------------------------------- | :---------------------------------------- | :------------------------------------- |
-|  [01]   | `/private/tmp/<uuid>`                      | Roslyn BuildHost when it owns the socket  | Dispose the host after project loading |
-|  [02]   | `CONTROLTOHOST_*`                          | Microsoft.Testing.Platform hosts          | Let the host dispose its pipe stream   |
-|  [03]   | `dotnet-diagnostic-*`, `clr-debug-pipe-*`  | CoreCLR diagnostic port and debugger      | Choose diagnostics at target startup   |
-|  [04]   | `MSBuild<pid>`, `MSBuildServer-*`          | MSBuild workers and server                | Worker reuse and server idle exit      |
-|  [05]   | `vscd-session-*.sock`, `vscode-git-*.sock` | Editor extension hosts killed before exit | Editor quit in place of a kill         |
-|  [06]   | `lsp-*.sock`, `metal-analyzer-<pid>`       | Language servers ended without cleanup    | Server exit path unlinking it          |
-|  [07]   | `ibtoold-<pid>` pipes                      | Interface Builder compiles                | Let the owning compile finish          |
-|  [08]   | UUID sockets, `<UUID>_{IN,OUT}` pipes      | Unattributed                              | `eslogger uipc_bind` names the binder  |
+| [INDEX] | [FAMILY]                                   | [PRODUCER]                                | [FIX]                                 |
+| :-----: | :----------------------------------------- | :---------------------------------------- | :------------------------------------ |
+|  [01]   | `/private/tmp/<uuid>`                      | Roslyn BuildHost when it owns the socket  | Dispose the named pipe on host exit   |
+|  [02]   | `CONTROLTOHOST_*`                          | Microsoft.Testing.Platform hosts          | Let the host dispose its pipe stream  |
+|  [03]   | `dotnet-diagnostic-*`, `clr-debug-pipe-*`  | CoreCLR diagnostic port and debugger      | Choose diagnostics at target startup  |
+|  [04]   | `MSBuild<pid>`, `MSBuildServer-*`          | MSBuild workers and server                | Worker reuse and server idle exit     |
+|  [05]   | `vscd-session-*.sock`, `vscode-git-*.sock` | Editor extension hosts killed before exit | Editor quit in place of a kill        |
+|  [06]   | `lsp-*.sock`, `metal-analyzer-<pid>`       | Language servers ended without cleanup    | Server exit path unlinking it         |
+|  [07]   | `ibtoold-<pid>` pipes                      | Interface Builder compiles                | Let the owning compile finish         |
+|  [08]   | UUID sockets, `<UUID>_{IN,OUT}` pipes      | Unattributed                              | `eslogger uipc_bind` names the binder |
 
 Identify the binder before attributing a UUID or hex name. Keep live endpoints for fsmonitor, jobservers, shell history, password managers, SSH agents, harnesses and VMs.
 
-- Microsoft.Testing.Platform creates the shared folder named by `TESTINGPLATFORM_PIPE_DIRECTORY` on Unix. A forced exit can still leave a socket. Windows ignores the setting
-- `DOTNET_EnableDiagnostics=0` in the environment turns the diagnostic port off. Set it to `1` on the target before launch to attach a debugger, `dotnet-trace`, `dotnet-counters` or `dotnet-dump`. Children inherit the setting
-- `-nodeReuse:false` ends MSBuild workers with the build. `UseSharedCompilation=false` bypasses the Roslyn compiler server. `dotnet build-server shutdown` stops existing servers once
+[DOTNET]:
+- Match the pipe ID to the running BuildHost executable. Editors can bundle a different copy from the SDK
+- Match `MSBuild<pid>` with debugger pipes by PID and worker start time. Signals to the group after parent exit can interrupt cleanup
+- Give builds and cleaners a private `TMPDIR` and release `MSBuildTemp*` with it after the last worker exits
+- `DOTNET_EnableDiagnostics_IPC` controls the diagnostic port and `DOTNET_EnableDiagnostics_Debugger` controls debugger pipes
+- Set diagnostics before startup. Children inherit `DOTNET_EnableDiagnostics=0` and lose debugger and tracing access
+- `-nodeReuse:false` ends workers after the build. `UseSharedCompilation=false` bypasses the Roslyn compiler server
+- Microsoft.Testing.Platform uses `TESTINGPLATFORM_PIPE_DIRECTORY` on Unix. Forced exits can leave sockets there. Windows ignores it
 
 ## [03]-[TEMP]
 
@@ -74,7 +79,7 @@ fd -H -d 1 . "${TMPDIR}" --format '{/}' | sed -E 's/[0-9A-Fa-f]{6,}|[0-9]+/#/g; 
 | [INDEX] | [FAMILY]                                 | [PRODUCER]                                     | [FIX]                                   |
 | :-----: | :--------------------------------------- | :--------------------------------------------- | :-------------------------------------- |
 |  [01]   | `TemporaryDirectory.*`                   | Single-job `swift-driver` calls, SwiftPM reads | Direct `swift-frontend`, cached results |
-|  [02]   | `TemporaryDirectory.*` with `main.swift` | `swift -e`, whose driver keeps it by design    | Source file, Rasad for window reads     |
+|  [02]   | `TemporaryDirectory.*` with `main.swift` | `swift -e` keeps generated source              | Source file or app automation           |
 |  [03]   | `*.air`                                  | One-shot `xcrun metal -o <library>`            | `-c` per source into the work folder    |
 |  [04]   | `cargo-mutants-*.tmp`                    | Mutation runs copying ignored folders          | `gitignore = true`, finished runs       |
 |  [05]   | `.tmp<chars>` empty folders              | Rust `tempfile` users killed before drop       | Clean exits                             |
@@ -95,7 +100,7 @@ Repeated SwiftPM `describe`, `dump-package` and `build --show-bin-path` calls mu
 
 ## [04]-[LOCKS]
 
-Locks and pid files go once no process holds them and the PID they name is gone:
+Keep locks while a holder, producer or queued client uses the resource. Delete abandoned lock and PID files only after the recorded process exits.
 - Places: `.git/*.lock`, `.build/.lock`, `Singleton*` browser profile locks, `*.pid`, tool `_*.lock` files, app template locks
 - Debug records: browser `DevToolsActivePort` files naming a dead port, and endpoint records naming a dead PID
 - `index.lock` held by a live git process clears on that process's exit
@@ -163,8 +168,11 @@ Processes keep their start environment, and an environment switch leaves launch 
 - Replaced binary -> a `sudo -n lsof -nP +L1 -p <pid>` row naming `<name>.<n>.old` or a collected store path, its blocks freed by a restart
 - Daemon still running an old build after a reinstall -> the product's install target, which replaces and restarts its own processes in one step
 - Restart -> its owner's native command (`launchctl kickstart -k`, a multiplexer's plugin reload, an app's own quit)
-- MCP sessions share one process for each program, argument list, query environment and working directory. Each process keeps its launch environment. Omit `Mcp-Muxer-Directory` to run in the home folder when calls name their own files, accounts or application instances
-- Servers reading a project from their working directory take the absolute checkout path in `Mcp-Muxer-Directory` from initialization onward. Claude Code expands `${CLAUDE_PROJECT_DIR}` in plugin headers. Codex runs `git rev-parse --show-toplevel` through `http_headers_helper` in its session directory. For such a process at `/`, trace which client supplied that directory
+- MCP sessions share one process per program, arguments, query environment and working directory, keeping its launch environment
+- Omit `Mcp-Muxer-Directory` to run in the home folder when calls name their own files, accounts or application instances
+- Servers reading a project from cwd take the absolute checkout path in `Mcp-Muxer-Directory` from initialization onward
+- Claude Code expands `${CLAUDE_PROJECT_DIR}` in plugin headers; Codex runs `git rev-parse --show-toplevel` via `http_headers_helper`
+- For a project-cwd server running at `/`, trace which client supplied that directory
 - Servers loading a project before MCP initialization need a client startup deadline covering the muxer's `--startup-timeout`
 - Muxer `--idle` sets how long a server stays up after its last call
 - Saved multiplexer layouts pin absolute store paths, and garbage collection of that generation breaks them

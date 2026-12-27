@@ -8,7 +8,7 @@ Each pair takes one command, a source's trailing slash selecting its contents an
 
 | [INDEX] | [PAIR]                | [COMMAND]                                         |
 | :-----: | :-------------------- | :------------------------------------------------ |
-|  [01]   | Same APFS volume      | `cp -cpR <src> <dst>`                             |
+|  [01]   | Same APFS volume      | `/bin/cp -cpR <src> <dst>`                        |
 |  [02]   | Mac disks             | `rsync -aHAXNS <src>/ <dst>/`                     |
 |  [03]   | Mac and host          | `rsync -aHXS <src>/ <host>:<dst>/`                |
 |  [04]   | Linux guest and Mac   | `rsync -aHXS <guest>:<src>/ <dst>/`               |
@@ -21,7 +21,7 @@ Each pair takes one command, a source's trailing slash selecting its contents an
 - Windows guests read the Mac's shared folders as `\\Mac\<folder>`, so files reach them through a Mac copy into a shared folder
 - Windows copies run `prlctl exec <vm> --current-user robocopy \\Mac\<folder> <dst> /E`, `/L` previewing and exit codes below 8 succeeding
 - Cloud drives take their account's remote from `rclone listremotes --long` in place of a `~/Library/CloudStorage` path
-- Reads of a file `stat -f %Sf` marks `dataless` download it, so an iCloud Drive copy leaves each file on disk until evicted
+- On macOS, `/usr/bin/stat -f %Sf <path>` identifies `dataless` files. Reading one downloads a local copy that stays until eviction
 - Folders a sync client watches take route [02], the client uploading them
 - Cloud browsing runs `rclone nfsmount <remote>:<path> <dir> --read-only --daemon`, and `diskutil unmount force <dir>` ends its daemon
 

@@ -7,7 +7,7 @@ Producers of load, memory pressure, heat, and spawn failures, each with its sign
 | [INDEX] | [PRODUCER]           | [SIGNATURE]                                              | [FIX]                                           |
 | :-----: | :------------------- | :------------------------------------------------------- | :---------------------------------------------- |
 |  [01]   | Build fan-out        | Compilers and checkers past the core count across agents | Shared jobserver, one check runner              |
-|  [02]   | Task runners         | Forced daemon, dead children, hung runs at zero CPU      | Daemon off, exact task inputs                   |
+|  [02]   | Task runners         | Forced daemon, abandoned workers or blocked builds       | Inspect wait site and lock owner                |
 |  [03]   | Language servers     | Gigabytes per server, one per window or session          | On-demand loading, priming off, fewer workers   |
 |  [04]   | System indexers      | `mds_stores`, `mdworker`, `fseventsd`, `suggestd` busy   | Generated folders excluded, unused features off |
 |  [05]   | Per-session servers  | One stdio server per configured row per session          | One shared server per user                      |
@@ -24,14 +24,15 @@ Build fan-out comes from tools that each size jobs to the core count:
 - GNU Make 4.4 and Ninja 1.13 onward share one token pool through `MAKEFLAGS=--jobserver-auth=fifo:<path>`, installed once for every harness
 - Checkers run per translation unit through a compiler wrapper (`CMAKE_<LANG>_CLANG_TIDY`) take one run over the compile database
 - Checker hooks that start a project-wide task run (`hk` starting `nx affected`) make a light check heavy
-- Running trees yield with `renice -n 10 -p <pid>` or `taskpolicy -b -p <pid>`. Work started under `taskpolicy -c utility` stays on the efficiency cores with every child, and a second `taskpolicy` or `sudo` lifts nothing
+- Running trees yield with `renice -n 10 -p <pid>` or `taskpolicy -b -p <pid>`
+- Work started under `taskpolicy -c utility` keeps every child on efficiency cores; a second `taskpolicy` or `sudo` lifts nothing
 
 Task runners load a machine through their daemon and graph:
 - Daemons forced on by a variable (`NX_DAEMON=true`) -> `nx daemon --stop`, the daemon off in config, the variable dropped from commands
-- Runs at zero CPU with no children -> reap, and wait loops of other agents behind them end
+- Idle runner without children -> trace its wait and lock holder. Keep the runner while a local or remote job it needs progresses
 - Remote cache stalls -> `--skip-remote-cache` for the run, the endpoint fixed
 - Broad inputs (a Markdown file, the workspace manifest) select every task, and exact inputs select the affected ones
-- Plugins spawning processes on load take lazy imports, and agents sharing graph state take one workspace-data folder each
+- Plugins starting processes on load -> defer imports until the operation runs
 
 Language servers hold memory per workspace and per editor:
 - `rust-analyzer` -> cache priming off, workspace `cargo clippy` on save off, one copy per editor
@@ -98,11 +99,10 @@ Agent runs behave in these ways:
 - Debugger launches take the terminal's foreground group, and a stdio adapter belongs to the debug session that holds its state
 - Concurrent git operations contend on `index.lock`, and a commit by path takes other sessions' hunks in the same file
 - Your own hunks of a shared file stage alone through `git apply --cached --unidiff-zero` of those hunks from `git diff -U0`
-- Builds sharing a database or graph cache collide, and isolated output paths trade the collision for scratch growth
+- For concurrent builds, isolate outputs that conflict and preserve caches the runner shares across checkouts
 - Account switches in an agent client end every running agent, each resuming by id after
 - Logouts from a stale session after an account switch remove the login every session shares
-- Agents running for hours or holding others up stop, and a fresh agent or the main session finishes their work
-- Bloated or stalled workflows stop, and a fresh one starts with a scoped unit
+- For stalled work, follow the wait to the blocked operation before stopping a job or restarting its owner
 
 Hooks run on every call, and a slow hook stalls each one:
 - Timing: `hyperfine -S none '<hook command>'`, and a shell call taking seconds names its hook

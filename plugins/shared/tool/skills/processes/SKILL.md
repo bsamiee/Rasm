@@ -120,7 +120,7 @@ Panes list read-only through `zellij --session <name> action list-panes -a -j` f
 | :-----: | :------------------ | :----------------------------------------------------------------------- | :-------------------------------- |
 |  [01]   | Own work            | Descendant of your session root                                          | Stop when done, stuck, or closing |
 |  [02]   | Held                | Terminal, multiplexer, pty proxy, agent CLI, owner's pane command        | `held` row with PID and cost      |
-|  [03]   | Agent work          | Shell call, check, build, compiler, or server under another agent CLI    | Stop when stuck, queued, or named |
+|  [03]   | Agent work          | Shell call, check, build, compiler, or server under another agent CLI    | Stop when stuck or named          |
 |  [04]   | Shared service      | Serves live clients (bound fsmonitor socket, shared MCP or build server) | `held` row naming clients         |
 |  [05]   | Supervised          | PID in `launchctl list`, or a process in a systemd unit's cgroup         | Stop through its supervisor       |
 |  [06]   | Detached            | Starter variable names a session                                         | Held while that session lives     |
@@ -131,7 +131,7 @@ Panes list read-only through `zellij --session <name> action list-panes -a -j` f
 |  [11]   | Deleted-file holder | Row of `sudo -n lsof -nP +L1`                                            | Restart through its owner         |
 |  [12]   | Orphan              | PID 1 parent, own UID, no test above passing                             | Stop                              |
 
-Held processes keep running, idle or busy, and the owner decides from their row. Load from another session comes down by stopping the checks and builds under it, while the session, its agents, and its workflows keep running. Owner apps outside panes keep running through their load. They open, quit, and restart freely when work needs it or they hang, through their own quit and a force after a refusal, saving named documents and discarding untitled or probe documents once a look shows no work in them. Your own session keeps running to the end of its work.
+Keep held processes running and let the owner decide from their cost. A queued build can be waiting for a lock held by a local or remote job. Trace the wait before stopping any work. When stopping another session's build, keep its session, agents and workflows running. Owner apps outside panes keep running through their load. They open, quit, and restart freely when work needs it or they hang, through their own quit and a force after a refusal, saving named documents and discarding untitled or probe documents once a look shows no work in them. Your own session keeps running to the end of its work.
 
 ## [03]-[REAP]
 
