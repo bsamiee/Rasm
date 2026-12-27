@@ -1269,6 +1269,7 @@ struct Unit_layout {
         case material_tessellation_fan:
             return setts(consider);
         }
+        return {};
     }
 };
 

@@ -205,9 +205,9 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
         const float mean_area = sprung ? 1.0F : mean_square;
         const float reach = sprung ? metal::length(float2(1.0F, bow + 0.5F * width)) : metal::max(metal::length(float2(1.0F, width)), 2.0F * bow + width);
         const uint visits = sprung ? strewn_layer_visits : strewn_visits;
-        const uint side = 1U + uint(metal::ceil((reach + M_SQRT2_F * width * (sprung ? 0.5F : 1.0F)) / Strewing::cell_width));
+        const uint side = 1U + Steps<strewn_visits>(metal::ceil((reach + M_SQRT2_F * width * (sprung ? 0.5F : 1.0F)) / Strewing::cell_width)).count;
         const uint cells = side * side;
-        const uint levels = metal::clamp(Steps<Strewing::most_levels>(metal::ceil(crowd / mean_area)).count, 1U, visits / (2U * cells + 2U));
+        const uint levels = metal::max(1U, metal::min(Steps<Strewing::most_levels>(metal::ceil(crowd / mean_area)).count, visits / (2U * cells + 2U)));
         const uint members = metal::min(strewn_members, (visits / levels - 2U) / cells);
         const float resolved = metal::min(crowd, float(members * levels) * Strewing::disc * mean_area);
         const float seen = noise_visibility(pixel / (length * width));
