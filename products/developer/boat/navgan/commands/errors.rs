@@ -3,6 +3,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 
+use camino::Utf8PathBuf;
 use rasm_boat::SandboxState;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -64,7 +65,7 @@ pub(crate) enum CommandError {
     NoFolder { parent: PathBuf },
     #[strum(serialize = "fetch_failed")]
     #[error("no such file or directory on the sandbox: {path}")]
-    NoSource { path: String },
+    NoSource { path: Utf8PathBuf },
     #[strum(serialize = "fetch_failed")]
     #[error("{} already exists; remove it or choose another destination", destination.display())]
     Exists { destination: PathBuf },

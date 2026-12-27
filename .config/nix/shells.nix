@@ -500,6 +500,7 @@
         definition = rec {
           project.name = "rasm";
           sandbox.environment = project.name;
+          base.environment = "bp-builder";
           sync.history = "full";
           run = {
             github_token = true;

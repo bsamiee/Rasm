@@ -19,9 +19,9 @@ use tokio_util::codec::{AnyDelimiterCodec, FramedRead};
 use super::route::READ_ENV;
 use crate::config::Shards;
 use crate::errors::{AppError, EXIT_TOOL_FAILURE};
-use crate::output::{self, Output, Seconds};
+use crate::output::{self, Output};
 use crate::project::{Definition, Workspace};
-use crate::runs::{self, Call, SHARD_ENV};
+use crate::runs::{self, Call, Completion, RecordKind, SHARD_ENV, ShardTimings, Timing};
 use crate::signals::Interrupts;
 use crate::stream::Stream;
 use crate::transport::TransferError;
@@ -33,17 +33,6 @@ pub(super) struct Split {
     trailing: usize,
     lists: Vec<Vec<String>>,
     call: Call,
-}
-
-#[derive(Serialize)]
-struct Ended<'split> {
-    at: String,
-    #[serde(flatten)]
-    call: &'split Call,
-    shards: usize,
-    command_seconds: Option<Seconds>,
-    exit_code: u8,
-    seconds: Seconds,
 }
 
 #[derive(Serialize)]
@@ -86,7 +75,11 @@ pub(super) fn of(ctx: &Context, workspace: &Workspace, project: &Definition, wor
             (1..=count).map(part).collect()
         }
     };
-    (!lists.is_empty()).then(|| Split { trailing: words.len() - length, lists, call: Call { kind: "shards", command, project: Some(project.name.clone()), workspace: Some(workspace.key()) } })
+    (!lists.is_empty()).then(|| Split {
+        trailing: words.len() - length,
+        lists,
+        call: Call { kind: RecordKind::Shards, command, project: Some(project.name.clone()), workspace: Some(workspace.key()) },
+    })
 }
 
 fn option(word: &str) -> &str { word.split_once('=').map_or(word, |(name, _)| name) }
@@ -112,13 +105,15 @@ pub(super) fn run(ctx: &Context, split: &Split) -> Result<u8, AppError> {
     let highest = shards.iter().map(|shard| shard.exit_code).try_fold(0, |highest, exit_code| exit_code.map(|exit_code| exit_code.max(highest)));
     let exit_code = interrupts.exit_status().or(highest).unwrap_or(EXIT_TOOL_FAILURE);
     let written = runs::shard_seconds(&ctx.paths, &since, shards.len());
-    let elapsed = began.elapsed();
-    let command_seconds = written.as_ref().ok().copied().flatten();
-    let recorded = written
-        .map_err(TransferError::io("reading the shards' run records"))
-        .and_then(|timing| runs::append(&ctx.paths, &Ended { at: since, call: &split.call, shards: shards.len(), command_seconds: timing, exit_code, seconds: elapsed.into() }));
+    let completion = Completion {
+        timing: Timing { started, elapsed: began.elapsed() },
+        call: &split.call,
+        exit_code,
+        shards: Some(ShardTimings { shards: shards.len(), command_seconds: written.as_ref().ok().copied().flatten() }),
+    };
+    let recorded = written.map_err(TransferError::io("reading the shards' run records")).and_then(|_| runs::append(&ctx.paths, &completion));
     recorded.unwrap_or_else(|error| output::note(format_args!("warning: could not record the split: {error}")));
-    telemetry::emit_shards(&split.call, shards.len(), command_seconds.map(Seconds::value), exit_code, elapsed, started);
+    telemetry::emit_completion(&completion);
     match ctx.out {
         Output::Json | Output::Frames => Stream::new(true).result(Finished { kind: "run", exit_code, shards }),
         Output::Text => {

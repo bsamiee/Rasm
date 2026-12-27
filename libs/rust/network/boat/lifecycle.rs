@@ -240,6 +240,18 @@ pub struct CreateSandbox<'input> {
     pub files: Option<&'input [InitialFile<'input>]>,
 }
 
+#[skip_serializing_none]
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSandbox<'input> {
+    pub name: Option<&'input str>,
+    pub labels: Option<&'input BTreeMap<String, String>>,
+    pub ttl_seconds: Option<AutoStop>,
+    #[serde(skip_serializing_if = "core::ops::Not::not")]
+    pub extend_only: bool,
+    pub subdomain: Option<&'input str>,
+}
+
 impl CreateSandbox<'_> {
     pub const MAX_NAME_LENGTH: usize = 120;
 }

@@ -1,9 +1,10 @@
 use core::cmp::Ordering;
 use core::num::NonZero;
 use core::time::Duration;
+use std::ffi::OsStr;
 
 use rasm_boat::{CreateSandbox, MachineSize};
-use rasm_settings::Document;
+use rasm_settings::{Document, Documents};
 use serde::Deserialize;
 use xxhash_rust::xxh3::{xxh3_64, xxh3_64_with_seed};
 
@@ -14,12 +15,12 @@ use crate::paths::Paths;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-pub(crate) struct Account {
+pub(crate) struct Account<'state> {
     #[serde(rename = "account")]
     identity: Identity,
     defaults: Settings,
     #[serde(skip)]
-    host: u64,
+    state_directory: &'state OsStr,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -27,14 +28,19 @@ struct Identity {
     machine: Option<ProjectName>,
 }
 
-impl Account {
+impl Account<'_> {
     pub(crate) const fn has_machine(&self) -> bool { self.identity.machine.is_some() }
 
     pub(crate) fn for_project(self, name: &ProjectName, size: Option<MachineSize>) -> (String, Settings) {
         let reserved = NAME_PREFIX.len() + "--".len() + usize::MAX.ilog10().strict_cast::<usize>() + 1;
         let capacity = CreateSandbox::MAX_NAME_LENGTH - reserved - name.as_ref().len();
         let machine = self.identity.machine.map_or_else(
-            || format!("{:016x}", self.host),
+            || {
+                let user = u64::from(rustix::process::getuid().as_raw());
+                let machine = xxh3_64_with_seed(rustix::system::uname().nodename().to_bytes(), user);
+                let host = xxh3_64_with_seed(self.state_directory.as_encoded_bytes(), machine);
+                format!("{host:016x}")
+            },
             |machine| {
                 let stated = machine.into_inner();
                 match stated.len().cmp(&capacity) {
@@ -70,15 +76,7 @@ impl Settings {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn load(paths: &Paths) -> Result<Account, SettingsError> {
-    let account: Account = Document::load(&paths.config.join("account.toml"))?.unwrap_or_default();
-    match &account.identity.machine {
-        Some(_) => Ok(account),
-        None => {
-            let user = u64::from(rustix::process::getuid().as_raw());
-            let machine = xxh3_64_with_seed(rustix::system::uname().nodename().to_bytes(), user);
-            let host = xxh3_64_with_seed(paths.state.as_os_str().as_encoded_bytes(), machine);
-            Ok(Account { host, ..account })
-        }
-    }
+pub(crate) fn load(paths: &Paths) -> Result<Account<'_>, SettingsError> {
+    let account = Documents::load([Document::read_optional(&paths.config.join("account.toml"))]).map_err(SettingsError::Documents)?.unwrap_or_default();
+    Ok(Account { state_directory: paths.state.as_os_str(), ..account })
 }

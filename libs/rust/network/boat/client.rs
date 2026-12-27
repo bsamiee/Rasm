@@ -8,13 +8,13 @@ use std::sync::Arc;
 use itertools::Itertools as _;
 use reqwest::Method;
 use reqwest::blocking::{RequestBuilder, Response};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 use url::Url;
 
 use crate::account::{Environment, EnvironmentUpgrade, Limits};
-use crate::lifecycle::{AutoStop, Deletion, SandboxAction, StopOperation, Transition};
+use crate::lifecycle::{Deletion, SandboxAction, StopOperation, Transition, UpdateSandbox};
 use crate::snapshots::SavedSnapshot;
 use crate::{CreateSandbox, ErrorKind, ProviderError, Sandbox};
 
@@ -129,15 +129,8 @@ impl Client {
         Ok(sandboxes.unwrap_or_else(|| vec![sandbox]))
     }
 
-    pub fn set_auto_stop(&self, id: &str, ttl_seconds: AutoStop, extend_only: bool) -> Result<Sandbox, ProviderError> {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Schedule {
-            ttl_seconds: AutoStop,
-            #[serde(skip_serializing_if = "core::ops::Not::not")]
-            extend_only: bool,
-        }
-        self.request(Method::PATCH, &["sandboxes", id], |request| request.json(&Schedule { ttl_seconds, extend_only })).map(payload!(sandbox))
+    pub fn update(&self, id: &str, changes: &UpdateSandbox<'_>) -> Result<Sandbox, ProviderError> {
+        self.request(Method::PATCH, &["sandboxes", id], |request| request.json(changes)).map(payload!(sandbox))
     }
 
     pub fn transition(&self, id: &str, action: &SandboxAction<'_>) -> Result<Transition, ProviderError> {

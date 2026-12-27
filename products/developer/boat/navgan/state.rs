@@ -1,3 +1,4 @@
+use core::num::NonZero;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
@@ -14,6 +15,7 @@ use crate::pool::OVERLOADED_PERCENT;
 use crate::pool::starts::LimitsCache;
 use crate::project::Definition;
 use crate::provider::ObservedEnvironment;
+use crate::runs::Removal;
 use crate::sync::MirrorState;
 use crate::system;
 
@@ -180,11 +182,11 @@ impl Member {
         self.leases.iter().filter(move |lease| runs_since(lease.pid, lease.started_at))
     }
 
-    pub(crate) fn claimed(&self) -> Option<&BringingUp> { self.bringing_up.as_ref().filter(|claim| system::liveness()(claim.pid, claim.started_at)) }
+    pub(crate) fn claimed(&self) -> Option<&BringingUp> { self.bringing_up.as_ref().filter(|claim| claim.pid.is_some_and(|pid| system::liveness()(pid.get(), claim.started_at))) }
 
     pub(crate) fn holders(&self) -> Vec<String> {
         let leases = self.live_leases().map(|lease| format!("pid {} ({})", lease.pid, lease.label));
-        leases.chain(self.claimed().map(|claim| format!("pid {} (starting it)", claim.pid))).collect()
+        leases.chain(self.claimed().and_then(|claim| claim.pid).map(|pid| format!("pid {pid} (starting it)"))).collect()
     }
 
     pub(crate) fn is_unowned(&self) -> bool {
@@ -195,6 +197,13 @@ impl Member {
     }
 
     pub(crate) fn deleting(&self) -> bool { self.bringing_up.as_ref().is_some_and(|claim| claim.step == Step::Deleting) }
+
+    pub(crate) fn deletion(&self) -> Option<&PendingDeletion> { self.bringing_up.as_ref().and_then(|claim| claim.deletion.as_ref()) }
+
+    pub(crate) fn begin_deletion(&mut self, now: u64) {
+        let deletion = self.bringing_up.take().and_then(|claim| claim.deletion);
+        self.bringing_up = Some(BringingUp { deletion, ..BringingUp::new(Step::Deleting, now) });
+    }
 
     pub(crate) fn busy(&self) -> bool { self.live_leases().next().is_some() || self.claimed().is_some() }
 
@@ -359,16 +368,24 @@ pub(crate) enum Step {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct BringingUp {
-    pub(crate) pid: u32,
+    pub(crate) pid: Option<NonZero<u32>>,
     pub(crate) started_at: u64,
     pub(crate) step: Step,
     pub(crate) since: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) requirements: Option<Requirements>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) deletion: Option<PendingDeletion>,
 }
 
 impl BringingUp {
-    pub(crate) fn new(step: Step, now: u64) -> Self { Self { pid: std::process::id(), started_at: now, step, since: now, requirements: None } }
+    pub(crate) fn new(step: Step, now: u64) -> Self { Self { pid: NonZero::new(std::process::id()), started_at: now, step, since: now, requirements: None, deletion: None } }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PendingDeletion {
+    pub(crate) operation: String,
+    pub(crate) reason: Removal,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

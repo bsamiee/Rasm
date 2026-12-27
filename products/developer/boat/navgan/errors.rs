@@ -18,7 +18,7 @@ pub(crate) const EXIT_TOOL_FAILURE: u8 = 125;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, derive_more::From)]
+#[derive(Debug, derive_more::From, strum::EnumTryAs)]
 pub(crate) enum Failure {
     Command(CommandError),
     Connection(ConnectionError),

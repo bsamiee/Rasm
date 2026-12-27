@@ -8,7 +8,7 @@ use bstr::{BStr, ByteSlice as _};
 use gix_hash::ObjectId;
 use gix_url::{Scheme, Url};
 use itertools::Itertools as _;
-use rasm_settings::{Document, DocumentError, Documents};
+use rasm_settings::{Document, Documents};
 use rasm_worktrees::{GitError, Remote, Snapshot, TreeChanges, Worktree};
 use serde_json::json;
 use xxhash_rust::xxh3::Xxh3Default;
@@ -58,9 +58,9 @@ impl Workspace {
 
     pub(crate) fn snapshot(&self) -> Result<Snapshot<'_>, GitError> { Snapshot::capture(&self.worktree, SERVICE, self.commit) }
 
-    pub(crate) fn load_with(&self, account: Account) -> Result<Definition, AppError> { self.resolve(account, self.configuration()?.unwrap_or_default()) }
+    pub(crate) fn load_with(&self, account: Account<'_>) -> Result<Definition, AppError> { self.resolve(account, self.configuration()?.unwrap_or_default()) }
 
-    pub(crate) fn configured(&self, account: Account) -> Result<Option<Definition>, AppError> { self.configuration()?.map(|config| self.resolve(account, config)).transpose() }
+    pub(crate) fn configured(&self, account: Account<'_>) -> Result<Option<Definition>, AppError> { self.configuration()?.map(|config| self.resolve(account, config)).transpose() }
 
     fn configuration(&self) -> Result<Option<Config>, AppError> {
         let root = &self.worktree.root;
@@ -68,18 +68,10 @@ impl Workspace {
         let path = root.join(OVERRIDES);
         let committed = self.commit.map(|commit| self.worktree.blob(commit, Path::new(OVERRIDES))).transpose()?.flatten();
         let overrides = committed.map_or_else(|| Document::read_optional(&path), |bytes| Document::from_bytes(path.clone(), bytes).map(Some));
-        let mut sources = [Document::read_optional(&profile), overrides].into_iter().filter_map(Result::transpose).map(|item| item.map_err(DocumentError::from)).peekable();
-        sources
-            .peek()
-            .is_some()
-            .then(|| {
-                let layers = Documents::parse(sources).map_err(SettingsError::Layers)?;
-                Ok(layers.decode().map_err(SettingsError::from)?)
-            })
-            .transpose()
+        Ok(Documents::load([Document::read_optional(&profile), overrides]).map_err(SettingsError::Documents)?)
     }
 
-    fn resolve(&self, account: Account, config: Config) -> Result<Definition, AppError> {
+    fn resolve(&self, account: Account<'_>, config: Config) -> Result<Definition, AppError> {
         let remote = self.worktree.remote(config.sync.remote.as_deref().map(BStr::new))?;
         let stated = config.project.as_ref().map_or_else(|| repository_name(&self.worktree, remote.as_ref()).map(Cow::Owned), |project| Ok(Cow::Borrowed(&project.name)))?;
         let (name, settings) = account.for_project(&stated, config.sandbox.machine);
@@ -113,7 +105,7 @@ impl Definition {
     pub(crate) fn base_digest(&self, worktree: &Worktree, commit: ObjectId) -> Result<String, GitError> {
         let Config { setup, service, run, base, sync, .. } = &self.config;
         let shared = self.config.shared_ensure().collect_vec();
-        let recipe = json!([setup, shared, service, run.env, run.github_token, base.warm, sync.history, sync.remote, base.stale_inputs]);
+        let recipe = json!([setup, shared, service, run.env, run.github_token, base.environment, base.warm, sync.history, sync.remote, base.stale_inputs]);
         let files = worktree.changes(None, commit, Some(&base.stale_inputs))?;
         Ok(digest(&recipe.to_string(), &files))
     }
@@ -137,35 +129,71 @@ impl Definition {
 
 pub(crate) fn current_directory() -> Result<PathBuf, TransferError> { fs_err::canonicalize(".").map_err(TransferError::io("reading the current directory")) }
 
-pub(crate) fn is_github(url: &Url) -> bool {
+pub(crate) fn forwarded_remote(remote: &Remote) -> Option<(&BStr, Vec<u8>)> {
+    let url = remote.url.as_ref()?;
+    url.host()?;
+    let address = is_github(url).then(|| github_url(repository_path(url))).flatten().or_else(|| {
+        let http = matches!(url.scheme, Scheme::Http | Scheme::Https);
+        (http || url.scheme == Scheme::Ssh).then_some(())?;
+        let mut endpoint = url.clone();
+        endpoint.password = None;
+        http.then(|| endpoint.user = None);
+        let mut address = Vec::from(endpoint.to_bstring());
+        http.then(|| address.truncate(without_query_or_fragment(&address).len()));
+        Some(address)
+    })?;
+    address.find_byteset(b"\n\0").is_none().then_some((remote.name.as_bstr(), address))
+}
+
+fn is_github(url: &Url) -> bool {
     url.port.is_none_or(|port| url.scheme.default_port() == Some(port))
         && matches!(url.scheme, Scheme::Http | Scheme::Https | Scheme::Ssh | Scheme::Git)
         && url.host().is_some_and(|host| host.eq_ignore_ascii_case("github.com") || host.eq_ignore_ascii_case("www.github.com"))
 }
+
+fn github_url(path: &[u8]) -> Option<Vec<u8>> {
+    let [owner, name] = path.split(|&byte| byte == b'/').filter(|part| !part.is_empty()).collect_array()?;
+    let name = name.strip_suffix(b".git").unwrap_or(name);
+    let valid = |part: &[u8]| !part.is_empty() && !part.starts_with(b".") && part.iter().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(byte));
+    (valid(owner) && valid(name)).then(|| [b"https://github.com/", owner, b"/", name, b".git"].concat())
+}
+
+fn repository_path(url: &Url) -> &[u8] {
+    let original = url.original_path().as_bytes();
+    match url.scheme {
+        Scheme::Http | Scheme::Https => without_query_or_fragment(original),
+        _ => original,
+    }
+}
+
+fn without_query_or_fragment(address: &[u8]) -> &[u8] { &address[..address.find_byteset(b"?#").unwrap_or(address.len())] }
 
 fn repository_name(worktree: &Worktree, remote: Option<&Remote>) -> Result<ProjectName, AppError> {
     let hosted = remote.and_then(|remote| remote.url.as_ref()).and_then(|url| {
         let host = url.host_unbracketed()?;
         let port = url.port.filter(|&port| Some(port) != url.scheme.default_port());
         let path = url.path_query_fragment().path.as_bytes();
+        let original = repository_path(url);
+        let separators = |value: &[u8]| value.find_iter(b"/").count();
+        let encoded = (separators(original) != separators(path)).then_some(original);
         let github = is_github(url);
         let user = url.user().filter(|_| !github && url.scheme == Scheme::Ssh && !path.starts_with(b"/"));
         let path = path.strip_prefix(b"/").filter(|_| github).unwrap_or(path);
-        Some((host, port, path, user))
+        Some((host, port, path, user, encoded))
     });
     let common;
-    let (host, port, path, user) = match hosted {
+    let (host, port, path, user, encoded) = match hosted {
         Some(hosted) => hosted,
         None => {
             common = fs_err::canonicalize(worktree.repo.to_thread_local().common_dir()).map_err(TransferError::io("resolving the common Git directory"))?;
-            ("", None, common.as_os_str().as_encoded_bytes(), None)
+            ("", None, common.as_os_str().as_encoded_bytes(), None, None)
         }
     };
     let path = path.strip_suffix(b"/").unwrap_or(path);
     let path = path.strip_suffix(b".git").unwrap_or(path);
     let host = host.to_ascii_lowercase();
     let port = port.map_or(u32::MAX, u32::from).to_le_bytes();
-    let identity = iter::chain([host.as_bytes(), port.as_slice()], user.map(str::as_bytes)).chain([path]);
+    let identity = iter::chain([host.as_bytes(), port.as_slice()], user.map(str::as_bytes)).chain([path]).chain(encoded);
     let suffix = crate::runner::content_hash(&bstr::join([0], identity));
     let stem = path.rsplit(|&byte| byte == b'/').find(|part| !part.is_empty()).unwrap_or_default();
     let words = stem.split(|byte| !byte.is_ascii_alphanumeric()).filter(|word| !word.is_empty());

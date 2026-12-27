@@ -2,7 +2,7 @@
 
 [package]
 name                 = "navgan"
-version              = "0.9.0"
+version              = "0.9.1"
 edition.workspace    = true
 repository.workspace = true
 publish              = false
@@ -69,6 +69,7 @@ tokio-stream                       = { workspace = true, features = ["io-util"] 
 tokio-util                         = { workspace = true, features = ["codec", "io", "rt"] }
 tracing                            = { workspace = true }
 uuid                               = { workspace = true }
+walkdir                            = { workspace = true }
 which                              = { workspace = true }
 xxhash-rust                        = { workspace = true }
 

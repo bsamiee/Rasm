@@ -14,7 +14,7 @@ use crate::runner::Spec;
 use crate::runs::Removal;
 use crate::signals::Interrupts;
 use crate::state::{Lease, LeaseKind};
-use crate::sync::{self, Caller, Event, LogSink, MirrorRequest, MirrorState, RunCredentials, RunEnd, RunInput, RunMode};
+use crate::sync::{self, Caller, LogSink, MirrorRequest, MirrorState, RunCredentials, RunEnd, RunInput, RunMode};
 use crate::transport::TransferError;
 use crate::{SERVICE, output, system};
 
@@ -42,7 +42,7 @@ fn prepare(pool: &Pool<'_>, up: &Provisioned, commit: ObjectId, interrupts: &Int
     let spec = Spec::new(&project.config);
     let host = pool.host(&up.target, &up.member, spec.as_ref());
     let mut stderr = io::stderr();
-    let mut log = LogSink(&mut stderr, Vec::new());
+    let mut log = LogSink { log: &mut stderr, failed_step: None };
     let run = RunInput { caller: &Caller::default(), command, credentials: &credentials, workspace: None, mode: RunMode::Run { reconnect: None } };
     let ran = sync::run_command(&host, &request, &run, &mut log, interrupts)?;
     uninterrupted(interrupts)?;
@@ -51,21 +51,8 @@ fn prepare(pool: &Pool<'_>, up: &Provisioned, commit: ObjectId, interrupts: &Int
         RunEnd::Lost { status } => Err(CommandError::BuilderLost { status }),
     }?;
     (finished.exit_code == 0).ok_or_else(|| {
-        let failed = log.1.iter().rev().find_map(|event| match event {
-            Event::FailedStep(step) => Some(format!("the {step} step")),
-            Event::Synced
-            | Event::Launching(_)
-            | Event::Timing { .. }
-            | Event::Step { .. }
-            | Event::Started
-            | Event::Ready
-            | Event::Listening(_)
-            | Event::HandBack(_)
-            | Event::NoDirectory
-            | Event::Reattached
-            | Event::Other(_) => None,
-        });
-        CommandError::PrepareFailed { member: up.member.name.clone(), step: failed.unwrap_or_else(|| command.to_owned()), code: finished.exit_code }
+        let step = log.failed_step.map_or_else(|| command.to_owned(), |step| format!("the {step} step"));
+        CommandError::PrepareFailed { member: up.member.name.clone(), step, code: finished.exit_code }
     })?;
     let settled = sync::invoke(&host, &["settle".to_owned()], None, Duration::MAX)?;
     stderr.lock().write_all(&settled.stderr).map_err(TransferError::io("writing settle output"))?;

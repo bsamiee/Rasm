@@ -25,7 +25,7 @@ use crate::output::{self, Output};
 use crate::paths::Paths;
 use crate::project::{Definition, Workspace, current_directory};
 use crate::runner::MEMBER_ENV;
-use crate::runs::{self, Call, Local, Record};
+use crate::runs::{self, Call, Completion, Record, RecordKind, Timing};
 use crate::sync::Caller;
 use crate::transport::TransferError;
 use crate::{Context, account, system, telemetry};
@@ -101,13 +101,13 @@ impl Linked {
                     .and(exit_code)
                     .and(hand_back)
                     .zip(sandbox)
-                    .map(|(line, remote)| self.hand_back(ctx, cwd, &remote.member, Call { kind: "local", command: line, ..call }));
+                    .map(|(line, remote)| self.hand_back(ctx, cwd, &remote.member, &Call { kind: RecordKind::Local, command: line, ..call }));
                 Ok(handed.filter(|_| status == 0).unwrap_or(status))
             }
         }
     }
 
-    fn hand_back(&self, ctx: &Context, cwd: &Path, member: &str, call: Call) -> u8 {
+    fn hand_back(&self, ctx: &Context, cwd: &Path, member: &str, call: &Call) -> u8 {
         let line = &call.command;
         output::note(format_args!("the command handed `{line}` back to this machine; running it here"));
         let (started, began) = (Timestamp::now(), Instant::now());
@@ -131,10 +131,9 @@ impl Linked {
                 ctx.out.error(&error.into());
                 EXIT_TOOL_FAILURE
             });
-        let elapsed = began.elapsed();
-        let local = Local { at: runs::rfc3339(system::milliseconds(started)), call, exit_code: Some(handed), seconds: elapsed.into() };
+        let local = Completion { timing: Timing { started, elapsed: began.elapsed() }, call, exit_code: handed, shards: None };
         runs::append(&ctx.paths, &local).unwrap_or_else(|error| output::note(format_args!("could not record the local run: {error}")));
-        telemetry::emit_local(&local, started, elapsed);
+        telemetry::emit_completion(&local);
         handed
     }
 
@@ -165,10 +164,11 @@ fn configured(cwd: &Path) -> Result<Option<(Paths, Workspace, Definition)>, AppE
     let paths = Paths::from_env().inspect_err(|error| output::note(format_args!("cannot locate account settings: {error}"))).ok();
     let account = paths.as_ref().map(account::load).transpose()?.filter(account::Account::has_machine);
     let discovered = account.as_ref().map(|_| Workspace::discover(cwd)).transpose()?.flatten();
-    match paths.zip(account).zip(discovered) {
-        Some(((folders, profile), workspace)) => Ok(workspace.configured(profile)?.map(|project| (folders, workspace, project))),
-        None => Ok(None),
-    }
+    let project = match account.zip(discovered) {
+        Some((profile, workspace)) => workspace.configured(profile)?.map(|project| (workspace, project)),
+        None => None,
+    };
+    Ok(paths.zip(project).map(|(folders, (workspace, project))| (folders, workspace, project)))
 }
 
 fn exec(out: Output, program: PathBuf, args: &[&OsStr], local_path: Option<OsString>) -> u8 {

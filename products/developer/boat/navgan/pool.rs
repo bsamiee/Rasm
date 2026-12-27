@@ -8,9 +8,10 @@ pub(crate) mod starts;
 pub(crate) mod supply;
 pub(crate) mod wait;
 
+use core::num::NonZero;
 use core::time::Duration;
 
-use rasm_boat::lifecycle::Deletion;
+use rasm_boat::lifecycle::{Deletion, DeletionStatus};
 use rasm_boat::{Client, ErrorKind, Sandbox};
 use rasm_ssh::Target;
 use tokio::runtime::Handle;
@@ -22,7 +23,7 @@ use crate::errors::AppError;
 use crate::paths::Paths;
 use crate::project::{Definition, Workspace};
 use crate::runs::{self, Removal, Removed};
-use crate::state::{BringingUp, Lease, Member, Requirements, Role, StateError, Step, Store};
+use crate::state::{BringingUp, Lease, Member, PendingDeletion, Requirements, Role, StateError, Step, Store};
 use crate::{Context, output, provider, system, telemetry, transport};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -76,17 +77,21 @@ impl<'host> Pool<'host> {
     }
 
     pub(crate) fn builder(&self, lease: &Lease) -> Result<Provisioned, PoolError> {
-        let state = self.store.load()?;
-        match state.builder() {
-            Some(builder) if builder.busy() => Err(PoolError::BaseBusy { name: builder.name.clone(), holders: builder.holders() }),
-            Some(builder) => self.discard(builder, Removal::Builder).map(drop),
-            None => Ok(()),
-        }?;
-        let member = self.store.update(|pool| {
+        let occupied = |builder: &Member| PoolError::BaseBusy { name: builder.name.clone(), holders: builder.holders() };
+        self.store
+            .load()?
+            .builder()
+            .map(|builder| {
+                (!builder.busy()).ok_or_else(|| occupied(builder))?;
+                self.discard(builder, Removal::Builder)
+            })
+            .transpose()?;
+        let member = self.store.try_update(|pool| {
+            pool.builder().map_or(Ok(()), |builder| Err(occupied(builder)))?;
             let now = system::now_ms();
             let builder = pool.add(format!("{NAME_PREFIX}{}-builder", self.project.name), Role::Builder, now);
             builder.hold(lease, None, now);
-            builder.clone()
+            Ok::<_, PoolError>(builder.clone())
         })?;
         provision::provision(self, &member)
             .and_then(|up| up.ok_or(PoolError::NoLease))
@@ -100,19 +105,29 @@ impl<'host> Pool<'host> {
                 Removal::Rm => check_idle(held, "delete")?,
                 Removal::Builder | Removal::StartFailed | Removal::Unneeded | Removal::Stopped | Removal::Broken | Removal::Unrecorded => {
                     let pid = std::process::id();
-                    (held.live_leases().all(|lease| lease.pid == pid) && held.claimed().is_none_or(|claim| claim.pid == pid)).ok_or(PoolError::NoLease)?;
+                    (held.live_leases().all(|lease| lease.pid == pid) && held.claimed().is_none_or(|claim| claim.pid == NonZero::new(pid))).ok_or(PoolError::NoLease)?;
                 }
             }
-            held.bringing_up = Some(BringingUp::new(Step::Deleting, system::now_ms()));
+            held.begin_deletion(system::now_ms());
             Ok::<_, PoolError>(held.clone())
         })?;
         let name = &selected.name;
+        let reason = selected.deletion().map_or(reason, |pending| pending.reason);
+        let keep_receipt = |operation: &Deletion| {
+            let pending = PendingDeletion { operation: operation.operation_id.clone(), reason };
+            self.change_deletion(&selected, |claim| claim.deletion = Some(pending))?.ok_or(PoolError::NoLease)
+        };
         let delete = |id: &str| {
             let target = transport::sandbox(self.paths, id);
             let policy = wait::policy(DELETION_LIMIT);
             let timeout = || PoolError::DeletionTimeout { name: name.clone(), id: id.to_owned(), waited: wait::seconds(DELETION_LIMIT) };
-            _ = target.close_master();
-            let accepted = policy.retry_if(|| self.provider.delete(id), |error| *error.kind() == ErrorKind::RequestRateLimited)?;
+            let request = || {
+                _ = target.close_master();
+                let accepted = policy.retry_if(|| self.provider.delete(id), |error| *error.kind() == ErrorKind::RequestRateLimited)?;
+                accepted.as_ref().filter(|operation| operation.status != DeletionStatus::Completed).map(keep_receipt).transpose()?;
+                Ok::<_, PoolError>(accepted)
+            };
+            let accepted = selected.deletion().map_or_else(request, |pending| policy.retry(|| self.provider.deletion(&pending.operation)).map(Some).map_err(PoolError::from))?;
             _ = target.remove_files();
             match accepted {
                 None => {
@@ -125,19 +140,27 @@ impl<'host> Pool<'host> {
                 }
             }
         };
-        let deletion = selected.id.as_deref().map(delete).transpose()?.flatten();
-        self.removed(&selected, reason)?;
-        Ok(deletion)
+        selected.id.as_deref().map(delete).transpose().map(Option::flatten).and_then(|deletion| self.removed(&selected, reason).map(|()| deletion)).inspect_err(|_| {
+            self.change_deletion(&selected, |claim| claim.pid = None).map_or_else(|error| output::note(format_args!("could not release the deletion claim for {name}: {error}")), drop);
+        })
+    }
+
+    fn change_deletion<T>(&self, member: &Member, change: impl FnOnce(&mut BringingUp) -> T) -> Result<Option<T>, StateError> {
+        self.store.update(|state| {
+            let original = member.bringing_up.as_ref()?;
+            let current = state.claim_mut(&member.create_key)?.bringing_up.as_mut()?;
+            (current.step == Step::Deleting && current.started_at == original.started_at && current.pid == original.pid).then(|| change(current))
+        })
     }
 
     fn removed(&self, member: &Member, reason: Removal) -> Result<(), PoolError> {
         let at = system::now_ms();
-        let latest = self.store.try_update(|state| {
-            let held = state.remove(member).filter(|current| current.id.is_some());
-            held.as_ref().map(|current| runs::append(self.paths, &Removed::of(&self.project.name, current, reason, at))).transpose()?;
-            Ok::<_, PoolError>(held)
+        let removed = self.store.try_update(|state| {
+            let record = state.remove(member).filter(|current| current.id.is_some()).map(|current| Removed::of(&self.project.name, current, reason, at));
+            record.iter().try_for_each(|record| runs::append(self.paths, record))?;
+            Ok::<_, PoolError>(record)
         })?;
-        latest.as_ref().into_iter().for_each(|held| telemetry::emit_removal(&Removed::of(&self.project.name, held, reason, at)));
+        removed.iter().for_each(telemetry::emit_removal);
         Ok(())
     }
 

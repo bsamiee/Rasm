@@ -3,10 +3,7 @@ use core::time::Duration;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use bstr::{BString, ByteSlice as _};
 use gix_ref::{Category, Reference, Target};
-use gix_url::{Scheme, Url};
-use itertools::Itertools as _;
 use rasm_worktrees::{Pack, Snapshot};
 use serde_with::{DisplayFromStr, serde_as};
 use tempfile::NamedTempFile;
@@ -18,8 +15,8 @@ use super::{DEFAULT_BRANCHES, MirrorState, arguments, detached, invoke};
 use crate::SERVICE;
 use crate::cli::ServeArgs;
 use crate::errors::AppError;
-use crate::project::Definition;
-use crate::runner::{Finished, Host, Trailer, content_hash};
+use crate::project::{Definition, forwarded_remote};
+use crate::runner::{Finished, Host, REMOTE_STATE_DIR, Trailer, content_hash, signed_download};
 use crate::transport::{TransferError, text};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -220,14 +217,17 @@ impl Session<'_> {
     }
 }
 
-pub(crate) struct LogSink<'run>(pub(crate) &'run mut dyn Write, pub(crate) Vec<Event>);
+pub(crate) struct LogSink<'run> {
+    pub(crate) log: &'run mut dyn Write,
+    pub(crate) failed_step: Option<String>,
+}
 
 impl Sink for LogSink<'_> {
     fn stdout(&mut self, bytes: &[u8]) { io::stderr().lock().write_all(bytes).unwrap_or_else(crate::output::note); }
 
-    fn stderr(&mut self, bytes: &[u8]) { self.0.write_all(bytes).and_then(|()| self.0.flush()).unwrap_or_else(crate::output::note); }
+    fn stderr(&mut self, bytes: &[u8]) { self.log.write_all(bytes).and_then(|()| self.log.flush()).unwrap_or_else(crate::output::note); }
 
-    fn event(&mut self, event: Event) { self.1.push(event); }
+    fn event(&mut self, event: Event) { self.failed_step = event.try_as_failed_step().or(self.failed_step.take()); }
 
     fn note(&mut self, message: core::fmt::Arguments<'_>) { self.stderr(format!("{SERVICE}: {message}\n").as_bytes()); }
 }
@@ -235,7 +235,7 @@ impl Sink for LogSink<'_> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn mirror(host: &Host<'_>, request: &MirrorRequest<'_>, log: &mut dyn Write) -> Result<Outcome<String>, AppError> {
-    let (exchange, sent) = session(host, request, None, &mut LogSink(log, Vec::new()), &NeverCancel)?;
+    let (exchange, sent) = session(host, request, None, &mut LogSink { log, failed_step: None }, &NeverCancel)?;
     match exchange.trailer {
         Some(Trailer::Done(Finished { tree, .. })) => Ok(Outcome { end: tree, ..sent }),
         Some(Trailer::NeedFull) | None => Err(failed(&exchange).into()),
@@ -266,7 +266,7 @@ pub(crate) fn fetch_patch(host: &Host<'_>, nonce: Uuid, patch_bytes: u64, file: 
         let ran = invoke(host, &args, target, Duration::MAX)?;
         Ok::<_, AppError>(ran.status.success().ok_or_else(|| TransferError::Ssh { step: "fetching the command's changes".to_owned(), status: ran.status, stderr: text(&ran.stderr) })?)
     };
-    match host.download(&format!("{nonce}.patch"), &mut file.as_file(), patch_bytes) {
+    match signed_download(host.sandbox.as_ref(), &format!("{REMOTE_STATE_DIR}/out/{nonce}.patch"), &mut file.as_file(), patch_bytes) {
         Some(Ok(())) => {
             fetch(None).unwrap_or_else(|error| crate::output::note(format_args!("could not remove the downloaded patch from the sandbox: {error}")));
             Ok((PackRoute::SignedUrl, None))
@@ -281,8 +281,7 @@ fn session(host: &Host<'_>, request: &MirrorRequest<'_>, run: Option<&RunInput<'
     let remote = project.remote.as_ref();
     let pack = Pack::new(snapshot, history, remote, DEFAULT_BRANCHES, &[Category::Tag])?;
     let listed: Vec<_> = pack.references().iter().flat_map(reference_line).collect();
-    let selected = remote.and_then(|remote| Some((&remote.name, hosted_url(remote.url.as_ref()?)?)));
-    let endpoint = selected.into_iter().flat_map(|(name, url)| line(*b"remote", name.iter().copied().chain(*b" ").chain(Vec::from(url))));
+    let endpoint = remote.and_then(forwarded_remote).into_iter().flat_map(|(name, url)| line(*b"remote", name.iter().copied().chain(*b" ").chain(url)));
     let branch = snapshot.branch.iter().flat_map(|name| line(*b"branch", name.iter().copied()));
     let checkout: Vec<_> = branch.chain(endpoint).collect();
     let digest = content_hash(&[history.to_string().as_bytes(), &checkout, &listed].concat());
@@ -298,39 +297,3 @@ fn reference_line(reference: &Reference) -> impl Iterator<Item = u8> {
         Target::Symbolic(target) => itertools::Either::Right(line(*b"symref", name.chain(*b" ").chain(target.as_bstr().iter().copied()))),
     }
 }
-
-fn hosted_url(url: &Url) -> Option<BString> {
-    url.host()?;
-    let github = crate::project::is_github(url).then(|| github_url(url)).flatten();
-    github
-        .or_else(|| {
-            let mut endpoint = url.clone();
-            endpoint.password = None;
-            match endpoint.scheme {
-                Scheme::Http | Scheme::Https => {
-                    endpoint.user = None;
-                    let mut address = endpoint.to_bstring();
-                    let end = without_http_suffix(&address).len();
-                    address.truncate(end);
-                    Some(address)
-                }
-                Scheme::Ssh => Some(endpoint.to_bstring()),
-                _ => None,
-            }
-        })
-        .filter(|address| address.find_byteset(b"\n\0").is_none())
-}
-
-fn github_url(url: &Url) -> Option<BString> {
-    let original = url.original_path().as_bytes();
-    let path = match url.scheme {
-        Scheme::Http | Scheme::Https => without_http_suffix(original),
-        _ => original,
-    };
-    let [owner, name] = path.split(|&byte| byte == b'/').filter(|part| !part.is_empty()).collect_array()?;
-    let name = name.strip_suffix(b".git").unwrap_or(name);
-    let valid = |part: &[u8]| !part.is_empty() && !part.starts_with(b".") && part.iter().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(byte));
-    (valid(owner) && valid(name)).then(|| [b"https://github.com/", owner, b"/", name, b".git"].concat().into())
-}
-
-fn without_http_suffix(encoded: &[u8]) -> &[u8] { &encoded[..encoded.find_byteset(b"?#").unwrap_or(encoded.len())] }

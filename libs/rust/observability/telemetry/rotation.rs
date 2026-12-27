@@ -33,22 +33,21 @@ pub struct Rotation {
 }
 
 impl Rotation {
-    pub fn matching_lines<T>(&self, path: &Path, needle: &[u8], mut decode: impl FnMut(&[u8]) -> Option<T>) -> io::Result<Vec<T>> {
+    pub fn try_fold_matching_lines<T, E>(&self, path: &Path, needle: &[u8], initial: T, mut reduce: impl FnMut(T, &[u8]) -> Result<T, E>) -> Result<T, E>
+    where E: From<io::Error> {
         let finder = FinderRev::new(needle);
-        let (mut buffer, mut records) = (Vec::new(), Vec::new());
-        snapshot(path, self.files)?.into_iter().try_for_each(|mut file| {
+        let mut buffer = Vec::new();
+        snapshot(path, self.files)?.into_iter().try_fold(initial, |state, mut file| {
             buffer.clear();
             buffer.try_reserve_exact(usize::try_from(file.limit()).map_err(io::Error::other)?).map_err(io::Error::other)?;
             file.read_to_end(&mut buffer)?;
             match (needle, buffer.as_slice()) {
-                ([], []) => (),
-                ([], bytes) => records.extend(bytes.strip_suffix(b"\n").unwrap_or(bytes).rsplit(|&byte| byte == b'\n').filter_map(&mut decode)),
-                (line, bytes) if !line.contains(&b'\n') => records.extend(matching_lines(&finder, bytes).filter_map(&mut decode)),
-                _ => (),
+                ([], []) => Ok(state),
+                ([], bytes) => bytes.strip_suffix(b"\n").unwrap_or(bytes).rsplit(|&byte| byte == b'\n').try_fold(state, &mut reduce),
+                (line, bytes) if !line.contains(&b'\n') => matching_lines(&finder, bytes).try_fold(state, &mut reduce),
+                _ => Ok(state),
             }
-            Ok::<_, io::Error>(())
-        })?;
-        Ok(records)
+        })
     }
 }
 

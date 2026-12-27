@@ -2,11 +2,13 @@ use core::borrow::Borrow;
 use core::mem;
 use core::ops::{ControlFlow, Range};
 use std::borrow::Cow;
+use std::io;
 use std::path::PathBuf;
 
 use itertools::Itertools as _;
 use nonempty_collections::NEVec;
 use serde_core::Deserialize;
+use serde_core::de::DeserializeOwned;
 use serde_path_to_error::Segment;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue, ValueDeserializer};
@@ -25,6 +27,12 @@ struct Effective<'text>(Spanned<DeValue<'text>>);
 pub struct Documents(Yoke<Effective<'static>, Box<[(usize, Document)]>>);
 
 impl Documents {
+    pub fn load<T>(sources: impl IntoIterator<Item = io::Result<Option<Document>>>) -> Result<Option<T>, NEVec<DocumentError>>
+    where T: DeserializeOwned {
+        let layers = Self::parse(sources.into_iter().filter_map(Result::transpose).map(|source| source.map_err(DocumentError::from)))?;
+        (!layers.0.backing_cart().is_empty()).then(|| layers.decode()).transpose().map_err(NEVec::new)
+    }
+
     pub fn read(paths: impl IntoIterator<Item: Into<PathBuf>>) -> Result<Self, NEVec<DocumentError>> {
         Self::parse(paths.into_iter().map(|path| Document::read(path.into()).map_err(DocumentError::from)))
     }

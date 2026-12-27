@@ -139,6 +139,7 @@ pub(crate) struct ServiceConfig {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub(crate) struct Base {
+    pub environment: Option<String>,
     pub max_age_hours: Option<u64>,
     pub warm: Option<String>,
     pub stale_inputs: Vec<String>,
@@ -150,23 +151,16 @@ pub(crate) enum SettingsError {
     RelativeHome(PathBuf),
     #[error("cannot find the home directory, set HOME or {HOME}")]
     NoHome(#[from] HomeDirError),
-    #[error(transparent)]
-    Document(#[from] DocumentError),
     #[error("{}", .0.iter().format("\n"))]
-    Layers(NEVec<DocumentError>),
+    Documents(NEVec<DocumentError>),
     #[error(transparent)]
     Name(#[from] NameError),
 }
 
 impl From<&SettingsError> for &'static str {
     fn from(value: &SettingsError) -> Self {
-        let io_kind = |error: &DocumentError| match error {
-            DocumentError::File(source) | DocumentError::Write { source, .. } => Some(source.kind()),
-            DocumentError::Parse { .. } | DocumentError::Decode { .. } | DocumentError::Encode { .. } => None,
-        };
         match value {
-            SettingsError::Document(error) => io_kind(error),
-            SettingsError::Layers(errors) => errors.iter().find_map(io_kind),
+            SettingsError::Documents(errors) => errors.iter().find_map(DocumentError::io_kind),
             SettingsError::RelativeHome(_) | SettingsError::NoHome(_) | SettingsError::Name(_) => None,
         }
         .map_or("config", |_| "io")

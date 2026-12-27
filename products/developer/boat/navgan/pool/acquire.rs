@@ -44,30 +44,31 @@ enum Choice<'pool> {
     Wait(Option<&'pool Member>),
 }
 
-struct Caller<'run, 'host> {
-    pool: &'run Pool<'host>,
-    workspace: &'run str,
-    lease: Option<&'run Lease>,
-    steps: OnceCell<BTreeSet<String>>,
+pub(super) struct Acquisition<'request, 'host> {
+    pub(super) pool: &'request Pool<'host>,
+    pub(super) want: &'request Want,
+    pub(super) lease: Option<&'request Lease>,
+    pub(super) workspace: String,
+    pub(super) began: Instant,
 }
 
-impl Want {
-    fn choose<'pool>(&self, state: &'pool ProjectState, caller: &Caller<'_, '_>, now: u64) -> Result<Choice<'pool>, PoolError> {
-        let project = &caller.pool.project;
-        let workspace = caller.workspace;
-        let held = match self {
-            Self::Own => state.working_member(workspace, None),
-            Self::Named(key) => Some(state.working_member(workspace, Some(key)).ok_or_else(|| PoolError::NoMember { project: project.name.clone(), key: key.clone() })?),
-            Self::Spare => None,
+impl Acquisition<'_, '_> {
+    fn choose<'pool>(&self, state: &'pool ProjectState, steps: &OnceCell<BTreeSet<String>>, now: u64) -> Result<Choice<'pool>, PoolError> {
+        let project = &self.pool.project;
+        let workspace = self.workspace.as_str();
+        let held = match self.want {
+            Want::Own => state.working_member(workspace, None),
+            Want::Named(key) => Some(state.working_member(workspace, Some(key)).ok_or_else(|| PoolError::NoMember { project: project.name.clone(), key: key.clone() })?),
+            Want::Spare => None,
         };
-        let borrowing = state.has_no_start(now) && caller.lease.is_some_and(|lease| [LeaseKind::Run, LeaseKind::Serve].contains(&lease.kind));
-        let serves = |member: &Member| member.serves(&caller.pool.requirements);
-        let shared = caller.lease.is_none_or(|lease| lease.shared);
+        let serves = |member: &Member| member.serves(&self.pool.requirements);
+        let shared = self.lease.is_none_or(|lease| lease.shared);
         match held {
-            Some(member) if member.is_usable(now) && !member.is_occupied(workspace, shared) && (self.is_named() || serves(member)) => Ok(Choice::Take(member, How::Own)),
-            Some(member) if self.is_named() => Ok(Choice::Wait(Some(member).filter(|item| item.is_usable(now)))),
+            Some(member) if member.is_usable(now) && !member.is_occupied(workspace, shared) && (self.want.is_named() || serves(member)) => Ok(Choice::Take(member, How::Own)),
+            Some(member) if self.want.is_named() => Ok(Choice::Wait(Some(member).filter(|item| item.is_usable(now)))),
             _ => {
-                let can_take_spare = caller.lease.is_some() || held.is_none_or(|member| !member.busy());
+                let can_take_spare = self.lease.is_some() || held.is_none_or(|member| !member.busy());
+                let borrowing = state.has_no_start(now) && self.lease.is_some_and(|lease| [LeaseKind::Run, LeaseKind::Serve].contains(&lease.kind));
                 let eligible = can_take_spare
                     .then(|| state.pool())
                     .into_iter()
@@ -76,9 +77,9 @@ impl Want {
                     .map(|member| (member, member.is_unowned()))
                     .filter(|&(_, spare)| borrowing || spare)
                     .collect_vec();
-                let checkout = &caller.pool.workspace;
+                let checkout = &self.pool.workspace;
                 let load_steps = || project.step_digests(checkout, checkout.head()?);
-                let steps = (project.config.has_preparation() && eligible.iter().any(|(member, _)| member.steps.is_some())).then(|| caller.steps.get_or_try_init(load_steps)).transpose()?;
+                let steps = (project.config.has_preparation() && eligible.iter().any(|(member, _)| member.steps.is_some())).then(|| steps.get_or_try_init(load_steps)).transpose()?;
                 let rank = |&(member, spare): &(&Member, bool)| {
                     let fast = spare && project.settings.is_slow(member.thread_mib_per_second) != Some(true) && !member.is_overloaded();
                     let matching_steps = member.steps.as_ref().zip(steps).map_or(0, |(done, wanted)| done.intersection(wanted).count());
@@ -98,19 +99,19 @@ impl Want {
         }
     }
 
-    fn take(&self, state: &mut ProjectState, caller: &Caller<'_, '_>, now: u64) -> Result<Option<(Member, How)>, PoolError> {
+    fn take(&self, state: &mut ProjectState, steps: &OnceCell<BTreeSet<String>>, now: u64) -> Result<Option<(Member, How)>, PoolError> {
         let pid = std::process::id();
-        let workspace = caller.workspace;
-        match self.choose(state, caller, now)? {
+        let workspace = self.workspace.as_str();
+        match self.choose(state, steps, now)? {
             Choice::Take(chosen, how) => {
-                self.is_named().then(|| check_owner(chosen, workspace)).transpose()?;
+                self.want.is_named().then(|| check_owner(chosen, workspace)).transpose()?;
                 let id = chosen.id.clone().ok_or(PoolError::NoLease)?;
-                let owns = self.is_own() && !matches!(how, How::Borrowed) && state.working_member(workspace, None).is_none_or(|own| own.id.as_ref() == Some(&id) || !own.busy());
+                let owns = self.want.is_own() && !matches!(how, How::Borrowed) && state.working_member(workspace, None).is_none_or(|own| own.id.as_ref() == Some(&id) || !own.busy());
                 state.drop_leases_of(pid);
                 state.members.iter_mut().filter(|member| owns && member.affinity.as_deref() == Some(workspace) && member.id.as_ref() != Some(&id)).for_each(|member| member.affinity = None);
                 let member = state.find_mut(&id).ok_or(PoolError::NoLease)?;
                 (owns || matches!(how, How::Spare)).then(|| member.affinity = owns.then(|| workspace.to_owned()));
-                caller.lease.into_iter().for_each(|lease| member.hold(lease, Some(workspace), now));
+                self.lease.into_iter().for_each(|lease| member.hold(lease, Some(workspace), now));
                 member.last_used_at = now;
                 let taken = member.clone();
                 state.requests.remove(&pid);
@@ -119,17 +120,7 @@ impl Want {
             Choice::Wait(_) => Ok(None),
         }
     }
-}
 
-pub(super) struct Acquisition<'request, 'host> {
-    pub(super) pool: &'request Pool<'host>,
-    pub(super) want: &'request Want,
-    pub(super) lease: Option<&'request Lease>,
-    pub(super) workspace: String,
-    pub(super) began: Instant,
-}
-
-impl Acquisition<'_, '_> {
     pub(super) fn run(&self) -> Result<Taken, PoolError> {
         wait::settle(Duration::ZERO, &mut |unreached| {
             let (member, how) = self.ready()?;
@@ -153,16 +144,16 @@ impl Acquisition<'_, '_> {
     fn ready(&self) -> Result<(Member, How), PoolError> {
         let since = system::now_ms();
         let pool = self.pool;
-        let caller = Caller { pool, workspace: &self.workspace, lease: self.lease, steps: OnceCell::new() };
+        let steps = OnceCell::new();
         let registered = DropGuard::new(Cell::new(false), |registered| {
             registered.get().then(|| self.waits(false).unwrap_or_else(|error| output::note(format_args!("cannot withdraw sandbox request: {error}"))));
         });
         wait::settle(None::<Instant>, &mut |noticed| {
             let state = pool.store.load()?;
-            match (self.want, self.want.choose(&state, &caller, system::now_ms())?) {
+            match (self.want, self.choose(&state, &steps, system::now_ms())?) {
                 (Want::Named(name), Choice::Wait(None)) => Err(PoolError::Ended(name.clone())),
                 (_, Choice::Take(..)) => {
-                    let taken = pool.store.try_update(|latest| self.want.take(latest, &caller, system::now_ms()))?;
+                    let taken = pool.store.try_update(|latest| self.take(latest, &steps, system::now_ms()))?;
                     taken.as_ref().into_iter().for_each(|(member, how)| {
                         registered.set(false);
                         Self::announce_take(member, how);

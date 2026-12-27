@@ -1,4 +1,4 @@
-use std::io::{BufWriter, ErrorKind, Read as _, Write as _};
+use std::io::Read as _;
 use std::path::Path;
 
 use bstr::{BString, ByteSlice as _};
@@ -77,27 +77,20 @@ fn copy_index(repo: &Repository, original: &Path, index: &Path) -> Result<(), Gi
                 state.link().map(|link| link.shared_index_checksum).filter(|id| !id.is_null())
             };
             fs_err::write(index, bytes).map_err(copy_failed)?;
-            shared.map(|id| merge_shared_index(repo.git_dir(), original, index, id)).transpose()?;
+            shared.map(|id| merge_shared_index(repo, original, index, id)).transpose()?;
             fs_err::OpenOptions::new().write(true).open(index).and_then(|file| file.set_modified(modified)).map_err(copy_failed)
         })
         .transpose()
         .map(drop)
 }
 
-fn merge_shared_index(git_dir: &Path, original: &Path, index: &Path, id: ObjectId) -> Result<(), GitError> {
+fn merge_shared_index(repo: &Repository, original: &Path, index: &Path, id: ObjectId) -> Result<(), GitError> {
     let name = format!("sharedindex.{id}");
     let shared = index.with_file_name(&name);
     let copy = |path| fs_err::copy(path, &shared);
-    copy(git_dir.join(&name))
-        .or_else(|source| match source.kind() {
-            ErrorKind::NotFound => copy(original.with_file_name(name)),
-            _ => Err(source),
-        })
-        .map_err(GitError::io("copying the shared Git index"))?;
-    let merged = gix_index::File::at(index, id.kind(), false, gix_index::decode::Options::default())?;
-    let mut output = BufWriter::new(fs_err::File::create(index).map_err(GitError::io("replacing the private split index"))?);
-    merged.write_to(&mut output, gix_index::write::Options::default())?;
-    output.flush().map_err(GitError::io("writing the merged private index"))
+    rasm_files::optional(copy(repo.git_dir().join(&name))).and_then(|copied| copied.map_or_else(|| copy(original.with_file_name(name)), Ok)).map_err(GitError::io("copying the shared Git index"))?;
+    let mut merged = gix_index::File::at(index, id.kind(), false, gix_index::decode::Options::default())?;
+    Ok(merged.write(gix_index::write::Options::default(), repo.refs.shared_repository_permissions)?)
 }
 
 fn record(worktree: &Worktree, base: &Commit<'_>, namespace: &str, tree: ObjectId) -> Result<ObjectId, GitError> {

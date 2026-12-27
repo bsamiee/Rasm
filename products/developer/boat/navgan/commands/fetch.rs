@@ -1,17 +1,21 @@
+use core::mem::DropGuard;
+use core::ops::ControlFlow;
 use core::time::Duration;
-use std::fs::Metadata;
-use std::io;
+use std::fs::{File, Metadata};
+use std::io::{self, Seek as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use camino::Utf8Path;
-use fs_err::File;
+use itertools::Itertools as _;
 use rasm_boat::SandboxClient;
+use rasm_files::optional;
 use rasm_ssh::{Multiplexing, Target};
 use serde::Serialize;
 use serde_with::{DisplayFromStr, serde_as};
 use tokio::time::Instant;
 use uuid::Uuid;
+use walkdir::WalkDir;
 
 use super::CommandError;
 use super::session::with_session;
@@ -20,7 +24,7 @@ use crate::cli::FetchArgs;
 use crate::errors::AppError;
 use crate::output::{self, Named, Seconds};
 use crate::pool::Pool;
-use crate::runner::{EXIT_MISSING, REMOTE_STATE_DIR, signed_transfer_minimum};
+use crate::runner::{EXIT_MISSING, REMOTE_STATE_DIR, signed_download};
 use crate::sync::PackRoute;
 use crate::transport::{self, TransferError, shell_quote, text};
 
@@ -33,7 +37,7 @@ const FOLDER_LIMIT: u64 = 64 << 20;
 #[derive(Serialize)]
 struct Copied<'copy> {
     member: Named<'copy>,
-    remote_path: &'copy str,
+    remote_path: &'copy Utf8Path,
     #[serde(flatten)]
     fetched: &'copy Fetched,
     seconds: Seconds,
@@ -52,7 +56,7 @@ struct Fetched {
     download_fallback: Option<AppError>,
 }
 
-#[derive(PartialEq, Eq, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "lowercase")]
 enum EntryKind {
     Directory,
@@ -64,8 +68,9 @@ enum EntryKind {
 pub(crate) fn run(ctx: &Context, args: &FetchArgs) -> Result<u8, AppError> {
     let began = Instant::now();
     let (interrupted, copied) = with_session(&Pool::open(ctx)?, args.member.as_deref(), format_args!("fetch {}", args.path), |held, _| {
-        let remote = Path::new(&held.pool.project.checkout).join(&args.path).display().to_string();
-        let fetched = transfer(&held.taken.target, held.pool.sandbox(&held.taken.member).as_ref(), &remote, &args.dest, args.merge)?;
+        let remote = Utf8Path::new(&held.pool.project.checkout).join(&args.path);
+        let fetched =
+            transfer(&held.taken.target, held.pool.sandbox(&held.taken.member).as_ref(), &remote, &args.dest, args.merge, None)?.ok_or_else(|| CommandError::NoSource { path: remote.clone() })?;
         Ok((remote, fetched, held.taken.member.clone()))
     })?;
     match interrupted {
@@ -73,7 +78,8 @@ pub(crate) fn run(ctx: &Context, args: &FetchArgs) -> Result<u8, AppError> {
         None => {
             let (remote, fetched, member) = copied?;
             let seconds = Seconds::since(began);
-            let document = Copied { member: Named::from(&member), remote_path: &remote, fetched: &fetched, seconds };
+            let member = Named::from(&member);
+            let document = Copied { member, remote_path: &remote, fetched: &fetched, seconds };
             let Fetched { local_path, files, bytes, route, download_fallback, .. } = &fetched;
             ctx.out.report(document, || {
                 download_fallback.iter().for_each(|reason| output::note(format_args!("the signed download failed ({reason}); fetched over SSH instead")));
@@ -85,36 +91,32 @@ pub(crate) fn run(ctx: &Context, args: &FetchArgs) -> Result<u8, AppError> {
                     PackRoute::SignedUrl => " by signed download",
                     PackRoute::None | PackRoute::Ssh => "",
                 };
-                output::text(format_args!("fetched {remote} from {} to {local_path}: {files} {unit}, {bytes} bytes, {seconds}{via}", Named::from(&member)));
+                output::text(format_args!("fetched {remote} from {member} to {local_path}: {files} {unit}, {bytes} bytes, {seconds}{via}"));
             });
             Ok(0)
         }
     }
 }
 
-fn existing(metadata: io::Result<Metadata>) -> io::Result<Option<Metadata>> {
-    match metadata {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        other => other.map(Some),
-    }
-}
-
 pub(super) fn send(target: &Target, paths: &[PathBuf]) -> Result<(), AppError> {
     let packing = || TransferError::io("packing with tar");
+    let fits = |path: &Path| {
+        file_sizes(path, true)
+            .try_fold(FOLDER_LIMIT, |left, size| match size {
+                Ok(size) => left.checked_sub(size).map_or(ControlFlow::Break(Ok(false)), ControlFlow::Continue),
+                Err(error) => ControlFlow::Break(Err(error)),
+            })
+            .break_value()
+            .unwrap_or(Ok(true))
+    };
     paths.iter().filter_map(|path| Some((path, path.parent()?, path.file_name()?))).try_for_each(|(path, parent, name)| {
         let folder = shell_quote(Utf8Path::from_path(parent).ok_or_else(|| CommandError::SendFailed { local: path.clone() })?.as_str());
-        let make = format!("{{ mkdir -p {folder} 2>/dev/null || {{ sudo -n mkdir -p {folder} && sudo -n chown \"$(id -u):$(id -g)\" {folder}; }}; }}");
-        let sent = match existing(fs_err::metadata(path)).map_err(packing())? {
-            Some(entry) if entry.is_file() || measured(path).map_err(packing())?.1 <= FOLDER_LIMIT => {
-                let mut pack = Command::new("tar")
-                    .args(["-czhf", "-", "-C"])
-                    .args([parent.as_os_str(), "--".as_ref(), name])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .map_err(packing())?;
-                let unpacked = target.script(Multiplexing::Shared, &format!("{make} && tar -xzf - -C {folder}")).stdin(pack.stdout.take().map_or_else(Stdio::null, Stdio::from)).output();
+        let make = format!("{{ mkdir -p -- {folder} 2>/dev/null || {{ sudo -n mkdir -p -- {folder} && sudo -n chown -- \"$(id -u):$(id -g)\" {folder}; }}; }}");
+        let sent = match optional(fs_err::metadata(path)).map_err(packing())? {
+            Some(entry) if entry.is_file() || fits(path).map_err(packing())? => {
+                let (input, output) = io::pipe().map_err(TransferError::io("connecting tar to SSH"))?;
+                let mut pack = Command::new("tar").args(["-czhf", "-", "--"]).arg(name).current_dir(parent).stdin(Stdio::null()).stdout(output).stderr(Stdio::null()).spawn().map_err(packing())?;
+                let unpacked = target.script(Multiplexing::Shared, &format!("{make} && tar -xzf - -C {folder}")).stdin(input).output();
                 let packed = pack.wait().map_err(packing())?;
                 unpacked.map_err(TransferError::io("unpacking on the sandbox"))?.status.success() && packed.success()
             }
@@ -126,92 +128,117 @@ pub(super) fn send(target: &Target, paths: &[PathBuf]) -> Result<(), AppError> {
 
 pub(super) fn bring_back(target: &Target, paths: &[PathBuf]) -> Result<(), AppError> {
     paths.iter().filter_map(|path| Some((path, path.parent()?))).try_for_each(|(path, parent)| {
-        let path = Utf8Path::from_path(path).ok_or_else(|| CommandError::SendFailed { local: path.clone() })?.as_str();
-        let there =
-            transport::run_quiet(target, &format!("test -f {path} || {{ test -d {path} && test \"$(du -sb {path} | cut -f1)\" -le {FOLDER_LIMIT}; }}", path = shell_quote(path)))?.status.success();
-        there.then(|| transfer(target, None, path, parent, true)).transpose().map(drop)
+        let path = Utf8Path::from_path(path).ok_or_else(|| CommandError::SendFailed { local: path.clone() })?;
+        transfer(target, None, path, parent, true, Some(FOLDER_LIMIT)).map(drop)
     })
 }
 
-fn transfer(target: &Target, sandbox: Option<&SandboxClient>, source: &str, dest: &Path, merge: bool) -> Result<Fetched, AppError> {
-    fn install(entry: &Path, local: &Path) -> io::Result<()> {
-        match fs_err::symlink_metadata(entry)? {
-            source if source.is_dir() && existing(fs_err::symlink_metadata(local))?.is_some_and(|held| held.is_dir()) =>
-                fs_err::read_dir(entry)?.try_for_each(|child| child.and_then(|child| install(&child.path(), &local.join(child.file_name())))),
-            _ => fs_err::rename(entry, local),
-        }
-    }
+fn transfer(target: &Target, sandbox: Option<&SandboxClient>, source: &Utf8Path, dest: &Path, merge: bool, limit: Option<u64>) -> Result<Option<Fetched>, AppError> {
     let inspect = || TransferError::io("reading the fetch destination");
-    let directory = existing(fs_err::metadata(dest)).map_err(inspect())?.filter(Metadata::is_dir);
-    let parent = directory.as_ref().map_or_else(|| dest.parent().filter(|parent| parent.components().next().is_some()).unwrap_or_else(|| Path::new(".")), |_| dest);
-    existing(fs_err::metadata(parent)).map_err(inspect())?.filter(Metadata::is_dir).ok_or_else(|| CommandError::NoFolder { parent: parent.to_owned() })?;
-    let staging = tempfile::Builder::new().prefix(".navgan-fetch-").tempdir_in(parent).map_err(TransferError::io("creating the staging folder"))?;
-    let (local_archive, unpacked) = (staging.path().join("archive.tgz"), staging.path().join("entry"));
-
-    let archive = format!("{REMOTE_STATE_DIR}/out/fetch-{}.tgz", Uuid::new_v4().simple());
-    let script = format!(
-        "p={}; a={}; [ -e \"$p\" ] || exit {EXIT_MISSING}; \
-         [ ! -d \"$p\" ] || p=$(cd \"$p\" && pwd -L) || exit 4; \
-         [ \"$p\" != / ] || {{ echo 'navgan: refusing to fetch /' >&2; exit 4; }}; \
-         mkdir -p \"$(dirname \"$a\")\" && cd \"$(dirname \"$p\")\" && \
-         tar -czhf \"$a\" -- \"$(basename \"$p\")\" && wc -c < \"$a\"",
-        shell_quote(source),
-        shell_quote(&archive)
-    );
-    let packed = transport::run(target, &script, Stdio::piped(), &[], "packing on the sandbox", Duration::MAX)?;
-    (packed.status.code() != Some(EXIT_MISSING)).ok_or_else(|| CommandError::NoSource { path: source.to_owned() })?;
-    let packed = succeeded(packed, || format!("packing {source} on the sandbox"))?;
-    let archive_bytes = match u64::from_ascii_bytes(packed.stdout.trim_ascii()) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            tracing::warn!(error = %std::error::Report::new(&error), "could not read the archive size");
-            0
-        }
-    };
-    let quoted = shell_quote(&archive);
-    let (route, download_fallback) = match sandbox.filter(|_| archive_bytes > signed_transfer_minimum()).map(|sandbox| sandbox.download_file(&archive, &local_archive)) {
-        Some(Ok(())) => {
-            transport::run(target, &format!("rm -f {quoted}"), Stdio::null(), &[], "removing the archive", Duration::MAX)?;
-            (PackRoute::SignedUrl, None)
-        }
-        refused => {
-            let file = File::create(&local_archive).map_err(TransferError::io("writing the archive"))?;
-            succeeded(transport::run(target, &format!("cat {quoted}; rc=$?; rm -f {quoted}; exit $rc"), file.into_file().into(), &[], "reading the archive", Duration::MAX)?, || {
-                format!("reading {source}")
-            })?;
-            (PackRoute::Ssh, refused.and_then(Result::err).map(AppError::from))
-        }
-    };
-
-    fs_err::create_dir(&unpacked).map_err(TransferError::io("creating the staging folder"))?;
-    let unpacking = Command::new("tar").arg("-xzf").arg(&local_archive).arg("-C").arg(&unpacked).stdin(Stdio::null()).output().map_err(TransferError::io("unpacking with tar"))?;
-    succeeded(unpacking, || format!("unpacking {source}"))?;
-    let entry = fs_err::read_dir(&unpacked)
-        .and_then(|mut entries| entries.next().transpose())
-        .map_err(TransferError::io("reading the staging folder"))?
-        .ok_or_else(|| CommandError::NoSource { path: source.to_owned() })?;
-    let local = directory.map_or_else(|| dest.to_owned(), |_| dest.join(entry.file_name()));
-    let kind = match entry.file_type().map_err(inspect())? {
-        kind if kind.is_dir() => EntryKind::Directory,
-        _ => EntryKind::File,
-    };
-    match (existing(fs_err::symlink_metadata(&local)).map_err(inspect())?, &kind) {
-        (None, _) => Ok(()),
-        (Some(held), EntryKind::File) if !held.is_dir() => Ok(()),
-        (Some(held), EntryKind::Directory) if merge && held.is_dir() => Ok(()),
-        (Some(_), EntryKind::File | EntryKind::Directory) => Err(CommandError::Exists { destination: local.clone() }),
-    }?;
-    let entry = entry.path();
-    let (files, bytes) = measured(&entry).map_err(TransferError::io("reading the fetched copy"))?;
-    install(&entry, &local).map_err(|error| TransferError::io(format!("moving the fetched copy to {}", local.display()))(error))?;
-    Ok(Fetched { local_path: fs_err::canonicalize(&local).map_err(inspect())?.display().to_string(), kind, files, bytes, archive_bytes, route, download_fallback })
+    let directory = optional(fs_err::metadata(dest)).map_err(inspect())?.filter(Metadata::is_dir).map(|_| dest);
+    let parent = directory.or_else(|| dest.parent().filter(|parent| !parent.is_empty())).unwrap_or_else(|| Path::new("."));
+    (directory.is_some() || optional(fs_err::metadata(parent)).map_err(inspect())?.is_some_and(|metadata| metadata.is_dir())).ok_or_else(|| CommandError::NoFolder { parent: parent.to_owned() })?;
+    let mut archive = tempfile::tempfile_in(parent).map_err(TransferError::io("opening the archive"))?;
+    receive(target, sandbox, source, limit, &mut archive)?
+        .map(|(route, download_fallback)| {
+            let staging = tempfile::Builder::new().prefix(".fetch-").tempdir_in(parent).map_err(TransferError::io("creating the staging folder"))?;
+            let archive_bytes = archive.metadata().map_err(TransferError::io("reading the archive size"))?.len();
+            archive.rewind().map_err(TransferError::io("rewinding the archive"))?;
+            let tar = Command::new("tar").args(["-xzf", "-", "-C"]).arg(staging.path()).stdin(archive).output().map_err(TransferError::io("unpacking with tar"))?;
+            succeeded(tar, || format!("unpacking {source}"))?;
+            let entry = fs_err::read_dir(staging.path())
+                .and_then(|mut entries| entries.next().transpose())
+                .map_err(TransferError::io("reading the staging folder"))?
+                .ok_or_else(|| CommandError::NoSource { path: source.to_owned() })?;
+            let local = directory.map_or_else(|| dest.to_owned(), |folder| folder.join(entry.file_name()));
+            let kind = match entry.file_type().map_err(inspect())? {
+                staged if staged.is_dir() => EntryKind::Directory,
+                _ => EntryKind::File,
+            };
+            let entry = entry.path();
+            let (files, bytes) = file_sizes(&entry, false)
+                .try_fold((0, 0_u64), |(files, bytes), size| Ok::<_, io::Error>((files + 1, bytes.saturating_add(size?))))
+                .map_err(TransferError::io("reading the fetched copy"))?;
+            let publish_error = |error| AppError::from(TransferError::io(format!("moving the fetched copy to {}", local.display()))(error));
+            match (&kind, optional(fs_err::symlink_metadata(&local)).map_err(inspect())?) {
+                (EntryKind::Directory, Some(held)) if merge && held.is_dir() => merge_directory(&entry, &local).map_err(publish_error),
+                (EntryKind::File, Some(held)) if !held.is_dir() => fs_err::rename(&entry, &local).map_err(publish_error),
+                (EntryKind::Directory | EntryKind::File, None) => fs_err::rename(&entry, &local).map_err(publish_error),
+                (EntryKind::Directory | EntryKind::File, Some(_)) => Err(CommandError::Exists { destination: local.clone() }.into()),
+            }?;
+            Ok(Fetched { local_path: fs_err::canonicalize(&local).map_err(inspect())?.display().to_string(), kind, files, bytes, archive_bytes, route, download_fallback })
+        })
+        .transpose()
 }
 
-fn measured(path: &Path) -> io::Result<(u64, u64)> {
-    match fs_err::symlink_metadata(path)? {
-        folder if folder.is_dir() => fs_err::read_dir(path)?.try_fold((0, 0), |(files, bytes), child| measured(&child?.path()).map(|(more, size)| (files + more, bytes + size))),
-        file => Ok((1, file.len())),
-    }
+fn receive(target: &Target, sandbox: Option<&SandboxClient>, source: &Utf8Path, limit: Option<u64>, output: &mut File) -> Result<Option<(PackRoute, Option<AppError>)>, AppError> {
+    let remote = sandbox.map(|_| format!("{REMOTE_STATE_DIR}/out/fetch-{}.tgz", Uuid::new_v4().simple()));
+    let quoted = remote.as_deref().map(shell_quote);
+    let cap = limit.into_iter().format_with("", |limit, write| {
+        write(&format_args!("[ -f \"$p\" ] || {{ [ -d \"$p\" ] || exit {EXIT_MISSING}; size=$(du -sbL -- \"$p\") || exit $?; [ \"${{size%%[!0-9]*}}\" -le {limit} ] || exit {EXIT_MISSING}; }}; "))
+    });
+    let (operand, prepare, size, capture) = match quoted.as_deref() {
+        Some(path) => (path, "trap 'code=$?; [ \"$code\" -eq 0 ] || rm -f -- \"$a\"' EXIT; mkdir -p -- \"${a%/*}\" && ", " && wc -c < \"$a\"", Stdio::piped()),
+        None => ("-", "", "", output.try_clone().map_err(TransferError::io("opening the archive stream"))?.into()),
+    };
+    let script = format!(
+        "p={}; a={operand}; [ -e \"$p\" ] || exit {EXIT_MISSING}; \
+         [ ! -d \"$p\" ] || {{ cd \"$p\" && p=$PWD; }} || exit 4; \
+         [ ! \"$p\" -ef / ] || {{ echo 'refusing to fetch /' >&2; exit 4; }}; \
+         {cap}{prepare}d=${{p%/*}} && tar -C \"${{d:-/}}\" -czhf \"$a\" -- \"${{p##*/}}\"{size}",
+        shell_quote(source.as_str()),
+    );
+    let packed = transport::run(target, &script, capture, &[], "packing on the sandbox", Duration::MAX);
+    let missing = packed.as_ref().is_ok_and(|reply| reply.status.code() == Some(EXIT_MISSING));
+    let remove_archive = |path: &str| {
+        transport::run_quiet(target, &format!("rm -f -- {path}"))
+            .map_err(AppError::from)
+            .and_then(|ran| succeeded(ran, || format!("removing the archive for {source}")).map_err(AppError::from))
+            .err()
+            .into_iter()
+            .for_each(output::note);
+    };
+    let cleanup = quoted.as_deref().filter(|_| !missing).map(|path| DropGuard::new(path, remove_archive));
+    let download = |size_reply: &Output, (archive, path): (&str, &str)| {
+        let expected = u64::from_ascii_bytes(size_reply.stdout.trim_ascii()).unwrap_or_else(|error| {
+            tracing::warn!(error = %std::error::Report::new(&error), "could not read the archive size");
+            0
+        });
+        match signed_download(sandbox, archive, output, expected) {
+            Some(Ok(())) => Ok((PackRoute::SignedUrl, None)),
+            refused => {
+                output.set_len(0).and_then(|()| output.rewind()).map_err(TransferError::io("resetting the archive"))?;
+                let stdout = output.try_clone().map_err(TransferError::io("opening the archive stream"))?.into();
+                let stream = format!("cat -- {path}; code=$?; rm -f -- {path} && exit \"$code\"");
+                let received = transport::run(target, &stream, stdout, &[], "reading the archive", Duration::MAX)?;
+                succeeded(received, || format!("reading {source}"))?;
+                _ = cleanup.map(DropGuard::dismiss);
+                Ok((PackRoute::Ssh, refused.and_then(Result::err)))
+            }
+        }
+    };
+    let packed = packed?;
+    (!missing)
+        .then(|| {
+            let ready = succeeded(packed, || format!("packing {source} on the sandbox"))?;
+            remote.as_deref().zip(quoted.as_deref()).map_or_else(|| Ok((PackRoute::Ssh, None)), |archive| download(&ready, archive))
+        })
+        .transpose()
+}
+
+fn merge_directory(entry: &Path, local: &Path) -> io::Result<()> {
+    fs_err::read_dir(entry)?.try_for_each(|child| {
+        let child = child?;
+        let dest = local.join(child.file_name());
+        match child.file_type()? {
+            folder if folder.is_dir() && optional(fs_err::symlink_metadata(&dest))?.is_some_and(|held| held.is_dir()) => merge_directory(&child.path(), &dest),
+            _ => fs_err::rename(child.path(), dest),
+        }
+    })
+}
+
+fn file_sizes(path: &Path, follow_links: bool) -> impl Iterator<Item = io::Result<u64>> {
+    WalkDir::new(path).follow_links(follow_links).follow_root_links(follow_links).into_iter().filter_ok(|entry| !entry.file_type().is_dir()).map(|entry| Ok(entry?.metadata()?.len()))
 }
 
 fn succeeded(output: Output, step: impl FnOnce() -> String) -> Result<Output, CommandError> {

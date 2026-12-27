@@ -1,11 +1,10 @@
 use core::fmt::{self, Display};
-use core::iter;
 use core::time::Duration;
 use std::collections::BTreeMap;
 use std::process::Stdio;
 
-use futures::future::join_all;
-use itertools::Itertools as _;
+use futures::future::{JoinAll, OptionFuture};
+use itertools::{Either, Itertools as _};
 use jiff::{SignedDuration, Timestamp};
 use rasm_boat::lifecycle::{Health, Hydration};
 use rasm_boat::{MachineSize, Sandbox, SandboxState};
@@ -53,24 +52,31 @@ struct Untracked<'state> {
 }
 
 #[derive(Serialize)]
-pub(super) struct MemberStatus<'state> {
-    name: &'state str,
-    id: Option<&'state str>,
+#[serde(remote = "Member")]
+struct Membership {
+    name: String,
+    id: Option<String>,
     role: Role,
-    services: &'state [ServiceState],
+    affinity: Option<String>,
+    bringing_up: Option<BringingUp>,
+    created_at: u64,
+    last_used_at: u64,
+}
+
+#[derive(Serialize)]
+pub(super) struct MemberStatus<'state> {
+    #[serde(flatten, with = "Membership")]
+    member: &'state Member,
     state: MemberState,
+    services: &'state [ServiceState],
     hydration: Option<Hydration>,
     health: Option<Health>,
     health_reason: Option<&'state str>,
     size: Option<MachineSize>,
-    affinity: Option<&'state str>,
-    this_workspace: bool,
     auto_stop_at: Option<Timestamp>,
     leases: Vec<&'state Lease>,
-    bringing_up: Option<&'state BringingUp>,
-    ssh: Option<Ssh>,
-    created_at: u64,
-    last_used_at: u64,
+    this_workspace: bool,
+    ssh: Option<Ssh<'state>>,
     broken: Option<&'state str>,
 }
 
@@ -85,43 +91,38 @@ enum MemberState {
 }
 
 #[derive(Serialize)]
-struct Ssh {
+struct Ssh<'state> {
     configured: bool,
-    host_alias: String,
+    host_alias: &'state str,
     config: String,
 }
 
 impl<'state> MemberStatus<'state> {
-    pub(super) fn of(paths: &Paths, member: &'state Member, sandbox: Option<&'state Sandbox>, workspace: &str) -> Self {
+    pub(super) fn of(paths: &Paths, member: &'state Member, sandbox: Option<&'state Sandbox>, services: Option<&'state [ServiceState]>, workspace: &str) -> Self {
+        let ssh = member.id.as_deref().map(|id| {
+            let path = paths.ssh_config_file(id);
+            Ssh {
+                configured: fs_err::exists(&path).inspect_err(|error| output::note(format_args!("cannot read SSH configuration: {error}"))).unwrap_or_default(),
+                host_alias: id,
+                config: path.display().to_string(),
+            }
+        });
         Self {
-            name: &member.name,
-            id: member.id.as_deref(),
-            role: member.role,
-            services: &member.services,
+            member,
             state: match (sandbox, &member.id) {
-                (Some(sandbox), _) => MemberState::Recorded(sandbox.state),
+                (Some(seen), _) => MemberState::Recorded(seen.state),
                 (None, Some(_)) => MemberState::Gone,
                 (None, None) => MemberState::Pending,
             },
-            hydration: sandbox.map(|sandbox| sandbox.hydration),
-            health: sandbox.and_then(|sandbox| sandbox.health),
-            health_reason: sandbox.and_then(|sandbox| sandbox.health_reason.as_deref()),
-            size: sandbox.and_then(|sandbox| sandbox.size),
-            affinity: member.affinity.as_deref(),
-            this_workspace: member.affinity.as_deref() == Some(workspace),
-            auto_stop_at: sandbox.and_then(|sandbox| sandbox.auto_stop_at),
+            services: services.unwrap_or(&member.services),
+            hydration: sandbox.map(|seen| seen.hydration),
+            health: sandbox.and_then(|seen| seen.health),
+            health_reason: sandbox.and_then(|seen| seen.health_reason.as_deref()),
+            size: sandbox.and_then(|seen| seen.size),
+            auto_stop_at: sandbox.and_then(|seen| seen.auto_stop_at),
             leases: member.live_leases().collect(),
-            bringing_up: member.bringing_up.as_ref(),
-            ssh: member.id.as_deref().map(|id| {
-                let target = transport::sandbox(paths, id);
-                Ssh {
-                    configured: fs_err::exists(target.config()).inspect_err(|error| output::note(format_args!("cannot read SSH configuration: {error}"))).is_ok_and(core::convert::identity),
-                    host_alias: target.alias().to_owned(),
-                    config: target.config().display().to_string(),
-                }
-            }),
-            created_at: member.created_at,
-            last_used_at: member.last_used_at,
+            this_workspace: member.affinity.as_deref() == Some(workspace),
+            ssh,
             broken: member.broken.as_ref().map(|broken| broken.reason.as_str()),
         }
     }
@@ -130,48 +131,44 @@ impl<'state> MemberStatus<'state> {
 impl Row<'_> {
     fn display(&self, now: u64) -> impl Display {
         fmt::from_fn(move |formatter| {
-            let Self { member, environment_warning, base_warning } = self;
-            let state = <&str>::from(member.state);
-            let marker = match member {
-                MemberStatus { this_workspace: true, .. } => '*',
-                MemberStatus { this_workspace: false, .. } => ' ',
+            let Self { member: status, environment_warning, base_warning } = self;
+            let MemberStatus { member, services, leases, this_workspace, .. } = status;
+            let state = <&str>::from(status.state);
+            let marker = match this_workspace {
+                true => '*',
+                false => ' ',
             };
-            write!(formatter, "{marker} {:<20} {:<12} {state:<9}", member.name, member.id.unwrap_or("-"))?;
-            member
+            write!(formatter, "{marker} {:<20} {:<12} {state:<9}", member.name, member.id.as_deref().unwrap_or("-"))?;
+            status
                 .hydration
-                .filter(|_| matches!(member.state, MemberState::Recorded(SandboxState::Running)))
+                .filter(|_| matches!(status.state, MemberState::Recorded(SandboxState::Running)))
                 .map(|hydration| {
-                    let tunnel = match member.health {
-                        Some(Health::Degraded) => "tunnel degraded ",
-                        Some(Health::Ok | Health::Unknown) | None => "",
-                    };
-                    write!(formatter, " {tunnel}files {hydration} auto-stop ")?;
-                    match member.auto_stop_at {
-                        Some(at) => at.fmt(formatter),
-                        None => formatter.write_str("off"),
-                    }
+                    status.health.filter(|&health| health == Health::Degraded).map(|_| formatter.write_str(" tunnel degraded")).transpose()?;
+                    write!(formatter, " files {hydration} auto-stop {}", stop_deadline(status.auto_stop_at))
                 })
                 .transpose()?;
-            member.affinity.map(|affinity| write!(formatter, " for {affinity}")).transpose()?;
+            member.affinity.as_ref().map(|affinity| write!(formatter, " for {affinity}")).transpose()?;
             [environment_warning.as_deref(), base_warning.as_deref()].into_iter().flatten().try_for_each(|warning| write!(formatter, "  {warning}"))?;
-            used(formatter, &member.leases, member.last_used_at, now)?;
-            member.services.iter().try_for_each(|service| match service {
+            used(formatter, leases, member.last_used_at, now)?;
+            services.iter().try_for_each(|service| match service {
                 ServiceState { name, ready: true, .. } => write!(formatter, "\n  {name}: ready"),
                 ServiceState { name, ready: false, .. } => write!(formatter, "\n  {name}: down"),
             })?;
-            member.leases.iter().filter_map(|lease| Some((lease, lease.service.as_ref().filter(|service| service.started)?))).try_for_each(|(lease, service)| {
+            leases.iter().filter_map(|lease| Some((lease, lease.service.as_ref().filter(|service| service.started)?))).try_for_each(|(lease, service)| {
                 let kind = match lease.kind {
                     LeaseKind::Serve => "serve",
                     LeaseKind::Run | LeaseKind::Session => "forward",
                 };
                 write!(formatter, "\n  {kind} (pid {}): {} {}", lease.pid, lease.label, service.forwards.iter().map(|forward| &forward.url).format(" "))
             })?;
-            member.broken.map_or(Ok(()), |reason| write!(formatter, "\n  broken: {reason}; the next command takes another"))
+            status.broken.map_or(Ok(()), |reason| write!(formatter, "\n  broken: {reason}; the next command takes another"))
         })
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn stop_deadline(deadline: Option<Timestamp>) -> impl Display { deadline.map_or(Either::Left("off"), Either::Right) }
 
 fn used(line: &mut fmt::Formatter<'_>, leases: &[&Lease], last_used_at: u64, now: u64) -> fmt::Result {
     match leases {
@@ -185,21 +182,18 @@ fn used(line: &mut fmt::Formatter<'_>, leases: &[&Lease], last_used_at: u64, now
 }
 
 async fn services(paths: &Paths, member: &Member, sandbox: Option<&Sandbox>) -> Result<Option<Vec<ServiceState>>, CommandError> {
-    match sandbox.filter(|remote| remote.state == SandboxState::Running).zip(member.service_spec.as_ref()) {
-        Some((running, spec)) => {
-            let script = remote_invocation(&spec.checkout, &member.name, &["service".to_owned(), format!("spec={}", spec.hash)]);
-            let command = transport::sandbox(paths, &running.id).script(Multiplexing::Shared, &script);
-            match capture_async(command.into(), Stdio::piped(), &[], Duration::from_secs(5)).await {
-                Ok(Some(answer)) if answer.status.success() => output::decode(&answer.stdout).map(Some).map_err(CommandError::ServiceFailed),
-                Ok(_) => Ok(None),
-                Err(error) => {
-                    output::note(format_args!("cannot read services on {}: {error}", member.name));
-                    Ok(None)
-                }
-            }
-        }
-        None => Ok(None),
-    }
+    let probe = sandbox.filter(|remote| remote.state == SandboxState::Running).zip(member.service_spec.as_ref()).map(|(running, spec)| {
+        let script = remote_invocation(&spec.checkout, &member.name, &["service".to_owned(), format!("spec={}", spec.hash)]);
+        let command = transport::sandbox(paths, &running.id).script(Multiplexing::Shared, &script);
+        capture_async(command.into(), Stdio::piped(), &[], Duration::from_secs(5))
+    });
+    let warn = |error: &std::io::Error| output::note(format_args!("cannot read services on {}: {error}", member.name));
+    OptionFuture::from(probe)
+        .await
+        .and_then(|read| read.inspect_err(warn).ok().flatten())
+        .filter(|answer| answer.status.success())
+        .map(|answer| output::decode(&answer.stdout).map_err(CommandError::ServiceFailed))
+        .transpose()
 }
 
 pub(crate) fn run(ctx: &Context) -> Result<u8, AppError> {
@@ -210,29 +204,33 @@ pub(crate) fn run(ctx: &Context) -> Result<u8, AppError> {
     let latest = env::expected_version(&pool).inspect_err(|error| output::note(format_args!("cannot verify latest environment version: {error}"))).ok().flatten();
     let held = pool.store.load()?;
     let mut fetch = |id: &str| listed.remove(id).map_or_else(|| wait::retry(|| pool.provider.get(id)).map(|sandbox| sandbox.filter(Sandbox::owned)), |sandbox| Ok(Some(sandbox)));
-    let found = held.members.iter().map(|stored| Ok((stored, stored.id.as_deref().map(&mut fetch).transpose()?.flatten()))).collect::<Result<Vec<_>, AppError>>()?;
-    let reads = Handle::current().block_on(join_all(found.iter().map(|(stored, sandbox)| services(&ctx.paths, stored, sandbox.as_ref()))));
-    let members = iter::zip(found, reads).map(|((stored, sandbox), read)| Ok((stored, sandbox.as_ref().map(ObservedEnvironment::from), sandbox, read?))).collect::<Result<Vec<_>, CommandError>>()?;
-    let learned = members
+    let observe = async |member, sandbox: Option<Sandbox>| {
+        let read = services(&ctx.paths, member, sandbox.as_ref()).await?;
+        let environment = sandbox.as_ref().map(ObservedEnvironment::from);
+        Ok::<_, CommandError>((member, environment, sandbox, read))
+    };
+    let probes = held.members.iter().map(|member| member.id.as_deref().map(&mut fetch).transpose().map(|sandbox| observe(member, sandbox.flatten()))).collect::<Result<JoinAll<_>, _>>()?;
+    let members = Handle::current().block_on(probes).into_iter().collect::<Result<Vec<_>, _>>()?;
+    let mut learned = members
         .iter()
-        .filter_map(|(member, observed, _, services)| {
-            let environment = observed.as_ref().filter(|next| member.environment.as_ref() != Some(next));
-            let changes = services.as_ref().filter(|&next| next != &member.services);
-            let apply = move |stored: &mut Member| {
-                environment.into_iter().for_each(|pin| stored.environment = Some(pin.clone()));
-                changes.filter(|_| stored.service_spec == member.service_spec).into_iter().for_each(|reported| stored.services.clone_from(reported));
+        .filter_map(|(member, environment, _, read)| {
+            let pin = environment.as_ref().filter(|next| member.environment.as_ref() != Some(next));
+            let services = read.as_ref().filter(|&next| next != &member.services);
+            let record = move |stored: &mut Member| {
+                pin.filter(|_| stored.environment == member.environment).into_iter().for_each(|pin| stored.environment = Some(pin.clone()));
+                services.filter(|_| stored.service_spec == member.service_spec && stored.services == member.services).into_iter().for_each(|reported| stored.services.clone_from(reported));
             };
-            (environment.is_some() || changes.is_some()).then_some((member.id.as_deref()?, apply))
+            (pin.is_some() || services.is_some()).then_some((member.id.as_deref()?, record))
         })
-        .collect_vec();
-    let remember = |state: &mut ProjectState| learned.iter().for_each(|(id, apply)| state.find_mut(id).into_iter().for_each(apply));
-    (!learned.is_empty()).then(|| pool.store.update(remember)).transpose()?;
+        .peekable();
+    let changed = learned.peek().is_some();
+    let remember = |state: &mut ProjectState| learned.for_each(|(id, record)| state.find_mut(id).into_iter().for_each(record));
+    changed.then(|| pool.store.update(remember)).transpose()?;
     let rows = members.iter().map(|(member, observed, sandbox, services)| {
-        let stated = pool.project.config.sandbox.environment.as_deref();
-        let expected = member.role.environment(stated).name;
-        let version = (member.role == Role::Pool).then_some(latest).flatten();
+        let expected = member.role.environment(&pool.project.config).name;
+        let version = latest.filter(|_| member.role == Role::Pool);
         Row {
-            member: MemberStatus { services: services.as_deref().unwrap_or(&member.services), ..MemberStatus::of(&ctx.paths, member, sandbox.as_ref(), &workspace) },
+            member: MemberStatus::of(&ctx.paths, member, sandbox.as_ref(), services.as_deref(), &workspace),
             environment_warning: observed.as_ref().and_then(|environment| environment.warning(expected, version)),
             base_warning: base::member_warning(member, held.base_chosen.as_deref()),
         }
@@ -261,11 +259,11 @@ fn print(status: &Status<'_>, base_note: Option<String>, now: u64) {
     status.base.definition_warning.iter().for_each(output::text);
     status.account.iter().for_each(|account| {
         let mut starts = account.starts.into_iter().flat_map(rasm_boat::account::StartUsage::windows).peekable();
-        let report = fmt::from_fn(|formatter| write!(formatter, "account: {} of at most {} sandboxes running; starts left:", account.running, account.max_running));
-        match (starts.peek(), account.starts.is_some_and(rasm_boat::account::StartUsage::is_unlimited)) {
-            (Some(_), _) => output::text(format_args!("{report} {}", starts.format_with(", ", |(name, window), print| print(&format_args!("{} of {} a {name}", window.remaining, window.limit))))),
-            (None, true) => output::text(format_args!("{report} unlimited")),
-            (None, false) => output::text(format_args!("{report} unavailable")),
-        }
+        let remaining = match (starts.peek(), account.starts.is_some_and(rasm_boat::account::StartUsage::is_unlimited)) {
+            (Some(_), _) => Either::Left(starts.format_with(", ", |(name, window), print| print(&format_args!("{} of {} a {name}", window.remaining, window.limit)))),
+            (None, true) => Either::Right("unlimited"),
+            (None, false) => Either::Right("unavailable"),
+        };
+        output::text(format_args!("account: {} of at most {} sandboxes running; starts left: {remaining}", account.running, account.max_running));
     });
 }

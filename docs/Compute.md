@@ -96,7 +96,7 @@ Names start with a lowercase ASCII letter or digit and contain up to 60 lowercas
 |  [05]   | Boot preparation                  | `[[setup]] name, run, check, timeout_seconds`                |
 |  [06]   | Input-dependent preparation       | `[[ensure]]` adds `key_files` and `key_checkout` to a step     |
 |  [07]   | Background process                | `[[service]] name, start, check`                             |
-|  [08]   | Saved base                        | `[base] warm`, `max_age_hours`, `stale_inputs`                |
+|  [08]   | Saved base                        | `[base] environment`, `warm`, `max_age_hours`, `stale_inputs` |
 
 - `[sync] remote` selects a Git remote by name. Git’s sole remote or `origin` supplies the default. Full transfers include tags and the selected remote’s default branch, preserving its symbolic reference.
 - Setup runs in file order when the boot or the setup definition changes. A passing optional `check` skips that step. The default step timeout is 600 seconds. Changes to step settings or the fixed preparation environment invalidate the corresponding stamps.
@@ -148,7 +148,7 @@ A base is the saved Boat snapshot `bp-<project>`, shared by the machine pools of
 The helper refreshes missing, aged or changed bases from the locally known tip of the default remote branch when the tracked checkout is clean. The default age is seven days in a standalone project and 24 hours in Forge. The helper defers while starts are exhausted, another builder is active or the saved base comes from a newer checkout. Recipe changes and retries after refresh failures have a 20-minute cooldown.
 
 - Each base uses a blank builder, runs setup, reusable ensure steps and `[base] warm`, then saves the disk. The restored `/home/user/.navgan/base.json` must match the expected base before Navgan reuses its known Git objects. A failed refresh leaves the previous base available.
-- For projects with a Boat environment, builders use the account's `bp-builder` environment and ordinary sandboxes use the project's. The cloud program provisions the builder as safe for third parties. Without a project environment, creation uses `noEnv`.
+- `[base] environment` selects the builder’s Boat environment independently of `[sandbox] environment`. An unconfigured role requests `noEnv`. Rasm and Zirbana select the shared `bp-builder` environment for saved bases. The cloud program provisions it as safe for third parties.
 - Forge supplies one project environment per repository from [the cloud program](../infra/cloud-resources.ts). It installs private registry settings there, including `.docker/config.json` where configured. Runs attempt to move a sandbox to the current version of its environment.
 - `[run] github_token = true` separately supplies a command-scoped GitHub credential where available. Checkout sync itself transfers Git objects from the caller.
 - The helper refreshes a base when its recipe changes. Use `stale_inputs` for Git pathspecs whose matching changes also warrant a refresh. Leave it unset where rerunning one install step costs less than building the whole base.

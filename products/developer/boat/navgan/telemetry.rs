@@ -4,7 +4,6 @@ use std::error::Report;
 use std::time::SystemTime;
 
 use enum_map::EnumMap;
-use jiff::Timestamp;
 use opentelemetry::metrics::{Meter, MeterProvider as _};
 use opentelemetry::{InstrumentationScope, KeyValue};
 use opentelemetry_sdk::Resource;
@@ -14,16 +13,21 @@ use rasm_telemetry::export::{self, Providers, Signal};
 
 use crate::SERVICE;
 use crate::output::Seconds;
-use crate::runs::{Call, Local, Record, Removed, Started, Supplied};
-use crate::state::LeaseKind;
+use crate::runs::{Completion, Record, RecordKind, Removed, Started, Supplied, Timing};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const TIMEOUT: Duration = Duration::from_millis(500);
 
+macro_rules! namespaced {
+    ($name:literal) => {
+        concat!(env!("CARGO_PKG_NAME"), ".", $name)
+    };
+}
+
 macro_rules! attribute {
     ($name:literal, $value:expr) => {
-        $value.map(|value| KeyValue::new(concat!("navgan.", $name), value))
+        $value.map(|value| KeyValue::new(namespaced!($name), value))
     };
 }
 
@@ -63,14 +67,14 @@ struct Event<'run> {
 }
 
 impl Event<'_> {
-    fn emit<const N: usize>(&self, providers: &Providers, started: Timestamp, elapsed: Duration, attributes: impl FnOnce() -> [Option<KeyValue>; N]) {
-        match SystemTime::try_from(started) {
+    fn emit<const N: usize>(&self, providers: &Providers, timing: Timing, attributes: impl FnOnce() -> [Option<KeyValue>; N]) {
+        match SystemTime::try_from(timing.started) {
             Err(error) => tracing::debug!(error = %Report::new(&error), "span start is outside the system clock range"),
-            Ok(at) => providers.record_span(scope(), self.name, at, elapsed, self.error.or_else(|| self.outcome.error()), || {
+            Ok(at) => providers.record_span(scope(), self.name, at, timing.elapsed, self.error.or_else(|| self.outcome.error()), || {
                 iter::chain(
                     [
-                        Some(KeyValue::new("navgan.start", self.start)),
-                        Some(KeyValue::new("navgan.outcome", self.outcome.into_str())),
+                        Some(KeyValue::new(namespaced!("start"), self.start)),
+                        Some(KeyValue::new(namespaced!("outcome"), self.outcome.into_str())),
                         attribute!("project", self.project.map(str::to_owned)),
                         self.directory.map(|path| KeyValue::new(PROCESS_WORKING_DIRECTORY, path.to_owned())),
                         self.error.map(|value| KeyValue::new(ERROR_TYPE, value.to_owned())),
@@ -85,12 +89,9 @@ impl Event<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn emit_run(record: &Record, started: Timestamp, launched: Option<LeaseKind>, elapsed: Duration) {
-    let signals: &[Signal] = match launched {
-        Some(LeaseKind::Run) => &[Signal::Traces, Signal::Metrics],
-        Some(LeaseKind::Serve | LeaseKind::Session) | None => &[Signal::Traces],
-    };
-    with_exporter(signals, |providers, meter| {
+pub(crate) fn emit_run(record: &Record, launched: bool) {
+    let ran = record.call.kind == RecordKind::Run && launched;
+    with_exporter(&[Signal::Traces, Signal::Metrics][..=usize::from(ran)], |providers, meter| {
         let allocation = record.sandbox.as_ref();
         let cold = allocation.filter(|sandbox| sandbox.start.member);
         let outcome = match (&record.error, &record.end) {
@@ -100,7 +101,7 @@ pub(crate) fn emit_run(record: &Record, started: Timestamp, launched: Option<Lea
             _ => Outcome::exit(record.exit_code),
         };
         let event = Event {
-            name: "navgan.run",
+            name: namespaced!("run"),
             start: cold.map_or("running", |_| "waited"),
             outcome,
             project: record.call.project.as_deref(),
@@ -109,7 +110,7 @@ pub(crate) fn emit_run(record: &Record, started: Timestamp, launched: Option<Lea
         };
         let slow = allocation.and_then(|sandbox| sandbox.slow_machine);
         let acquired = allocation.map(|sandbox| sandbox.acquired);
-        event.emit(providers, started, elapsed, || {
+        event.emit(providers, record.timing, || {
             let end = record.end.as_ref().map(|end| &end.outcome);
             let phases = record.phases;
             [
@@ -122,20 +123,17 @@ pub(crate) fn emit_run(record: &Record, started: Timestamp, launched: Option<Lea
                 attribute!("repeats", record.repeats.and_then(|count| i64::try_from(count).ok())),
                 attribute!("thread_mib_per_second", allocation.and_then(|sandbox| sandbox.thread_mib_per_second).map(i64::from)),
                 attribute!("cpu_steal_percent", end.and_then(|result| result.cpu_steal_percent).map(i64::from)),
-                attribute!(
-                    "cgroup_cpu_seconds",
-                    end.filter(|_| launched == Some(LeaseKind::Run)).and_then(|result| result.resources.cpu_usage_usec).map(|usage| Duration::from_micros(usage).as_secs_f64())
-                ),
+                attribute!("cgroup_cpu_seconds", end.filter(|_| ran).and_then(|result| result.resources.cpu_usage_usec).map(|usage| Duration::from_micros(usage).as_secs_f64())),
                 attribute!("prep_seconds", end.and_then(|result| result.prep_seconds).map(Seconds::value)),
                 attribute!("start_seconds", cold.map(|sandbox| sandbox.start.start_seconds.value())),
                 attribute!("prepare_seconds", cold.map(|sandbox| sandbox.start.prepare_seconds.value())),
-                Some(KeyValue::new("navgan.waited_seconds", phases.waited.value())),
-                Some(KeyValue::new("navgan.connect_seconds", phases.connect.value())),
-                Some(KeyValue::new("navgan.snapshot_seconds", phases.snapshot.value())),
-                Some(KeyValue::new("navgan.transfer_seconds", phases.transfer.value())),
-                Some(KeyValue::new("navgan.apply_seconds", phases.apply.value())),
-                Some(KeyValue::new("navgan.steps_seconds", phases.steps.value())),
-                Some(KeyValue::new("navgan.launch_seconds", phases.launch.value())),
+                Some(KeyValue::new(namespaced!("waited_seconds"), phases.waited.value())),
+                Some(KeyValue::new(namespaced!("connect_seconds"), phases.connect.value())),
+                Some(KeyValue::new(namespaced!("snapshot_seconds"), phases.snapshot.value())),
+                Some(KeyValue::new(namespaced!("transfer_seconds"), phases.transfer.value())),
+                Some(KeyValue::new(namespaced!("apply_seconds"), phases.apply.value())),
+                Some(KeyValue::new(namespaced!("steps_seconds"), phases.steps.value())),
+                Some(KeyValue::new(namespaced!("launch_seconds"), phases.launch.value())),
             ]
         });
         meter.into_iter().for_each(|meter| {
@@ -144,18 +142,18 @@ pub(crate) fn emit_run(record: &Record, started: Timestamp, launched: Option<Lea
                 [Some(KeyValue::new("outcome", outcome.into_str())), event.project.map(|value| KeyValue::new("project", value.to_owned())), acquired.map(|value| KeyValue::new("acquired", value))];
             let mut labels = Vec::with_capacity(duration.len() + dimensions.len());
             labels.extend(duration.into_iter().flatten());
-            meter.f64_histogram("navgan.run.duration").with_unit("s").build().record(elapsed.as_secs_f64(), &labels);
+            meter.f64_histogram(namespaced!("run.duration")).with_unit("s").build().record(record.timing.elapsed.as_secs_f64(), &labels);
             labels.extend(dimensions.into_iter().flatten());
-            meter.u64_counter("navgan.runs").with_unit("{run}").build().add(1, &labels);
+            meter.u64_counter(namespaced!("runs")).with_unit("{run}").build().add(1, &labels);
         });
     });
 }
 
-pub(crate) fn emit_supply(supplied: &Supplied<'_>, started: Timestamp, elapsed: Duration) {
+pub(crate) fn emit_supply(supplied: &Supplied<'_>) {
     with_exporter(&[Signal::Traces, Signal::Metrics], |providers, meter| {
         let error = supplied.error.as_deref();
         Event {
-            name: "navgan.supply",
+            name: namespaced!("supply"),
             start: match supplied.start {
                 Started { member: true, .. } => "created",
                 Started { member: false, .. } => "none",
@@ -165,18 +163,18 @@ pub(crate) fn emit_supply(supplied: &Supplied<'_>, started: Timestamp, elapsed: 
             error,
             ..
         }
-        .emit(providers, started, elapsed, || {
+        .emit(providers, supplied.timing, || {
             [
-                Some(KeyValue::new("navgan.member", supplied.member.to_owned())),
-                Some(KeyValue::new("navgan.start_seconds", supplied.start.start_seconds.value())),
-                Some(KeyValue::new("navgan.open_seconds", supplied.start.open_seconds.value())),
-                Some(KeyValue::new("navgan.prepare_seconds", supplied.start.prepare_seconds.value())),
+                Some(KeyValue::new(namespaced!("member"), supplied.member.to_owned())),
+                Some(KeyValue::new(namespaced!("start_seconds"), supplied.start.start_seconds.value())),
+                Some(KeyValue::new(namespaced!("open_seconds"), supplied.start.open_seconds.value())),
+                Some(KeyValue::new(namespaced!("prepare_seconds"), supplied.start.prepare_seconds.value())),
                 attribute!("sandbox", supplied.sandbox.map(str::to_owned)),
                 attribute!("thread_mib_per_second", supplied.thread_mib_per_second.map(i64::from)),
             ]
         });
         meter.into_iter().for_each(|meter| {
-            [("navgan.starts.used", supplied.starts_day_used), ("navgan.starts.limit", supplied.starts_day_limit)]
+            [(namespaced!("starts.used"), supplied.starts_day_used), (namespaced!("starts.limit"), supplied.starts_day_limit)]
                 .into_iter()
                 .filter_map(|(name, value)| Some((name, value?)))
                 .for_each(|(name, value)| meter.u64_gauge(name).with_unit("{start}").build().record(value, &[]));
@@ -184,27 +182,17 @@ pub(crate) fn emit_supply(supplied: &Supplied<'_>, started: Timestamp, elapsed: 
     });
 }
 
-pub(crate) fn emit_local(local: &Local, started: Timestamp, elapsed: Duration) {
+pub(crate) fn emit_completion(completed: &Completion<'_>) {
     with_exporter(&[Signal::Traces], |providers, _| {
-        Event { name: "navgan.local", start: "local", outcome: Outcome::exit(local.exit_code.map(i32::from)), project: local.call.project.as_deref(), directory: local.call.workspace.as_deref(), .. }
-            .emit(providers, started, elapsed, || [attribute!("exit_code", local.exit_code.map(i64::from))]);
-    });
-}
-
-pub(crate) fn emit_shards(call: &Call, shards: usize, command_seconds: Option<f64>, exit_code: u8, elapsed: Duration, started: Timestamp) {
-    with_exporter(&[Signal::Traces], |providers, _| {
-        Event { name: "navgan.shards", start: "split", outcome: Outcome::exit(Some(i32::from(exit_code))), project: call.project.as_deref(), directory: call.workspace.as_deref(), .. }.emit(
-            providers,
-            started,
-            elapsed,
-            || {
-                [
-                    Some(KeyValue::new("navgan.shards", i64::try_from(shards).unwrap_or(i64::MAX))),
-                    Some(KeyValue::new("navgan.exit_code", i64::from(exit_code))),
-                    attribute!("command_seconds", command_seconds),
-                ]
-            },
-        );
+        let Completion { timing, call, exit_code, shards } = completed;
+        let (name, start) = shards.as_ref().map_or((namespaced!("local"), "local"), |_| (namespaced!("shards"), "split"));
+        Event { name, start, outcome: Outcome::exit(Some(i32::from(*exit_code))), project: call.project.as_deref(), directory: call.workspace.as_deref(), .. }.emit(providers, *timing, || {
+            [
+                attribute!("shards", shards.as_ref().map(|shard| shard.shards.saturating_cast::<i64>())),
+                Some(KeyValue::new(namespaced!("exit_code"), i64::from(*exit_code))),
+                attribute!("command_seconds", shards.as_ref().and_then(|shard| shard.command_seconds).map(Seconds::value)),
+            ]
+        });
     });
 }
 
@@ -215,7 +203,7 @@ pub(crate) fn emit_removal(removed: &Removed<'_>) {
                 0 => "none",
                 _ => "commands",
             };
-            meter.u64_counter("navgan.removals").with_unit("{sandbox}").build().add(1, &[
+            meter.u64_counter(namespaced!("removals")).with_unit("{sandbox}").build().add(1, &[
                 KeyValue::new("project", removed.project.to_owned()),
                 KeyValue::new("reason", removed.reason.into_str()),
                 KeyValue::new("served", served),

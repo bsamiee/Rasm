@@ -127,7 +127,7 @@ fn rotation_shifts_surviving_backup_across_gap() -> Result<(), Failure> {
 #[rstest]
 #[case::limited(Some(NonZero::<usize>::MIN), &[&b"hit hit latest"[..], &b"hit preceding"[..]])]
 #[case::unlimited(None, &[&b"hit hit latest"[..], &b"hit preceding"[..], &b"hit older"[..]])]
-fn matching_lines_read_the_open_generation_across_rotation(#[case] files: Option<NonZero<usize>>, #[case] expected: &[&[u8]]) -> Result<(), Failure> {
+fn folding_matching_lines_reads_the_open_generation_across_rotation(#[case] files: Option<NonZero<usize>>, #[case] expected: &[&[u8]]) -> Result<(), Failure> {
     let folder = directory()?;
     let path = utf8(&folder)?.join("fixture.log");
     let (previous, older, replacement) = (path.with_added_extension("1"), path.with_added_extension("3"), path.with_added_extension("new"));
@@ -138,8 +138,12 @@ fn matching_lines_read_the_open_generation_across_rotation(#[case] files: Option
     fs_err::write(&older, b"hit older\n")?;
     fs_err::write(&replacement, b"hit concurrent\n")?;
     let mut replace = Some(|| fs_err::rename(&replacement, &previous));
-    let rows = rotation.matching_lines(path.as_std_path(), b"hit", |line| Some(replace.take().map(|move_file| move_file()).transpose().map(|_| line.to_vec())))?;
-    assert_eq!(rows.into_iter().collect::<io::Result<Vec<_>>>()?, expected);
+    let rows = rotation.try_fold_matching_lines(path.as_std_path(), b"hit", Vec::new(), |mut rows, line| -> io::Result<_> {
+        replace.take().map(|move_file| move_file()).transpose()?;
+        rows.push(line.to_vec());
+        Ok(rows)
+    })?;
+    assert_eq!(rows, expected);
     Ok(())
 }
 

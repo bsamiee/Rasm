@@ -28,15 +28,18 @@ pub enum DocumentError {
 }
 
 impl From<DocumentError> for sysexits::ExitCode {
-    fn from(value: DocumentError) -> Self {
-        match value {
-            DocumentError::File(source) | DocumentError::Write { source, .. } => source.into(),
-            DocumentError::Parse { .. } | DocumentError::Decode { .. } | DocumentError::Encode { .. } => Self::Config,
-        }
-    }
+    fn from(value: DocumentError) -> Self { value.io_kind().map_or(Self::Config, Self::from) }
 }
 
 impl DocumentError {
+    #[must_use]
+    pub fn io_kind(&self) -> Option<io::ErrorKind> {
+        match self {
+            Self::File(source) | Self::Write { source, .. } => Some(source.kind()),
+            Self::Parse { .. } | Self::Decode { .. } | Self::Encode { .. } => None,
+        }
+    }
+
     pub(super) fn parse(document: &Document, mut source: de::Error) -> Self {
         source.set_input(None);
         Self::Parse { origin: document.at(source.span()), source: Box::new(source) }

@@ -31,20 +31,18 @@ pub(super) fn provision(pool: &Pool<'_>, found: &Member) -> Result<Option<Provis
     let demand = |id: &str| {
         let current = (found.role == Role::Pool).then(|| pool.store.load()).transpose()?;
         Ok::<_, StateError>(current.is_none_or(|state| {
-            let now = system::now_ms();
-            match state.find(id).and_then(Member::claimed).map(|claim| claim.step) {
-                Some(Step::Starting) => supply::awaited(&state, &pool.requirements, now),
-                Some(Step::Connecting) => supply::deficit(&state, &pool.requirements, now) > 0,
-                Some(Step::Admitting | Step::Checking | Step::Preparing | Step::Deleting) | None => false,
-            }
+            state
+                .find(id)
+                .and_then(Member::claimed)
+                .is_some_and(|claim| [Step::Starting, Step::Connecting].contains(&claim.step) && supply::needed(&state, &pool.requirements, found, claim.step, system::now_ms()))
         }))
     };
     let reserve = || {
         let claim = pool.store.update(|state| {
             let now = system::now_ms();
-            let awaited = supply::awaited(state, &pool.requirements, now);
+            let needed = supply::needed(state, &pool.requirements, found, Step::Starting, now);
             let held = state.claim_mut(&found.create_key)?.bringing_up.as_mut()?;
-            (awaited && held.step == Step::Starting).then(|| (held.step, held.since) = (Step::Connecting, now))
+            (needed && held.step == Step::Starting).then(|| (held.step, held.since) = (Step::Connecting, now))
         })?;
         Ok::<_, StateError>(claim.is_some())
     };
@@ -60,33 +58,35 @@ pub(super) fn provision(pool: &Pool<'_>, found: &Member) -> Result<Option<Provis
             StartOutcome::TimedOut => Err(PoolError::StartTimeout { id, waited: wait::seconds(START_LIMIT) }),
         }
     };
-    let arrival = create(pool, found)?.map(arrived).transpose()?.flatten();
-    let same_base = |bytes: &[u8], base: &BaseRecord| {
-        !bytes.is_empty()
-            && output::decode::<BaseRecord>(bytes)
-                .inspect_err(|error| tracing::debug!(error = %std::error::Report::new(error), "cannot read the restored base record"))
-                .is_ok_and(|disk| *base == BaseRecord { artifact: base.artifact.clone(), ..disk })
-    };
-    let establish = |(sandbox, paid, restore): (Sandbox, bool, Option<BaseRecord>)| {
-        let running = Instant::now();
-        sandbox.is_degraded().then(|| output::note(format_args!("{}: {}. Using direct SSH", found.name, sandbox.condition())));
-        let target = transport::sandbox(pool.paths, &sandbox.id);
-        let path = restore.as_ref().map(|_| base::record_path());
-        let connected = configure(pool.paths, &pool.provider, &target, path.as_deref(), || demand(&sandbox.id))?;
-        Ok::<_, PoolError>(connected.map(|bytes| (ObservedEnvironment::from(&sandbox), paid, running, target, restore.filter(|base| same_base(&bytes, base)))))
-    };
-    arrival
-        .map(establish)
+    let connected = create(pool, found)?
+        .map(arrived)
         .transpose()?
         .flatten()
-        .map(|(environment, paid, running, target, record)| {
+        .map(|(sandbox, paid, restore)| {
+            let running = Instant::now();
+            sandbox.is_degraded().then(|| output::note(format_args!("{}: {}. Using direct SSH", found.name, sandbox.condition())));
+            let target = transport::sandbox(pool.paths, &sandbox.id);
+            let path = restore.as_ref().map(|_| base::record_path());
+            let readback = configure(pool.paths, &pool.provider, &target, path.as_deref(), || demand(&sandbox.id))?;
+            Ok::<_, PoolError>(readback.map(|bytes| (sandbox, paid, restore, target, running, bytes)))
+        })
+        .transpose()?
+        .flatten();
+    connected
+        .map(|(sandbox, paid, restore, target, running, bytes)| {
+            let record = restore.filter(|base| {
+                !bytes.is_empty()
+                    && output::decode::<BaseRecord>(&bytes)
+                        .inspect_err(|error| tracing::debug!(error = %std::error::Report::new(error), "cannot read the restored base record"))
+                        .is_ok_and(|disk| *base == BaseRecord { artifact: base.artifact.clone(), ..disk })
+            });
             let speed = thread_speed(&target);
             let start = Start { at, paid, starting_ms: millis(running.duration_since(began)), connecting_ms: millis(running.elapsed()), preparing_ms: 0 };
             let member = pool
                 .store
                 .member(target.alias(), |held| {
                     (held.thread_mib_per_second, held.start) = (speed, Some(start));
-                    held.environment = Some(environment);
+                    held.environment = Some(ObservedEnvironment::from(&sandbox));
                     record.into_iter().for_each(|base| (held.recovery.base_pin, held.sync) = (base.artifact.map(BasePin::Named), base.sync));
                     held.clone()
                 })?
@@ -117,7 +117,7 @@ fn create(pool: &Pool<'_>, member: &Member) -> Result<Option<(Sandbox, bool, Opt
     let from = base.as_ref().map(|saved| saved.name.as_str());
     let size = project.settings.machine;
     output::note(format_args!("creating {} ({size} machine) from {}", member.name, from.unwrap_or("a blank disk")));
-    let environment = member.role.environment(project.config.sandbox.environment.as_deref());
+    let environment = member.role.environment(&project.config);
     let ttl_seconds = match member.role {
         Role::Builder => Some(BUILDER_TTL_SECONDS),
         Role::Pool => project.settings.idle_seconds(),
@@ -144,7 +144,7 @@ fn create(pool: &Pool<'_>, member: &Member) -> Result<Option<(Sandbox, bool, Opt
         Creation::Existing(_) => Err(PoolError::NoLease),
     }?;
     let send = |key: &Uuid| {
-        let admitted = pool.store.load().map(|state| builder || supply::needed(&state, &pool.requirements, member, system::now_ms()));
+        let admitted = pool.store.load().map(|state| builder || supply::needed(&state, &pool.requirements, member, Step::Admitting, system::now_ms()));
         requested(admitted, || pool.provider.create(&request, Some(&key.to_string())))
     };
     let retry = |key, error: &ProviderError| error.retry_create(key, Uuid::new_v4);

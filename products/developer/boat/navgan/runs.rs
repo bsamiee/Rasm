@@ -13,7 +13,7 @@ use gix_hash::ObjectId;
 use jiff::Timestamp;
 use rasm_boat::account::WindowUsage;
 use rasm_telemetry::rotation::{RotatingFile, Rotation};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_with::{DisplayFromStr, serde_as};
 
 use crate::output::Seconds;
@@ -21,6 +21,7 @@ use crate::paths::Paths;
 use crate::runner::Resources;
 use crate::state::{Member, Start};
 use crate::sync::{Caller, PackRoute};
+use crate::system;
 use crate::transport::TransferError;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -41,19 +42,35 @@ struct Line<'record, T> {
 
 #[derive(Default, Serialize)]
 pub(crate) struct Call {
-    pub(crate) kind: &'static str,
+    pub(crate) kind: RecordKind,
     pub(crate) command: String,
     pub(crate) project: Option<String>,
     pub(crate) workspace: Option<String>,
 }
 
+#[derive(Clone, Copy, Default, Serialize)]
+pub(crate) struct Timing {
+    #[serde(rename = "at", serialize_with = "wall_time")]
+    pub(crate) started: Timestamp,
+    #[serde(rename = "seconds", serialize_with = "elapsed_seconds")]
+    pub(crate) elapsed: Duration,
+}
+
 #[derive(Serialize)]
-pub(crate) struct Local {
-    pub(crate) at: String,
+pub(crate) struct Completion<'call> {
     #[serde(flatten)]
-    pub(crate) call: Call,
-    pub(crate) exit_code: Option<u8>,
-    pub(crate) seconds: Seconds,
+    pub(crate) timing: Timing,
+    #[serde(flatten)]
+    pub(crate) call: &'call Call,
+    pub(crate) exit_code: u8,
+    #[serde(flatten)]
+    pub(crate) shards: Option<ShardTimings>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ShardTimings {
+    pub(crate) shards: usize,
+    pub(crate) command_seconds: Option<Seconds>,
 }
 
 #[derive(Debug, Serialize)]
@@ -65,7 +82,8 @@ pub(crate) struct StepRun {
 #[serde_as]
 #[derive(Default, Serialize)]
 pub(crate) struct Record {
-    pub(crate) at: String,
+    #[serde(flatten)]
+    pub(crate) timing: Timing,
     #[serde(flatten)]
     pub(crate) call: Call,
     #[serde(flatten)]
@@ -91,7 +109,6 @@ pub(crate) struct Record {
     pub(crate) exit_code: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) error: Option<&'static str>,
-    pub(crate) seconds: Seconds,
 }
 
 serde_with::with_suffix!(pub(crate) seconds "_seconds");
@@ -145,43 +162,42 @@ impl From<&Start> for Started {
 
 #[derive(Serialize)]
 pub(crate) struct Supplied<'member> {
-    pub(crate) at: String,
-    pub(crate) kind: &'static str,
+    #[serde(flatten)]
+    pub(crate) timing: Timing,
+    kind: RecordKind,
     pub(crate) project: &'member str,
     pub(crate) member: &'member str,
     pub(crate) sandbox: Option<&'member str>,
-    pub(crate) workspace: Option<&'member str>,
+    workspace: Option<&'member str>,
     pub(crate) thread_mib_per_second: Option<u32>,
     #[serde(flatten)]
     pub(crate) start: Started,
-    pub(crate) steps: BTreeMap<String, StepRun>,
+    steps: BTreeMap<String, StepRun>,
     pub(crate) starts_day_used: Option<u64>,
     pub(crate) starts_day_limit: Option<u64>,
-    pub(crate) seconds: Seconds,
     pub(crate) error: Option<String>,
 }
 
 impl<'member> Supplied<'member> {
-    pub(crate) fn of(at: u64, project: &'member str, member: &'member Member, took: Duration, error: Option<String>, day: Option<WindowUsage>) -> Self {
+    pub(crate) fn of(timing: Timing, project: &'member str, member: &'member Member, error: Option<String>, day: Option<WindowUsage>) -> Self {
         Self {
-            at: rfc3339(at),
-            kind: "supply",
+            timing,
+            kind: RecordKind::Supply,
             project,
             member: &member.name,
             sandbox: member.id.as_deref(),
             workspace: member.affinity.as_deref(),
             thread_mib_per_second: member.thread_mib_per_second,
-            start: member.start.as_ref().filter(|start| start.at >= at).map_or_default(Started::from),
+            start: member.start.as_ref().filter(|start| start.at >= system::milliseconds(timing.started)).map_or_default(Started::from),
             steps: BTreeMap::new(),
             starts_day_used: day.map(|day| day.used),
             starts_day_limit: day.map(|day| day.limit),
-            seconds: took.into(),
             error,
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, strum::IntoStaticStr)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, strum::IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case", const_into_str)]
 pub(crate) enum Removal {
@@ -195,25 +211,25 @@ pub(crate) enum Removal {
 }
 
 #[derive(Serialize)]
-pub(crate) struct Removed<'member> {
-    pub(crate) at: String,
-    pub(crate) kind: &'static str,
-    pub(crate) project: &'member str,
-    pub(crate) member: &'member str,
-    pub(crate) sandbox: Option<&'member str>,
+pub(crate) struct Removed<'project> {
+    at: String,
+    kind: RecordKind,
+    pub(crate) project: &'project str,
+    member: String,
+    sandbox: Option<String>,
     pub(crate) reason: Removal,
     pub(crate) commands: usize,
-    pub(crate) age_seconds: u64,
+    age_seconds: u64,
 }
 
-impl<'member> Removed<'member> {
-    pub(crate) fn of(project: &'member str, member: &'member Member, reason: Removal, now: u64) -> Self {
+impl<'project> Removed<'project> {
+    pub(crate) fn of(project: &'project str, member: Member, reason: Removal, now: u64) -> Self {
         Self {
             at: rfc3339(now),
-            kind: "removal",
+            kind: RecordKind::Removal,
             project,
-            member: &member.name,
-            sandbox: member.id.as_deref(),
+            member: member.name,
+            sandbox: member.id,
             reason,
             commands: member.commands,
             age_seconds: now.saturating_sub(member.created_at) / 1000,
@@ -256,20 +272,27 @@ impl Record {
             .map(|tree| tree.to_string())
             .zip(self.call.workspace.as_deref())
             .map(|(tree, workspace)| {
-                past(paths, &tree, |record| {
-                    (record.tree.as_ref() == Some(&tree) && record.workspace.as_deref() == Some(workspace) && record.command.as_ref() == Some(&self.call.command)).then_some(())
+                history(paths, &tree, 0, |count, record| {
+                    count + usize::from(record.tree.as_ref() == Some(&tree) && record.workspace.as_deref() == Some(workspace) && record.command.as_ref() == Some(&self.call.command))
                 })
-                .map(|records| records.len())
             })
             .transpose()
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Default)]
+pub(crate) struct SandboxUsage {
+    pub(crate) commands: usize,
+    pub(crate) last_workspace: Option<String>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Kind {
+pub(crate) enum RecordKind {
+    #[default]
     Run,
     Serve,
+    Local,
     Shards,
     Supply,
     Removal,
@@ -278,7 +301,7 @@ enum Kind {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct HistoryEntry {
+struct HistoryEntry {
     at: Option<String>,
     project: Option<String>,
     split: Option<u32>,
@@ -288,9 +311,9 @@ pub(crate) struct HistoryEntry {
     command_seconds: Option<f64>,
     shards: Option<u64>,
     command: Option<String>,
-    pub(crate) workspace: Option<String>,
+    workspace: Option<String>,
     tree: Option<String>,
-    kind: Kind,
+    kind: RecordKind,
     sandbox: Option<String>,
     shard: Option<String>,
     error: Option<String>,
@@ -302,21 +325,21 @@ pub(crate) struct HistoryEntry {
 }
 
 impl HistoryEntry {
-    pub(crate) fn ran_on(&self, id: &str) -> bool {
-        match self.kind {
-            Kind::Run | Kind::Serve => self.sandbox.as_deref() == Some(id) && self.prep_seconds.is_some(),
-            Kind::Shards | Kind::Supply | Kind::Removal | Kind::Other => false,
-        }
-    }
-
-    pub(crate) fn removed(&self, id: &str) -> bool { self.kind == Kind::Removal && self.sandbox.as_deref() == Some(id) }
-
     fn command_duration(&self) -> Option<f64> { Some(self.seconds? - self.prep_seconds?) }
 
     fn start_duration(&self) -> Option<f64> {
-        (self.kind == Kind::Supply && self.started_member == Some(true) && self.error.is_none()).then_some(())?;
+        (self.kind == RecordKind::Supply && self.started_member == Some(true) && self.error.is_none()).then_some(())?;
         [self.start_seconds, self.open_seconds, self.prepare_seconds].into_iter().sum()
     }
+}
+
+#[derive(Clone, Copy)]
+struct CommandEstimate {
+    score: (u128, u128),
+    position: usize,
+    wall_seconds: Option<f64>,
+    command_seconds: Option<f64>,
+    shards: Option<u64>,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -337,23 +360,43 @@ pub(crate) fn append(paths: &Paths, record: &impl Serialize) -> Result<(), Trans
     written().map_err(TransferError::io("writing the run record"))
 }
 
-pub(crate) fn past<T>(paths: &Paths, naming: &str, mut select: impl FnMut(HistoryEntry) -> Option<T>) -> io::Result<Vec<T>> {
-    KEPT.matching_lines(&paths.runs_file(), naming.as_bytes(), |line| match crate::output::decode(line) {
-        Ok(record) => select(record),
+fn history<T>(paths: &Paths, needle: &str, initial: T, mut reduce: impl FnMut(T, HistoryEntry) -> T) -> io::Result<T> {
+    KEPT.try_fold_matching_lines(&paths.runs_file(), needle.as_bytes(), initial, |state, line| match crate::output::decode(line) {
+        Ok(record) => Ok(reduce(state, record)),
         Err(error) => {
             tracing::debug!(error = %Report::new(&error), "skipping an unreadable run record");
-            None
+            Ok(state)
         }
     })
 }
 
+pub(crate) fn sandbox_usage<'id>(paths: &Paths, project: &str, ids: impl IntoIterator<Item = &'id str>) -> io::Result<BTreeMap<&'id str, SandboxUsage>> {
+    match ids.into_iter().map(|id| (id, SandboxUsage::default())).collect::<BTreeMap<_, _>>() {
+        usage if usage.is_empty() => Ok(usage),
+        usage => history(paths, project, usage, |mut usage, record| {
+            match (record.kind, record.sandbox) {
+                (RecordKind::Removal, Some(id)) => drop(usage.remove(id.as_str())),
+                (RecordKind::Run | RecordKind::Serve, Some(id))
+                    if record.prep_seconds.is_some()
+                        && let Some(used) = usage.get_mut(id.as_str()) =>
+                {
+                    used.commands += 1;
+                    used.last_workspace = used.last_workspace.take().or(record.workspace);
+                }
+                (RecordKind::Removal, None) | (RecordKind::Run | RecordKind::Serve | RecordKind::Local | RecordKind::Shards | RecordKind::Supply | RecordKind::Other, _) => (),
+            }
+            usage
+        }),
+    }
+}
+
 pub(crate) fn shard_seconds(paths: &Paths, since: &str, count: usize) -> io::Result<Option<Seconds>> {
     let parent = std::process::id();
-    past(paths, &format!("\"split\":{parent}"), |part| {
-        (part.split == Some(parent) && part.exit_code.is_some() && part.at.as_deref() >= Some(since)).then_some(())?;
-        part.command_duration()
+    history(paths, &format!("\"split\":{parent}"), (0, -0.0), |(seen, total), part| {
+        let eligible = part.split == Some(parent) && part.exit_code.is_some() && part.at.as_deref() >= Some(since);
+        part.command_duration().filter(|_| eligible).map_or((seen, total), |duration| (seen + 1, total + duration))
     })
-    .map(|durations| (durations.len() == count).then(|| durations.into_iter().sum::<f64>().into()))
+    .map(|(seen, total)| (seen == count).then(|| total.into()))
 }
 
 pub(crate) fn shard_count(paths: &Paths, project: &str, command: &str, limit: u32) -> io::Result<Option<u32>> {
@@ -361,21 +404,29 @@ pub(crate) fn shard_count(paths: &Paths, project: &str, command: &str, limit: u3
     let (mut prepare, mut start) = (Vec::new(), Vec::new());
     let (mut whole, mut split) = (None, None);
     let mut order = 0..;
-    let select = |record: HistoryEntry| {
+    let mut select = |record: HistoryEntry| {
         (record.project.as_deref() == Some(project)).then_some(())?;
-        let complete = record.kind == Kind::Run && record.cancelled == Some(false) && record.exit_code.is_some();
+        let complete = record.kind == RecordKind::Run && record.cancelled == Some(false) && record.exit_code.is_some();
         start.extend(record.start_duration());
         prepare.extend(record.prep_seconds.filter(|_| complete && record.started_member == Some(true) && record.error.is_none()));
-        let slot: &mut Option<((u128, u128), usize, HistoryEntry)> = (complete && record.shard.is_none() && record.command_duration().is_some())
-            .then_some(&mut whole)
-            .or_else(|| (record.kind == Kind::Shards && record.shards > Some(1)).then_some(&mut split))?;
+        let measured = record.command_duration().filter(|_| complete && record.shard.is_none());
+        let (slot, wall_seconds) =
+            measured.map(|seconds| (&mut whole, Some(seconds))).or_else(|| (record.kind == RecordKind::Shards && record.shards > Some(1)).then_some((&mut split, record.seconds)))?;
         let prior = record.command.as_deref()?;
-        let (shared, all) = (prior == command).then_some((1, 1)).or_else(|| overlap(words.as_ref()?, &worded(prior)?))?;
+        let score @ (shared, all) = (prior == command).then_some((1, 1)).or_else(|| overlap(words.as_ref()?, &worded(prior)?))?;
         let position = order.next()?;
-        slot.as_ref().is_none_or(|&((held, total), ..)| shared * total > held * all).then(|| *slot = Some(((shared, all), position, record)));
-        None
+        slot.as_ref()
+            .is_none_or(|&CommandEstimate { score: (held, total), .. }| shared * total > held * all)
+            .then(|| *slot = Some(CommandEstimate { score, position, wall_seconds, command_seconds: record.command_seconds, shards: record.shards }))
     };
-    words.as_ref().map(|_| past::<()>(paths, project, select)).transpose()?;
+    words
+        .as_ref()
+        .map(|_| {
+            history(paths, project, (), |(), record| {
+                select(record);
+            })
+        })
+        .transpose()?;
     let affordable = |shared, startup| {
         let (count, _) = iter::successors(Some((1, limit)), |&(low, high)| {
             (low < high).then_some(())?;
@@ -390,14 +441,14 @@ pub(crate) fn shard_count(paths: &Paths, project: &str, command: &str, limit: u3
         (count > 1).then_some(count)
     };
     Ok((|| {
-        let (_, at, last) = whole?;
-        let work = last.command_duration()?;
-        split.as_ref().and_then(|(_, _, ended)| ended.seconds).is_none_or(|wall| wall < work).then_some(())?;
+        let estimate = whole?;
+        let work = estimate.wall_seconds?;
+        split.and_then(|ended| ended.wall_seconds).is_none_or(|wall| wall < work).then_some(())?;
         let mut samples = [prepare, start].into_iter().find(|samples| !samples.is_empty())?;
         let middle = samples.len() / 2;
         let startup = *samples.select_nth_unstable_by(middle, f64::total_cmp).1;
-        let repeated = split.as_ref().and_then(|(_, _, ended)| ended.command_seconds.zip(ended.shards)).map_or(0.0, |(summed, shards)| (summed - work).max(0.0) / (shards as f64 - 1.0));
-        let unsplit = split.filter(|(_, then, _)| *then < at).and_then(|(_, _, ended)| ended.command_seconds).map_or(work, |summed| summed.min(work));
+        let repeated = split.and_then(|ended| ended.command_seconds.zip(ended.shards)).map_or(0.0, |(summed, shards)| (summed - work).max(0.0) / (shards as f64 - 1.0));
+        let unsplit = split.filter(|ended| ended.position < estimate.position).and_then(|ended| ended.command_seconds).map_or(work, |summed| summed.min(work));
         affordable(unsplit - repeated, startup)
     })())
 }
@@ -408,6 +459,16 @@ fn overlap(words: &HashSet<String>, held: &HashSet<String>) -> Option<(u128, u12
     let shared = words.intersection(held).count() as u128;
     let all = words.len() as u128 + held.len() as u128 - shared;
     (shared * 5 >= all * 4).then_some((shared, all))
+}
+
+fn wall_time<S>(time: &Timestamp, serializer: S) -> Result<S::Ok, S::Error>
+where S: Serializer {
+    serializer.serialize_str(&rfc3339(system::milliseconds(*time)))
+}
+
+fn elapsed_seconds<S>(elapsed: &Duration, serializer: S) -> Result<S::Ok, S::Error>
+where S: Serializer {
+    Seconds::from(*elapsed).serialize(serializer)
 }
 
 pub(crate) fn rfc3339(ms: u64) -> String {

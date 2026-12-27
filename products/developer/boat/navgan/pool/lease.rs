@@ -5,6 +5,7 @@ use std::env;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use rasm_boat::lifecycle::UpdateSandbox;
 use rasm_boat::{Client, ProviderError, Sandbox};
 
 use super::{Pool, PoolError, supply, wait};
@@ -20,7 +21,8 @@ use crate::{output, sync, system};
 pub(super) fn idle_ttl(settings: &Settings, starts_refused: bool) -> Option<u64> { settings.idle_seconds().filter(|_| !starts_refused) }
 
 pub(crate) fn set_ttl(provider: &Client, store: &Store, id: &str, ttl_seconds: Option<u64>, extend_only: bool) -> Result<Sandbox, ProviderError> {
-    provider.set_auto_stop(id, ttl_seconds.into(), extend_only).inspect(|sandbox| {
+    let changes = UpdateSandbox { ttl_seconds: Some(ttl_seconds.into()), extend_only, ..UpdateSandbox::default() };
+    provider.update(id, &changes).inspect(|sandbox| {
         let stop = sandbox.auto_stop_at.map(AutoStop::observed);
         store.member(id, |member| member.auto_stop = stop).map_or_else(|error| output::note(format_args!("could not record the stop time of {id}: {error}")), drop);
     })

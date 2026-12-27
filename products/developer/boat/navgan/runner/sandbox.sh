@@ -14,12 +14,13 @@ out=0 err=0 boot='' discard='' beside=''
 project=${repo##*/}
 state=${NAVGAN_RUNNER_STATE:-/home/user/.navgan}
 job=${NAVGAN_RUNNER_JOBS:-/tmp/navgan-jobs-${UID}}/${nonce}
+artifacts=${state}/out/${nonce}
 index=${repo}/.git/navgan-index
 boot_id=${NAVGAN_RUNNER_BOOT_ID:-$(</proc/sys/kernel/random/boot_id)} || exit
 [[ -d ${state}/in && -d ${state}/out ]] || mkdir -p "${state}"/{in,out} || exit
 exec 3<> <(printf '') || exit
 
-environment='' variables=() setup=() setup_keys='' ensure=() services=()
+environment='' setup=() setup_keys='' ensure=() services=()
 apply_seconds=0 blocked_seconds=0
 announced=0 failed='' ran='' token='' passed=()
 declare -A identity=() probed=()
@@ -65,8 +66,9 @@ load_spec() {
     @sh "setup=(\(.setup | map(step))) ensure=(\(.ensure | map(step)))",
     @sh "setup_keys=\(.setup | map(.[0]) | join(" "))",
     @sh "services=(\(.services | map(@sh "[name]=\(.name) [start]=\(.start) [check]=\(.check)")))",
-    @sh "variables=(\(.variables | map(join("="))))",
-    @sh "environment=\(.environment | to_entries | map("export \(.key)=\"\(.value | gsub("\""; "\\\""))\"\n") | add // "")"
+    ([.variables | select(length > 0) | "export -- \(map(join("=")) | @sh) || return\n"] +
+     [.environment | to_entries[] | "export \(.key)=\"\(.value | gsub("\""; "\\\""))\"\n"] |
+     @sh "environment=\(join(""))")
   ' "${state}/specs/${spec}.json") && eval "${decoded}"
 }
 
@@ -82,10 +84,10 @@ stop_session() {
     pkill -KILL -s "$1" || kill -KILL "$1" 2>/dev/null || :
 }
 
-read_session() { read -r REPLY 2>/dev/null <"${state}/out/${nonce}.pid"; }
+read_session() { read -r REPLY 2>/dev/null <"${artifacts}.pid"; }
 
 record_session() {
-    echo "$1" >"${state}/out/${nonce}.pid" || {
+    echo "$1" >"${artifacts}.pid" || {
         stop_session "$1"
         return 1
     }
@@ -150,21 +152,17 @@ unpack() {
     }
 }
 
-unpack_file() {
-    local descriptor status=0
-    exec {descriptor}<"$1" || return
-    rm "$1" && unpack <&"${descriptor}" || status=$?
-    exec {descriptor}<&- || return
-    return "${status}"
+hold_boundary() {
+    [[ $2 != *' missing' ]] || shallow[${relations[$1]#* }]=''
 }
 
-hold_boundary() {
-    local parents objects
-    [[ -z ${shallow[$2]+x} ]] || return 0
-    parents=$(git cat-file commit "$2" 2>/dev/null | sed -n '1,/^$/s/^parent //p') || return 0
-    [[ -n ${parents} ]] || return 0
-    objects=$(git cat-file --batch-check <<<"${parents}") || return 0
-    [[ ${objects} != *' missing'* ]] || shallow[$2]=''
+previous_boundaries() {
+    local relations=()
+    git --no-replace-objects rev-list --format=raw --no-walk=unsorted --ignore-missing --stdin <.git/shallow |
+        awk '/^commit / { boundary = $2 } /^parent / { print $2, boundary }' |
+        mapfile -t relations || return
+    ((${#relations[@]})) || return 0
+    printf '%s\n' "${relations[@]%% *}" | git --no-replace-objects cat-file --batch-check='%(objecttype)' | mapfile -t -c 1 -C hold_boundary
 }
 
 bound_history() {
@@ -172,7 +170,7 @@ bound_history() {
         head) ! git cat-file -e "${head}^{commit}" 2>/dev/null || grep -qxs "${head}" .git/shallow || echo "${head}" >>.git/shallow ;;
         full)
             local pending=".git/shallow.$$"
-            [[ ! -f .git/shallow ]] || mapfile -t -c 1 -C hold_boundary <.git/shallow || return
+            [[ ! -s .git/shallow ]] || previous_boundaries || return
             case ${#shallow[@]} in
                 0) [[ ! -f .git/shallow ]] || rm -f .git/shallow ;;
                 *) { printf '%s\n' "${!shallow[@]}" | sort >"${pending}" && mv -f -- "${pending}" .git/shallow; } ||
@@ -184,7 +182,7 @@ bound_history() {
     esac
 }
 
-remove_unmirrored_ref() { [[ -n ${mirrored[$1]+x}${symbols[$1]+x} || $1 == "refs/heads/${branch}" ]] || printf 'delete %s\n' "$1"; }
+remove_unmirrored_ref() { [[ -n ${mirrored[$2]+x}${symbols[$2]+x} || $2 == "refs/heads/${branch}" ]] || printf 'delete %s\n' "$2"; }
 
 set_symbolic_ref() { git symbolic-ref "$1" "${symbols[$1]}"; }
 
@@ -205,14 +203,13 @@ configure_remote() {
     esac
 }
 
-mirror_refs() {
-    local current
-    git for-each-ref --format='%(refname)' refs/heads refs/tags refs/remotes | mapfile -t current || return
-    {
+ref_requests() {
+    printf 'start\nupdate refs/navgan/wip %s\nupdate refs/navgan/head %s\n' "${wip}" "${head}" || return
+    [[ ${refs} == keep ]] || {
         ((${#mirrored[@]} == 0)) || printf 'update %s %s\n' "${mirrored[@]@k}" || return
-        each remove_unmirrored_ref "${current[@]}"
-    } | git update-ref --no-deref --stdin || return
-    each set_symbolic_ref "${!symbols[@]}"
+        git for-each-ref --format='%(refname)' refs/heads refs/tags refs/remotes | mapfile -t -c 1 -C remove_unmirrored_ref
+    } || return
+    printf 'commit\n'
 }
 
 retain_added_path() { [[ ! -e $1 && ! -L $1 ]] || present+=("$1"); }
@@ -222,8 +219,9 @@ apply_snapshot() {
     [[ -d .git/info ]] || mkdir -p .git/info || return
     printf '%s\n' "${ignored[@]}" >.git/info/exclude || return
     stamped "${state}/indexed/${project}" "${boot_id}" || { rm -f "${index}" && stamp "${state}/indexed/${project}" "${boot_id}"; } || return
-    [[ ${refs} == keep ]] || { configure_remote && mirror_refs; } || return
-    printf 'update refs/navgan/%s %s\n' wip "${wip}" head "${head}" | git update-ref --stdin || return
+    [[ ${refs} == keep ]] || configure_remote || return
+    ref_requests | git update-ref --no-deref --stdin >/dev/null || return
+    [[ ${refs} == keep ]] || each set_symbolic_ref "${!symbols[@]}" || return
     stage && before=$(staged write-tree) && as_owner staged read-tree --reset -u "${wip}" || return
     git diff --quiet "${before}" "${wip}" -- ':(glob)**/.gitignore' || case $? in
         1) as_owner staged clean -fdq || return ;;
@@ -239,7 +237,7 @@ apply_snapshot() {
 
 apply_checkout() {
     bound_history || return
-    git rev-list --objects --quiet "${wip}" "${head}" "${mirrored[@]}" --not --all 2>/dev/null || needfull
+    printf '%s\n' "${mirrored[@]}" | git rev-list --objects --quiet "${wip}" "${head}" --not --all --stdin 2>/dev/null || needfull
     apply_snapshot
 }
 
@@ -268,7 +266,10 @@ receive() {
     find "${state}/in" -type f -mmin +1440 -delete || return
     case ${pack} in
         0) ;;
-        @*) unpack_file "${state}/in/${pack#@}" ;;
+        @*)
+            local incoming=${state}/in/${pack#@}
+            (exec <"${incoming}" && rm -- "${incoming}" && unpack)
+            ;;
         *) head -c "${pack}" | unpack ;;
     esac || needfull
     [[ -n ${beside} ]] || locked checkout apply_checkout || return
@@ -291,9 +292,9 @@ Mode.sync() {
 # --- [MAINTENANCE]
 
 prune_due() {
-    local pruned=${state}/pruned-${project} due
+    local pruned=${state}/pruned-${project}
     [[ -f ${pruned} ]] || touch "${pruned}" || return
-    due=$(find "${pruned}" -mmin "+${NAVGAN_RUNNER_PRUNE_MINUTES:-1440}") && [[ -n ${due} ]]
+    find "${pruned}" -mmin "+${NAVGAN_RUNNER_PRUNE_MINUTES:-1440}" -print -quit | read -r
 }
 
 maintain_when_due() {
@@ -401,7 +402,7 @@ window_open() {
 # --- [SERVERS]
 
 mark_server() {
-    exec 5>"${state}/out/${nonce}.serve" && flock 5 && printf '%s\n' "$1" >&5
+    exec 5>"${artifacts}.serve" && flock 5 && printf '%s\n' "$1" >&5
 }
 
 port_owners() { ss -ltnpH "$@" | sed -nE 's/.*:([0-9]+) .*pid=([0-9]+).*/\1 \2/p'; }
@@ -468,8 +469,7 @@ announce_ports() {
 apply_environment() {
     local -
     set +u
-    { ((${#variables[@]} == 0)) || export -- "${variables[@]}"; } &&
-        eval "${environment}" && export NAVGAN=1
+    eval "${environment}" && export NAVGAN=1
 }
 
 step_shell() {
@@ -554,7 +554,7 @@ ensure_key() {
 schedule_probe() {
     [[ -z ${step[checkout]} || -n ${workspace} ]] || return 0
     [[ -z ${step[check]} ]] || {
-        checks+=("${step[name]}" "${step[check]}")
+        checks+=("${step[check]}" "check:ensure.${step[name]}")
         ((step[limit] <= limit)) || limit=${step[limit]}
     }
     [[ -n ${step[keys]} || -n ${step[checkout]} ]] || return 0
@@ -563,47 +563,34 @@ schedule_probe() {
 
 probe_steps() {
     (($#)) || return 0
-    local checks=() limit=0 batch deadline
+    local checks=() limit=0 batch deadline script
     batch=$(
         with_steps probe schedule_probe "$@" || return
         ((${#checks[@]} == 0)) || {
             deadline=$((SECONDS + limit))
-            step_shell $'
-                until (($# == 0)); do
-                    { bash -c "$2" &>/dev/null; printf "[%q]=%q " "check:ensure.$1" "$?"; } &
-                    shift 2
-                done
-                wait
-            ' "${checks[@]}" &
+            printf -v script '{ bash -c %q &>/dev/null; printf "[%%q]=%%s " %q "$?"; } &\n' "${checks[@]}"
+            step_shell 'source /dev/fd/10' 10<<<"exec 10<&-"$'\n'"${script}wait" &
         }
         wait
     ) && eval "probed=(${batch})"
 }
 
-ensure_attempt() {
-    local report
-    NAVGAN_ENSURE_REPAIR=$1 run_step "$2" || return
-    case ${step[check]} in
-        ?*)
-            report=$(step_shell "${step[check]}" 2>&1) || {
-                ! expired || return 124
-                [[ $1 == 1 ]] || {
-                    ensure_attempt 1 'its check failed after the run'
-                    return
-                }
-                [[ -z ${report} ]] || printf '%s\n' "${report}" >&2
-                say "ensure step ${step[name]} ran, but its check still fails; the command did not run"
-                failed=ensure.${step[name]}
-                return 1
-            }
-            ;;
-    esac
-    ensure_key && stamp "${key}" "${REPLY}"
-}
-
 repair_ensure() {
+    local report
     ! expired || return 124
-    rm -f "${key}" && ensure_attempt "${2:-0}" "$1"
+    rm -f "${key}" && NAVGAN_ENSURE_REPAIR=${2:-0} run_step "$1" || return
+    report=$([[ -z ${step[check]} ]] || step_shell "${step[check]}" 2>&1) || {
+        ! expired || return 124
+        [[ ${2:-0} == 1 ]] || {
+            repair_ensure 'its check failed after the run' 1
+            return
+        }
+        [[ -z ${report} ]] || printf '%s\n' "${report}" >&2
+        failed=ensure.${step[name]}
+        say "ensure step ${step[name]} ran, but its check still fails; the command did not run"
+        return 1
+    }
+    ensure_key && stamp "${key}" "${REPLY}"
 }
 
 ensure_step() {
@@ -663,7 +650,8 @@ prepare() {
 }
 
 Mode.setup() {
-    nonce=setup-$$ announced=1
+    local nonce=setup-$$ announced=1
+    local artifacts=${state}/out/${nonce}
     load_spec && enter && apply_environment && locked checkout run_setup
 }
 
@@ -706,14 +694,14 @@ cpu_model() { awk -F': ' '/^(cpu family|model\t|cpu MHz)/ { printf "%s%d", dash,
 
 enter_cgroup() {
     local held enter=$'
-    find "${1%/*}" -maxdepth 1 -name "navgan-*" -mmin +1 -exec rmdir {} + 2>/dev/null
-    mkdir -p "$1" && echo "$2" >"$1/cgroup.procs"
+    command find "${1%/*}" -maxdepth 1 -name "navgan-*" -mmin +1 -exec rmdir {} + 2>/dev/null
+    command mkdir -p "$1" && printf "%s\\n" "$2" >"$1/cgroup.procs"
   '
     held=$(</proc/self/cgroup) || return
     cgroup=${cgroup_root}${held#*::}
     cgroup=${cgroup%/*}/navgan-${nonce}-${BASHPID}
     set -- "${cgroup}" "${BASHPID}"
-    sh -c "${enter}" sh "$@" 2>/dev/null || sudo -n sh -c "${enter}" sh "$@" || {
+    eval "${enter}" 2>/dev/null || sudo -n sh -c "${enter}" sh "$@" || {
         say "cannot place the command in ${cgroup}; it did not run"
         return 1
     }
@@ -747,9 +735,9 @@ measure() {
 link_root() {
     local target
     [[ -n ${root} && ${root} != "${repo}" && (-L ${root} || ! -e ${root}) ]] || return 0
-    target=$(readlink "${root}") && [[ ${target} == "${repo}" ]] && return 0
-    { mkdir -p "${root%/*}" && ln -sfn "${repo}" "${root}"; } 2>/dev/null ||
-        { sudo -n mkdir -p "${root%/*}" && sudo -n ln -sfn "${repo}" "${root}"; }
+    [[ -L ${root} ]] && target=$(readlink "${root}") && [[ ${target} == "${repo}" ]] && return 0
+    { mkdir -p "${root%/*}" && ln -sfnT "${repo}" "${root}"; } 2>/dev/null ||
+        { sudo -n mkdir -p "${root%/*}" && sudo -n ln -sfnT "${repo}" "${root}"; }
 }
 
 watch_client() {
@@ -763,12 +751,12 @@ watch_client() {
         kill -0 $$ 2>/dev/null || return 0
         pause .05
     done
-    : >"${state}/out/${nonce}.cancelled"
+    : >"${artifacts}.cancelled"
     stop_session "${REPLY}"
 }
 
 stop_watchers() {
-    [[ -z ${client} || -e ${state}/out/${nonce}.cancelled ]] || {
+    [[ -z ${client} || -e ${artifacts}.cancelled ]] || {
         watchers+=("${client}")
         pgrep -P "${client}" | mapfile -t -O "${#watchers[@]}" watchers || case $? in
             1) ;;
@@ -779,17 +767,16 @@ stop_watchers() {
         kill -KILL "${watchers[@]}"
         wait "${watchers[@]}"
     } 2>/dev/null || :
-    [[ -z ${client} || ! -e ${state}/out/${nonce}.cancelled ]] || { wait "${client}"; } 2>/dev/null || :
+    [[ -z ${client} || ! -e ${artifacts}.cancelled ]] || { wait "${client}"; } 2>/dev/null || :
 }
 
 record_changes() {
-    local base revisions written size patch=${state}/out/${nonce}.patch
-    revisions=$(git rev-parse refs/navgan/wip{,'^{tree}'}) || return
-    base=${revisions%%$'\n'*}
-    [[ ${base} == "${wip}" ]] || say 'note: the checkout was re-synced while this command ran; its result may mix old and new files'
+    local revisions=() written patch=${artifacts}.patch
+    git rev-parse refs/navgan/wip{,'^{tree}'} | mapfile -t revisions || return
+    [[ ${revisions[0]} == "${wip}" ]] || say 'note: the checkout was re-synced while this command ran; its result may mix old and new files'
     stage && written=$(staged write-tree) || return
-    [[ -e ${state}/out/${nonce}.cancelled || ${written} == "${revisions#*$'\n'}" ]] ||
-        { git diff --binary --full-index "${base}" "${written}" >"${patch}" && size=$(stat -c %s "${patch}") && bytes=${size}; } || return
+    [[ -e ${artifacts}.cancelled || ${written} == "${revisions[1]}" ]] ||
+        { git diff --binary --full-index "${revisions[0]}" "${written}" >"${patch}" && bytes=$(stat -c %s "${patch}"); } || return
     tree=${written}
 }
 
@@ -798,7 +785,7 @@ conclude() {
     cd "${repo}" || exit
     release_token
     [[ -n ${beside} ]] || locked checkout record_changes || say "could not record the command's file changes"
-    rm -f "${state}/out/${nonce}".{pid,serve,cancelled,hand-back}
+    rm -f "${artifacts}".{pid,serve,cancelled,hand-back}
     trailer "$1" "${tree}" "${bytes}" "${measures[@]}"
     ((${#measures[@]} == 0)) || maintain_when_due || :
     exit "$1"
@@ -833,10 +820,10 @@ execute() {
 
     open_files=$(ulimit -Hn) && ulimit -n "${open_files}" || return
     [[ -z ${root} ]] || {
-        hand_back=${state}/out/${nonce}.hand-back
+        hand_back=${artifacts}.hand-back
         : >"${hand_back}" && export NAVGAN_HAND_BACK=${hand_back} || return
     }
-    rm -f "${state}/out/${nonce}.pid" || return
+    rm -f "${artifacts}.pid" || return
     [[ ${mode} != serve ]] || export NAVGAN_SERVER_SESSION=${nonce} || return
     cpu_ticks || return
     ticks=${REPLY}
@@ -873,7 +860,7 @@ execute() {
     esac
 
     { wait "${session}"; } 2>/dev/null || status=$?
-    [[ -e ${state}/out/${nonce}.cancelled ]] || {
+    [[ -e ${artifacts}.cancelled ]] || {
         read -r handed <"${hand_back}" || :
         [[ -z ${handed} ]] || event "hand-back ${handed}"
     }
@@ -891,8 +878,8 @@ Mode.serve() {
 }
 
 Mode.fetch-patch() {
-    [[ -n ${discard} ]] || cat "${state}/out/${nonce}.patch" || return
-    rm -f "${state}/out/${nonce}.patch"
+    [[ -n ${discard} ]] || cat "${artifacts}.patch" || return
+    rm -f "${artifacts}.patch"
 }
 
 # --- [DETACHED]

@@ -16,12 +16,12 @@ use super::session::Connection;
 use super::{env, shards};
 use crate::base::member_warning;
 use crate::cli::{Invocation, RunArgs, ServeArgs};
-use crate::errors::{AppError, EXIT_TOOL_FAILURE, Failure};
+use crate::errors::{AppError, EXIT_TOOL_FAILURE};
 use crate::output::Seconds;
 use crate::pool::{OVERLOADED_PERCENT, Pool, Want, lease};
 use crate::project::{Definition, Workspace};
 use crate::runner::{Finished, Spec};
-use crate::runs::{self, Allocation, Call, End, Outcome, Phases, Record, Started};
+use crate::runs::{self, Allocation, Call, End, Outcome, Phases, Record, RecordKind, Started, Timing};
 use crate::state::{Lease, LeaseKind, ServiceSpec};
 use crate::stream::Stream;
 use crate::sync::{self, Caller, MirrorState, RunCredentials};
@@ -123,26 +123,17 @@ impl Run<'_> {
             start: start.as_ref().map_or_default(Started::from),
         });
         let spent = attempt.as_ref().map_or_else(
-            |error| match error.cause.as_ref() {
-                Failure::Transfer(TransferError::DegradedTimeout { .. } | TransferError::PackRefused | TransferError::RunnerMissing) => Some(error.message()),
-                Failure::Transfer(TransferError::Ssh { status, .. }) => (status.code() != Some(255)).then(|| error.message()),
-                Failure::Command(_)
-                | Failure::Connection(_)
-                | Failure::Git(_)
-                | Failure::Pool(_)
-                | Failure::Provider(_)
-                | Failure::Settings(_)
-                | Failure::State(_)
-                | Failure::Transfer(
-                    TransferError::StepTimeout { .. }
-                    | TransferError::Io { .. }
-                    | TransferError::PortInUse { .. }
-                    | TransferError::Connection
-                    | TransferError::Incomplete { .. }
-                    | TransferError::NoResult { .. }
-                    | TransferError::Cleanup { .. }
-                    | TransferError::CommandLost,
-                ) => None,
+            |error| match error.cause.try_as_transfer_ref()? {
+                TransferError::DegradedTimeout { .. } | TransferError::PackRefused | TransferError::RunnerMissing => Some(error.message()),
+                TransferError::Ssh { status, .. } => (status.code() != Some(255)).then(|| error.message()),
+                TransferError::StepTimeout { .. }
+                | TransferError::Io { .. }
+                | TransferError::PortInUse { .. }
+                | TransferError::Connection
+                | TransferError::Incomplete { .. }
+                | TransferError::NoResult { .. }
+                | TransferError::Cleanup { .. }
+                | TransferError::CommandLost => None,
             },
             |ran| (ran.outcome.resources.disk_free_bytes == Some(0)).then_some("its disk held no free space after a command"),
         );
@@ -241,12 +232,12 @@ fn render(invocation: &Invocation<'_>, project: Option<&Definition>) -> String {
 
 pub(super) fn execute(ctx: &Context, invocation: &Invocation<'_>, serve: Option<ServeArgs>, caller: Caller, prepared: Result<(Workspace, Definition), AppError>) -> (u8, Record) {
     let (started, began) = (Timestamp::now(), Instant::now());
-    let kind = serve.as_ref().map_or(LeaseKind::Run, |_| LeaseKind::Serve);
+    let (lease_kind, kind) = serve.as_ref().map_or((LeaseKind::Run, RecordKind::Run), |_| (LeaseKind::Serve, RecordKind::Serve));
     let command = render(invocation, prepared.as_ref().ok().map(|(_, project)| project));
-    let call = Call { kind: kind.into_str(), command, ..Call::default() };
-    let record = Record { at: runs::rfc3339(system::milliseconds(started)), call, caller, ..Record::default() };
+    let call = Call { kind, command, ..Call::default() };
+    let record = Record { timing: Timing { started, elapsed: Duration::ZERO }, call, caller, ..Record::default() };
     let mut run = Run { ctx, stream: Stream::new(ctx.out.is_json()), serve, exposed: Vec::new(), base_warning: None, began, lapped: began, launched: None, record };
-    let status = run.perform(kind, invocation, prepared).unwrap_or_else(|error| {
+    let status = run.perform(lease_kind, invocation, prepared).unwrap_or_else(|error| {
         run.stream.error(&error);
         run.record.error = Some(error.code());
         EXIT_TOOL_FAILURE
@@ -258,9 +249,8 @@ pub(super) fn execute(ctx: &Context, invocation: &Invocation<'_>, serve: Option<
             None
         }
     };
-    let elapsed = began.elapsed();
-    run.record.seconds = elapsed.into();
+    run.record.timing.elapsed = began.elapsed();
     runs::append(&ctx.paths, &run.record).unwrap_or_else(|error| run.stream.note(format_args!("warning: could not record the run: {error}")));
-    telemetry::emit_run(&run.record, started, run.launched.map(|_| kind), elapsed);
+    telemetry::emit_run(&run.record, run.launched.is_some());
     (status, run.record)
 }

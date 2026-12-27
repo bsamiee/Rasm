@@ -35,7 +35,7 @@ pub(crate) struct Timing {
     pub steps: Duration,
 }
 
-#[derive(Debug, Clone, PartialEq, derive_more::IsVariant, strum::Display)]
+#[derive(Debug, Clone, PartialEq, derive_more::IsVariant, strum::Display, strum::EnumTryAs)]
 #[strum(serialize_all = "kebab-case")]
 pub(crate) enum Event {
     #[is_variant]

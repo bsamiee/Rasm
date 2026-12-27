@@ -111,23 +111,21 @@ impl Host<'_> {
     }
 
     pub(crate) fn upload(&self, name: &str, file: &NamedTempFile, bytes: u64) -> Option<Result<(), AppError>> {
-        self.signed(bytes).map(|sandbox| {
+        signed(self.sandbox.as_ref(), bytes).map(|sandbox| {
             let source = file.reopen().map_err(TransferError::io("opening the pack"))?;
             sandbox.upload(&format!("{REMOTE_STATE_DIR}/in/{name}"), Body::sized(source, bytes), upload_timeout(bytes)).map_err(AppError::from)
         })
     }
-
-    pub(crate) fn download(&self, name: &str, output: &mut dyn Write, expected: u64) -> Option<Result<(), AppError>> {
-        self.signed(expected).map(|sandbox| {
-            let received = sandbox.download(&format!("{REMOTE_STATE_DIR}/out/{name}"), output)?;
-            Ok((received == expected).ok_or(TransferError::Incomplete { received, expected })?)
-        })
-    }
-
-    fn signed(&self, bytes: u64) -> Option<&SandboxClient> { self.sandbox.as_ref().filter(|_| bytes > signed_transfer_minimum()) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn signed_download(sandbox: Option<&SandboxClient>, path: &str, output: &mut dyn Write, expected: u64) -> Option<Result<(), AppError>> {
+    signed(sandbox, expected).map(|sandbox| {
+        let received = sandbox.download(path, output)?;
+        Ok((received == expected).ok_or(TransferError::Incomplete { received, expected })?)
+    })
+}
 
 #[must_use]
 pub(crate) fn content_hash(bytes: &[u8]) -> String { format!("{:016x}", xxh3_64(bytes)) }
@@ -137,11 +135,15 @@ pub(super) fn step_fingerprint(config: &Config) -> impl Fn(&Step) -> String + us
     move |step| content_hash(json!([environment, step]).to_string().as_bytes())
 }
 
-pub(crate) fn signed_transfer_minimum() -> u64 {
-    match std::env::var_os("NAVGAN_SIGNED_URL_MIN_BYTES").as_deref().and_then(std::ffi::OsStr::to_str).map(|value| value.trim().parse()) {
-        Some(Ok(bytes)) => bytes,
-        Some(Err(core::num::ParseIntError { .. })) | None => 512 * 1024,
-    }
+fn signed(sandbox: Option<&SandboxClient>, bytes: u64) -> Option<&SandboxClient> {
+    sandbox.filter(|_| {
+        let minimum = std::env::var_os("NAVGAN_SIGNED_URL_MIN_BYTES").as_deref().and_then(std::ffi::OsStr::to_str).map(|value| value.trim().parse());
+        bytes
+            > match minimum {
+                Some(Ok(threshold)) => threshold,
+                Some(Err(core::num::ParseIntError { .. })) | None => 512 * 1024,
+            }
+    })
 }
 
 pub(crate) fn remote_invocation(checkout: &str, member: &str, args: &[String]) -> String {
