@@ -185,6 +185,8 @@ Keep settings in the file their tool reads. Group related tables and items under
 - Group a catalog by capability and a consumer's references by kind and condition
 - Within each role, alphabetize independent groups by label and rows by package identifier, ignoring case and version
 - Keep version constraints, features, platform markers and trailing explanations with their rows. Sort independent feature names together
+- Keep discovery files at the root and standalone tool settings in `.config` where the reader supports it. Group related inputs and required layouts by tool or language
+- Nest sibling files under their reader in VS Code. When removing a parent, assign its remaining children to an existing reader in the same folder
 - Group editor settings by tool or key prefix and order each group by the complete key. Keep overrides after their defaults
 - Keep TOML keys under their table header and array entries under their key. Put a divider for a whole table before its header
 - Use JSON objects and arrays as groups. Add dividers only when the reader accepts comments

@@ -82,7 +82,8 @@ Workspace configuration and operations for Nx plugins.
 - Nx hashes the root ignore files and `nx.json` in every task. Each edit changes every key. Keep runtime settings in their own files
 - The root `.gitignore` reserves output directories. TypeScript packages share the `generated/` convention for generated sources
 - A generator owns its output tree. Keep it separate from compiler output and declare it once, beside its inputs
-- Root `nx.json` holds `extends` alone, and `.config/nx.json` holds every setting, so an edit there changes the keys of tasks it configures
+- Root `nx.json` holds only `extends`. Read the resolved settings with Nx. A root property replaces its entire section in `.config/nx.json`
+- The Nx patch selects all requested tasks when `.config/nx.json` changes. Tasks with unchanged inputs can reuse their cached results. Declare settings read at execution time as JSON field inputs
 - Targets with a launch policy hash `pluginsConfig` of that file, which `@rasm/nx/launch` reads for host channels
 - Nx hashes the root `tsconfig.json` into every task of every language, which holds references alone
 - Use `^` or `{ input, projects }` when the task reads a dependency or an explicit group of projects
