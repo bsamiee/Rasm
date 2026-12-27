@@ -1,5 +1,7 @@
 project(rasm-rhino-package-tests LANGUAGES NONE)
 
+include("${CMAKE_SOURCE_DIR}/tests/support/cpp/package/package.cmake")
+
 # --- [TESTS] ----------------------------------------------------------------------------
 
 # --- [RUNTIME]

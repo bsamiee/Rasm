@@ -53,7 +53,6 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${overlays})
 option(BUILD_TESTING "Suites, benchmarks and their support" ON)
 if(BUILD_TESTING)
     enable_testing()
-    include(tests/support/cpp/package/package.cmake)
 endif()
 
 # --- [EVERY_SYSTEM] ---------------------------------------------------------------------

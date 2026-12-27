@@ -81,7 +81,7 @@ Sources of each tool and variable:
 Shells and setup steps:
 - Shell `default` requires every C++ environment except `unreal`, which Unreal builds enter, and `derang`, which `derang` enters itself
 - Shell `cpp` requires `native-build`, adding `swift` on macOS
-- Setup step `vcpkg` creates the vcpkg cache folders under `$CACHE_DIR/vcpkg`, since vcpkg refuses a missing one
+- Setup step `vcpkg` creates the cache folders under `$XDG_CACHE_HOME/vcpkg`
 - Shell `default` links its `editorTools`, `clangd` included, at `.cache/editor-tools` on activation, where editors outside any shell run them
 
 Nix and vcpkg ownership:
@@ -89,7 +89,7 @@ Nix and vcpkg ownership:
 - `llvm-sysroot` of Forge decides the LLVM major, and every shell reads its `llvmPackages`
 - `vcpkg.json` `builtin-baseline` pins registry ports, and an overlay port pins its source through its `version` and portfile `SHA512`
 - Members link libraries from vcpkg ports, Apple SDK frameworks, and Forge's Rhino SDK alone, never from Nix packages
-- Xcode alone supplies the macOS SDK and the Metal compiler, and no C++ member compiles with its clang
+- Xcode supplies the macOS SDK and the Metal compiler. The native presets use LLVM Clang. The universal Unreal build uses Apple's Clang, archiver and indexer
 
 Environment variables the flake sets:
 - `VCPKG_FORCE_SYSTEM_BINARIES` makes vcpkg run the flake's CMake and Ninja in place of downloading its own
@@ -219,7 +219,7 @@ Presets:
 - Debug native code with `xcode-asan` on macOS and `default` elsewhere. Mac sanitizer presets use `-O0`
 - `lint` and `xcode-lint` inherit `tidy`, which builds `Debug` without precompiled headers, and `fix` and `xcode-fix` inherit `tidy-fix`
 - Both lint presets build in `.cache/.build/cmake/lint`, and both fix presets in `.cache/.build/cmake/fix`, as one host runs one family
-- `tidy` runs clang-tidy through ctcache, which skips a unit it passed with the same preprocessed source, configuration and arguments, in any checkout
+- `tidy` uses the shell's `CLANG_TIDY_LAUNCHER`. ctcache replays results for matching preprocessed source, configuration and arguments across checkouts, including cached diagnostics
 - `tidy-fix` disables ctcache so every unit exports fixes and treats findings as warnings
 - CMake resolves `fixes` relative to each target’s binary directory
 
@@ -254,6 +254,7 @@ Clang tooling:
 - `database_headers` writes a compile command for each `.h` and `.hpp` in the lint tree. The command carries the owner’s include paths, definitions, dialect and header language. Objective-C and Objective-C++ commands include ARC
 - `.clangd` uses `/usr/bin/clang` for standalone Apple sources and headers. `QueryDriver` and `-nobuiltininc` select its built-in headers once
 - `nx upgrade @rasm/darwin`, `hk check` on macOS and `clangd` compile `sdk.cpp` with `libs/typescript/macos/darwin/compile_flags.txt`
+- VS Code gives clangd one worker, a low-priority background index and in-memory preambles. The Nx process skips background indexing and keeps its preambles in memory too
 - `.clangd` supplies the language for standalone sources outside CMake, including SwiftPM headers and the Objective-C templates. Fixtures use C++2d. Background indexing skips `.hpp`
 - The shading tests compile `math.metal` and `noise.metal` as C and as Metal. Clangd reads their C2y declarations through the lint database
 - It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `tests/support/cpp/msl`, `products/cli/mahak` and `limits`
@@ -275,7 +276,8 @@ Clang tooling:
 - `APPLE`, `LINUX`, `UNIX` or `WIN32` in the `if` around an `add_subdirectory`, and `platform` in `vcpkg.json`, limit a project to those systems
 - Project `metadata.platforms` lists the systems left that some preset runs on, and every other system keeps its targets as rows it ends
 - Calls inside an `if` naming a system decide targets for that system alone, and other systems keep such a target as a row they end
-- Task hashes cover presets, list files and modules outside any project, toolchains, `CMAKE_SYSTEM_ENVIRONMENT_ID`, and tool versions
+- Task hashes cover presets, root and project-wide list files, modules each member loads, toolchains, `CMAKE_SYSTEM_ENVIRONMENT_ID`, and tool versions
+- External sources and file globs follow their CMake declarations. The portable stage suite reads the material sources and listing program without building the Apple library
 - Toolchain files and triplets of every preset enter each hash, so configuring another preset keeps it
 - `check` hashes headers alone of the projects its own depends on
 - `build` caches the project's own folder under the output directories a preset states, else its build folder without CMake's own files
@@ -341,7 +343,8 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tes
 - Tag any other case `[isolated]` where it can crash the host
 - `GPU` sets `RESOURCE_LOCK gpu`, serializing GPU cases within one CTest run
 - GPU registration enables Metal API and shader validation except for the exact filter `SPEC "[native]"`. Register the rest with `SPEC "~[native]"`
-- `target_metallib` writes `<target>.metallib` under `CMAKE_RUNTIME_OUTPUT_DIRECTORY`
+- `target_metallib` writes `<target>.metallib` under `CMAKE_RUNTIME_OUTPUT_DIRECTORY`. A `LISTING` function receives the output path, both digests and the published `INTERFACE` sources
+- `libs/cpp/graphics/materials/listing.cmake` declares the listing inputs for the library, its specimen and the portable stage and document suites
 - Presets, checkouts and `nx check` share each compiled shader through one store keyed by the content of every file read and the flags
 - Compiles and clangd take one of `cores / 2` places every run on the machine shares, and two runs asking for one shader share its compile
 - Explicit `SOURCES` use the include roots of all `INCLUDE_TARGETS`. Otherwise each provider's `kernels` set compiles with its own include roots

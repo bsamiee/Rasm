@@ -58,7 +58,7 @@ function(stamp_units units folder)
 endfunction()
 
 function(target_metallib target)
-    cmake_parse_arguments(PARSE_ARGN library "" "" "SOURCES;INCLUDE_TARGETS;OPTIONS;EMBEDDED_IN;INTERFACE")
+    cmake_parse_arguments(PARSE_ARGN library "" "LISTING" "SOURCES;INCLUDE_TARGETS;OPTIONS;EMBEDDED_IN;INTERFACE")
     set(nx "${CMAKE_SOURCE_DIR}/products/developer/nx")
     set(driver "${nx}/metal/compile.node.ts")
     set(driver_sources "${driver}" "${nx}/metal/compiler.ts" "${nx}/cpp/content-store.ts")
@@ -104,33 +104,12 @@ function(target_metallib target)
 
     # --- [LISTING]
 
-    set(published "")
-    foreach(unit IN LISTS units)
-        file(STRINGS "${unit}" stages REGEX "^MATERIAL_(FIELD_STAGE|STAGE|JOIN)\\(" LIMIT_COUNT 1)
-        if(stages)
-            list(APPEND published "${unit}")
-        endif()
-    endforeach()
-    if(published)
-        list(PREPEND published ${library_INTERFACE})
-        list(TRANSFORM published REPLACE "^([^/].*)$" "${CMAKE_CURRENT_SOURCE_DIR}/\\1")
+    if(library_LISTING)
         if(NOT type STREQUAL EXECUTABLE)
-            stamp_units("${published}" "${own}")
+            stamp_units("${library_INTERFACE}" "${own}")
         endif()
         set(listing "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.json")
-        set(folder "${CMAKE_SOURCE_DIR}/libs/cpp/graphics/materials")
-        list(TRANSFORM published REPLACE "[^/]+$" "*.json" OUTPUT_VARIABLE documents)
-        list(REMOVE_DUPLICATES documents)
-        file(GLOB_RECURSE records CONFIGURE_DEPENDS "${folder}/*.h" "${folder}/*.json")
-        file(GLOB documents CONFIGURE_DEPENDS ${documents})
-        file(GLOB program CONFIGURE_DEPENDS "${folder}/listing.*" "${folder}/*.jq")
-        add_custom_command(
-            OUTPUT "${listing}"
-            COMMAND "${CMAKE_COMMAND}" -E env "INTERFACE_DIGEST=${library_DIGEST}" "LISTING_DIGEST=${own}/digest" "${folder}/listing.sh" "${listing}" "${CMAKE_SOURCE_DIR}/libs/cpp" ${published}
-            DEPENDS ${published} ${records} ${documents} ${library_DIGEST} "${own}/digest" ${program}
-            CODEGEN
-            VERBATIM
-        )
+        cmake_language(CALL ${library_LISTING} "${listing}" "${library_DIGEST}" "${own}/digest" ${library_INTERFACE})
         add_custom_target(${target}_listing ALL DEPENDS "${listing}" SOURCES "${listing}")
         add_dependencies(${target} ${target}_listing)
     endif()

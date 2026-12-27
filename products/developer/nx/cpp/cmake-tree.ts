@@ -138,15 +138,17 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const locks = [join(folder, owned, 'build.lock'), ...(vcpkg.manifests.length === 0 ? [] : [`${resolve(workspaceRoot, vcpkg.installed)}.lock`])];
             yield* Effect.forEach(locks.toSorted(), NxRuntime.lock, { discard: true });
             const hasSameSettings = Option.contains(yield* NxWorkspace.readOptional(join(folder, markers, preset)), settings);
-            const current = hasSameSettings && args.length === 0 && (yield* Effect.filter(['build.ninja', 'CMakeCache.txt', '.cmake/api/v1/reply'], (file) => fs.exists(join(folder, file)))).length === 3;
+            const manifest = () => statSync(join(folder, 'build.ninja'), { bigint: true, throwIfNoEntry: false })?.mtimeNs;
+            const previous = hasSameSettings && args.length === 0 ? manifest() : undefined;
+            const current = previous !== undefined && (yield* fs.exists(join(folder, 'CMakeCache.txt'))) && (yield* fs.exists(join(folder, '.cmake/api/v1/reply')));
             yield* hasSameSettings ? Effect.void : fs.remove(join(folder, markers), { recursive: true, force: true });
             yield* Effect.forEach([...presets.caches(preset), join(folder, markers), queries], (directory) => fs.makeDirectory(resolve(cwd, directory), { recursive: true }), { ...UNBOUNDED, discard: true });
-            yield* Effect.forEach(Struct.keys(Queries), (kind) => fs.writeFileString(join(queries, kind), ''), { ...UNBOUNDED, discard: true });
+            yield* Effect.forEach(Struct.keys(Queries), (kind) => fs.writeFileString(join(queries, kind), '', { flag: 'a' }), { ...UNBOUNDED, discard: true });
             yield* runProcess(current ? ['cmake', '--build', folder, '--target', 'build.ninja'] : ['cmake', '--preset', preset, ...(hasSameSettings ? [] : ['--fresh']), ...(presets.tidy(preset).length > 0 ? ['-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'] : []), ...args], commandOptions).pipe(
                 Effect.tap(({ stdout, stderr }) => print(`${stdout}${stderr}`)),
             );
-            yield* presets.generator(preset) === 'Ninja' ? runProcess(['ninja', '-C', folder, '-t', 'cleandead'], commandOptions) : Effect.void;
-            yield* fs.writeFileString(join(folder, markers, preset), settings);
+            yield* presets.generator(preset) === 'Ninja' && (!current || previous !== manifest()) ? runProcess(['ninja', '-C', folder, '-t', 'cleandead'], commandOptions) : Effect.void;
+            yield* hasSameSettings ? Effect.void : fs.writeFileString(join(folder, markers, preset), settings);
             const parent = dirname(folder);
             const retired = (yield* fs.glob(posix.join('*', markers, '*'), { root: parent })).filter((marker) => !presets.configurePresets.has(basename(marker))).map((marker) => resolve(parent, marker.slice(0, marker.indexOf(owned))));
             yield* Effect.forEach(retired, (retiredTree) => Effect.andThen(NxRuntime.lock(join(retiredTree, owned, 'build.lock')), fs.remove(retiredTree, { recursive: true, force: true })), { discard: true });
@@ -543,9 +545,9 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
             const jobs = lineage('test', name).find(({ preset }) => preset.execution?.jobs !== undefined)?.preset.execution?.jobs ?? 1;
             return jobs === '' || jobs === 0 ? undefined : jobs;
         },
-        testEnvironment: (name: string) => {
-            const testing = mergedEnv('test', name);
-            return externalEnv(testing, new Set(Record.keys(Record.filter(testing, Predicate.isString))));
+        environmentInputs: (kind: Step, name: string) => {
+            const environment = mergedEnv(kind, name);
+            return externalEnv(environment, new Set(Record.keys(Record.filter(environment, Predicate.isString)))).map((env) => ({ env }));
         },
         environment: Array.dedupe([
             ...externalEnv(

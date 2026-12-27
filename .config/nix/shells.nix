@@ -155,10 +155,13 @@
               (lib.getBin llvmPackages.llvm)
               pkgs.sqlite
             ];
-            environmentIdentity = [ pkgs.local.ctcache ] ++ lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
+            environmentIdentity = lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
           };
           packages = [ pkgs.local.ctcache ] ++ lib.optional isDarwin pkgs.gnused;
-          variables = lib.optionalAttrs isDarwin { RHINO_SDK_CPP_ROOT = "${pkgs.local.rhino-sdk-cpp}"; };
+          variables = {
+            CLANG_TIDY_LAUNCHER = "${lib.getExe pkgs.local.ctcache};";
+          }
+          // lib.optionalAttrs isDarwin { RHINO_SDK_CPP_ROOT = "${pkgs.local.rhino-sdk-cpp}"; };
         };
 
         rust-build = {

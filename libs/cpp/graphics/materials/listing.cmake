@@ -1,0 +1,29 @@
+set(listing_script "${CMAKE_CURRENT_LIST_DIR}/listing.sh")
+set(listing_template "${CMAKE_CURRENT_LIST_DIR}/listing.c.in")
+file(GLOB listing_filters CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/*.jq")
+file(GLOB_RECURSE listing_documents CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/*.json")
+file(
+    GLOB_RECURSE listing_records
+    CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_LIST_DIR}/*.h"
+    "${CMAKE_CURRENT_LIST_DIR}/../imaging/relief/*.h"
+    "${CMAKE_CURRENT_LIST_DIR}/../pacing/*.h"
+    "${CMAKE_CURRENT_LIST_DIR}/../shading/*.h"
+)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+function(material_listing output interface digest)
+    set(sources ${ARGN})
+    list(TRANSFORM sources REPLACE "^([^/].*)$" "${CMAKE_CURRENT_SOURCE_DIR}/\\1")
+    list(TRANSFORM sources REPLACE "[^/]+$" "*.json" OUTPUT_VARIABLE documents)
+    list(REMOVE_DUPLICATES documents)
+    file(GLOB documents CONFIGURE_DEPENDS ${documents})
+    add_custom_command(
+        OUTPUT "${output}"
+        COMMAND "${CMAKE_COMMAND}" -E env "INTERFACE_DIGEST=${interface}" "LISTING_DIGEST=${digest}" "${listing_script}" "${output}" "${CMAKE_SOURCE_DIR}/libs/cpp" ${sources}
+        DEPENDS ${sources} ${listing_records} ${listing_documents} ${documents} ${interface} ${digest} "${listing_script}" "${listing_template}" ${listing_filters}
+        CODEGEN
+        VERBATIM
+    )
+endfunction()

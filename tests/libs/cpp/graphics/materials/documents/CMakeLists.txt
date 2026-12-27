@@ -2,20 +2,16 @@ project(rasm-preset-documents-tests LANGUAGES C)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-find_program(bash bash REQUIRED)
+include("${CMAKE_SOURCE_DIR}/libs/cpp/graphics/materials/listing.cmake")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(document_test name presets want)
     set(folder "${CMAKE_CURRENT_BINARY_DIR}/${name}")
-    foreach(source IN ITEMS specimen.h specimen.metal)
-        configure_file("${CMAKE_CURRENT_SOURCE_DIR}/../${source}" "${folder}/${source}" COPYONLY)
-    endforeach()
+    configure_file(../specimen.h "${folder}/specimen.h" COPYONLY)
+    configure_file(../specimen.metal "${folder}/specimen.metal" COPYONLY)
     file(CONFIGURE OUTPUT "${folder}/specimen.json" CONTENT "{\"specimen_ground\": ${presets}}\n" @ONLY)
-    add_test(
-        NAME "${PROJECT_NAME}::${name}"
-        COMMAND "${bash}" "${CMAKE_SOURCE_DIR}/libs/cpp/graphics/materials/listing.sh" /dev/stdout "${CMAKE_SOURCE_DIR}/libs/cpp" "${folder}/specimen.metal"
-    )
+    add_test(NAME "${PROJECT_NAME}::${name}" COMMAND "${listing_script}" /dev/stdout "${CMAKE_SOURCE_DIR}/libs/cpp" "${folder}/specimen.metal")
     set_tests_properties("${PROJECT_NAME}::${name}" PROPERTIES PASS_REGULAR_EXPRESSION "${want}" TIMEOUT 20)
 endfunction()
 

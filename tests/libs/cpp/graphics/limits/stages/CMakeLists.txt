@@ -2,38 +2,21 @@ project(rasm-stage-limits-tests LANGUAGES C CXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-find_program(bash bash REQUIRED)
+include("${CMAKE_SOURCE_DIR}/libs/cpp/graphics/materials/listing.cmake")
 find_program(jq jq REQUIRED)
 
 # --- [PATHS] ----------------------------------------------------------------------------
 
 set(libraries "${CMAKE_SOURCE_DIR}/libs/cpp")
-set(materials "${libraries}/graphics/materials")
-file(GLOB stages CONFIGURE_DEPENDS "${materials}/*/*.metal")
+file(GLOB stages CONFIGURE_DEPENDS "${libraries}/graphics/materials/*/*.metal")
 list(TRANSFORM stages REPLACE "/[^/]+$" "" OUTPUT_VARIABLE folders)
 list(REMOVE_DUPLICATES folders)
 
 if(TARGET rasm-material-shaders_listing)
     get_target_property(listing rasm-material-shaders_listing SOURCES)
 else()
-    file(GLOB listers CONFIGURE_DEPENDS "${materials}/*.jq" "${materials}/listing.*")
-    file(
-        GLOB_RECURSE records
-        CONFIGURE_DEPENDS
-        "${materials}/*.h"
-        "${materials}/*.json"
-        "${libraries}/graphics/imaging/relief/*.h"
-        "${libraries}/graphics/pacing/*.h"
-        "${libraries}/graphics/shading/*.h"
-    )
     set(listing "${CMAKE_CURRENT_BINARY_DIR}/stages.json")
-    add_custom_command(
-        OUTPUT "${listing}"
-        COMMAND "${bash}" "${materials}/listing.sh" "${listing}" "${libraries}" ${stages}
-        DEPENDS ${stages} ${listers} ${records}
-        CODEGEN
-        VERBATIM
-    )
+    material_listing("${listing}" "" "" ${stages})
 endif()
 
 # --- [SUPPORT] --------------------------------------------------------------------------
@@ -41,7 +24,6 @@ endif()
 add_library(rasm-stage-limits STATIC limits.cpp stages_test.cpp)
 target_sources(rasm-stage-limits PUBLIC FILE_SET HEADERS FILES limits.hpp subject.hpp)
 target_link_libraries(rasm-stage-limits PUBLIC rasm-shading PRIVATE rasm-test-catch2)
-target_precompile_headers(rasm-stage-limits PRIVATE <catch2/catch_test_macros.hpp>)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
@@ -65,7 +47,12 @@ foreach(folder IN LISTS folders)
     target_metal_sources(${tests} SOURCES stages.cpp INCLUDES "${libraries}" "${CMAKE_CURRENT_SOURCE_DIR}" DEFINITIONS "ROWS=\"${rows}\"" DEPENDS "${rows}")
     if(NOT CMAKE_DISABLE_PRECOMPILE_HEADERS)
         set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/${tests}/stages.ii" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-        target_precompile_headers(${tests} REUSE_FROM rasm-stage-limits)
+        if(DEFINED header_owner)
+            target_precompile_headers(${tests} REUSE_FROM ${header_owner})
+        else()
+            target_precompile_headers(${tests} PRIVATE <catch2/catch_test_macros.hpp>)
+            set(header_owner ${tests})
+        endif()
     endif()
     catch2_suite(${tests} TIMEOUT 300)
 endforeach()

@@ -76,10 +76,10 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
                 const path = join(workspaceRoot, file);
                 return statSync(path, { throwIfNoEntry: false })?.isFile() === true ? new CMakeLists({ text: readFileSync(path, 'utf-8'), file }).commands : undefined;
             });
-        const expand = (listFolder: string, { folder, project, source }: Scope) => {
+        const expand = (listFolder: string, { folder, project, source }: Scope, paths: Record.ReadonlyRecord<string, string> = {}) => {
             const folders = { CMAKE_SOURCE_DIR: tree, PROJECT_SOURCE_DIR: source, CMAKE_CURRENT_SOURCE_DIR: folder, CMAKE_CURRENT_LIST_DIR: listFolder, CMAKE_CURRENT_FUNCTION_LIST_DIR: listFolder };
             const values: Record.ReadonlyRecord<string, string> = { PROJECT_NAME: project, ...Record.map(folders, (path) => `${ROOT}/${path}`) };
-            return ({ value }: { readonly value: string }) => value.replaceAll(/\$\{(?<name>\w+)\}/gv, (reference, name: string) => values[name] ?? reference);
+            return ({ value }: { readonly value: string }) => value.replaceAll(/\$\{(?<name>\w+)\}/gv, (reference, name: string) => values[name] ?? paths[name] ?? reference);
         };
         const top: Scope = { folder: tree, binaryDir: '.', project: '', source: tree, conditions: [], active: [] };
         const root = expand(tree, top);
@@ -118,19 +118,23 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
                 return [...groups].flatMap(([name, body]) => (name === undefined ? [] : [[name, { file, commands: body }] as const]));
             }),
         );
-        const perform = ({ file, scope, commands }: Unit, active: readonly string[] = []): readonly { readonly name: string; readonly words: readonly string[]; readonly folder: string; readonly conditions: Enclosure['conditions'] }[] => {
-            const local = expand(posix.dirname(file), scope);
-            return commands.flatMap(({ name, words: unexpandedWords, conditions }) => {
-                const words = unexpandedWords.map(local);
+        const perform = ({ file, scope, commands }: Unit, active: readonly string[] = [], inherited: Record.ReadonlyRecord<string, string> = {}): readonly { readonly file: string; readonly name: string; readonly words: readonly string[]; readonly folder: string; readonly conditions: Enclosure['conditions'] }[] => {
+            const [, calls] = Array.mapAccum(commands, inherited, (paths, { name, words: args, conditions }) => {
+                const words = args.map(expand(posix.dirname(file), scope, paths));
+                const [key = '', value = ''] = words;
+                const remaining = (name === 'set' || name === 'unset') && Record.has(paths, key) ? Record.remove(paths, key) : paths;
+                const next = name === 'set' && words.length === 2 && conditions.length === 0 && value.startsWith(ROOT) ? { ...paths, [key]: value } : remaining;
                 const called = (name === 'cmake_language' ? words[words.indexOf('CALL') + 1] : name)?.toLowerCase() ?? '';
                 const body = active.includes(called) ? undefined : functions.get(called);
                 const enclosed = [...scope.conditions, ...conditions];
-                return [{ name, words, folder: scope.folder, conditions: enclosed }, ...(body === undefined ? [] : perform({ ...body, scope: { ...scope, conditions: enclosed } }, [...active, called]))];
+                const nested = body === undefined ? [] : perform({ ...body, scope: { ...scope, conditions: enclosed } }, [...active, called], paths);
+                return [next, [{ file, name, words, folder: scope.folder, conditions: enclosed }, ...nested]] as const;
             });
+            return calls.flat();
         };
         const calls = (visitedUnits: typeof units) => visitedUnits.flatMap((unit) => perform({ ...unit, commands: unit.commands.filter(({ definition }) => definition === undefined) }));
         const members = units.filter(Struct.get('member')).map(({ file, scope: { folder, binaryDir, project, conditions, active } }) => ({ root: folder, binaryDir, name: project, file, conditions, enclosingRoots: active.slice(0, -1).map((each) => posix.dirname(each)) }));
-        return { calls: calls(units), projectIncludeCalls: calls(shared), members: Array.dedupeWith(members, (one, other) => one.root === other.root), functions, files: Array.dedupe(reached.map(Struct.get('file'))), modulePath };
+        return { calls: calls(units), projectIncludeCalls: calls(shared), members: Array.dedupeWith(members, (one, other) => one.root === other.root), functions, files: Array.dedupe(reached.map(Struct.get('file'))), shared: reached.filter(({ scope }) => scope.folder === tree).map(Struct.get('file')), modulePath };
     }
 }
 
