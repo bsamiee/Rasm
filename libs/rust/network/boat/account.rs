@@ -26,12 +26,17 @@ pub struct WindowUsage {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartUsage {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unlimited: Option<bool>,
     pub minute: Option<WindowUsage>,
     pub hour: Option<WindowUsage>,
     pub day: Option<WindowUsage>,
 }
 
 impl StartUsage {
+    #[must_use]
+    pub const fn is_unlimited(self) -> bool { matches!(self.unlimited, Some(true)) }
+
     pub fn windows(self) -> impl Iterator<Item = (StartWindow, WindowUsage)> {
         [(StartWindow::Minute, self.minute), (StartWindow::Hour, self.hour), (StartWindow::Day, self.day)].into_iter().filter_map(|(window, usage)| Some((window, usage?)))
     }

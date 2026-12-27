@@ -10,11 +10,11 @@ use crate::output;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn poll_interval() -> Duration {
-    let interval = env::var_os("BOATPARTY_POLL_MS").map(|value| u64::from_ascii_bytes(value.as_encoded_bytes().trim_ascii()).map(Duration::from_millis));
+    let interval = env::var_os("NAVGAN_POLL_MS").map(|value| u64::from_ascii_bytes(value.as_encoded_bytes().trim_ascii()).map(Duration::from_millis));
     match interval {
         Some(Ok(delay)) => delay,
         Some(Err(error)) => {
-            output::note(format_args!("invalid BOATPARTY_POLL_MS ({error}), using one second"));
+            output::note(format_args!("invalid NAVGAN_POLL_MS ({error}), using one second"));
             Duration::from_secs(1)
         }
         None => Duration::from_secs(1),

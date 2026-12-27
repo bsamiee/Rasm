@@ -3,8 +3,8 @@ shopt -s lastpipe nullglob
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-mode=${1:?mode} repo=${BOATPARTY_RUNNER_REPO:-/home/user/${2:?project}}
-shift 2 || exit
+repo=${1:?checkout} mode=${2:?mode}
+shift 2
 
 nonce='' pack=0 wip='' head='' object_format='' branch='' refs=keep history=full spec=''
 command='' workspace='' directory='' root='' input='' ready='' desktop='' window=600
@@ -12,15 +12,14 @@ out=0 err=0 boot='' discard='' beside=''
 (($# == 0)) || declare -- "$@" || exit
 
 project=${repo##*/}
-unset BOATPARTY_RUNNER_REPO
-state=${BOATPARTY_RUNNER_STATE:-/home/user/.boatparty}
-job=${BOATPARTY_RUNNER_JOBS:-/tmp/boatparty-jobs-${UID}}/${nonce}
-index=${repo}/.git/boatparty-index
-boot_id=${BOATPARTY_RUNNER_BOOT_ID:-$(</proc/sys/kernel/random/boot_id)} || exit
+state=${NAVGAN_RUNNER_STATE:-/home/user/.navgan}
+job=${NAVGAN_RUNNER_JOBS:-/tmp/navgan-jobs-${UID}}/${nonce}
+index=${repo}/.git/navgan-index
+boot_id=${NAVGAN_RUNNER_BOOT_ID:-$(</proc/sys/kernel/random/boot_id)} || exit
 [[ -d ${state}/in && -d ${state}/out ]] || mkdir -p "${state}"/{in,out} || exit
 exec 3<> <(printf '') || exit
 
-environment='' setup=() ensure=() services=()
+environment='' variables=() setup=() setup_keys='' ensure=() services=()
 apply_seconds=0 blocked_seconds=0
 announced=0 failed='' ran='' token='' passed=()
 declare -A identity=() probed=()
@@ -61,10 +60,13 @@ load_spec() {
     [[ -f ${state}/specs/${spec}.json ]] || exit 96
     local decoded
     decoded=$(jq -r '
-    def step: @sh "[name]=\(.name) [run]=\(.run) [check]=\(.check // "") [limit]=\(.timeout_seconds // 600) [keys]=\(.key_files // [] | join("\n")) [checkout]=\(.key_checkout // "")";
+    def step: . as [$digest, $record] | $record |
+        @sh "[digest]=\($digest) [name]=\(.name) [run]=\(.run) [check]=\(.check // "") [limit]=\(.timeout_seconds) [keys]=\(.key_files | @sh) [checkout]=\(.key_checkout // "")";
     @sh "setup=(\(.setup | map(step))) ensure=(\(.ensure | map(step)))",
+    @sh "setup_keys=\(.setup | map(.[0]) | join(" "))",
     @sh "services=(\(.services | map(@sh "[name]=\(.name) [start]=\(.start) [check]=\(.check)")))",
-    @sh "environment=\(.environment | map("export \(.[0])=\"\(.[1] | gsub("\""; "\\\""))\"\n") | add // "")"
+    @sh "variables=(\(.variables | map(join("="))))",
+    @sh "environment=\(.environment | to_entries | map("export \(.key)=\"\(.value | gsub("\""; "\\\""))\"\n") | add // "")"
   ' "${state}/specs/${spec}.json") && eval "${decoded}"
 }
 
@@ -94,7 +96,7 @@ Mode.kill() { ! read_session || stop_session "${REPLY}"; }
 # --- [OWNERSHIP]
 
 restoring() {
-    local filesystem=${BOATPARTY_RUNNER_HYDRATING:-}
+    local filesystem=${NAVGAN_RUNNER_HYDRATING:-}
     case ${filesystem} in
         '') filesystem=$(findmnt -no FSTYPE -T "${repo}") || return ;;
     esac
@@ -107,7 +109,7 @@ repair_ownership() {
 }
 
 own_files() {
-    local home=${BOATPARTY_RUNNER_HOME:-${HOME}}
+    local home=${NAVGAN_RUNNER_HOME:-${HOME}}
     local roots=("${home}")
     { stamped "${state}/owned" "${boot_id}" || restoring; } && return 0
     stamp "${state}/owned" "${boot_id}" || return
@@ -158,29 +160,50 @@ unpack_file() {
 
 hold_boundary() {
     local parents objects
+    [[ -z ${shallow[$2]+x} ]] || return 0
     parents=$(git cat-file commit "$2" 2>/dev/null | sed -n '1,/^$/s/^parent //p') || return 0
     [[ -n ${parents} ]] || return 0
     objects=$(git cat-file --batch-check <<<"${parents}") || return 0
-    [[ ${objects} != *' missing'* ]] || kept+=("$2")
+    [[ ${objects} != *' missing'* ]] || shallow[$2]=''
 }
 
 bound_history() {
-    local kept=()
     case ${history} in
         head) ! git cat-file -e "${head}^{commit}" 2>/dev/null || grep -qxs "${head}" .git/shallow || echo "${head}" >>.git/shallow ;;
         full)
-            [[ ! -f .git/shallow ]] || mapfile -t -O "${#shallow[@]}" shallow <.git/shallow || return
-            ((${#shallow[@]})) || return 0
-            printf '%s\n' "${shallow[@]}" | sort -u | mapfile -t -c 1 -C hold_boundary || return
-            ((${#kept[@]})) || {
-                rm -f .git/shallow; return
-            }
-            printf '%s\n' "${kept[@]}" >.git/shallow
+            local pending=".git/shallow.$$"
+            [[ ! -f .git/shallow ]] || mapfile -t -c 1 -C hold_boundary <.git/shallow || return
+            case ${#shallow[@]} in
+                0) [[ ! -f .git/shallow ]] || rm -f .git/shallow ;;
+                *) { printf '%s\n' "${!shallow[@]}" | sort >"${pending}" && mv -f -- "${pending}" .git/shallow; } ||
+                    {
+                        rm -f -- "${pending}"; return 1
+                    } ;;
+            esac
             ;;
     esac
 }
 
-remove_unmirrored_ref() { [[ -n ${mirrored[$1]+x} || $1 == "refs/heads/${branch}" ]] || printf 'delete %s\n' "$1"; }
+remove_unmirrored_ref() { [[ -n ${mirrored[$1]+x}${symbols[$1]+x} || $1 == "refs/heads/${branch}" ]] || printf 'delete %s\n' "$1"; }
+
+set_symbolic_ref() { git symbolic-ref "$1" "${symbols[$1]}"; }
+
+configure_remote() {
+    local previous='' configured=''
+    previous=$(git config --local --get checkout.remote) || [[ $? == 1 ]] || return
+    [[ -z ${previous} || ${previous} == "${remote_name}" ]] || git remote remove -- "${previous}" || [[ $? == 2 ]] || return
+    case ${remote_name} in
+        '') [[ -z ${previous} ]] || git config --local --unset checkout.remote ;;
+        *)
+            configured=$(git config --local --get "remote.${remote_name}.url") || [[ $? == 1 ]] || return
+            [[ ${previous} == "${remote_name}" && ${configured} == "${remote_url}" ]] || {
+                git config --local "remote.${remote_name}.url" "${remote_url}" &&
+                    git config --local "remote.${remote_name}.fetch" "+refs/heads/*:refs/remotes/${remote_name}/*" &&
+                    git config --local checkout.remote "${remote_name}"
+            }
+            ;;
+    esac
+}
 
 mirror_refs() {
     local current
@@ -188,7 +211,8 @@ mirror_refs() {
     {
         ((${#mirrored[@]} == 0)) || printf 'update %s %s\n' "${mirrored[@]@k}" || return
         each remove_unmirrored_ref "${current[@]}"
-    } | git update-ref --no-deref --stdin
+    } | git update-ref --no-deref --stdin || return
+    each set_symbolic_ref "${!symbols[@]}"
 }
 
 retain_added_path() { [[ ! -e $1 && ! -L $1 ]] || present+=("$1"); }
@@ -198,8 +222,8 @@ apply_snapshot() {
     [[ -d .git/info ]] || mkdir -p .git/info || return
     printf '%s\n' "${ignored[@]}" >.git/info/exclude || return
     stamped "${state}/indexed/${project}" "${boot_id}" || { rm -f "${index}" && stamp "${state}/indexed/${project}" "${boot_id}"; } || return
-    [[ ${refs} == keep ]] || mirror_refs || return
-    printf 'update refs/boatparty/%s %s\n' wip "${wip}" head "${head}" | git update-ref --stdin || return
+    [[ ${refs} == keep ]] || { configure_remote && mirror_refs; } || return
+    printf 'update refs/navgan/%s %s\n' wip "${wip}" head "${head}" | git update-ref --stdin || return
     stage && before=$(staged write-tree) && as_owner staged read-tree --reset -u "${wip}" || return
     git diff --quiet "${before}" "${wip}" -- ':(glob)**/.gitignore' || case $? in
         1) as_owner staged clean -fdq || return ;;
@@ -220,26 +244,27 @@ apply_checkout() {
 }
 
 receive() {
-    local began=${EPOCHREALTIME} row remote='' origin installed added=() ignored=() shallow=()
-    local -A mirrored=()
+    local began=${EPOCHREALTIME} row remote_name='' remote_url='' installed added=() ignored=()
+    local -A mirrored=() symbols=() shallow=()
     until { IFS= read -r row || return; } && [[ -z ${row} ]]; do
         case ${row} in
-            'shallow '*) shallow+=("${row#shallow }") ;;
+            'shallow '*) shallow[${row#shallow }]='' ;;
             'new '*) added+=("${row#new }") ;;
             'ignore '*) ignored+=("${row#ignore }") ;;
-            'remote '*) remote=${row#remote } ;;
+            'branch '*) branch=${row#branch } ;;
+            'remote '*)
+                row=${row#remote }
+                remote_name=${row%% *} remote_url=${row#* }
+                ;;
+            'symref '*)
+                row=${row#symref }
+                symbols[${row%% *}]=${row#* }
+                ;;
             *) mirrored[${row#* }]=${row%% *} ;;
         esac
     done
     enter || return
     [[ -n ${beside} ]] || locked checkout create_repository || return
-    [[ -n ${beside} || -z ${remote} ]] || {
-        origin=$(git config --get remote.origin.url) || [[ $? == 1 ]] || return
-        [[ ${origin} == "${remote}" ]] || {
-            git config remote.origin.url "${remote}" &&
-                git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
-        } || return
-    }
     find "${state}/in" -type f -mmin +1440 -delete || return
     case ${pack} in
         0) ;;
@@ -248,7 +273,7 @@ receive() {
     esac || needfull
     [[ -n ${beside} ]] || locked checkout apply_checkout || return
     [[ -z ${beside} ]] || {
-        installed=$(git rev-parse -q --verify refs/boatparty/wip) && [[ ${installed} == "${wip}" ]] ||
+        installed=$(git rev-parse -q --verify refs/navgan/wip) && [[ ${installed} == "${wip}" ]] ||
             say 'note: the sandbox is running another command, so this one reads the checkout as that command got it'
     }
     elapsed "${began}"
@@ -257,7 +282,8 @@ receive() {
 
 Mode.sync() {
     local tree
-    load_spec && receive && apply_environment && locked checkout run_setup || return
+    load_spec && receive && apply_environment || return
+    ((${#setup[@]} == 0)) || locked checkout run_setup || return
     tree=$(git rev-parse "${wip}^{tree}") || return
     trailer 0 "${tree}" 0 && maintain_when_due
 }
@@ -267,18 +293,18 @@ Mode.sync() {
 prune_due() {
     local pruned=${state}/pruned-${project} due
     [[ -f ${pruned} ]] || touch "${pruned}" || return
-    due=$(find "${pruned}" -mmin "+${BOATPARTY_RUNNER_PRUNE_MINUTES:-1440}") && [[ -n ${due} ]]
+    due=$(find "${pruned}" -mmin "+${NAVGAN_RUNNER_PRUNE_MINUTES:-1440}") && [[ -n ${due} ]]
 }
 
 maintain_when_due() {
     local loose packs=("${repo}"/.git/objects/pack/*.pack)
     git -C "${repo}" count-objects | read -r loose _ || return
-    ((${#packs[@]} > ${BOATPARTY_RUNNER_MAX_PACKS:-8} || loose > 2000)) || prune_due || return 0
-    BOATPARTY_RUNNER_REPO=${repo} setsid -f nice -n 10 bash "$0" maintain "${project}" </dev/null &>/dev/null 4>&- 9>&-
+    ((${#packs[@]} > ${NAVGAN_RUNNER_MAX_PACKS:-8} || loose > 2000)) || prune_due || return 0
+    setsid -f nice -n 10 bash "$0" "${repo}" maintain </dev/null &>/dev/null 4>&- 9>&-
 }
 
 Mode.maintain() {
-    local grace=${BOATPARTY_RUNNER_PRUNE_GRACE:-1.hour.ago}
+    local grace=${NAVGAN_RUNNER_PRUNE_GRACE:-1.hour.ago}
     exec 9>"${state}/maintain.lock" || return
     flock -n 9 || return 0
     cd "${repo}" || return
@@ -292,7 +318,7 @@ Mode.maintain() {
 }
 
 Mode.settle() {
-    load_spec && cd "${repo}" && rm -rf "${state:?}"/{in,out}/* &&
+    cd "${repo}" && rm -rf "${state:?}"/{in,out}/* &&
         locked maintain git repack -a -d -q && sync && echo settled
 }
 # --- [CREDENTIALS]
@@ -323,22 +349,22 @@ configure_identity() {
 hold_token() {
     local url=https://github.com folder
     [[ -n ${token} ]] || return 0
-    folder=$(mktemp -d "${BOATPARTY_RUNNER_SHM:-/dev/shm}/git-XXXXXXXX") || return
-    export BOATPARTY_CREDENTIAL_SOCKET=${folder}/socket
+    folder=$(mktemp -d "${NAVGAN_RUNNER_SHM:-/dev/shm}/git-XXXXXXXX") || return
+    export NAVGAN_CREDENTIAL_SOCKET=${folder}/socket
     printf '%s\n' "protocol=${url%%:*}" "host=${url#*//}" username=x-access-token "password=${token}" '' |
-        git credential-cache --timeout=604800 --socket "${BOATPARTY_CREDENTIAL_SOCKET}" store 4>&- 9>&- || return
+        git credential-cache --timeout=604800 --socket "${NAVGAN_CREDENTIAL_SOCKET}" store 4>&- 9>&- || return
     token=''
     configure_git "credential.${url}.helper" '' &&
-        configure_git "credential.${url}.helper" $'!f() { [ "$1" != get ] || git credential-cache --socket "$BOATPARTY_CREDENTIAL_SOCKET" get; }; f' &&
+        configure_git "credential.${url}.helper" $'!f() { [ "$1" != get ] || git credential-cache --socket "$NAVGAN_CREDENTIAL_SOCKET" get; }; f' &&
         configure_git "url.${url}/.insteadOf" git@github.com: &&
         configure_git "url.${url}/.insteadOf" ssh://git@github.com/
 }
 
 release_token() {
-    [[ -n ${BOATPARTY_CREDENTIAL_SOCKET-} ]] || return 0
-    git credential-cache --socket "${BOATPARTY_CREDENTIAL_SOCKET}" exit || :
-    rm -rf -- "${BOATPARTY_CREDENTIAL_SOCKET%/socket}"
-    unset BOATPARTY_CREDENTIAL_SOCKET
+    [[ -n ${NAVGAN_CREDENTIAL_SOCKET-} ]] || return 0
+    git credential-cache --socket "${NAVGAN_CREDENTIAL_SOCKET}" exit || :
+    rm -rf -- "${NAVGAN_CREDENTIAL_SOCKET%/socket}"
+    unset NAVGAN_CREDENTIAL_SOCKET
 }
 # --- [DESKTOP]
 
@@ -382,7 +408,7 @@ port_owners() { ss -ltnpH "$@" | sed -nE 's/.*:([0-9]+) .*pid=([0-9]+).*/\1 \2/p
 
 reap_server() {
     local server session
-    grep -zoP '^BOATPARTY_SERVER_SESSION=\K.*' "/proc/$2/environ" 2>/dev/null | IFS= read -r -d '' server || return 0
+    grep -zoP '^NAVGAN_SERVER_SESSION=\K.*' "/proc/$2/environ" 2>/dev/null | IFS= read -r -d '' server || return 0
     flock -n "${state}/out/${server}.serve" rm -f "${state}/out/${server}.serve" || return 0
     session=$(ps -o sid= -p "$2") || return 0
     stop_session "${session// /}"
@@ -442,7 +468,8 @@ announce_ports() {
 apply_environment() {
     local -
     set +u
-    eval "${environment}" && export BOATPARTY=1
+    { ((${#variables[@]} == 0)) || export -- "${variables[@]}"; } &&
+        eval "${environment}" && export NAVGAN=1
 }
 
 step_shell() {
@@ -496,10 +523,9 @@ setup_step() {
 }
 
 run_setup() {
-    local stamped_steps=${state}/setup/${project} why='the sandbox started' steps held
+    local stamped_steps=${state}/setup/${project} why='the sandbox started' held
+    local steps="${boot_id} ${setup_keys}"
     ((${#setup[@]})) || return 0
-    steps=$(sha256sum <<<"${setup[*]}") || return
-    steps="${boot_id} ${steps}"
     read -r held 2>/dev/null <"${stamped_steps}" || held=''
     case ${held} in
         "${steps}") return 0 ;;
@@ -510,21 +536,28 @@ run_setup() {
 
 hash_pathspec() {
     local matched
-    staged ls-files -z -- "$1" 2>/dev/null | mapfile -d '' matched || matched=("$1")
-    sha256sum -- "${matched[@]:-$1}" 2>&1 || :
+    staged ls-files -z --format='./%(path)' -- "$1" 2>/dev/null | mapfile -d '' matched || matched=()
+    sha256sum --zero -- "${matched[@]:-${1/#-/./-}}" 2>&1 || :
 }
 
 ensure_key() {
-    local files probe=key:ensure.${step[name]}
+    local files=() probe=key:ensure.${step[name]}
     REPLY=${probed[${probe}]-}
     [[ -z ${REPLY} ]] || return 0
-    mapfile -t files <<<"${step[keys]}" || return
-    { printf '%s\n' "${step[run]}" ${step[checkout]:+"${workspace}"} && each hash_pathspec "${files[@]}"; } | sha256sum | read -r REPLY
+    [[ -n ${step[keys]} || -n ${step[checkout]} ]] || {
+        REPLY=${step[digest]}; return
+    }
+    eval "files=(${step[keys]})" || return
+    { printf '%s\0' "${step[digest]}" ${step[checkout]:+"${workspace}"} && each hash_pathspec "${files[@]}"; } | sha256sum | read -r REPLY
 }
 
 schedule_probe() {
-    checks+=("${step[name]}" "${step[check]}")
-    limit=$((step[limit] > limit ? step[limit] : limit))
+    [[ -z ${step[checkout]} || -n ${workspace} ]] || return 0
+    [[ -z ${step[check]} ]] || {
+        checks+=("${step[name]}" "${step[check]}")
+        ((step[limit] <= limit)) || limit=${step[limit]}
+    }
+    [[ -n ${step[keys]} || -n ${step[checkout]} ]] || return 0
     { ensure_key && printf '[%q]=%q ' "key:ensure.${step[name]}" "${REPLY}"; } &
 }
 
@@ -533,24 +566,23 @@ probe_steps() {
     local checks=() limit=0 batch deadline
     batch=$(
         with_steps probe schedule_probe "$@" || return
-        deadline=$((SECONDS + limit))
-        step_shell $'
-            until (($# == 0)); do
-                [[ ! $2 ]] || {
-                    bash -c "$2" &>/dev/null
-                    printf "[%q]=%q " "check:ensure.$1" "$?"
-                } &
-                shift 2
-            done
-            wait
-        ' "${checks[@]}" &
+        ((${#checks[@]} == 0)) || {
+            deadline=$((SECONDS + limit))
+            step_shell $'
+                until (($# == 0)); do
+                    { bash -c "$2" &>/dev/null; printf "[%q]=%q " "check:ensure.$1" "$?"; } &
+                    shift 2
+                done
+                wait
+            ' "${checks[@]}" &
+        }
         wait
     ) && eval "probed=(${batch})"
 }
 
 ensure_attempt() {
     local report
-    BOATPARTY_ENSURE_REPAIR=$1 run_step "$2" || return
+    NAVGAN_ENSURE_REPAIR=$1 run_step "$2" || return
     case ${step[check]} in
         ?*)
             report=$(step_shell "${step[check]}" 2>&1) || {
@@ -625,6 +657,7 @@ with_steps() {
 
 prepare() {
     own_files || :
+    [[ -n ${spec} ]] || return 0
     run_setup && timed checks probe_steps "${ensure[@]}" && with_steps ensure ensure_step "${ensure[@]}" || return
     [[ ${mode} == attached-run ]] || with_steps service start_service "${services[@]}" || { failed=service && return 1; }
 }
@@ -664,7 +697,7 @@ Mode.service() {
 
 cpu_ticks() {
     local counters IFS=' '
-    read -ra counters <"${BOATPARTY_RUNNER_PROC_STAT:-/proc/stat}" || return
+    read -ra counters <"${NAVGAN_RUNNER_PROC_STAT:-/proc/stat}" || return
     IFS=+
     REPLY="$((${counters[*]:1:8})) ${counters[8]}"
 }
@@ -673,12 +706,12 @@ cpu_model() { awk -F': ' '/^(cpu family|model\t|cpu MHz)/ { printf "%s%d", dash,
 
 enter_cgroup() {
     local held enter=$'
-    find "${1%/*}" -maxdepth 1 -name "boatparty-*" -mmin +1 -exec rmdir {} + 2>/dev/null
+    find "${1%/*}" -maxdepth 1 -name "navgan-*" -mmin +1 -exec rmdir {} + 2>/dev/null
     mkdir -p "$1" && echo "$2" >"$1/cgroup.procs"
   '
     held=$(</proc/self/cgroup) || return
     cgroup=${cgroup_root}${held#*::}
-    cgroup=${cgroup%/*}/boatparty-${nonce}-${BASHPID}
+    cgroup=${cgroup%/*}/navgan-${nonce}-${BASHPID}
     set -- "${cgroup}" "${BASHPID}"
     sh -c "${enter}" sh "$@" 2>/dev/null || sudo -n sh -c "${enter}" sh "$@" || {
         say "cannot place the command in ${cgroup}; it did not run"
@@ -751,7 +784,7 @@ stop_watchers() {
 
 record_changes() {
     local base revisions written size patch=${state}/out/${nonce}.patch
-    revisions=$(git rev-parse refs/boatparty/wip{,'^{tree}'}) || return
+    revisions=$(git rev-parse refs/navgan/wip{,'^{tree}'}) || return
     base=${revisions%%$'\n'*}
     [[ ${base} == "${wip}" ]] || say 'note: the checkout was re-synced while this command ran; its result may mix old and new files'
     stage && written=$(staged write-tree) || return
@@ -773,7 +806,7 @@ conclude() {
 
 execute() {
     local status=0 began client='' watchers=() session hand_back=/dev/null handed='' ticks measures=() cgroup processor open_files
-    local cgroup_root=${BOATPARTY_RUNNER_CGROUP_ROOT:-/sys/fs/cgroup}
+    local cgroup_root=${NAVGAN_RUNNER_CGROUP_ROOT:-/sys/fs/cgroup}
     set +m
     trap release_token EXIT
     cd "${repo}" || return
@@ -801,10 +834,10 @@ execute() {
     open_files=$(ulimit -Hn) && ulimit -n "${open_files}" || return
     [[ -z ${root} ]] || {
         hand_back=${state}/out/${nonce}.hand-back
-        : >"${hand_back}" && export BOATPARTY_HAND_BACK=${hand_back} || return
+        : >"${hand_back}" && export NAVGAN_HAND_BACK=${hand_back} || return
     }
     rm -f "${state}/out/${nonce}.pid" || return
-    [[ ${mode} != serve ]] || export BOATPARTY_SERVER_SESSION=${nonce} || return
+    [[ ${mode} != serve ]] || export NAVGAN_SERVER_SESSION=${nonce} || return
     cpu_ticks || return
     ticks=${REPLY}
     enter_cgroup && exec 7</dev/null && event started || return

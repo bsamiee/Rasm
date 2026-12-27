@@ -19,7 +19,7 @@ const CHECKOUT = workspaceRoot;
 const HOME = homedir();
 const TEMP = tmpdir();
 const LIMIT = Duration.toMillis('2 minutes');
-const LAUNCHER = /^(?:BOATPARTY_HAND_BACK|CALLER_PLATFORM|CI|FORCE_COLOR|GITHUB_ACTIONS|INIT_CWD|NODE_PATH|NO_COLOR|PNPM_PACKAGE_NAME|VIRTUAL_ENV|(?:NX|npm|pnpm_config)_.*)$/v;
+const LAUNCHER = /^(?:CALLER_PLATFORM|CI|FORCE_COLOR|GITHUB_ACTIONS|INIT_CWD|NAVGAN_HAND_BACK|NODE_PATH|NO_COLOR|PNPM_PACKAGE_NAME|VIRTUAL_ENV|(?:NX|npm|pnpm_config)_.*)$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

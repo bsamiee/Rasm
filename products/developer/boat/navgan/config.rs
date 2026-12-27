@@ -1,11 +1,13 @@
 use core::num::NonZero;
 use std::collections::BTreeMap;
-use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use etcetera::HomeDirError;
+use itertools::Itertools as _;
+use nonempty_collections::NEVec;
 use nutype::nutype;
 use rasm_boat::MachineSize;
+use rasm_boat::snapshots::SavedSnapshot;
 use rasm_settings::DocumentError;
 use rasm_worktrees::History;
 use serde::{Deserialize, Serialize};
@@ -14,34 +16,37 @@ use crate::paths::HOME;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const MAX_NAME_LENGTH: usize = 41;
+pub(crate) const NAME_PREFIX: &str = "bp-";
+pub(crate) const MAX_NAME_LENGTH: usize = SavedSnapshot::MAX_NAME_LENGTH - NAME_PREFIX.len();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[nutype(validate(with = named, error = NameError), derive(Debug, Clone, Display, Deserialize))]
+#[nutype(validate(with = named, error = NameError), derive(Debug, Clone, AsRef, Display, Deserialize))]
 pub(crate) struct ProjectName(String);
 
 #[derive(Debug, thiserror::Error)]
 #[error("project name `{_0}` is invalid: use 1 to {MAX_NAME_LENGTH} lowercase letters, digits and hyphens, starting with a letter or digit")]
 pub(crate) struct NameError(String);
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub(crate) struct Config {
-    pub project: Project,
-    #[serde(default)]
+    pub project: Option<Project>,
     pub sandbox: Sandbox,
-    #[serde(default)]
     pub sync: Sync,
-    #[serde(default)]
     pub run: Run,
-    #[serde(default)]
     pub setup: Vec<Step>,
-    #[serde(default)]
     pub ensure: Vec<Step>,
-    #[serde(default)]
     pub service: Vec<ServiceConfig>,
-    #[serde(default)]
     pub base: Base,
+}
+
+impl Config {
+    pub(crate) const fn has_preparation(&self) -> bool { !self.setup.is_empty() || !self.ensure.is_empty() }
+
+    pub(crate) fn uses_base(&self) -> bool { self.base != Base::default() || !self.setup.is_empty() || self.shared_ensure().next().is_some() }
+
+    pub(crate) fn shared_ensure(&self) -> impl Iterator<Item = &Step> { self.ensure.iter().filter(|step| !step.key_checkout) }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -60,6 +65,7 @@ pub(crate) struct Sandbox {
 #[serde(default)]
 pub(crate) struct Sync {
     pub history: History,
+    pub remote: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -76,8 +82,10 @@ pub(crate) struct Run {
 
 impl Run {
     pub(super) fn passes(&self, name: &str) -> bool {
-        !name.starts_with("BOATPARTY")
-            && matches!(name.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z' | b'_', rest @ ..] if rest.iter().all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_'))
+        !name.starts_with("NAVGAN")
+            && !name.starts_with("BOAT_")
+            && name.as_bytes().first().is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+            && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
             && self.pass_env.iter().any(|selector| match selector {
                 EnvironmentSelector::Exact(stated) => name == stated,
                 EnvironmentSelector::Prefix(prefix) => name.starts_with(prefix),
@@ -104,20 +112,21 @@ impl From<String> for EnvironmentSelector {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum Shards {
-    Stated(Vec<Vec<String>>),
-    Counted(Vec<String>),
+    Explicit(Vec<Vec<String>>),
+    Adaptive(Vec<String>),
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub(crate) struct Step {
-    pub name: String,
+    name: String,
     #[serde(default)]
     pub key_files: Vec<String>,
     #[serde(default)]
-    key_checkout: bool,
-    pub check: Option<String>,
-    pub run: String,
-    pub timeout_seconds: Option<NonZero<u32>>,
+    pub key_checkout: bool,
+    check: Option<String>,
+    run: String,
+    #[serde(default = "step_timeout")]
+    timeout_seconds: NonZero<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -127,7 +136,7 @@ pub(crate) struct ServiceConfig {
     pub check: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub(crate) struct Base {
     pub max_age_hours: Option<u64>,
@@ -143,28 +152,33 @@ pub(crate) enum SettingsError {
     NoHome(#[from] HomeDirError),
     #[error(transparent)]
     Document(#[from] DocumentError),
-    #[error("[account] machine `{machine}` cannot join the project name")]
-    Machine { machine: String, source: NameError },
+    #[error("{}", .0.iter().format("\n"))]
+    Layers(NEVec<DocumentError>),
+    #[error(transparent)]
+    Name(#[from] NameError),
 }
 
 impl From<&SettingsError> for &'static str {
     fn from(value: &SettingsError) -> Self {
+        let io_kind = |error: &DocumentError| match error {
+            DocumentError::File(source) | DocumentError::Write { source, .. } => Some(source.kind()),
+            DocumentError::Parse { .. } | DocumentError::Decode { .. } | DocumentError::Encode { .. } => None,
+        };
         match value {
-            SettingsError::Document(DocumentError::File(source)) if source.kind() != ErrorKind::NotFound => "io",
-            SettingsError::Document(DocumentError::Write { .. }) => "io",
-            SettingsError::RelativeHome(_)
-            | SettingsError::NoHome(_)
-            | SettingsError::Machine { .. }
-            | SettingsError::Document(DocumentError::File(_) | DocumentError::Parse { .. } | DocumentError::Decode { .. } | DocumentError::Encode { .. }) => "config",
+            SettingsError::Document(error) => io_kind(error),
+            SettingsError::Layers(errors) => errors.iter().find_map(io_kind),
+            SettingsError::RelativeHome(_) | SettingsError::NoHome(_) | SettingsError::Name(_) => None,
         }
+        .map_or("config", |_| "io")
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const fn step_timeout() -> NonZero<u32> { const { NonZero::new(600).unwrap() } }
+
 fn named(name: &str) -> Result<(), NameError> {
-    match name.as_bytes() {
-        [b'a'..=b'z' | b'0'..=b'9', rest @ ..] if rest.len() < MAX_NAME_LENGTH && rest.iter().all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-')) => Ok(()),
-        _ => Err(NameError(name.to_owned())),
-    }
+    (name.len() <= MAX_NAME_LENGTH && name.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric) && name.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'))
+        .then_some(())
+        .ok_or_else(|| NameError(name.to_owned()))
 }

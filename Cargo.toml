@@ -44,7 +44,7 @@ blocking        = "1.7.0"
 futures         = "0.3.34"
 futures-channel = "0.3.34"
 futures-core    = "0.3.34" # Defines futures types
-tokio           = "1.55.0"
+tokio           = "1.55.1"
 tokio-stream    = "0.1.19"
 tokio-util      = "0.7.20"
 

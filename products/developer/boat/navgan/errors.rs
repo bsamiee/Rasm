@@ -2,14 +2,13 @@ use core::error::Error;
 use core::fmt;
 use std::error::Report;
 
-use rasm_boat::ProviderError;
+use rasm_boat::{ConnectionError, ProviderError};
 use rasm_worktrees::GitError;
 use serde::Serialize;
 
 use crate::commands::CommandError;
 use crate::config::SettingsError;
 use crate::pool::PoolError;
-use crate::provider::ConnectionError;
 use crate::state::StateError;
 use crate::transport::TransferError;
 

@@ -3,7 +3,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
-use rasm_files::{Publication, read_optional, write_atomic};
+use rasm_files::{Publication, optional, write_atomic};
 use rasm_processes::capture;
 use tempfile::TempDir;
 
@@ -26,7 +26,7 @@ pub enum KeyError {
 pub fn ed25519(private: &Path, label: &str, limit: Duration) -> Result<String, KeyError> {
     let public = private.with_added_extension("pub");
     let unread = |source| KeyError::Read { path: public.clone(), source };
-    let bytes = match read_optional(&public).map_err(unread)? {
+    let bytes = match optional(fs_err::read(&public)).map_err(unread)? {
         Some(bytes) => bytes,
         None => {
             (fs_err::exists(private)? || !generate(private, &public, label, limit)?)

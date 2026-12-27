@@ -19,14 +19,9 @@ use crate::{output, sync, system};
 
 pub(super) fn idle_ttl(settings: &Settings, starts_refused: bool) -> Option<u64> { settings.idle_seconds().filter(|_| !starts_refused) }
 
-pub(super) fn stop_time(sandbox: &Sandbox, ttl_seconds: u64, now: u64) -> AutoStop {
-    let at_ms = sandbox.auto_stop_at.map_or_else(|| now.saturating_add(ttl_seconds.saturating_mul(1000)), system::milliseconds);
-    AutoStop { at_ms, ttl_seconds }
-}
-
 pub(crate) fn set_ttl(provider: &Client, store: &Store, id: &str, ttl_seconds: Option<u64>, extend_only: bool) -> Result<Sandbox, ProviderError> {
     provider.set_auto_stop(id, ttl_seconds.into(), extend_only).inspect(|sandbox| {
-        let stop = sandbox.auto_stop_at.map(system::milliseconds).map(|at_ms| AutoStop { at_ms, ttl_seconds: ttl_seconds.unwrap_or_else(|| at_ms.saturating_sub(system::now_ms()) / 1000) });
+        let stop = sandbox.auto_stop_at.map(AutoStop::observed);
         store.member(id, |member| member.auto_stop = stop).map_or_else(|error| output::note(format_args!("could not record the stop time of {id}: {error}")), drop);
     })
 }
@@ -44,7 +39,7 @@ pub(crate) fn finish(pool: &Pool<'_>, key: &str, change: impl FnOnce(&mut Member
         member.leases.retain(|lease| lease.pid != std::process::id());
         member.drop_dead_leases();
         change(member);
-        Ok::<_, PoolError>(supply::is_due(state, &pool.project, system::now_ms()))
+        Ok::<_, PoolError>(supply::is_due(state, pool, system::now_ms()))
     })?;
     due.then(|| supply::request(&pool.store, &pool.project));
     Ok(())
@@ -94,11 +89,11 @@ pub(crate) fn set_started(store: &Store, key: &str, started: bool) -> Result<(),
 
 fn own(member: &mut Member) -> Result<&mut Lease, PoolError> { member.leases.iter_mut().find(|lease| lease.pid == std::process::id()).ok_or(PoolError::NoLease) }
 
-pub(crate) fn cancel_orphaned_runs(store: &Store, held: &Member, host: &Host, project: &str) -> Result<usize, AppError> {
+pub(crate) fn cancel_orphaned_runs(store: &Store, held: &Member, host: &Host<'_>) -> Result<usize, AppError> {
     let id = held.id.as_deref().ok_or(PoolError::NoLease)?;
     let nonces = (!held.orphaned_runs.is_empty()).then(|| store.member(id, |member| mem::take(&mut member.orphaned_runs))).transpose()?.flatten().unwrap_or_default();
     nonces.iter().for_each(|nonce| {
-        sync::invoke(host, &["cancel-run", project, &format!("nonce={nonce}")].map(str::to_owned), None, Duration::from_mins(1))
+        sync::invoke(host, &["cancel-run".to_owned(), format!("nonce={nonce}")], None, Duration::from_mins(1))
             .map_or_else(|error| output::note(format_args!("could not cancel the orphaned command: {error}")), drop)
     });
     Ok(nonces.len())

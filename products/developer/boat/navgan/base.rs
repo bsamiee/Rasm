@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_with::{DisplayFromStr, serde_as};
 
 use crate::config;
-use crate::project::{DEFINITION, Definition, Workspace};
+use crate::project::{Definition, Workspace};
 use crate::runner::{REMOTE_HOME, REMOTE_STATE_DIR};
 use crate::state::{BasePin, Member, Role};
 use crate::sync::MirrorState;
@@ -92,7 +92,7 @@ impl BaseRecord {
         let distance = self.recipe.as_ref().map_or(Ok(None), ahead)?;
         Ok(distance.filter(|&count| count > 0).map(|count| {
             let commit = self.commit.to_hex_with_len(12);
-            format!("this checkout is {count} behind commit {commit}, where the base {} was saved, and its {DEFINITION} states other steps than that base holds", self.snapshot)
+            format!("this checkout is {count} behind commit {commit}, where the base {} was saved, and its preparation settings differ", self.snapshot)
         }))
     }
 }

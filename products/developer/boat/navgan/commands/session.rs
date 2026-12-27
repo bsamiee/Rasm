@@ -34,7 +34,7 @@ impl<'context> Connection<'context> {
         let start = taken.member.start.as_ref().filter(|start| start.at + start.starting_ms + start.connecting_ms >= opened).cloned();
         let held = DropGuard::new(Self { pool, want, lease, taken, start }, |connection| connection.finish(|_| {}));
         let Taken { member, target, .. } = &held.taken;
-        let orphans = lease::cancel_orphaned_runs(&pool.store, member, &pool.host(target, member, None, None), &pool.project.name)?;
+        let orphans = lease::cancel_orphaned_runs(&pool.store, member, &pool.host(target, member, None))?;
         (orphans > 0).then(|| output::note(format_args!("cancelled a run on {} whose client was gone", member.name)));
         Ok(DropGuard::dismiss(held))
     }
@@ -52,9 +52,8 @@ impl<'context> Connection<'context> {
         Ok(())
     }
 
-    pub(super) fn request<'run>(&'run self, snapshot: &'run Snapshot<'run>) -> sync::MirrorRequest<'run> {
-        let project = &self.pool.project;
-        sync::MirrorRequest { project: &project.name, snapshot, history: project.config.sync.history, held: &self.taken.member.sync }
+    pub(super) const fn request<'run>(&'run self, snapshot: &'run Snapshot<'run>) -> sync::MirrorRequest<'run> {
+        sync::MirrorRequest { project: &self.pool.project, snapshot, held: &self.taken.member.sync }
     }
 
     pub(super) fn finish(mut self, change: impl FnOnce(&mut Member)) {
@@ -79,17 +78,18 @@ pub(super) fn with_session<T>(
     let label = label.to_string();
     let connection = Connection::open(pool, want, Lease::new(LeaseKind::Session, &label).beside_others())?;
     let outcome = crate::signals::install().map(|interrupts| {
-        let finished = (!pool.project.config.setup.is_empty()).then(|| set_up(&connection, &label)).transpose().and_then(|_| work(&connection, &interrupts));
+        let config = &pool.project.config;
+        let spec = (!config.setup.is_empty()).then(|| Spec::new(config)).flatten();
+        let finished = spec.as_ref().map(|spec| set_up(&connection, &label, spec)).transpose().and_then(|_| work(&connection, &interrupts));
         (interrupts, finished)
     });
     connection.finish(|_| {});
     outcome.map(|(interrupts, finished)| (interrupts.exit_status(), finished)).map_err(Into::into)
 }
 
-fn set_up(Connection { pool, taken, .. }: &Connection<'_>, label: &str) -> Result<(), AppError> {
-    let spec = Spec::new(&pool.project);
-    let args = ["setup".to_owned(), pool.project.name.clone(), format!("spec={}", spec.hash)];
-    let ran = sync::invoke(&pool.host(&taken.target, &taken.member, Some(spec), None), &args, None, Duration::MAX)?;
+fn set_up(Connection { pool, taken, .. }: &Connection<'_>, label: &str, spec: &Spec) -> Result<(), AppError> {
+    let args = ["setup".to_owned(), format!("spec={}", spec.hash)];
+    let ran = sync::invoke(&pool.host(&taken.target, &taken.member, Some(spec)), &args, None, Duration::MAX)?;
     io::stderr().lock().write_all(&ran.stderr).map_err(crate::transport::TransferError::io("writing setup output"))?;
     Ok(ran.status.success().ok_or_else(|| CommandError::SetupFailed { member: taken.member.name.clone(), status: ran.status, label: label.to_owned() })?)
 }

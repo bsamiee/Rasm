@@ -52,7 +52,7 @@ describe('a call handed back to the system of its caller', () => {
         workspace
             .install(import.meta.resolve('nx/package.json'), import.meta.resolve('@rasm/nx/package.json'), import.meta.resolve('@rasm/nx-workspace/package.json'))
             .write({ 'package.json': '{ "name": "repo", "private": true }', 'nx.json': Formatter.formatJson({ plugins: ['@rasm/nx-workspace', './systems.mjs'] }), 'systems.mjs': systems, 'hand-back': '', ...projects });
-        await workspace.run(execPath, [NX, ...call], { env: { CALLER_PLATFORM: ELSEWHERE, BOATPARTY_HAND_BACK: commands, NX_ISOLATE_PLUGINS: 'false' } });
+        await workspace.run(execPath, [NX, ...call], { env: { CALLER_PLATFORM: ELSEWHERE, NAVGAN_HAND_BACK: commands, NX_ISOLATE_PLUGINS: 'false' } });
 
         workspace.commands({ npm: 'exit 0', nx: `exec '${execPath}' '${NX}' "$@" --graph=stdout` });
         const { stdout } = await workspace.run('sh', [commands], { env: { NX_ISOLATE_PLUGINS: 'false', PATH: process.env['PATH'] } });
@@ -83,7 +83,7 @@ describe('a call handed back to the system of its caller', () => {
                 calls: '',
                 ...projects,
             });
-        await workspace.run(execPath, [NX, 'run', 'far:check'], { env: { CALLER_PLATFORM: ELSEWHERE, BOATPARTY_HAND_BACK: commands, NX_ISOLATE_PLUGINS: 'false' } });
+        await workspace.run(execPath, [NX, 'run', 'far:check'], { env: { CALLER_PLATFORM: ELSEWHERE, NAVGAN_HAND_BACK: commands, NX_ISOLATE_PLUGINS: 'false' } });
 
         workspace.commands({ pnpm: `echo "$*" >> calls; [ "$1" = install ] || exit ${current ? 0 : 1}`, nx: 'echo ran' });
         const { stdout } = await workspace.run('sh', [commands], { env: { PATH: process.env['PATH'] } });
@@ -99,7 +99,7 @@ describe('a run that leaves targets to another system', () => {
 
     it.for([
         { project: 'pair.both', reached: 'no machine', env: {} },
-        { project: 'pair.both', reached: 'a machine its caller hands the targets on to', env: { CALLER_PLATFORM: process.platform, REMOTE_PLATFORMS: ELSEWHERE, BOATPARTY_HAND_BACK: 'hand-back' } },
+        { project: 'pair.both', reached: 'a machine its caller hands the targets on to', env: { CALLER_PLATFORM: process.platform, REMOTE_PLATFORMS: ELSEWHERE, NAVGAN_HAND_BACK: 'hand-back' } },
         { project: 'both', reached: 'no machine', env: {} },
     ])('ends a check of $project with its unchecked targets, with $reached of their system in reach', { concurrent: true }, async ({ project, env }, { workspace }) => {
         workspace.install(...packages).write(files);
@@ -127,7 +127,7 @@ describe('a run that leaves targets to another system', () => {
         { machine: 'ran them', status: 0, last: 'ran on the other machine' },
     ])('ends a call handed on to a machine that $machine with $last', { concurrent: true }, async ({ status, last }, { workspace }) => {
         workspace.install(...packages).write(files);
-        await workspace.run(execPath, [NX, 'check', 'pair.both'], { env: { NX_ISOLATE_PLUGINS: 'false', CALLER_PLATFORM: process.platform, REMOTE_PLATFORMS: ELSEWHERE, BOATPARTY_HAND_BACK: 'hand-back' } });
+        await workspace.run(execPath, [NX, 'check', 'pair.both'], { env: { NX_ISOLATE_PLUGINS: 'false', CALLER_PLATFORM: process.platform, REMOTE_PLATFORMS: ELSEWHERE, NAVGAN_HAND_BACK: 'hand-back' } });
 
         workspace.commands({ 'run-on': `echo 'ran on the other machine'; exit ${status}` });
         const { stdout } = await workspace.run('sh', ['hand-back'], { env: { PATH: process.env['PATH'] } });
@@ -137,7 +137,7 @@ describe('a run that leaves targets to another system', () => {
 
     it('sends each target of a project in one call, and runs every call before it ends with the status of a failed one', { concurrent: true }, async ({ workspace }) => {
         workspace.install(...packages).write(files);
-        await workspace.run(execPath, [NX, 'run-many', '-t', 'check', '-p', 'far,pair.both'], { env: { NX_ISOLATE_PLUGINS: 'false', CALLER_PLATFORM: process.platform, REMOTE_PLATFORMS: ELSEWHERE, BOATPARTY_HAND_BACK: 'hand-back' } });
+        await workspace.run(execPath, [NX, 'run-many', '-t', 'check', '-p', 'far,pair.both'], { env: { NX_ISOLATE_PLUGINS: 'false', CALLER_PLATFORM: process.platform, REMOTE_PLATFORMS: ELSEWHERE, NAVGAN_HAND_BACK: 'hand-back' } });
 
         workspace.commands({ 'run-on': `shift 2; echo "$*"; case "$*" in *far*) exit 3 ;; esac` });
         const { stdout } = await workspace.run('sh', ['-c', 'sh hand-back; echo "status $?"'], { env: { PATH: process.env['PATH'] } });

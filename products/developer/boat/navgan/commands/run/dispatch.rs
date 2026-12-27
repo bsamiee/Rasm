@@ -109,7 +109,7 @@ impl Sink for Watch<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn drive(run: &mut Run<'_>, spec: &Spec, credentials: &RunCredentials, connection: &mut Connection<'_>) -> Result<Ran, AppError> {
+pub(super) fn drive(run: &mut Run<'_>, spec: Option<&Spec>, credentials: &RunCredentials, connection: &mut Connection<'_>) -> Result<Ran, AppError> {
     let interrupts = signals::install()?;
     let probe = ServiceMonitor::new(&interrupts, run.serve.as_ref());
     run.lapped(|phases| &mut phases.load);
@@ -173,7 +173,7 @@ pub(super) fn drive(run: &mut Run<'_>, spec: &Spec, credentials: &RunCredentials
 fn dispatch(
     run: &mut Run<'_>,
     snapshot: &Snapshot<'_>,
-    spec: &Spec,
+    spec: Option<&Spec>,
     credentials: &RunCredentials,
     connection: &Connection<'_>,
     probe: &ServiceMonitor<'_>,
@@ -181,10 +181,6 @@ fn dispatch(
     let Taken { member, target, .. } = &connection.taken;
     run.serve.as_ref().map(|serve| lease::serve(&connection.pool.store, target.alias(), serve.service())).transpose()?;
     fetch::send(target, &run.record.caller.paths)?;
-    let dedicated = run.serve.as_mut().map(|serve| {
-        serve.reserved.clear();
-        serve.bindings().cloned().collect()
-    });
 
     let request = connection.request(snapshot);
     let id = target.alias();
@@ -199,13 +195,14 @@ fn dispatch(
             }
         },
     };
-    let mode = match &run.serve {
-        Some(serve) => RunMode::Serve { ready_port: serve.ready_port, desktop: serve.desktop },
-        None => RunMode::Run { caller: run.record.caller.clone(), reconnect: Some(Reconnect { repair: &repair, window: RECONNECT_FOR }) },
-    };
-    let input = RunInput { command: &run.record.call.command, credentials, workspace: run.record.call.workspace.as_deref(), mode };
-    let mut watch = Watch { stream: &mut run.stream, launched: &mut run.launched, connection, serve: run.serve.as_ref(), probe, seen: Progress::default() };
-    let mirrored = sync::run_command(&connection.pool.host(target, member, Some(spec.clone()), dedicated), &request, &input, &mut watch, probe);
+    let serve = run.serve.as_mut().map(|serve| -> &ServeArgs {
+        serve.reserved.clear();
+        serve
+    });
+    let mode = serve.map_or(RunMode::Run { reconnect: Some(Reconnect { repair: &repair, window: RECONNECT_FOR }) }, RunMode::Serve);
+    let input = RunInput { caller: &run.record.caller, command: &run.record.call.command, credentials, workspace: run.record.call.workspace.as_deref(), mode };
+    let mut watch = Watch { stream: &mut run.stream, launched: &mut run.launched, connection, serve, probe, seen: Progress::default() };
+    let mirrored = sync::run_command(&connection.pool.host(target, member, spec), &request, &input, &mut watch, probe);
     let mut seen = watch.seen;
     seen.listening.iter().for_each(|&port| forward(target, ForwardAction::Cancel, port).unwrap_or_else(|error| run.stream.note(format_args!("could not close the forward: {error}"))));
 

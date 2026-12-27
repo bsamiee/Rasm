@@ -15,10 +15,10 @@ use super::build::build;
 use crate::base::{BaseRecord, Recipe, max_age};
 use crate::errors::{AppError, Failure};
 use crate::pool::lease::detach;
-use crate::pool::{LABEL_ROLE, Pool, PoolError, stale_start, supply};
+use crate::pool::{LABEL_ROLE, LABEL_SNAPSHOT, Pool, PoolError, stale_start, supply};
 use crate::runs::rfc3339;
 use crate::state::{ProjectState, Refresh, Role};
-use crate::sync::{DEFAULT_BRANCHES, DEFAULT_REMOTE};
+use crate::sync::DEFAULT_BRANCHES;
 use crate::transport::TransferError;
 use crate::{Context, output, system};
 
@@ -57,22 +57,23 @@ impl Progress {
 pub(in crate::commands) fn start(pool: &Pool<'_>) -> Result<(), AppError> {
     let state = pool.store.load()?;
     let now = system::now_ms();
-    let active = state.requesting(pool.project.config.sandbox.environment.as_deref(), now) > 0 || supply::active(&state, &pool.project, now).contains(pool.workspace.key().as_str());
-    (active && due(pool)?.is_some()).then(|| detach(["base", &pool.project.name]));
+    let active = state.requesting(&pool.requirements, now) > 0 || supply::active(&state, &pool.project, now).contains(pool.workspace.key().as_str());
+    (active && due(pool, &state, now)?.is_some()).then(|| detach(["base", &pool.project.name]));
     Ok(())
 }
 
-fn due(pool: &Pool<'_>) -> Result<Option<Recipe>, AppError> {
+fn due(pool: &Pool<'_>, state: &ProjectState, now: u64) -> Result<Option<Recipe>, AppError> {
     let worktree = &pool.workspace.worktree;
-    let candidate = (!pool.store.load()?.has_no_start(system::now_ms())).then(|| worktree.default_branch(DEFAULT_REMOTE, DEFAULT_BRANCHES)).transpose()?.flatten();
-    candidate.map_or(Ok(None), |(head, _)| (head == pool.workspace.head()? && worktree.tracked_matches(head)?).then(|| due_at_head(pool, head)).transpose().map(Option::flatten))
+    let candidate =
+        pool.project.remote.as_ref().filter(|_| pool.project.config.uses_base() && !state.has_no_start(now)).map(|remote| worktree.default_branch_tip(remote, DEFAULT_BRANCHES)).transpose()?.flatten();
+    candidate.map_or(Ok(None), |head| (head == pool.workspace.head()? && worktree.tracked_matches(head)?).then(|| due_at_head(pool, head)).transpose().map(Option::flatten))
 }
 
 fn due_at_head(pool: &Pool<'_>, head: ObjectId) -> Result<Option<Recipe>, AppError> {
     let worktree = &pool.workspace.worktree;
     let name = pool.project.base_name();
     let wanted = Recipe { digest: pool.project.base_digest(worktree, head)?, head };
-    let saved = pool.provider.saved_snapshot(&name)?;
+    let saved = pool.provider.saved_snapshot(name)?;
     let ProjectState { base: built, refresh, .. } = pool.store.load()?;
     let current_base = saved.as_ref().map(|saved| BaseRecord::of(built.clone(), &pool.provider, saved)).transpose()?.flatten();
     (current_base != built).then(|| pool.store.update(|project| project.base.clone_from(&current_base))).transpose()?;
@@ -90,7 +91,7 @@ fn due_at_head(pool: &Pool<'_>, head: ObjectId) -> Result<Option<Recipe>, AppErr
         Some(Refresh::Failed { at, .. }) => Timestamp::from_millisecond(at.cast_signed()).ok(),
         Some(Refresh::Running { .. }) | None => None,
     };
-    match (!later && wanted.is_due(saved.as_ref(), recipe, failed, max_age(&pool.project.config.base), Timestamp::now())).then(|| active_builder(pool, &name)).transpose()? {
+    match (!later && wanted.is_due(saved.as_ref(), recipe, failed, max_age(&pool.project.config.base), Timestamp::now())).then(|| active_builder(pool, name)).transpose()? {
         Some(None) => Ok(Some(wanted)),
         Some(Some(builder)) => {
             output::note(format_args!("{} builds a base now, so {name} waits for the next look", builder.name.as_deref().unwrap_or(&builder.id)));
@@ -101,21 +102,22 @@ fn due_at_head(pool: &Pool<'_>, head: ObjectId) -> Result<Option<Recipe>, AppErr
 }
 
 fn active_builder(pool: &Pool<'_>, name: &str) -> Result<Option<Sandbox>, rasm_boat::ProviderError> {
-    let role = Role::Builder.into_str();
-    let prefix = format!("{name}-");
     let in_progress = |sandbox: &Sandbox, now| match sandbox.state {
         SandboxState::Running => true,
         SandboxState::Starting => !stale_start(sandbox, now),
         SandboxState::Stopping | SandboxState::Stopped | SandboxState::Error | SandboxState::Cancelled => false,
     };
     let now = system::now_ms();
-    pool.provider.sandboxes([(LABEL_ROLE, role)], Some(&prefix)).process_results(|mut sandboxes| sandboxes.find(|sandbox| in_progress(sandbox, now)))
+    pool.provider
+        .sandboxes([(LABEL_ROLE, Role::Builder.into_str()), (LABEL_SNAPSHOT, name)], None)
+        .filter_ok(Sandbox::owned)
+        .process_results(|mut sandboxes| sandboxes.find(|sandbox| in_progress(sandbox, now)))
 }
 
 pub(crate) fn run(ctx: &Context, project: &str) -> Result<u8, AppError> {
     let pool = Pool::open(ctx)?;
     let lock = (pool.project.name == project).then(|| pool.store.try_lock(&super::lock_name(project))).transpose()?.flatten();
-    let stale = lock.as_ref().map(|_| due(&pool)).transpose()?.flatten();
+    let stale = lock.as_ref().map(|_| due(&pool, &pool.store.load()?, system::now_ms())).transpose()?.flatten();
     stale.map_or(Ok(0), |recipe| {
         let record = |refresh| pool.store.update(|pool| pool.refresh = refresh);
         record(Some(Refresh::Running { pid: process::id(), at: system::now_ms() }))?;

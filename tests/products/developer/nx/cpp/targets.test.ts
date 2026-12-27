@@ -87,7 +87,7 @@ describe('install', () => {
             const commands = join(workspace.root, '.cache/hand-back');
             workspace.write({ '.cache/hand-back': '' });
             vi.stubEnv('CALLER_PLATFORM', handed ? process.platform : undefined);
-            vi.stubEnv('BOATPARTY_HAND_BACK', handed ? commands : undefined);
+            vi.stubEnv('NAVGAN_HAND_BACK', handed ? commands : undefined);
             await projects.reduce(async (earlier, project) => {
                 await earlier;
                 await workspace.execute(installExecutor, { graph, project, target: 'install' });

@@ -15,4 +15,4 @@ pub use errors::GitError;
 pub use pack::{History, Pack};
 pub use patch::{Patch, PatchOutcome};
 pub use snapshot::Snapshot;
-pub use worktree::{TreeChanges, Worktree};
+pub use worktree::{Remote, TreeChanges, Worktree};

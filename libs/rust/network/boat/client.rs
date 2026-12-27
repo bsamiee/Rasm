@@ -1,6 +1,8 @@
 use core::convert::identity;
 use core::iter;
 use core::num::NonZero;
+use std::env;
+use std::ffi::OsStr;
 use std::sync::Arc;
 
 use itertools::Itertools as _;
@@ -19,6 +21,8 @@ use crate::{CreateSandbox, ErrorKind, ProviderError, Sandbox};
 // --- [VALUES] --------------------------------------------------------------------------
 
 pub const ENDPOINT: &str = "https://boat.dev/api/v1";
+const API_KEY_ENV: &str = "BOAT_API_KEY";
+const API_URL_ENV: &str = "BOAT_API_URL";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -35,6 +39,18 @@ pub struct Client {
 pub struct SandboxClient {
     pub client: Client,
     pub id: String,
+}
+
+#[derive(Debug, thiserror::Error, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
+pub enum ConnectionError {
+    #[error("{API_KEY_ENV} holds no Boat API key")]
+    Credentials,
+    #[error("{API_URL_ENV} must hold a UTF-8 URL")]
+    #[strum(serialize = "invalid_request")]
+    EndpointEncoding,
+    #[error("{API_URL_ENV} must hold a valid URL")]
+    InvalidRequest(#[from] url::ParseError),
 }
 
 #[derive(Deserialize)]
@@ -54,6 +70,13 @@ struct Listing {
 impl Client {
     #[must_use]
     pub const fn new(http: reqwest::blocking::Client, endpoint: Url, key: Arc<str>) -> Self { Self { http, endpoint, key, organization: None } }
+
+    pub fn from_env(http: reqwest::blocking::Client) -> Result<Self, ConnectionError> {
+        let key = env::var_os(API_KEY_ENV).as_deref().and_then(OsStr::to_str).filter(|key| !key.is_empty()).map(Arc::from).ok_or(ConnectionError::Credentials)?;
+        let endpoint = env::var_os(API_URL_ENV);
+        let endpoint = endpoint.as_deref().map(|url| url.to_str().ok_or(ConnectionError::EndpointEncoding)).transpose()?.unwrap_or(ENDPOINT).parse()?;
+        Ok(Self::new(http, endpoint, key))
+    }
 
     #[must_use]
     pub fn in_organization(self, id: impl Into<Arc<str>>) -> Self { Self { organization: Some(id.into()), ..self } }
@@ -76,7 +99,7 @@ impl Client {
         let labels = labels.into_iter().map(|(key, value)| ("label", format!("{key}={value}"))).collect_vec();
         let pages = iter::repeat(()).scan(Some(None::<String>), move |next, ()| {
             let cursor = next.take()?;
-            let query = [("cursor", cursor.as_deref()), ("namePrefix", prefix)];
+            let query = [("cursor", cursor.as_deref()), ("namePrefix", prefix), ("include", Some("environmentId"))];
             let advance = |info: PageInfo| info.next_cursor.filter(|value| !value.is_empty() && Some(value) != cursor.as_ref()).ok_or(ErrorKind::InvalidResponse);
             let page = self.request(Method::GET, &["sandboxes"], |request| request.query(&labels).query(&query));
             Some(page.and_then(|Listing { sandboxes, page_info }| {
@@ -87,7 +110,7 @@ impl Client {
         pages.flatten_ok()
     }
 
-    pub fn require(&self, id: &str) -> Result<Sandbox, ProviderError> { self.request(Method::GET, &["sandboxes", id], identity).map(payload!(sandbox)) }
+    pub fn require(&self, id: &str) -> Result<Sandbox, ProviderError> { self.request(Method::GET, &["sandboxes", id], |request| request.query(&[("include", "environmentId")])).map(payload!(sandbox)) }
 
     pub fn get(&self, id: &str) -> Result<Option<Sandbox>, ProviderError> { found(self.require(id)) }
 

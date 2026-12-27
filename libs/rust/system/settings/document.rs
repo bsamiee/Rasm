@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use annotate_snippets::{AnnotationKind, Element, Level, Renderer, Snippet};
-use rasm_files::{Publication, read_text_optional, write_atomic};
+use rasm_files::{Publication, optional, write_atomic};
 use serde_core::de::DeserializeOwned;
 use serde_core::{Deserialize, Serialize};
 use toml::de::{DeTable, Deserializer};
@@ -22,9 +22,16 @@ pub struct Document {
 impl Document {
     pub fn read(path: PathBuf) -> io::Result<Self> { fs_err::read_to_string(&path).map(|text| Self { path, text: text.into() }) }
 
+    pub fn read_optional(path: &Path) -> io::Result<Option<Self>> { optional(Self::read(path.to_owned())) }
+
+    pub fn from_bytes(path: PathBuf, bytes: Vec<u8>) -> io::Result<Self> {
+        let text = String::from_utf8(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        Ok(Self { path, text: text.into() })
+    }
+
     pub fn load<T>(path: &Path) -> Result<Option<T>, DocumentError>
     where T: DeserializeOwned {
-        read_text_optional(path)?.map(|text| Self { path: path.to_owned(), text: text.into() }.decode()).transpose()
+        Self::read_optional(path)?.map(|document| document.decode()).transpose()
     }
 
     pub fn load_or_create<T>(path: &Path, initial: impl FnOnce() -> T) -> Result<T, DocumentError>

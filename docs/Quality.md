@@ -241,7 +241,7 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 - `uv-lock-scripts` syncs each selected script once with `--locked` before `mypy` and `refurb`. `ty` reads the frozen lock
 - `depends` orders fixers alone, as a check-only step waits for each fixer of its files without it
 - Group steps by the packages they use in `web` and `python`. Ogden sends only the groups missing their tools to a sandbox in one command
-- Macs, sandbox workers and calls with `BOATPARTY=1` run the selected steps locally. Use `dev-setup` before a Mac checkout's first run
+- Macs, sandbox workers and calls with `NAVGAN=1` run the selected steps locally. Use `dev-setup` before a Mac checkout's first run
 - Before Oxlint, hk sends the selected paths to [Nx](Nx.md#05-code_generation) with `nx affected -t typegen --stdin`
 - State a test under `condition`, which waits for a selected file, as `step_condition` starts its process in every run
 - Name in `types` or a Git list what a stock step looks at (`symlink`, `git.staged_files`), as it otherwise starts for every file

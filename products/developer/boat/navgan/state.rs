@@ -1,13 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
+use itertools::Itertools as _;
+use jiff::Timestamp;
+use rasm_boat::MachineSize;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::base::BaseRecord;
+use crate::config::NAME_PREFIX;
 use crate::pool::OVERLOADED_PERCENT;
 use crate::pool::starts::LimitsCache;
+use crate::project::Definition;
 use crate::provider::ObservedEnvironment;
 use crate::sync::MirrorState;
 use crate::system;
@@ -23,9 +28,8 @@ mod store;
 pub(crate) struct ProjectState {
     pub(crate) members: Vec<Member>,
     pub(crate) environment_versions: BTreeMap<String, u64>,
-    pub(crate) waiting: BTreeMap<u32, u64>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) waiting_workspaces: BTreeMap<u32, String>,
+    pub(crate) requests: BTreeMap<u32, Request>,
     pub(crate) refusal: Option<Refusal>,
     pub(crate) starts_free_at: Option<u64>,
     pub(crate) base: Option<BaseRecord>,
@@ -43,16 +47,30 @@ impl ProjectState {
 
     pub(crate) fn pool(&self) -> impl Iterator<Item = &Member> { self.members.iter().filter(|member| member.role == Role::Pool) }
 
-    pub(crate) fn waiting(&self, environment: Option<&str>, now: u64) -> usize { self.demand_after(environment, now, None) }
+    pub(crate) fn live_requests(&self) -> impl Iterator<Item = &Request> {
+        let mut live = system::liveness();
+        self.requests.iter().filter_map(move |(&pid, request)| live(pid, request.at).then_some(request))
+    }
 
-    pub(crate) fn requesting(&self, environment: Option<&str>, now: u64) -> usize { self.demand_after(environment, now, self.refusal.as_ref().map(|refusal| refusal.at)) }
+    pub(crate) fn waiting(&self, requirements: &Requirements, now: u64) -> usize { self.uncovered(requirements, now, self.live_requests()) }
 
-    fn demand_after(&self, environment: Option<&str>, now: u64, refused_at: Option<u64>) -> usize {
-        let mut runs_since = system::liveness();
-        let requests = self.waiting.iter().filter(|&(&pid, &since)| Some(since) > refused_at && runs_since(pid, since)).map(|(pid, _)| self.waiting_workspaces.get(pid)).collect::<Vec<_>>();
-        let owners = requests.iter().flatten().collect::<BTreeSet<_>>();
-        let covered = owners.into_iter().filter_map(|workspace| self.working_member(workspace, None)).filter(|member| member.is_usable(now) && !member.is_occupied() && member.serves(environment));
-        requests.len() - covered.count()
+    pub(crate) fn requesting(&self, requirements: &Requirements, now: u64) -> usize {
+        let refused_at = self.refusal_for(requirements).map(|refusal| refusal.at);
+        self.uncovered(requirements, now, self.live_requests().filter(|request| Some(request.at) > refused_at))
+    }
+
+    pub(crate) fn uncovered<'request>(&self, requirements: &Requirements, now: u64, requests: impl Iterator<Item = &'request Request>) -> usize {
+        let covered = |workspace: &str| self.working_member(workspace, None).is_some_and(|member| member.is_usable(now) && !member.is_occupied(workspace, false) && member.serves(requirements));
+        requests
+            .filter(|request| &request.requirements == requirements)
+            .counts_by(|request| request.workspace.as_deref())
+            .into_iter()
+            .map(|(workspace, count)| count - usize::from(workspace.is_some_and(covered)))
+            .sum()
+    }
+
+    pub(crate) fn refusal_for(&self, requirements: &Requirements) -> Option<&Refusal> {
+        self.refusal.as_ref().filter(|refusal| refusal.requirements.as_ref().is_none_or(|failed| failed == requirements))
     }
 
     pub(crate) fn has_no_start(&self, now: u64) -> bool { self.starts_free_at.is_some_and(|at| at > now) }
@@ -79,10 +97,27 @@ impl ProjectState {
     pub(crate) fn add(&mut self, name: String, role: Role, now: u64) -> &mut Member { self.members.push_mut(Member { name, role, created_at: now, ..Member::default() }) }
 
     pub(crate) fn vacancies(&self, project: &str, count: usize) -> Vec<String> {
-        let prefix = format!("bp-{project}-");
+        let prefix = format!("{NAME_PREFIX}{project}-");
         let used: BTreeSet<_> = self.members.iter().map(|member| member.name.as_str()).collect();
         (1_usize..).map(|index| format!("{prefix}{index}")).filter(|name| !used.contains(name.as_str())).take(count).collect()
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Requirements {
+    size: MachineSize,
+    environment: Option<String>,
+}
+
+impl From<&Definition> for Requirements {
+    fn from(value: &Definition) -> Self { Self { size: value.settings.machine, environment: value.config.sandbox.environment.clone() } }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Request {
+    pub(crate) at: u64,
+    pub(crate) workspace: Option<String>,
+    pub(crate) requirements: Requirements,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +144,8 @@ pub(crate) enum Role {
 #[serde(default)]
 pub(crate) struct Member {
     pub(crate) environment: Option<ObservedEnvironment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) size: Option<MachineSize>,
     pub(crate) id: Option<String>,
     pub(crate) create_key: Creation,
     pub(crate) name: String,
@@ -161,7 +198,10 @@ impl Member {
 
     pub(crate) fn busy(&self) -> bool { self.live_leases().next().is_some() || self.claimed().is_some() }
 
-    pub(crate) fn is_occupied(&self) -> bool { self.live_leases().any(|lease| !lease.shared && lease.pid != std::process::id()) }
+    pub(crate) fn is_occupied(&self, workspace: &str, shared: bool) -> bool {
+        let pid = std::process::id();
+        self.live_leases().any(|lease| lease.workspace.as_deref().or(self.affinity.as_deref()) != Some(workspace) || (!shared && !lease.shared && lease.pid != pid))
+    }
 
     pub(crate) fn is_usable(&self, now: u64) -> bool {
         self.id.is_some() && self.broken.is_none() && !self.deleting() && self.claimed().is_none() && (self.auto_stop.is_none_or(|stop| stop.at_ms > now) || self.live_leases().next().is_some())
@@ -173,9 +213,14 @@ impl Member {
 
     pub(crate) fn is_idle(&self, now: u64) -> bool { self.running(now) && self.broken.is_none() && !self.deleting() && !self.busy() }
 
-    pub(crate) fn is_ready_spare(&self, now: u64) -> bool { self.is_unowned() && self.is_idle(now) }
-
-    pub(crate) fn serves(&self, environment: Option<&str>) -> bool { self.environment.as_ref().is_none_or(|pin| pin.matches(environment, None)) }
+    pub(crate) fn serves(&self, requirements: &Requirements) -> bool {
+        let pending = self.bringing_up.as_ref().and_then(|claim| claim.requirements.as_ref());
+        self.size.or_else(|| pending.map(|required| required.size)).is_none_or(|size| size == requirements.size)
+            && self
+                .environment
+                .as_ref()
+                .map_or_else(|| pending.is_none_or(|required| required.environment == requirements.environment), |actual| actual.matches(requirements.environment.as_deref(), None))
+    }
 
     pub(crate) fn drop_dead_leases(&mut self) {
         let mut runs_since = system::liveness();
@@ -193,7 +238,10 @@ impl Member {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct AutoStop {
     pub(crate) at_ms: u64,
-    pub(crate) ttl_seconds: u64,
+}
+
+impl AutoStop {
+    pub(crate) fn observed(deadline: Timestamp) -> Self { Self { at_ms: system::milliseconds(deadline) } }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,6 +268,8 @@ pub(crate) enum Refresh {
 pub(crate) struct Refusal {
     pub(crate) at: u64,
     pub(crate) message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) requirements: Option<Requirements>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -313,10 +363,12 @@ pub(crate) struct BringingUp {
     pub(crate) started_at: u64,
     pub(crate) step: Step,
     pub(crate) since: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) requirements: Option<Requirements>,
 }
 
 impl BringingUp {
-    pub(crate) fn new(step: Step, now: u64) -> Self { Self { pid: std::process::id(), started_at: now, step, since: now } }
+    pub(crate) fn new(step: Step, now: u64) -> Self { Self { pid: std::process::id(), started_at: now, step, since: now, requirements: None } }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

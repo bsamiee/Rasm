@@ -16,51 +16,76 @@ use crate::errors::{AppError, Failure};
 use crate::project::Definition;
 use crate::provider::ObservedEnvironment;
 use crate::runs::{self, Removal, Supplied};
-use crate::state::{AutoStop, BringingUp, Creation, Member, ProjectState, Refusal, Role, StateError, Step, Store};
+use crate::state::{AutoStop, BringingUp, Creation, Member, ProjectState, Refusal, Request, Requirements, Role, StateError, Step, Store};
 use crate::{output, system, telemetry};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Default)]
 struct Plan {
-    launch: Vec<Member>,
+    launch: usize,
     renew: Vec<String>,
-    discard: Vec<(Member, Removal)>,
+    discard: Vec<String>,
     ttl: Option<u64>,
+}
+
+struct Capacity<'state> {
+    idle: Vec<(&'state Member, bool)>,
+    incoming: Vec<(&'state Member, Step)>,
+    ready: usize,
+    live: usize,
+}
+
+impl<'state> Capacity<'state> {
+    fn scan(state: &'state ProjectState, requirements: &Requirements, running: impl Fn(&Member) -> bool) -> Self {
+        let live = state
+            .pool()
+            .filter_map(|member| {
+                let claim = member.claimed();
+                let leased = member.live_leases().next().is_some();
+                (claim.is_some() || leased || running(member)).then_some((member, claim, leased))
+            })
+            .collect_vec();
+        let (idle, incoming): (Vec<_>, Vec<_>) = live
+            .iter()
+            .filter(|(member, _, leased)| !*leased && member.broken.is_none() && !member.deleting())
+            .filter_map(|&(member, claim, _)| {
+                let unowned = member.is_unowned();
+                match claim {
+                    Some(claim) => (unowned && member.serves(requirements)).then_some(Either::Right((member, claim.step))),
+                    None => Some(Either::Left((member, unowned))),
+                }
+            })
+            .partition_map(core::convert::identity);
+        let ready = idle.iter().filter(|&&(member, unowned)| unowned && member.serves(requirements)).count();
+        Self { idle, incoming, ready, live: live.len() }
+    }
+
+    fn current(state: &'state ProjectState, requirements: &Requirements, now: u64) -> Self { Self::scan(state, requirements, |member| member.running(now)) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn incoming(member: &Member, environment: Option<&str>) -> bool {
-    member.claimed().is_some_and(|claim| claim.step != Step::Deleting) && member.broken.is_none() && member.is_unowned() && member.serves(environment) && member.live_leases().next().is_none()
+pub(super) fn available(state: &ProjectState, requirements: &Requirements, now: u64) -> usize {
+    let capacity = Capacity::current(state, requirements, now);
+    capacity.ready + capacity.incoming.len()
 }
 
-pub(super) fn available(state: &ProjectState, project: &Definition, now: u64) -> usize {
-    let environment = project.config.sandbox.environment.as_deref();
-    state.pool().filter(|member| incoming(member, environment) || member.is_ready_spare(now) && member.serves(environment)).count()
+pub(super) fn deficit(state: &ProjectState, requirements: &Requirements, now: u64) -> usize { state.waiting(requirements, now).saturating_sub(Capacity::current(state, requirements, now).ready) }
+
+pub(super) fn awaited(state: &ProjectState, requirements: &Requirements, now: u64) -> bool {
+    let capacity = Capacity::current(state, requirements, now);
+    let connecting = capacity.incoming.iter().filter(|(_, step)| *step == Step::Connecting).count();
+    state.waiting(requirements, now) > capacity.ready + connecting
 }
 
-pub(super) fn deficit(state: &ProjectState, project: &Definition, now: u64) -> usize {
-    let environment = project.config.sandbox.environment.as_deref();
-    let ready = state.pool().filter(|member| member.is_ready_spare(now) && member.serves(environment)).count();
-    state.waiting(environment, now).saturating_sub(ready)
-}
-
-pub(super) fn awaited(state: &ProjectState, project: &Definition, now: u64) -> bool {
-    let environment = project.config.sandbox.environment.as_deref();
-    let connecting = state.pool().filter(|member| member.bringing_up.as_ref().is_some_and(|claim| claim.step == Step::Connecting) && incoming(member, environment));
-    deficit(state, project, now) > connecting.count()
-}
-
-pub(super) fn needed(state: &ProjectState, project: &Definition, member: &Member, now: u64) -> bool {
-    let environment = project.config.sandbox.environment.as_deref();
-    !state.has_no_start(now)
-        && state
-            .pool()
-            .filter(|candidate| incoming(candidate, environment))
-            .sorted_by_key(|candidate| candidate.id.is_none())
-            .take(deficit(state, project, now))
-            .any(|candidate| candidate.id.is_none() && candidate.create_key == member.create_key)
+pub(super) fn needed(state: &ProjectState, requirements: &Requirements, member: &Member, now: u64) -> bool {
+    !state.has_no_start(now) && {
+        let capacity = Capacity::current(state, requirements, now);
+        let pending = capacity.incoming.iter().map(|(candidate, _)| *candidate);
+        let arrived = pending.clone().filter(|candidate| candidate.id.is_some()).count();
+        let slots = state.waiting(requirements, now).saturating_sub(capacity.ready + arrived);
+        pending.filter(|candidate| candidate.id.is_none()).take(slots).any(|candidate| candidate.create_key == member.create_key)
+    }
 }
 
 pub(crate) fn active<'state>(state: &'state ProjectState, project: &Definition, now: u64) -> BTreeSet<&'state str> {
@@ -72,67 +97,50 @@ pub(crate) fn active<'state>(state: &'state ProjectState, project: &Definition, 
         .collect()
 }
 
-fn useful(member: &Member, owners: &BTreeSet<&str>, environment: Option<&str>) -> bool {
-    member.commands > 0 && member.last_workspace.as_deref().is_some_and(|owner| owners.contains(owner)) && member.serves(environment)
+pub(super) fn is_due(state: &ProjectState, pool: &Pool<'_>, now: u64) -> bool {
+    let plan = plan(state, pool, None, now);
+    plan.launch > 0 || !plan.renew.is_empty() || !plan.discard.is_empty()
 }
 
-pub(super) fn is_due(state: &ProjectState, project: &Definition, now: u64) -> bool {
+fn plan(state: &ProjectState, pool: &Pool<'_>, listed: Option<&BTreeMap<&str, &Sandbox>>, now: u64) -> Plan {
+    let Pool { project, requirements, .. } = pool;
     let limited = state.has_no_start(now);
     let ttl = lease::idle_ttl(&project.settings, limited);
-    let idle = || state.pool().filter(|member| member.is_idle(now));
-    idle().any(|member| member.auto_stop.is_some() != ttl.is_some())
-        || (!limited && {
-            let waiting = state.waiting(project.config.sandbox.environment.as_deref(), now);
-            let free = idle().filter(|member| member.is_unowned()).count();
-            state.requesting(project.config.sandbox.environment.as_deref(), now) > available(state, project, now)
-                || free > waiting && {
-                    let owners = active(state, project, now);
-                    let useful = idle().filter(|member| member.is_unowned() && useful(member, &owners, project.config.sandbox.environment.as_deref())).count();
-                    free - waiting > useful.min(project.settings.spares as usize)
-                }
-        })
-}
-
-fn plan(state: &mut ProjectState, project: &Definition, listed: &BTreeMap<&str, &Sandbox>, now: u64) -> Plan {
-    let waiting = state.waiting(project.config.sandbox.environment.as_deref(), now);
-    let limited = state.has_no_start(now);
-    let ttl = lease::idle_ttl(&project.settings, limited);
-    let environment = project.config.sandbox.environment.as_deref();
+    let observed_running = |member: &Member| member.id.as_deref().and_then(|id| listed?.get(id)).is_some_and(|sandbox| sandbox.owned() && sandbox.state == SandboxState::Running);
+    let can_discard = |member: &Member| listed.is_none() || observed_running(member);
+    let capacity = Capacity::scan(state, requirements, |member| member.running(now) || observed_running(member));
+    let requests = state.live_requests().collect_vec();
+    let waiting = state.uncovered(requirements, now, requests.iter().copied());
+    let refusal = state.refusal_for(requirements);
+    let admitted = |request: &&Request| !limited && refusal.is_none_or(|refusal| request.at > refusal.at);
+    let requesting = state.uncovered(requirements, now, requests.iter().copied().filter(admitted));
+    let ready = capacity.ready.min(waiting);
+    let missing = requesting.saturating_sub(capacity.incoming.len() + ready);
+    let headroom = (project.settings.max_sandboxes as usize).saturating_sub(capacity.live);
+    let launch = missing.min(headroom);
     let owners = active(state, project, now);
-    let running = |member: &Member| member.id.as_deref().and_then(|id| listed.get(id)).is_some_and(|sandbox| sandbox.state == SandboxState::Running);
-    let free = state.pool().filter(|member| !member.busy() && !member.deleting() && member.broken.is_none() && (member.running(now) || running(member)));
-    let (owned, spares): (Vec<_>, Vec<_>) = free.partition(|member| !member.is_unowned());
-    let useful = |member: &Member| useful(member, &owners, environment);
-    let serves = |member: &Member| limited || member.serves(environment);
-    let ranked = spares.into_iter().sorted_by_cached_key(|member| Reverse((serves(member), useful(member), member.last_used_at))).collect_vec();
-    let ready = ranked.iter().take_while(|member| serves(member)).count().min(waiting);
-    let spare = ranked[ready..].iter().take_while(|member| serves(member) && useful(member)).take(project.settings.spares as usize).count();
-    let (kept, surplus) = ranked.split_at(match state.starts_free_at {
-        Some(until) if until > now => ranked.len(),
-        _ => ready + spare,
-    });
-    let renew = iter::chain(owned, kept.iter().copied()).filter(|member| member.auto_stop.is_some() != ttl.is_some() || !member.running(now)).filter_map(|member| member.id.clone()).collect();
-    let surplus = surplus.iter().filter(|member| running(member)).filter_map(|member| member.id.clone()).collect_vec();
-    let live = state.pool().filter(|member| member.busy() || member.running(now) || running(member)).count();
-    let incoming = state.pool().filter(|member| incoming(member, environment)).count();
-    let missing = state.requesting(environment, now).saturating_sub(incoming + ready);
-    let headroom = (project.settings.max_sandboxes as usize).saturating_sub(live);
-    let names = (!limited).then(|| state.vacancies(&project.name, missing.min(headroom))).into_iter().flatten();
-    let launch = names
-        .map(|name| {
-            let member = state.add(name, Role::Pool, now);
-            member.bringing_up = Some(BringingUp::new(Step::Checking, now));
-            member.clone()
+    let useful = |member: &Member| member.commands > 0 && member.last_workspace.as_deref().is_some_and(|owner| owners.contains(owner));
+    let serves = |member: &Member| member.serves(requirements);
+    let elsewhere = |member: &Member| requests.iter().any(|request| &request.requirements != requirements && member.serves(&request.requirements));
+    let (retained, candidates): (Vec<_>, Vec<_>) = capacity.idle.into_iter().partition(|&(member, unowned)| !unowned || (!serves(member) && elsewhere(member)));
+    let candidates = candidates.into_iter().map(|(member, _)| member);
+    let ranked = candidates.sorted_by_cached_key(|member| Reverse((serves(member), useful(member), member.last_used_at))).collect_vec();
+    let spare = ranked[ready..].iter().enumerate().take_while(|&(index, member)| limited || index < project.settings.spares as usize && serves(member) && useful(member)).count();
+    let (kept, surplus) = ranked.split_at(ready + spare);
+    let surplus = surplus.iter().filter(|member| can_discard(member)).filter_map(|member| member.id.clone()).collect_vec();
+    let replacements = missing.saturating_sub(headroom + surplus.len());
+    let obsolete = |member: &Member| {
+        let mut owned = requests.iter().copied().filter(|request| request.workspace.as_deref() == member.affinity.as_deref());
+        !serves(member) && can_discard(member) && owned.clone().filter(admitted).any(|request| &request.requirements == requirements) && !owned.any(|request| member.serves(&request.requirements))
+    };
+    let retiring: BTreeSet<_> = retained.iter().filter(|(member, unowned)| !unowned && obsolete(member)).filter_map(|(member, _)| member.id.as_deref()).take(replacements).collect();
+    let renew = iter::chain(retained.iter().map(|(member, _)| *member), kept.iter().copied())
+        .filter_map(|member| {
+            let id = member.id.as_ref()?;
+            (!retiring.contains(id.as_str()) && (member.auto_stop.is_some() != ttl.is_some() || !member.running(now))).then(|| id.clone())
         })
         .collect();
-    let discard = surplus
-        .into_iter()
-        .filter_map(|id| {
-            let member = state.find_mut(&id)?;
-            member.bringing_up = Some(BringingUp::new(Step::Deleting, now));
-            Some((member.clone(), Removal::Unneeded))
-        })
-        .collect();
+    let discard = iter::chain(surplus, retiring.into_iter().map(str::to_owned)).collect();
     Plan { launch, renew, discard, ttl }
 }
 
@@ -148,15 +156,17 @@ pub(crate) fn request(store: &Store, project: &Definition) {
 
 fn swept(pool: &Pool<'_>, state: &mut ProjectState, listed: &BTreeMap<&str, &Sandbox>, now: u64) -> Vec<(Member, Removal)> {
     let found = |member: &Member| member.id.as_deref().and_then(|id| listed.get(id));
-    state.members.retain(|member| member.busy() || member.id.is_some() && (found(member).is_some() || now.saturating_sub(member.created_at) <= millis(Duration::from_mins(2))));
+    state
+        .members
+        .retain(|member| member.busy() || member.id.is_some() && found(member).map_or_else(|| now.saturating_sub(member.created_at) <= millis(Duration::from_mins(2)), |sandbox| sandbox.owned()));
     let (known, pending): (BTreeSet<_>, BTreeSet<_>) = state.members.iter().partition_map(|member| match &member.id {
         Some(id) => Either::Left(id.as_str()),
         None => Either::Right(member.name.as_str()),
     });
     let is_known = |sandbox: &Sandbox| known.contains(sandbox.id.as_str()) || sandbox.name.as_deref().is_some_and(|name| pending.contains(name));
-    let candidates = listed.values().copied().filter(|sandbox| !is_known(sandbox)).collect_vec();
+    let candidates = listed.values().copied().filter(|sandbox| sandbox.owned() && !is_known(sandbox)).collect_vec();
     let history = (!candidates.is_empty())
-        .then(|| runs::past(pool.paths, &pool.project.name, |entry| candidates.iter().any(|sandbox| entry.ran_on(&sandbox.id) || entry.removed(&sandbox.id))))
+        .then(|| runs::past(pool.paths, &pool.project.name, |entry| candidates.iter().any(|sandbox| entry.ran_on(&sandbox.id) || entry.removed(&sandbox.id)).then_some(entry)))
         .transpose()
         .unwrap_or_else(|error| {
             output::note(format_args!("could not recover run history for {}: {error}", pool.project.name));
@@ -167,13 +177,14 @@ fn swept(pool: &Pool<'_>, state: &mut ProjectState, listed: &BTreeMap<&str, &San
         let ran = records.into_iter().flatten().filter(|entry| entry.ran_on(&sandbox.id));
         Member {
             environment: Some(ObservedEnvironment::from(sandbox)),
+            size: sandbox.size,
             id: Some(sandbox.id.clone()),
             create_key: Creation::Existing(sandbox.id.clone()),
             name: sandbox.name.clone().unwrap_or_else(|| sandbox.id.clone()),
             last_workspace: ran.clone().find_map(|entry| entry.workspace.clone()),
             created_at: sandbox.created_at.map_or(now, system::milliseconds),
             commands: ran.count(),
-            auto_stop: sandbox.auto_stop_at.map(system::milliseconds).map(|at_ms| AutoStop { at_ms, ttl_seconds: at_ms.saturating_sub(now) / 1000 }),
+            auto_stop: sandbox.auto_stop_at.map(AutoStop::observed),
             ..Member::default()
         }
     };
@@ -193,6 +204,7 @@ fn swept(pool: &Pool<'_>, state: &mut ProjectState, listed: &BTreeMap<&str, &San
     }));
     discarded.extend(state.members.iter_mut().filter(|member| !member.busy()).filter_map(|member| {
         let sandbox = found(member)?;
+        member.size = sandbox.size.or(member.size);
         let reason = match sandbox.state {
             SandboxState::Starting if stale_start(sandbox, now) => Some(Removal::StartFailed),
             SandboxState::Stopped | SandboxState::Error | SandboxState::Cancelled => Some(Removal::Stopped),
@@ -211,7 +223,7 @@ fn swept(pool: &Pool<'_>, state: &mut ProjectState, listed: &BTreeMap<&str, &San
 pub(crate) fn replenish(pool: &Pool<'_>, lock: File) -> Result<(), AppError> {
     let listed = wait::retry(|| pool.provider.sandboxes([(LABEL_PROJECT, pool.project.name.as_str())], None).collect::<Result<Vec<_>, _>>());
     let by_id = listed.iter().flatten().map(|sandbox| (sandbox.id.as_str(), sandbox)).collect();
-    let (spent, Plan { launch, renew, discard, ttl }) = pool.store.update(|state| {
+    let (launch, renew, discard, ttl) = pool.store.update(|state| {
         let now = system::now_ms();
         let spent = match &listed {
             Ok(_) => swept(pool, state, &by_id, now),
@@ -220,7 +232,26 @@ pub(crate) fn replenish(pool: &Pool<'_>, lock: File) -> Result<(), AppError> {
                 Vec::new()
             }
         };
-        (spent, plan(state, &pool.project, &by_id, now))
+        let Plan { launch, renew, discard, ttl } = plan(state, pool, Some(&by_id), now);
+        let launch = state
+            .vacancies(&pool.project.name, launch)
+            .into_iter()
+            .map(|name| {
+                let member = state.add(name, Role::Pool, now);
+                member.bringing_up = Some(BringingUp { requirements: Some(pool.requirements.clone()), ..BringingUp::new(Step::Checking, now) });
+                member.clone()
+            })
+            .collect_vec();
+        let discard = iter::chain(
+            spent,
+            discard.into_iter().filter_map(|id| {
+                let member = state.find_mut(&id)?;
+                member.bringing_up = Some(BringingUp::new(Step::Deleting, now));
+                Some((member.clone(), Removal::Unneeded))
+            }),
+        )
+        .collect_vec();
+        (launch, renew, discard, ttl)
     })?;
     drop(lock);
     let runtime = Handle::current();
@@ -239,7 +270,7 @@ pub(crate) fn replenish(pool: &Pool<'_>, lock: File) -> Result<(), AppError> {
             scope.spawn(|| launch_one(member));
         });
         renew.iter().map(String::as_str).for_each(renew_one);
-        iter::chain(spent, discard).for_each(retire);
+        discard.into_iter().for_each(retire);
     });
     Ok(())
 }
@@ -254,14 +285,14 @@ fn start(pool: &Pool<'_>, member: &Member) -> Result<(), AppError> {
         let now = system::now_ms();
         let reason = match error.as_ref() {
             Some(message) => {
-                (!spent).then(|| state.refusal = Some(Refusal { at: now, message: message.clone() }));
+                (!spent).then(|| state.refusal = Some(Refusal { at: now, message: message.clone(), requirements: Some(pool.requirements.clone()) }));
                 Some(Removal::StartFailed)
             }
-            None => (matches!(brought, Ok(None)) || deficit(state, &pool.project, now) == 0).then_some(Removal::Unneeded),
+            None => (matches!(brought, Ok(None)) || deficit(state, &pool.requirements, now) == 0).then_some(Removal::Unneeded),
         };
         let held = state.claim_mut(&member.create_key).ok_or(PoolError::NoLease)?;
         held.bringing_up = reason.map(|_| BringingUp::new(Step::Deleting, now));
-        Ok::<_, PoolError>((held.clone(), reason, state.limits_cache.as_ref().and_then(|limits| limits.starts.day)))
+        Ok::<_, PoolError>((held.clone(), reason, state.limits_cache.as_ref().and_then(|limits| limits.starts?.day)))
     })?;
     let elapsed = began.elapsed();
     let appended = (held.id.is_some() || error.is_some()).then(|| {

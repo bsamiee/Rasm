@@ -45,15 +45,15 @@ impl Setup {
         command
             .current_dir(&self.repo)
             .envs([
-                ("BOATPARTY_BOAT_API_KEY", "boat_test_key"),
-                ("BOATPARTY_BOAT_API_URL", &self.boat.url),
-                ("BOATPARTY_POLL_MS", "10"),
-                ("BOATPARTY_RUNNER_HYDRATING", "0"),
-                ("BOATPARTY_RUNNER_BOOT_ID", "fixture"),
+                ("BOAT_API_KEY", "boat_test_key"),
+                ("BOAT_API_URL", &self.boat.url),
+                ("NAVGAN_POLL_MS", "10"),
+                ("NAVGAN_RUNNER_HYDRATING", "0"),
+                ("NAVGAN_RUNNER_BOOT_ID", "fixture"),
                 ("OTEL_SDK_DISABLED", "true"),
             ])
             .envs(
-                [("BOATPARTY_HOME", "engine"), ("BOATPARTY_CONTROL_DIR", "control"), ("SANDBOX", "sandbox"), ("BOATPARTY_RUNNER_CGROUP_ROOT", "cgroups"), ("CALLS", "calls")]
+                [("NAVGAN_HOME", "engine"), ("NAVGAN_CONTROL_DIR", "control"), ("SANDBOX", "sandbox"), ("NAVGAN_RUNNER_CGROUP_ROOT", "cgroups"), ("CALLS", "calls")]
                     .map(|(name, path)| (name, self.scratch.path(path))),
             );
         Ok(command)

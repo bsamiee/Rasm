@@ -1,6 +1,7 @@
 use core::fmt::Display;
 use core::{mem, str};
 use std::borrow::Cow;
+use std::error::Report;
 use std::io;
 use std::path::Path;
 
@@ -10,14 +11,27 @@ use serde::Serialize;
 
 use crate::errors::AppError;
 use crate::output::{self, Document};
+use crate::runs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Serialize)]
 struct Frame<T> {
-    r#type: &'static str,
+    r#type: FrameKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shard: Option<&'static str>,
     #[serde(flatten)]
     body: T,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum FrameKind {
+    Stdout,
+    Stderr,
+    Event,
+    Result,
+    Shard,
 }
 
 #[derive(Serialize)]
@@ -35,14 +49,14 @@ struct Notification<'event> {
 }
 
 struct Pipe {
-    kind: &'static str,
+    kind: FrameKind,
     held: Vec<u8>,
     utf8: Option<Utf8Chunks>,
     line_open: bool,
 }
 
 impl Pipe {
-    fn new(kind: &'static str, json: bool) -> Self { Self { kind, held: Vec::new(), utf8: json.then(Utf8Chunks::new), line_open: false } }
+    fn new(kind: FrameKind, json: bool) -> Self { Self { kind, held: Vec::new(), utf8: json.then(Utf8Chunks::new), line_open: false } }
 
     fn write(&mut self, roots: Option<&(BytePattern, Vec<u8>)>, to: impl io::Write, bytes: &[u8], last: bool) {
         let text = roots.map_or(Cow::Borrowed(bytes), |(remote, local)| {
@@ -69,7 +83,7 @@ pub(crate) struct Stream {
 }
 
 impl Stream {
-    pub(crate) fn new(json: bool) -> Self { Self { json, roots: None, stdout: Pipe::new("stdout", json), stderr: Pipe::new("stderr", json) } }
+    pub(crate) fn new(json: bool) -> Self { Self { json, roots: None, stdout: Pipe::new(FrameKind::Stdout, json), stderr: Pipe::new(FrameKind::Stderr, json) } }
 
     pub(crate) fn relocate(&mut self, remote: &str, local: &Path) {
         let local = local.as_os_str().as_encoded_bytes();
@@ -81,7 +95,7 @@ impl Stream {
         output::note(message);
     }
 
-    pub(crate) fn ready(&self, urls: &[String]) { self.json.then(|| frame("event", Notification { event: "ready", urls: Some(urls) })); }
+    pub(crate) fn ready(&self, urls: &[String]) { self.json.then(|| frame(FrameKind::Event, Notification { event: "ready", urls: Some(urls) })); }
 
     pub(crate) fn result(&mut self, document: impl Serialize) { self.end(Ok(document)); }
 
@@ -96,19 +110,19 @@ impl Stream {
     where T: Serialize {
         self.close();
         outcome.as_ref().err().into_iter().for_each(|error| self.note(format_args!("error: {error}")));
-        self.json.then(|| frame("result", Document::of(outcome)));
+        self.json.then(|| frame(FrameKind::Result, Document::of(outcome)));
     }
 
     pub(crate) fn stdout(&mut self, bytes: &[u8]) { self.stdout.write(self.roots.as_ref(), io::stdout(), bytes, false); }
 
     pub(crate) fn stderr(&mut self, bytes: &[u8]) { self.stderr.write(self.roots.as_ref(), io::stderr(), bytes, false); }
 
-    pub(crate) fn event(&self, event: impl Display) { self.json.then(|| frame("event", Notification { event: &event.to_string(), urls: None })); }
+    pub(crate) fn event(&self, event: impl Display) { self.json.then(|| frame(FrameKind::Event, Notification { event: &event.to_string(), urls: None })); }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn chunk(kind: &'static str, bytes: &[u8]) {
+fn chunk(kind: FrameKind, bytes: &[u8]) {
     match str::from_utf8(bytes) {
         Ok("") => {}
         Ok(text) => frame(kind, Chunk::Data(text)),
@@ -116,8 +130,16 @@ fn chunk(kind: &'static str, bytes: &[u8]) {
     }
 }
 
-pub(crate) fn frame(r#type: &'static str, body: impl Serialize) {
-    match serde_json::to_vec(&Frame { r#type, body }) {
+pub(crate) fn frame(kind: FrameKind, body: impl Serialize) {
+    let shard = runs::shard().unwrap_or_else(|error| {
+        tracing::debug!(error = %Report::new(&error), "cannot include the shard identifier");
+        None
+    });
+    let r#type = match kind {
+        FrameKind::Result => shard.map_or(FrameKind::Result, |_| FrameKind::Shard),
+        FrameKind::Stdout | FrameKind::Stderr | FrameKind::Event | FrameKind::Shard => kind,
+    };
+    match serde_json::to_vec(&Frame { r#type, shard, body }) {
         Ok(mut line) => {
             line.push(b'\n');
             write(io::stdout().lock(), &line);

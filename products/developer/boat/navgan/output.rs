@@ -9,7 +9,7 @@ use tokio::time::Instant;
 
 use crate::errors::AppError;
 use crate::state::Member;
-use crate::stream;
+use crate::stream::{self, FrameKind};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ impl Output {
 
     pub(crate) fn error(self, error: &AppError) {
         match self {
-            Self::Frames => stream::frame("result", Document::<()>::of(Err(error))),
+            Self::Frames => stream::frame(FrameKind::Result, Document::<()>::of(Err(error))),
             Self::Json => print(&Document::<()>::of(Err(error))),
             Self::Text => {}
         }

@@ -296,7 +296,14 @@ impl ProviderError {
     pub(super) fn is_indeterminate(&self) -> bool { [ErrorKind::Server, ErrorKind::InvalidResponse].contains(self.kind()) || matches!(self, Self::Http { kind: ErrorKind::Transport, .. }) }
 
     #[must_use]
-    pub fn is_unallocated(&self) -> bool { self.refusal().is_some_and(|refusal| refusal.kind == ErrorKind::AtCapacity) }
+    pub fn retry_create<Key>(&self, key: Key, next_key: impl FnOnce() -> Key) -> Option<Key> {
+        let refusal = self.refusal().map(|refusal| &refusal.kind);
+        let replay = || {
+            let pending = refusal == Some(&ErrorKind::Busy { reason: BusyReason::IdempotencyInProgress });
+            (pending || self.is_transient() || matches!(self, Self::Decode(_))).then_some(key)
+        };
+        (refusal == Some(&ErrorKind::AtCapacity)).then(next_key).or_else(replay)
+    }
 
     #[must_use]
     pub fn is_missing(&self) -> bool { self.refusal().is_some_and(|refusal| refusal.status == StatusCode::NOT_FOUND) }

@@ -1,9 +1,9 @@
 use core::future::ready;
-use core::num::ParseIntError;
 use core::pin::pin;
 use core::time::Duration;
 use std::error::Report;
 use std::fs::File;
+use std::process::Command;
 use std::{env, io};
 
 use bytes::Bytes;
@@ -35,9 +35,10 @@ pub(crate) struct Timing {
     pub steps: Duration,
 }
 
-#[derive(Debug, Clone, PartialEq, strum::Display)]
+#[derive(Debug, Clone, PartialEq, derive_more::IsVariant, strum::Display)]
 #[strum(serialize_all = "kebab-case")]
 pub(crate) enum Event {
+    #[is_variant]
     Synced,
     Launching(String),
     Timing {
@@ -49,6 +50,7 @@ pub(crate) enum Event {
         seconds: f64,
         why: Option<String>,
     },
+    #[is_variant]
     Started,
     Ready,
     #[strum(to_string = "listening {0}")]
@@ -61,34 +63,6 @@ pub(crate) enum Event {
     Reattached,
     #[strum(to_string = "{0}")]
     Other(String),
-}
-
-impl From<String> for Event {
-    fn from(value: String) -> Self {
-        match (value.as_str(), value.split_once(' ')) {
-            ("synced", _) => Self::Synced,
-            ("started", _) => Self::Started,
-            ("ready", _) => Self::Ready,
-            ("no-directory", _) => Self::NoDirectory,
-            (_, Some(("hand-back", line))) => Self::HandBack(line.to_owned()),
-            (_, Some(("failed-step", step))) => Self::FailedStep(step.to_owned()),
-            (_, Some(("listening", port))) if let Ok(port) = port.parse() => Self::Listening(port),
-            (_, Some(("step", fields)))
-                if let Some((name, measured)) = fields.split_once(' ')
-                    && let (seconds, why) = measured.split_once(' ').map_or((measured, None), |(seconds, why)| (seconds, Some(why)))
-                    && let Ok(seconds) = seconds.parse() =>
-                Self::Step { name: name.to_owned(), seconds, why: why.map(str::to_owned) },
-            (_, Some(("timing", fields))) => {
-                let mut fields = fields.splitn(4, ' ');
-                let [blocked, apply, steps] = [(); 3].map(|()| match fields.next().map(|field| field.parse().map(Duration::try_from_secs_f64)) {
-                    Some(Ok(Ok(elapsed))) => elapsed,
-                    Some(Ok(Err(core::time::TryFromFloatSecsError { .. })) | Err(core::num::ParseFloatError { .. })) | None => Duration::ZERO,
-                });
-                Self::Timing { timing: Timing { blocked, apply, steps }, cpu_model: fields.next().map(str::to_owned) }
-            }
-            _ => Self::Other(value),
-        }
-    }
 }
 
 pub(crate) trait Sink {
@@ -136,7 +110,7 @@ pub(super) struct Job {
 }
 
 pub(super) struct Spec<'nonce> {
-    pub args: Vec<String>,
+    pub command: Command,
     pub nonce: &'nonce str,
     pub header: Vec<u8>,
     pub pack: Option<File>,
@@ -157,22 +131,21 @@ impl Exchange {
     pub(super) fn runner_missing(&self) -> bool { self.trailer.is_none() && self.status == Some(EXIT_MISSING) }
 }
 
-pub(super) fn run(host: &Host, spec: Spec<'_>, job: Option<&mut Job>, sink: &mut dyn Sink, cancel: &dyn CancelProbe) -> Result<Exchange, AppError> {
+pub(super) fn run(host: &Host<'_>, spec: Spec<'_>, job: Option<&mut Job>, sink: &mut dyn Sink, cancel: &dyn CancelProbe) -> Result<Exchange, AppError> {
     let (control, controls) = unbounded_channel();
     let mut watch = Watch {
         control: (spec.stdin != Stdin::Closed).then_some(control),
         sync: spec.sync_limit.map(|limit| (Instant::now(), limit)),
-        cleanup: match env::var_os("BOATPARTY_TEST_CLEANUP_SECONDS").as_deref().and_then(std::ffi::OsStr::to_str).map(str::parse) {
-            Some(Ok(seconds)) => Duration::from_secs(seconds).min(CLEANUP_LIMIT),
-            Some(Err(ParseIntError { .. })) | None => CLEANUP_LIMIT,
-        },
+        cleanup: env::var_os("NAVGAN_TEST_CLEANUP_SECONDS")
+            .and_then(|seconds| u64::from_ascii_bytes(seconds.as_encoded_bytes()).inspect_err(|error| tracing::debug!(error = %Report::new(error), "invalid runner cleanup timeout")).ok())
+            .map_or(CLEANUP_LIMIT, |seconds| Duration::from_secs(seconds).min(CLEANUP_LIMIT)),
         job,
         sink,
         cancel,
         ..
     };
     let ended = drive(async {
-        let (group, stdin, stdout, stderr) = Group::piped(host.command(&spec.args).into(), spec.orphan_grace)?;
+        let (group, stdin, stdout, stderr) = Group::piped(spec.command.into(), spec.orphan_grace)?;
         let fed = feed(stdin, spec.header, spec.pack, spec.stdin, controls);
         let output = stream::select(ReaderStream::with_capacity(stdout, FRAME).map_ok(Piece::Stdout), FramedRead::with_capacity(stderr, TrailerFilter::new(spec.nonce), FRAME));
         Ok(group.reap_after(Duration::from_millis(1500), watch.read(output, fed)).await)
@@ -188,7 +161,7 @@ pub(super) fn run(host: &Host, spec: Spec<'_>, job: Option<&mut Job>, sink: &mut
         }
     };
     watch.failure.map(|failure| host.explain_timeout(failure.into())).or_else(|| cancel.failure()).map_or(Ok(()), Err)?;
-    Ok(Exchange { status, trailer: watch.trailer, cancelled: watch.cancelled.is_some(), beside: watch.beside })
+    Ok(Exchange { status, trailer: watch.trailer.and_then(|(_, trailer)| trailer), cancelled: watch.cancelled.is_some(), beside: watch.beside })
 }
 
 async fn feed(mut stdin: ChildStdin, header: Vec<u8>, pack: Option<File>, mode: Stdin, mut controls: UnboundedReceiver<&'static [u8]>) -> io::Result<()> {
@@ -226,12 +199,11 @@ async fn feed(mut stdin: ChildStdin, header: Vec<u8>, pack: Option<File>, mode: 
 }
 
 struct Watch<'run> {
-    trailer: Option<Trailer> = None,
+    trailer: Option<(Instant, Option<Trailer>)> = None,
     control: Option<UnboundedSender<&'static [u8]>>,
     sync: Option<(Instant, Duration)>,
     cleanup: Duration,
     exited: Option<(u8, Instant)> = None,
-    trailed: Option<Instant> = None,
     cancelled: Option<Instant> = None,
     failure: Option<TransferError> = None,
     beside: bool = false,
@@ -245,18 +217,11 @@ impl Watch<'_> {
         let state = (self, pin!(output), pin!(fed.fuse()), interval(TICK), interval(Duration::from_millis(500)));
         let ticks = stream::unfold(state, async |(watch, mut chunks, mut sending, mut tick, mut renewal)| {
             let received = select! {
-                chunk = chunks.next() => match chunk {
-                    Some(Ok(piece)) => {
-                        watch.receive(piece);
-                        Some(Ok(()))
-                    }
-                    Some(Err(error)) => Some(Err(error)),
-                    None => None,
-                },
-                sent = &mut sending => Some(match sent {
-                    Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-                    outcome => outcome,
+                chunk = chunks.next() => chunk.map(|chunk| {
+                    watch.receive(chunk?);
+                    Ok(())
                 }),
+                sent = &mut sending => Some(sent.or_else(|error| (error.kind() == io::ErrorKind::BrokenPipe).then_some(()).ok_or(error))),
                 _ = renewal.tick(), if watch.cancelled.is_none() && watch.job.as_ref().is_some_and(|job| job.armed) => {
                     watch.control(b"H");
                     Some(Ok(()))
@@ -298,42 +263,75 @@ impl Watch<'_> {
                 attached.into_iter().for_each(|job| job.stderr += bytes.len() as u64);
                 self.sink.stderr(&bytes);
             }
-            Piece::Event { text, bytes } => {
+            Piece::Event { payload, bytes } => {
                 attached.into_iter().for_each(|job| job.stderr += bytes as u64);
-                self.event(text);
+                self.event(&payload);
             }
             Piece::Partial(bytes) => {
                 attached.is_none().then(|| self.sink.stderr(&bytes));
             }
             Piece::Trailer(trailer) => {
+                self.sync = None;
                 self.exited = None;
-                self.trailed = Some(Instant::now());
-                self.trailer = trailer;
+                self.trailer = Some((Instant::now(), trailer));
             }
         }
     }
 
-    fn event(&mut self, text: String) {
-        match (text.as_str(), &mut self.job) {
-            (line, _)
-                if let Some(code) = line.strip_prefix("exited ")
-                    && let Ok(code) = code.parse() =>
-                _ = self.exited.get_or_insert((code, Instant::now())),
-            ("beside", _) => self.beside = true,
-            (line, Some(job)) if let Some(boot) = line.strip_prefix("boot ") => job.boot = Some(boot.to_owned()),
-            ("attached", Some(job)) => job.attached = true,
-            ("armed", Some(job)) => {
+    fn event(&mut self, payload: &[u8]) {
+        let decoded = String::from_utf8_lossy(payload);
+        let line = decoded.trim();
+        let (tag, fields) = line.split_once(' ').map_or((line, None), |(tag, rest)| (tag, Some(rest)));
+        let other = || Some(Event::Other(line.to_owned()));
+        let seconds = |text: &str| text.parse::<f64>().inspect_err(|error| tracing::debug!(error = %Report::new(error), tag, "invalid runner measurement")).ok();
+        let published = match (tag, fields, &mut self.job) {
+            ("exited", Some(code), _) => match code.parse() {
+                Ok(code) => {
+                    _ = self.exited.get_or_insert_with(|| (code, Instant::now()));
+                    None
+                }
+                Err(_) => other(),
+            },
+            ("beside", None, _) => {
+                self.beside = true;
+                None
+            }
+            ("boot", Some(boot), Some(job)) => {
+                job.boot = Some(boot.to_owned());
+                None
+            }
+            ("attached", None, Some(job)) => {
+                job.attached = true;
+                None
+            }
+            ("armed", None, Some(job)) => {
                 job.armed = true;
-                self.sync = None;
-                self.sink.event(Event::Synced);
+                Some(Event::Synced)
             }
-            ("synced" | "started", _) => {
-                self.sync = None;
-                (text == "started").then(|| self.control(b""));
-                self.sink.event(text.into());
+            ("synced", None, _) => Some(Event::Synced),
+            ("started", None, _) => Some(Event::Started),
+            ("ready", None, _) => Some(Event::Ready),
+            ("no-directory", None, _) => Some(Event::NoDirectory),
+            ("hand-back", Some(command), _) => Some(Event::HandBack(command.to_owned())),
+            ("failed-step", Some(step), _) => Some(Event::FailedStep(step.to_owned())),
+            ("listening", Some(port), _) => port.parse().inspect_err(|error| tracing::debug!(error = %Report::new(error), "invalid runner listening port")).ok().map(Event::Listening).or_else(other),
+            ("step", Some(fields), _) => {
+                let mut fields = fields.splitn(3, ' ');
+                fields.next().zip(fields.next().and_then(seconds)).map(|(name, seconds)| Event::Step { name: name.to_owned(), seconds, why: fields.next().map(str::to_owned) }).or_else(other)
             }
-            _ => self.sink.event(text.into()),
-        }
+            ("timing", Some(fields), _) => {
+                let mut fields = fields.splitn(4, ' ');
+                let duration = |measured| Duration::try_from_secs_f64(measured).inspect_err(|error| tracing::debug!(error = %Report::new(error), "invalid runner duration")).unwrap_or_default();
+                let [blocked, apply, steps] = core::array::from_fn(|_| fields.next().and_then(seconds).map_or_default(duration));
+                Some(Event::Timing { timing: Timing { blocked, apply, steps }, cpu_model: fields.next().map(str::to_owned) })
+            }
+            _ => other(),
+        };
+        published.into_iter().for_each(|event| {
+            _ = self.sync.take_if(|_| event.is_synced() || event.is_started());
+            event.is_started().then(|| self.control(b""));
+            self.sink.event(event);
+        });
     }
 
     fn cancel(&mut self, at: Instant) {
@@ -349,21 +347,21 @@ impl Watch<'_> {
         let past = |at: Option<Instant>, limit| at.is_some_and(|at| now.duration_since(at) > limit);
         let state = self.cancel.state();
         (state == CancelState::Soft && self.cancelled.is_none()).then(|| self.cancel(now));
-        match self.sync {
-            _ if state == CancelState::Hard => {
+        match (state, self.sync.filter(|&(began, limit)| now.duration_since(began) > limit)) {
+            (CancelState::Hard, _) => {
                 self.cancelled.get_or_insert(now);
                 true
             }
-            Some((began, limit)) if now.duration_since(began) > limit => {
+            (CancelState::None | CancelState::Soft, Some((_, limit))) => {
                 self.failure = Some(TransferError::StepTimeout { step: "sync before command start".to_owned(), limit });
                 true
             }
-            _ => {
+            (CancelState::None | CancelState::Soft, None) => {
                 self.exited.filter(|&(_, at)| self.cancelled.is_none() && now.duration_since(at) >= self.cleanup).into_iter().for_each(|(code, _)| {
                     self.failure = Some(TransferError::Cleanup { code, limit: self.cleanup });
                     self.cancel(now);
                 });
-                past(self.trailed, EXIT_LIMIT) || past(self.cancelled, CANCEL_GRACE)
+                past(self.trailer.as_ref().map(|(at, _)| *at), EXIT_LIMIT) || past(self.cancelled, CANCEL_GRACE)
             }
         }
     }

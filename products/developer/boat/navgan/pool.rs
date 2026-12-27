@@ -17,17 +17,19 @@ use tokio::runtime::Handle;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
+use crate::config::NAME_PREFIX;
 use crate::errors::AppError;
 use crate::paths::Paths;
 use crate::project::{Definition, Workspace};
 use crate::runs::{self, Removal, Removed};
-use crate::state::{BringingUp, Lease, Member, Role, StateError, Step, Store};
+use crate::state::{BringingUp, Lease, Member, Requirements, Role, StateError, Step, Store};
 use crate::{Context, output, provider, system, telemetry, transport};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-pub(crate) const LABEL_PROJECT: &str = "boatparty.project";
-pub(crate) const LABEL_ROLE: &str = "boatparty.use";
+pub(crate) const LABEL_PROJECT: &str = "navgan.project";
+pub(crate) const LABEL_ROLE: &str = "navgan.use";
+pub(crate) const LABEL_SNAPSHOT: &str = "navgan.snapshot";
 const START_LIMIT: Duration = Duration::from_mins(5);
 const DELETION_LIMIT: Duration = Duration::from_mins(5);
 
@@ -53,6 +55,7 @@ pub(crate) struct Pool<'host> {
     pub(crate) store: Store,
     pub(crate) provider: Client,
     pub(crate) project: Definition,
+    pub(crate) requirements: Requirements,
     pub(crate) workspace: Workspace,
 }
 
@@ -64,7 +67,8 @@ impl<'host> Pool<'host> {
 
     pub(crate) fn of(ctx: &'host Context, workspace: Workspace, project: Definition) -> Result<Self, AppError> {
         let store = Store::new(&ctx.paths, &project.name);
-        Ok(Self { paths: &ctx.paths, store, provider: provider::connect()?, project, workspace })
+        let requirements = Requirements::from(&project);
+        Ok(Self { paths: &ctx.paths, store, provider: provider::connect()?, project, requirements, workspace })
     }
 
     pub(crate) fn acquire(&self, want: &Want, lease: Option<&Lease>) -> Result<Taken, PoolError> {
@@ -80,7 +84,7 @@ impl<'host> Pool<'host> {
         }?;
         let member = self.store.update(|pool| {
             let now = system::now_ms();
-            let builder = pool.add(format!("bp-{}-builder", self.project.name), Role::Builder, now);
+            let builder = pool.add(format!("{NAME_PREFIX}{}-builder", self.project.name), Role::Builder, now);
             builder.hold(lease, None, now);
             builder.clone()
         })?;
@@ -162,4 +166,4 @@ fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwra
 
 pub(crate) use acquire::{OVERLOADED_PERCENT, Want, check_idle, release_workspace};
 pub(crate) use errors::PoolError;
-pub(crate) use provision::{BUILDER_ENVIRONMENT, Provisioned, connect};
+pub(crate) use provision::{Provisioned, connect};

@@ -145,7 +145,7 @@ fn transfer(target: &Target, sandbox: Option<&SandboxClient>, source: &str, dest
     let directory = existing(fs_err::metadata(dest)).map_err(inspect())?.filter(Metadata::is_dir);
     let parent = directory.as_ref().map_or_else(|| dest.parent().filter(|parent| parent.components().next().is_some()).unwrap_or_else(|| Path::new(".")), |_| dest);
     existing(fs_err::metadata(parent)).map_err(inspect())?.filter(Metadata::is_dir).ok_or_else(|| CommandError::NoFolder { parent: parent.to_owned() })?;
-    let staging = tempfile::Builder::new().prefix(".boatparty-fetch-").tempdir_in(parent).map_err(TransferError::io("creating the staging folder"))?;
+    let staging = tempfile::Builder::new().prefix(".navgan-fetch-").tempdir_in(parent).map_err(TransferError::io("creating the staging folder"))?;
     let (local_archive, unpacked) = (staging.path().join("archive.tgz"), staging.path().join("entry"));
 
     let archive = format!("{REMOTE_STATE_DIR}/out/fetch-{}.tgz", Uuid::new_v4().simple());

@@ -93,8 +93,8 @@ pub(super) fn copied_back(run: &mut Run<'_>, connection: &Connection<'_>, ran: &
                 _ => None,
             };
             let returned = Patch::new(&connection.pool.workspace.worktree, SERVICE).map_err(AppError::from).and_then(|patch| {
-                let host = connection.pool.host(&connection.taken.target, &connection.taken.member, None, None);
-                let (route, fallback) = sync::fetch_patch(&host, &connection.pool.project.name, ran.mirrored.nonce, *bytes, &patch.file)?;
+                let host = connection.pool.host(&connection.taken.target, &connection.taken.member, None);
+                let (route, fallback) = sync::fetch_patch(&host, ran.mirrored.nonce, *bytes, &patch.file)?;
                 fallback.iter().for_each(|reason| run.stream.note(format_args!("the signed download of the command's changes failed ({reason}); fetched them over SSH instead")));
                 let changes = match (&run.record.commit, &killed) {
                     (None, None) => patch.apply(),

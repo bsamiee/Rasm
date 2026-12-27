@@ -1,7 +1,7 @@
-use std::io::{self, BufWriter, Write as _};
+use std::io::{BufWriter, ErrorKind, Read as _, Write as _};
 use std::path::Path;
 
-use bstr::ByteSlice as _;
+use bstr::{BString, ByteSlice as _};
 use gix::config::tree::Core;
 use gix::{Commit, Repository};
 use gix_actor::SignatureRef;
@@ -17,7 +17,7 @@ use crate::{GitError, Worktree};
 pub struct Snapshot<'tree> {
     pub mut(self) worktree: &'tree Worktree,
     pub mut(self) head: ObjectId,
-    pub mut(self) branch: Option<String>,
+    pub mut(self) branch: Option<BString>,
     pub mut(self) tree: ObjectId,
     pub mut(self) commit: ObjectId,
     added: Vec<u8>,
@@ -49,7 +49,7 @@ impl<'tree> Snapshot<'tree> {
 
 fn exclusions(repo: &Repository, root: &Path) -> Result<[Vec<u8>; 2], GitError> {
     let global = repo.config_snapshot().trusted_path(Core::EXCLUDES_FILE)?.or_else(|| env::xdg_config("ignore", &mut |key| env::var(key).filter(|path| !path.is_empty())));
-    let read = |path: &Path| rasm_files::read_optional(path).map(Option::unwrap_or_default).map_err(GitError::io("reading Git exclusions"));
+    let read = |path: &Path| rasm_files::optional(fs_err::read(path)).map(Option::unwrap_or_default).map_err(GitError::io("reading Git exclusions"));
     Ok([global.map(|path| root.join(path)).as_deref().map(read).transpose()?.unwrap_or_default(), read(&repo.common_dir().join("info/exclude"))?])
 }
 
@@ -57,24 +57,47 @@ fn capture_index(worktree: &Worktree, base: &Commit<'_>) -> Result<(ObjectId, Ve
     let repo = base.repo();
     let scratch = tempfile::tempdir_in(repo.git_dir()).map_err(GitError::io("creating a private Git index directory"))?;
     let index = scratch.path().join("index");
-    let file = fs_err::File::create(&index).map_err(GitError::io("creating the private Git index"))?;
-    let mut target = BufWriter::new(&file);
-    let modified = match gix_index::File::at_or_default(&worktree.index, repo.object_hash(), false, gix_index::decode::Options::default()) {
-        Ok(source) => {
-            source.write_to(&mut target, gix_index::write::Options::default())?;
-            source.timestamp().into()
-        }
-        Err(error) => {
-            error.downcast_any_ref::<gix_index::file::init::OpenError>().is_some_and(|err| err.source.kind() == io::ErrorKind::NotFound).ok_or(error)?;
-            let mut source = fs_err::File::open(&worktree.index).map_err(GitError::io("opening the alternate Git index"))?;
-            io::copy(&mut source, &mut target).and_then(|_| source.metadata()?.modified()).map_err(GitError::io("copying the alternate Git index"))?
-        }
-    };
-    target.flush().and_then(|()| file.set_modified(modified)).map_err(GitError::io("writing the private Git index"))?;
+    copy_index(repo, &worktree.index, &index)?;
     let with_index = |args: &[&str]| run(git(worktree, &["--no-optional-locks", "-c", "core.splitIndex=false"]).env("GIT_INDEX_FILE", &index).args(args));
-    let added = with_index(&["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", &base.id.to_string(), "--"])?;
+    let added = with_index(&["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z", &base.id.to_string(), "--"])?;
     with_index(&["add", "-A"])?;
     Ok((ObjectId::from_hex(with_index(&["write-tree"])?.trim())?, added))
+}
+
+fn copy_index(repo: &Repository, original: &Path, index: &Path) -> Result<(), GitError> {
+    let copy_failed = |source| GitError::io("copying the Git index")(source);
+    let source = rasm_files::optional(fs_err::File::open(original)).map_err(copy_failed)?;
+    source
+        .map(|mut source| {
+            let modified = source.metadata().and_then(|info| info.modified()).map_err(copy_failed)?;
+            let mut bytes = Vec::new();
+            source.read_to_end(&mut bytes).map_err(copy_failed)?;
+            let shared = {
+                let (state, _) = gix_index::State::from_bytes(&bytes, modified.into(), repo.object_hash(), gix_index::decode::Options::default())?;
+                state.link().map(|link| link.shared_index_checksum).filter(|id| !id.is_null())
+            };
+            fs_err::write(index, bytes).map_err(copy_failed)?;
+            shared.map(|id| merge_shared_index(repo.git_dir(), original, index, id)).transpose()?;
+            fs_err::OpenOptions::new().write(true).open(index).and_then(|file| file.set_modified(modified)).map_err(copy_failed)
+        })
+        .transpose()
+        .map(drop)
+}
+
+fn merge_shared_index(git_dir: &Path, original: &Path, index: &Path, id: ObjectId) -> Result<(), GitError> {
+    let name = format!("sharedindex.{id}");
+    let shared = index.with_file_name(&name);
+    let copy = |path| fs_err::copy(path, &shared);
+    copy(git_dir.join(&name))
+        .or_else(|source| match source.kind() {
+            ErrorKind::NotFound => copy(original.with_file_name(name)),
+            _ => Err(source),
+        })
+        .map_err(GitError::io("copying the shared Git index"))?;
+    let merged = gix_index::File::at(index, id.kind(), false, gix_index::decode::Options::default())?;
+    let mut output = BufWriter::new(fs_err::File::create(index).map_err(GitError::io("replacing the private split index"))?);
+    merged.write_to(&mut output, gix_index::write::Options::default())?;
+    output.flush().map_err(GitError::io("writing the merged private index"))
 }
 
 fn record(worktree: &Worktree, base: &Commit<'_>, namespace: &str, tree: ObjectId) -> Result<ObjectId, GitError> {

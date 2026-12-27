@@ -1,10 +1,13 @@
+use core::iter;
 use core::num::NonZero;
 use core::time::Duration;
 use std::collections::{BTreeMap, HashSet};
 use std::env;
 use std::error::Report;
+use std::ffi::OsString;
 use std::io::{self, Write as _};
 use std::os::unix::process::parent_id;
+use std::sync::LazyLock;
 
 use gix_hash::ObjectId;
 use jiff::Timestamp;
@@ -22,7 +25,7 @@ use crate::transport::TransferError;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-pub(crate) const SHARD_ENV: &str = "BOATPARTY_SHARD";
+pub(crate) const SHARD_ENV: &str = "NAVGAN_SHARD";
 const KEPT: Rotation = Rotation { bytes: NonZero::new(16 << 20), age: None, files: NonZero::new(1) };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,7 +35,7 @@ const KEPT: Rotation = Rotation { bytes: NonZero::new(16 << 20), age: None, file
 struct Line<'record, T> {
     #[serde(flatten)]
     record: &'record T,
-    shard: Option<String>,
+    shard: Option<&'record str>,
     split: Option<u32>,
 }
 
@@ -253,8 +256,10 @@ impl Record {
             .map(|tree| tree.to_string())
             .zip(self.call.workspace.as_deref())
             .map(|(tree, workspace)| {
-                past(paths, &tree, |record| record.tree.as_ref() == Some(&tree) && record.workspace.as_deref() == Some(workspace) && record.command.as_ref() == Some(&self.call.command))
-                    .map(|records| records.len())
+                past(paths, &tree, |record| {
+                    (record.tree.as_ref() == Some(&tree) && record.workspace.as_deref() == Some(workspace) && record.command.as_ref() == Some(&self.call.command)).then_some(())
+                })
+                .map(|records| records.len())
             })
             .transpose()
     }
@@ -274,14 +279,14 @@ enum Kind {
 
 #[derive(Deserialize)]
 pub(crate) struct HistoryEntry {
-    pub(crate) at: Option<String>,
-    pub(crate) project: Option<String>,
-    pub(crate) split: Option<u32>,
-    pub(crate) exit_code: Option<i32>,
-    pub(crate) seconds: Option<f64>,
+    at: Option<String>,
+    project: Option<String>,
+    split: Option<u32>,
+    exit_code: Option<i32>,
+    seconds: Option<f64>,
     prep_seconds: Option<f64>,
-    pub(crate) command_seconds: Option<f64>,
-    pub(crate) shards: Option<u64>,
+    command_seconds: Option<f64>,
+    shards: Option<u64>,
     command: Option<String>,
     pub(crate) workspace: Option<String>,
     tree: Option<String>,
@@ -306,17 +311,9 @@ impl HistoryEntry {
 
     pub(crate) fn removed(&self, id: &str) -> bool { self.kind == Kind::Removal && self.sandbox.as_deref() == Some(id) }
 
-    pub(crate) fn is_whole(&self) -> bool { self.kind == Kind::Run && self.shard.is_none() && self.cancelled == Some(false) && self.exit_code.is_some() }
+    fn command_duration(&self) -> Option<f64> { Some(self.seconds? - self.prep_seconds?) }
 
-    pub(crate) fn is_split(&self) -> bool { self.kind == Kind::Shards && self.shards > Some(1) }
-
-    pub(crate) fn command_duration(&self) -> Option<f64> { Some(self.seconds? - self.prep_seconds?) }
-
-    pub(crate) fn cold_preparation(&self) -> Option<f64> {
-        self.prep_seconds.filter(|_| self.kind == Kind::Run && self.started_member == Some(true) && self.cancelled == Some(false) && self.exit_code.is_some() && self.error.is_none())
-    }
-
-    pub(crate) fn start_duration(&self) -> Option<f64> {
+    fn start_duration(&self) -> Option<f64> {
         (self.kind == Kind::Supply && self.started_member == Some(true) && self.error.is_none()).then_some(())?;
         [self.start_seconds, self.open_seconds, self.prepare_seconds].into_iter().sum()
     }
@@ -324,10 +321,15 @@ impl HistoryEntry {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+pub(crate) fn shard() -> io::Result<Option<&'static str>> {
+    static SHARD: LazyLock<Option<OsString>> = LazyLock::new(|| env::var_os(SHARD_ENV));
+    SHARD.as_ref().map(|value| value.to_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, value.display().to_string()))).transpose()
+}
+
 pub(crate) fn append(paths: &Paths, record: &impl Serialize) -> Result<(), TransferError> {
     let written = || {
-        let shard = env::var_os(SHARD_ENV).map(|value| value.into_string().map_err(|value| io::Error::new(io::ErrorKind::InvalidData, value.display().to_string()))).transpose()?;
-        let split = shard.as_ref().map(|_| parent_id());
+        let shard = shard()?;
+        let split = shard.map(|_| parent_id());
         let mut line = serde_json::to_vec(&Line { record, shard, split })?;
         line.push(b'\n');
         RotatingFile::open(paths.runs_file().try_into().map_err(io::Error::other)?, KEPT)?.write_all(&line)
@@ -335,9 +337,9 @@ pub(crate) fn append(paths: &Paths, record: &impl Serialize) -> Result<(), Trans
     written().map_err(TransferError::io("writing the run record"))
 }
 
-pub(crate) fn past(paths: &Paths, naming: &str, same: impl Fn(&HistoryEntry) -> bool) -> io::Result<Vec<HistoryEntry>> {
+pub(crate) fn past<T>(paths: &Paths, naming: &str, mut select: impl FnMut(HistoryEntry) -> Option<T>) -> io::Result<Vec<T>> {
     KEPT.matching_lines(&paths.runs_file(), naming.as_bytes(), |line| match crate::output::decode(line) {
-        Ok(record) => same(&record).then_some(record),
+        Ok(record) => select(record),
         Err(error) => {
             tracing::debug!(error = %Report::new(&error), "skipping an unreadable run record");
             None
@@ -345,14 +347,59 @@ pub(crate) fn past(paths: &Paths, naming: &str, same: impl Fn(&HistoryEntry) -> 
     })
 }
 
-pub(crate) fn closest<'past>(past: &'past [HistoryEntry], command: &str, kept: impl Fn(&HistoryEntry) -> bool) -> Option<(usize, &'past HistoryEntry)> {
-    let words = worded(command)?;
-    past.iter()
-        .enumerate()
-        .filter(|(_, record)| kept(record))
-        .filter_map(|(at, record)| Some((overlap(&words, &worded(record.command.as_deref()?)?)?, at, record)))
-        .max_by(|((shared, all), at, _), ((other, others), then, _)| (shared * others).cmp(&(other * all)).then(then.cmp(at)))
-        .map(|(_, at, record)| (at, record))
+pub(crate) fn shard_seconds(paths: &Paths, since: &str, count: usize) -> io::Result<Option<Seconds>> {
+    let parent = std::process::id();
+    past(paths, &format!("\"split\":{parent}"), |part| {
+        (part.split == Some(parent) && part.exit_code.is_some() && part.at.as_deref() >= Some(since)).then_some(())?;
+        part.command_duration()
+    })
+    .map(|durations| (durations.len() == count).then(|| durations.into_iter().sum::<f64>().into()))
+}
+
+pub(crate) fn shard_count(paths: &Paths, project: &str, command: &str, limit: u32) -> io::Result<Option<u32>> {
+    let words = worded(command).filter(|_| limit > 1);
+    let (mut prepare, mut start) = (Vec::new(), Vec::new());
+    let (mut whole, mut split) = (None, None);
+    let mut order = 0..;
+    let select = |record: HistoryEntry| {
+        (record.project.as_deref() == Some(project)).then_some(())?;
+        let complete = record.kind == Kind::Run && record.cancelled == Some(false) && record.exit_code.is_some();
+        start.extend(record.start_duration());
+        prepare.extend(record.prep_seconds.filter(|_| complete && record.started_member == Some(true) && record.error.is_none()));
+        let slot: &mut Option<((u128, u128), usize, HistoryEntry)> = (complete && record.shard.is_none() && record.command_duration().is_some())
+            .then_some(&mut whole)
+            .or_else(|| (record.kind == Kind::Shards && record.shards > Some(1)).then_some(&mut split))?;
+        let prior = record.command.as_deref()?;
+        let (shared, all) = (prior == command).then_some((1, 1)).or_else(|| overlap(words.as_ref()?, &worded(prior)?))?;
+        let position = order.next()?;
+        slot.as_ref().is_none_or(|&((held, total), ..)| shared * total > held * all).then(|| *slot = Some(((shared, all), position, record)));
+        None
+    };
+    words.as_ref().map(|_| past::<()>(paths, project, select)).transpose()?;
+    let affordable = |shared, startup| {
+        let (count, _) = iter::successors(Some((1, limit)), |&(low, high)| {
+            (low < high).then_some(())?;
+            let candidate = low.midpoint(high) + 1;
+            let cost = f64::from(candidate) * f64::from(candidate - 1) * startup;
+            Some(match cost {
+                paid if paid <= shared => (candidate, high),
+                _ => (low, candidate - 1),
+            })
+        })
+        .last()?;
+        (count > 1).then_some(count)
+    };
+    Ok((|| {
+        let (_, at, last) = whole?;
+        let work = last.command_duration()?;
+        split.as_ref().and_then(|(_, _, ended)| ended.seconds).is_none_or(|wall| wall < work).then_some(())?;
+        let mut samples = [prepare, start].into_iter().find(|samples| !samples.is_empty())?;
+        let middle = samples.len() / 2;
+        let startup = *samples.select_nth_unstable_by(middle, f64::total_cmp).1;
+        let repeated = split.as_ref().and_then(|(_, _, ended)| ended.command_seconds.zip(ended.shards)).map_or(0.0, |(summed, shards)| (summed - work).max(0.0) / (shards as f64 - 1.0));
+        let unsplit = split.filter(|(_, then, _)| *then < at).and_then(|(_, _, ended)| ended.command_seconds).map_or(work, |summed| summed.min(work));
+        affordable(unsplit - repeated, startup)
+    })())
 }
 
 fn worded(line: &str) -> Option<HashSet<String>> { shlex::split(line).map(|words| words.into_iter().collect()).filter(|words: &HashSet<_>| !words.is_empty()) }

@@ -32,9 +32,9 @@ use crate::{Context, account, system, telemetry};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LOCAL_ENV: &str = "BOATPARTY";
+const LOCAL_ENV: &str = "NAVGAN";
 pub(crate) const HELPER: &str = "__helper";
-pub(super) const READ_ENV: &str = "BOATPARTY_ROUTE";
+pub(super) const READ_ENV: &str = "NAVGAN_ROUTE";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -66,55 +66,34 @@ impl Linked {
     fn route(&self, out: Output, args: &[&OsStr]) -> Result<u8, AppError> {
         let local = env::var_os(LOCAL_ENV).is_some();
         let cwd = current_directory()?;
-        let excluded = matches!(self.name.to_str(), Some("git" | "ssh" | "sh" | "bash" | "nix")) || local && env::var_os(MEMBER_ENV).is_some();
-        let read = env::var_os(READ_ENV).is_some() || io::stdin().is_terminal() || io::stdout().is_terminal() || io::stderr().is_terminal();
-        let selected = (read && !excluded)
-            .then(|| Paths::from_env().inspect_err(|error| output::note(format_args!("cannot locate account settings: {error}"))).ok())
-            .flatten()
-            .map(|paths| account::load(&paths).map(|account| (paths, account)));
-        let active = match selected {
-            Some(Err(_)) if local => None,
-            loaded => loaded.transpose()?,
-        }
-        .filter(|(_, account)| account.has_machine());
-        let connected = match active {
-            Some((paths, account)) => Workspace::defined(&cwd)?.map(|workspace| (paths, workspace, account)),
-            None => None,
-        };
-        match connected {
-            Some((paths, workspace, account)) if !local => {
-                let project = workspace.load_with(account)?;
-                let words = iter::once(self.name.as_os_str())
-                    .chain(args.iter().copied())
+        let excluded = matches!(self.name.to_str(), Some("git" | "ssh" | "sh" | "bash" | "nix"));
+        let interactive = env::var_os(READ_ENV).is_some() || io::stdin().is_terminal() || io::stdout().is_terminal() || io::stderr().is_terminal();
+        let remote = (interactive && !local && !excluded).then(|| configured(&cwd)).transpose()?.flatten();
+        let invocation = iter::once(self.name.as_os_str()).chain(args.iter().copied());
+        let prefer_local = remote.as_ref().is_none_or(|(_, _, project)| project.config.run.local.iter().any(|row| opens_with(invocation.clone(), row)));
+        let native = prefer_local.then(|| self.next(&cwd)).flatten();
+        match (native, remote) {
+            (Some((program, path)), selected) => Ok(exec(out, program, args, (local || selected.is_some()).then_some(path))),
+            (None, Some((paths, workspace, project))) => {
+                let words = invocation
                     .map(|word| word.to_str().map(str::to_owned).ok_or_else(|| TransferError::io("decoding command arguments as UTF-8")(io::ErrorKind::InvalidData.into())))
                     .collect::<Result<Vec<_>, _>>()?;
-                match project.config.run.local.iter().any(|row| opens_with(&words, row)).then(|| self.next(&cwd)).flatten() {
-                    Some((program, path)) => Ok(exec(out, program, args, Some(path))),
-                    None => Context::within(out, paths, |ctx| self.sandboxed(ctx, workspace, project, &cwd, words)),
-                }
+                Context::within(out, paths, |ctx| self.sandboxed(ctx, workspace, project, &cwd, words))
             }
-            fallback => match self.next(&cwd) {
-                Some((program, path)) => Ok(exec(out, program, args, fallback.map(|_| path))),
-                None => {
-                    out.error(&CommandError::NoProgram { program: self.name.clone() }.into());
-                    Ok(127)
-                }
-            },
+            (None, None) => {
+                out.error(&CommandError::NoProgram { program: self.name.clone() }.into());
+                Ok(127)
+            }
         }
     }
 
     fn sandboxed(&self, ctx: &Context, workspace: Workspace, project: Definition, cwd: &Path, words: Vec<String>) -> Result<u8, AppError> {
-        match shards::of(ctx, &workspace, &project, &words) {
-            Some(split) => shards::run(ctx, split.length, &split),
+        let input = stdio::is_file_or_pipe(io::stdin()).map_err(TransferError::io("reading standard input"))?;
+        let split = (!input).then(|| shards::of(ctx, &workspace, &project, &words, || project.routed_command(&words))).flatten();
+        match split {
+            Some(split) => shards::run(ctx, &split),
             None => {
-                let below = cwd.strip_prefix(&workspace.worktree.root).ok().filter(|below| !below.is_empty());
-                let caller = Caller {
-                    directory: below.map(|below| below.display().to_string()),
-                    input: stdio::is_file_or_pipe(io::stdin()).map_err(TransferError::io("reading standard input"))?,
-                    root: Some(workspace.key()),
-                    paths: outside(&words[1..], &workspace.worktree.root, cwd),
-                    ..Caller::default()
-                };
+                let caller = Caller { input, root: Some(workspace.key()), paths: outside(&words[1..], &workspace.worktree.root, cwd), ..Caller::default() };
                 let routed = CommandLine::routed(words);
                 let (status, Record { end, hand_back, sandbox, call, exit_code, .. }) = super::run::execute(ctx, &routed.invocation(), None, caller, Ok((workspace, project)));
                 let handed = end
@@ -182,6 +161,16 @@ impl Linked {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn configured(cwd: &Path) -> Result<Option<(Paths, Workspace, Definition)>, AppError> {
+    let paths = Paths::from_env().inspect_err(|error| output::note(format_args!("cannot locate account settings: {error}"))).ok();
+    let account = paths.as_ref().map(account::load).transpose()?.filter(account::Account::has_machine);
+    let discovered = account.as_ref().map(|_| Workspace::discover(cwd)).transpose()?.flatten();
+    match paths.zip(account).zip(discovered) {
+        Some(((folders, profile), workspace)) => Ok(workspace.configured(profile)?.map(|project| (folders, workspace, project))),
+        None => Ok(None),
+    }
+}
+
 fn exec(out: Output, program: PathBuf, args: &[&OsStr], local_path: Option<OsString>) -> u8 {
     let environment = local_path.map(|path| [(LOCAL_ENV, OsString::from("1")), ("PATH", path)]);
     let source = Command::new(&program).args(args).envs(environment.into_iter().flatten()).exec();
@@ -193,11 +182,12 @@ fn not_started(out: Output, program: PathBuf, source: io::Error) -> u8 {
     126
 }
 
-pub(super) fn opens_with(words: &[String], row: &str) -> bool {
-    let valued = |word: &str| word.starts_with('-') && !word.contains('=');
-    let mut words = iter::once(None).chain(words.iter().map(|word| Some(word.as_str()))).zip(words);
+pub(super) fn opens_with<'word>(words: impl Iterator<Item = &'word OsStr> + Clone, row: &str) -> bool {
+    let option = |word: &OsStr| word.as_encoded_bytes().starts_with(b"-");
+    let valued = |word: &OsStr| option(word) && !word.as_encoded_bytes().contains(&b'=');
+    let mut words = iter::once(None).chain(words.clone().map(Some)).zip(words);
     row.split_whitespace().all(|stated| {
-        let found = words.find(|&(before, word)| word == stated || !(word.starts_with('-') || before.is_some_and(valued)));
+        let found = words.find(|&(before, word)| word == stated || !(option(word) || before.is_some_and(valued)));
         found.is_some_and(|(_, word)| word == stated)
     })
 }

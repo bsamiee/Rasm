@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-use rasm_files::{Publication, lock, read_optional, try_lock, write_atomic};
+use rasm_files::{Publication, lock, optional, try_lock, write_atomic};
 
 use super::{Member, ProjectState};
 use crate::paths::Paths;
@@ -34,17 +34,31 @@ pub(crate) struct Store {
 impl Store {
     pub(crate) fn new(paths: &Paths, project: &str) -> Self { Self { document: paths.state.join(project).join("state.json") } }
 
+    pub(crate) fn affiliated(paths: &Paths, workspace: &str) -> Result<Vec<(String, Self)>, StateError> {
+        let entries = optional(fs_err::read_dir(&paths.state)).map_err(StateError::at(&paths.state))?;
+        let held = |member: &Member| {
+            member.affinity.as_deref() == Some(workspace)
+                || member.last_workspace.as_deref() == Some(workspace) && !member.busy()
+                || member.live_leases().any(|lease| lease.workspace.as_deref() == Some(workspace))
+        };
+        let attached = |project: String| {
+            let store = Self::new(paths, &project);
+            let owns = store.load()?.pool().any(held);
+            Ok(owns.then_some((project, store)))
+        };
+        let select = |entry: io::Result<fs_err::DirEntry>| {
+            let entry = entry.map_err(StateError::at(&paths.state))?;
+            let directory = entry.file_type().map_err(StateError::at(&entry.path()))?.is_dir();
+            entry.file_name().into_string().ok().filter(|_| directory).map(attached).transpose().map(Option::flatten)
+        };
+        entries.into_iter().flatten().map(select).filter_map(Result::transpose).collect()
+    }
+
     pub(crate) fn load(&self) -> Result<ProjectState, StateError> { self.read().map(|(state, _)| state) }
 
     fn read(&self) -> Result<(ProjectState, Option<Vec<u8>>), StateError> {
-        let bytes = read_optional(&self.document).map_err(StateError::at(&self.document))?;
-        let decode = |document: &[u8]| {
-            let mut input = serde_json::Deserializer::from_slice(document);
-            let state = serde_path_to_error::deserialize(&mut input).map_err(|source| StateError::Decode { path: self.document.clone(), source })?;
-            input.end().map_err(|source| StateError::Invalid { path: self.document.clone(), source })?;
-            Ok::<ProjectState, StateError>(state)
-        };
-        let state = bytes.as_deref().map(decode).transpose()?;
+        let bytes = optional(fs_err::read(&self.document)).map_err(StateError::at(&self.document))?;
+        let state = bytes.as_deref().map(crate::output::decode).transpose().map_err(|source| StateError::Decode { path: self.document.clone(), source })?;
         Ok((state.unwrap_or_default(), bytes))
     }
 
@@ -57,7 +71,8 @@ impl Store {
         let (mut state, previous) = self.read()?;
         let result = change(&mut state)?;
         let bytes = serde_json::to_vec(&state).map_err(|source| StateError::Invalid { path: self.document.clone(), source })?;
-        (previous.as_ref() != Some(&bytes)).then(|| write_atomic(&self.document, Publication::Replace, |file| file.write_all(&bytes))).transpose().map_err(StateError::at(&self.document))?;
+        let changed = previous.as_ref().map_or_else(|| state != ProjectState::default(), |previous| previous != &bytes);
+        changed.then(|| write_atomic(&self.document, Publication::Replace, |file| file.write_all(&bytes))).transpose().map_err(StateError::at(&self.document))?;
         Ok(result)
     }
 

@@ -30,7 +30,7 @@ local function writes(run: String): CommandSpec = new CommandSpec {
 
 local macOS = platform.current.operatingSystem.name == "macOS"
 local function available(path: String): String =
-  "(\(macOS) || env('BOATPARTY') != '' || exec_ok('test -x \(path)'))"
+  "(\(macOS) || env('NAVGAN') != '' || exec_ok('test -x \(path)'))"
 
 local node = available("node_modules/.bin")
 local venv = available(".venv/bin/python")
@@ -409,7 +409,7 @@ local configured: Mapping<String, Step> = new {
 
 hooks {
   ["check"] {
-    env { ["BOATPARTY"] = "1" }
+    env { ["NAVGAN"] = "1" }
     fix = true
     steps = configured
   }

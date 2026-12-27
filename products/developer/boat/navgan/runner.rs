@@ -6,20 +6,18 @@ use core::time::Duration;
 use std::borrow::Cow;
 use std::io::Write;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
 use itertools::Itertools as _;
 use rasm_boat::SandboxClient;
-use rasm_ssh::forward::Forward;
 use rasm_ssh::{Multiplexing, Target};
 use reqwest::blocking::Body;
 use serde_json::json;
 use tempfile::NamedTempFile;
 use xxhash_rust::xxh3::xxh3_64;
 
-use crate::config::Config;
+use crate::config::{Config, Step};
 use crate::errors::{AppError, Failure};
-use crate::project::Definition;
 use crate::provider::upload_timeout;
 use crate::transport::{self, TransferError, shell_quote, text};
 
@@ -28,70 +26,73 @@ use crate::transport::{self, TransferError, shell_quote, text};
 const SCRIPT: &str = include_str!("runner/sandbox.sh");
 
 pub(crate) const EXIT_MISSING: i32 = 96;
-pub(crate) const MEMBER_ENV: &str = "BOATPARTY_MEMBER";
+pub(crate) const MEMBER_ENV: &str = "NAVGAN_MEMBER";
 pub(crate) const REMOTE_HOME: &str = "/home/user";
-pub(crate) const REMOTE_STATE_DIR: &str = "/home/user/.boatparty";
+pub(crate) const REMOTE_STATE_DIR: &str = "/home/user/.navgan";
 
 static SCRIPT_PATH: LazyLock<String> = LazyLock::new(|| format!("{REMOTE_STATE_DIR}/bin/runner-{}.sh", content_hash(SCRIPT.as_bytes())));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) struct Spec {
-    text: Arc<str>,
-    pub(crate) hash: Arc<str>,
-    pub(crate) checkout: Arc<str>,
+    text: String,
+    pub(crate) hash: String,
 }
 
 impl Spec {
     #[must_use]
-    pub(crate) fn new(project: &Definition) -> Self { Self::with_env(project, []) }
+    pub(crate) fn new(config: &Config) -> Option<Self> { Self::with_env(config, []) }
 
-    pub(crate) fn with_env(project: &Definition, variables: impl IntoIterator<Item = (String, String)>) -> Self {
-        let Config { run, setup, ensure, service, .. } = &project.config;
+    pub(crate) fn with_env(config: &Config, variables: impl IntoIterator<Item = (String, String)>) -> Option<Self> {
+        let Config { run, setup, ensure, service, .. } = config;
         let variables = variables.into_iter().collect::<Vec<_>>();
-        let environment = variables.iter().map(|(name, value)| (name, value)).chain(&run.env).collect::<Vec<_>>();
-        let text = json!({
-            "environment": environment,
-            "setup": setup,
-            "ensure": ensure,
-            "services": service,
+        (!setup.is_empty() || !ensure.is_empty() || !service.is_empty() || !run.env.is_empty() || !variables.is_empty()).then(|| {
+            let fingerprint = step_fingerprint(config);
+            let [setup, ensure] = [setup, ensure].map(|steps| steps.iter().map(|step| (fingerprint(step), step)).collect_vec());
+            let text = json!({
+                "environment": run.env,
+                "variables": variables,
+                "setup": setup,
+                "ensure": ensure,
+                "services": service,
+            })
+            .to_string();
+            let hash = content_hash(text.as_bytes());
+            Self { text, hash }
         })
-        .to_string();
-        let hash = content_hash(text.as_bytes()).into();
-        Self { text: text.into(), hash, checkout: Arc::from(project.checkout.as_str()) }
     }
 }
 
-pub(crate) struct Host {
-    pub target: Target,
+pub(crate) struct Host<'host> {
+    pub target: &'host Target,
     pub sandbox: Option<SandboxClient>,
-    pub spec: Option<Spec>,
-    pub dedicated: Option<Vec<Forward>>,
-    pub member: Option<String>,
+    pub spec: Option<&'host Spec>,
+    pub checkout: &'host str,
+    pub member: &'host str,
 }
 
-impl Host {
-    pub(crate) fn command(&self, args: &[String]) -> Command {
-        let dedicated = self.dedicated.as_deref().filter(|_| args.first().is_some_and(|mode| mode == "serve"));
-        let mut command = dedicated.map_or_else(|| self.target.command(Multiplexing::Shared, ["-q", "-T"]), |forwards| self.target.tunnel(forwards));
-        command.arg(remote_invocation(self.spec.as_ref().map(|spec| spec.checkout.as_ref()), self.member.as_deref(), args));
+impl Host<'_> {
+    pub(crate) fn command(&self, args: &[String], tunnel: Option<Command>) -> Command {
+        let mut command = tunnel.unwrap_or_else(|| self.target.command(Multiplexing::Shared, ["-q", "-T"]));
+        command.arg(remote_invocation(self.checkout, self.member, args));
         command
     }
 
     pub(crate) fn install(&self) -> Result<(), AppError> {
         let path = SCRIPT_PATH.as_str();
-        let (script, input) = match self.spec.as_ref() {
+        let (script, input) = match self.spec {
             None => (format!("cat >{path}.$$"), Cow::Borrowed(SCRIPT.as_bytes())),
             Some(spec) => {
-                let definition = format!("{REMOTE_STATE_DIR}/specs/{}.json", spec.hash);
-                let split = format!("head -c {} >{path}.$$ && cat >{definition}.$$ && mv {definition}.$$ {definition}", SCRIPT.len());
+                let directory = format!("{REMOTE_STATE_DIR}/specs");
+                let definition = format!("{directory}/{}.json", spec.hash);
+                let split = format!("mkdir -p {directory} && head -c {} >{path}.$$ && cat >{definition}.$$ && mv {definition}.$$ {definition}", SCRIPT.len());
                 (split, Cow::Owned([SCRIPT.as_bytes(), spec.text.as_bytes()].concat()))
             }
         };
-        let script = format!("mkdir -p {REMOTE_STATE_DIR}/bin {REMOTE_STATE_DIR}/specs && {script} && mv {path}.$$ {path}");
+        let script = format!("mkdir -p {REMOTE_STATE_DIR}/bin && {script} && mv {path}.$$ {path}");
         let step = format!("uploading {path} to {}", self.target.alias());
-        let sent = transport::run(&self.target, &script, Stdio::piped(), &input, &step, Duration::from_mins(2)).map_err(|error| self.explain_timeout(error.into()))?;
+        let sent = transport::run(self.target, &script, Stdio::piped(), &input, &step, Duration::from_mins(2)).map_err(|error| self.explain_timeout(error.into()))?;
         Ok(sent.status.success().ok_or_else(|| TransferError::Ssh { step, status: sent.status, stderr: text(&sent.stderr) })?)
     }
 
@@ -108,8 +109,6 @@ impl Host {
             Some(Err(unread)) => error.with_hint(format_args!("provider state unavailable: {unread}")),
         }
     }
-
-    pub(crate) fn spec_hash(&self) -> Option<String> { self.spec.as_ref().map(|spec| spec.hash.as_ref().to_owned()) }
 
     pub(crate) fn upload(&self, name: &str, file: &NamedTempFile, bytes: u64) -> Option<Result<(), AppError>> {
         self.signed(bytes).map(|sandbox| {
@@ -133,19 +132,23 @@ impl Host {
 #[must_use]
 pub(crate) fn content_hash(bytes: &[u8]) -> String { format!("{:016x}", xxh3_64(bytes)) }
 
+pub(super) fn step_fingerprint(config: &Config) -> impl Fn(&Step) -> String + use<> {
+    let environment = content_hash(json!([config.run.env, config.run.github_token]).to_string().as_bytes());
+    move |step| content_hash(json!([environment, step]).to_string().as_bytes())
+}
+
 pub(crate) fn signed_transfer_minimum() -> u64 {
-    match std::env::var_os("BOATPARTY_SIGNED_URL_MIN_BYTES").as_deref().and_then(std::ffi::OsStr::to_str).map(|value| value.trim().parse()) {
+    match std::env::var_os("NAVGAN_SIGNED_URL_MIN_BYTES").as_deref().and_then(std::ffi::OsStr::to_str).map(|value| value.trim().parse()) {
         Some(Ok(bytes)) => bytes,
         Some(Err(core::num::ParseIntError { .. })) | None => 512 * 1024,
     }
 }
 
-pub(crate) fn remote_invocation(checkout: Option<&str>, member: Option<&str>, args: &[String]) -> String {
-    let environment = [("BOATPARTY_RUNNER_REPO", checkout), (MEMBER_ENV, member)]
-        .into_iter()
-        .filter_map(|(name, value)| Some((name, shell_quote(value?))))
-        .format_with("", |(name, value), out| out(&format_args!("{name}={value} ")));
-    format!("[ -f {path} ] || exit {EXIT_MISSING}; {environment}exec bash {path} {}", args.iter().map(|arg| shell_quote(arg)).format(" "), path = *SCRIPT_PATH)
+pub(crate) fn remote_invocation(checkout: &str, member: &str, args: &[String]) -> String {
+    let checkout = shell_quote(checkout);
+    let member = shell_quote(member);
+    let arguments = args.iter().map(|arg| shell_quote(arg)).format(" ");
+    format!("[ -f {path} ] || exit {EXIT_MISSING}; {MEMBER_ENV}={member} exec bash {path} {checkout} {arguments}", path = *SCRIPT_PATH)
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

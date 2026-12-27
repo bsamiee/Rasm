@@ -30,6 +30,8 @@ pub struct SavedSnapshot {
 }
 
 impl SavedSnapshot {
+    pub const MAX_NAME_LENGTH: usize = 63;
+
     pub fn save<E>(sandbox: &SandboxClient, name: &str, exact: bool, wait: Wait, mut active: impl FnMut() -> Result<(), E>) -> Result<Option<String>, E>
     where E: From<ProviderError> {
         let started = Instant::now();

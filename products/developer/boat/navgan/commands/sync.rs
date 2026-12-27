@@ -1,6 +1,7 @@
 use core::fmt;
 use std::io;
 
+use bstr::ByteSlice as _;
 use bytesize::ByteSize;
 use rasm_worktrees::History;
 use serde::Serialize;
@@ -40,6 +41,7 @@ struct Synced<'sync> {
 pub(super) fn run(ctx: &Context, revision: Option<&str>) -> Result<u8, AppError> {
     let began = Instant::now();
     let (workspace, project) = Workspace::open(&ctx.paths, revision)?;
+    workspace.head()?;
     let want = revision.map_or(Want::Own, |_| Want::Spare);
     let pool = Pool::of(ctx, workspace, project)?;
     let mut connection = Connection::open(&pool, want, Lease::new(LeaseKind::Session, "sync"))?;
@@ -55,8 +57,8 @@ fn synced(ctx: &Context, connection: &mut Connection<'_>, began: Instant) -> Res
     let Pool { workspace, project, .. } = connection.pool;
     let history = project.config.sync.history;
     let snapshot = workspace.snapshot()?;
-    let spec = Spec::new(project);
-    let load = |held: &Connection<'_>| sync::mirror(&held.pool.host(&held.taken.target, &held.taken.member, Some(spec.clone()), None), &held.request(&snapshot), &mut io::stderr());
+    let spec = Spec::new(&project.config);
+    let load = |held: &Connection<'_>| sync::mirror(&held.pool.host(&held.taken.target, &held.taken.member, spec.as_ref()), &held.request(&snapshot), &mut io::stderr());
     let outcome = match load(connection) {
         Err(error) if connection.taken.warm && matches!(error.cause.as_ref(), Failure::Transfer(TransferError::Connection)) => {
             output::note(format_args!("the connection to {} was stale; reconnecting", connection.taken.member.name));
@@ -69,6 +71,7 @@ fn synced(ctx: &Context, connection: &mut Connection<'_>, began: Instant) -> Res
 
     let sync::Outcome { pack_bytes, pack_route, upload_fallback, full_retry, .. } = &outcome;
     let (member, seconds) = (&connection.taken.member, Seconds::since(began));
+    let branch = snapshot.branch.as_ref().map(|name| name.to_str_lossy());
     ctx.out.report(
         Synced {
             project: &project.name,
@@ -76,7 +79,7 @@ fn synced(ctx: &Context, connection: &mut Connection<'_>, began: Instant) -> Res
             member: Named::from(member),
             checkout: &project.checkout,
             head: &snapshot.head.to_string(),
-            branch: snapshot.branch.as_deref(),
+            branch: branch.as_deref(),
             wip: &snapshot.commit.to_string(),
             tree: &outcome.end,
             history,
@@ -90,7 +93,7 @@ fn synced(ctx: &Context, connection: &mut Connection<'_>, began: Instant) -> Res
             });
             output::text(format_args!(
                 "loaded {} at {} into {} {}: sent {bytes}{}, {seconds}",
-                snapshot.branch.as_deref().unwrap_or("detached"),
+                branch.as_deref().unwrap_or("detached"),
                 snapshot.head.to_hex_with_len(10),
                 Named::from(member),
                 project.checkout,

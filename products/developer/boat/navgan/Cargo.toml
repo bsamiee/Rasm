@@ -2,7 +2,7 @@
 
 [package]
 name                 = "navgan"
-version              = "0.8.0"
+version              = "0.9.0"
 edition.workspace    = true
 repository.workspace = true
 publish              = false
@@ -42,7 +42,7 @@ gix-url                            = { workspace = true }
 itertools                          = { workspace = true }
 jiff                               = { workspace = true }
 memchr                             = { workspace = true }
-num-traits                         = { workspace = true }
+nonempty-collections               = { workspace = true }
 nutype                             = { workspace = true }
 opentelemetry                      = { workspace = true }
 opentelemetry-semantic-conventions = { workspace = true }
@@ -55,7 +55,7 @@ rasm-ssh                           = { workspace = true }
 rasm-telemetry                     = { workspace = true, features = ["export", "rotation"] }
 rasm-worktrees                     = { workspace = true }
 reqwest                            = { workspace = true }
-rustix                             = { workspace = true }
+rustix                             = { workspace = true, features = ["system"] }
 serde                              = { workspace = true }
 serde_json                         = { workspace = true }
 serde_path_to_error                = { workspace = true }

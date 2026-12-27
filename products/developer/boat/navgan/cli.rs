@@ -129,7 +129,7 @@ pub(crate) struct ServeArgs {
     pub localhost: bool,
     #[arg(long = "forward", value_name = "[BIND:]LOCAL:REMOTE", value_parser = |value: &str| Forward::parse(Direction::Local, value))]
     #[arg(help = "Forward LOCAL on this machine to REMOTE on the sandbox (repeatable). Use auto:REMOTE for a free port. \
-                Exports BOATPARTY_FORWARD_URL (first), BOATPARTY_FORWARD_URLS (space-separated) and BOATPARTY_FORWARD_<REMOTEPORT>_URL before [run.env]")]
+                Exports NAVGAN_FORWARD_URL (first), NAVGAN_FORWARD_URLS (space-separated) and NAVGAN_FORWARD_<REMOTEPORT>_URL before [run.env]")]
     pub forwards: Vec<Forward>,
     #[arg(long = "reverse", value_name = "[BIND:]REMOTE:LOCAL", value_parser = |value: &str| Forward::parse(Direction::Reverse, value))]
     #[arg(help = "Forward REMOTE on the sandbox to LOCAL on this machine (repeatable)")]

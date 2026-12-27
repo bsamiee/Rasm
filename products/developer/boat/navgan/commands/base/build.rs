@@ -14,7 +14,7 @@ use crate::runner::Spec;
 use crate::runs::Removal;
 use crate::signals::Interrupts;
 use crate::state::{Lease, LeaseKind};
-use crate::sync::{self, Event, LogSink, MirrorRequest, MirrorState, RunCredentials, RunEnd, RunInput, RunMode};
+use crate::sync::{self, Caller, Event, LogSink, MirrorRequest, MirrorState, RunCredentials, RunEnd, RunInput, RunMode};
 use crate::transport::TransferError;
 use crate::{SERVICE, output, system};
 
@@ -38,13 +38,13 @@ fn prepare(pool: &Pool<'_>, up: &Provisioned, commit: ObjectId, interrupts: &Int
     let command = project.config.base.warm.as_deref().unwrap_or("true");
     let snapshot = Snapshot::capture(&pool.workspace.worktree, SERVICE, Some(commit))?;
     let credentials = RunCredentials::gather(snapshot.worktree, &project.config.run, Vec::new());
-    let request = MirrorRequest { project: &project.name, snapshot: &snapshot, history: project.config.sync.history, held: &up.member.sync };
-    let spec = Spec::new(project);
-    let settle = ["settle".to_owned(), project.name.clone(), format!("spec={}", spec.hash)];
-    let host = pool.host(&up.target, &up.member, Some(spec), None);
+    let request = MirrorRequest { project, snapshot: &snapshot, held: &up.member.sync };
+    let spec = Spec::new(&project.config);
+    let host = pool.host(&up.target, &up.member, spec.as_ref());
     let mut stderr = io::stderr();
     let mut log = LogSink(&mut stderr, Vec::new());
-    let ran = sync::run_command(&host, &request, &RunInput { command, credentials: &credentials, workspace: None, mode: RunMode::default() }, &mut log, interrupts)?;
+    let run = RunInput { caller: &Caller::default(), command, credentials: &credentials, workspace: None, mode: RunMode::Run { reconnect: None } };
+    let ran = sync::run_command(&host, &request, &run, &mut log, interrupts)?;
     uninterrupted(interrupts)?;
     let finished = match ran.end {
         RunEnd::Done(finished) => Ok(finished),
@@ -67,15 +67,15 @@ fn prepare(pool: &Pool<'_>, up: &Provisioned, commit: ObjectId, interrupts: &Int
         });
         CommandError::PrepareFailed { member: up.member.name.clone(), step: failed.unwrap_or_else(|| command.to_owned()), code: finished.exit_code }
     })?;
-    let settled = sync::invoke(&host, &settle, None, Duration::MAX)?;
+    let settled = sync::invoke(&host, &["settle".to_owned()], None, Duration::MAX)?;
     stderr.lock().write_all(&settled.stderr).map_err(TransferError::io("writing settle output"))?;
     (settled.status.success() && String::from_utf8_lossy(&settled.stdout).contains("settled")).ok_or(CommandError::Unsettled(settled.status))?;
     Ok(ran.sync)
 }
 
 fn saved(pool: &Pool<'_>, up: &Provisioned, sync: MirrorState, recipe: Recipe, interrupts: &Interrupts) -> Result<BaseRecord, AppError> {
-    let id = &up.sandbox.id;
-    let stated = BaseRecord { snapshot: pool.project.base_name(), commit: recipe.head, sync, built_at: system::now_ms(), builder_id: id.clone(), artifact: None, recipe: Some(recipe) };
+    let id = up.target.alias();
+    let stated = BaseRecord { snapshot: pool.project.base_name().to_owned(), commit: recipe.head, sync, built_at: system::now_ms(), builder_id: id.to_owned(), artifact: None, recipe: Some(recipe) };
     let bytes = serde_json::to_vec(&stated).map_err(|error| TransferError::io("serializing the base record")(error.into()))?;
     let timeout = upload_timeout(bytes.len().saturating_cast());
     let sandbox = pool.provider.sandbox(id);

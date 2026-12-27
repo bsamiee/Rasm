@@ -1,11 +1,13 @@
+use core::cmp::Ordering;
 use core::num::NonZero;
 use core::time::Duration;
 
-use rasm_boat::MachineSize;
+use rasm_boat::{CreateSandbox, MachineSize};
 use rasm_settings::Document;
 use serde::Deserialize;
+use xxhash_rust::xxh3::{xxh3_64, xxh3_64_with_seed};
 
-use crate::config::{ProjectName, SettingsError};
+use crate::config::{NAME_PREFIX, ProjectName, SettingsError};
 use crate::paths::Paths;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,23 +18,32 @@ pub(crate) struct Account {
     #[serde(rename = "account")]
     identity: Identity,
     defaults: Settings,
+    #[serde(skip)]
+    host: u64,
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(default)]
 struct Identity {
-    machine: Option<String>,
+    machine: Option<ProjectName>,
 }
 
 impl Account {
     pub(crate) const fn has_machine(&self) -> bool { self.identity.machine.is_some() }
 
-    pub(crate) fn for_project(self, name: &ProjectName, size: Option<MachineSize>) -> Result<(String, Settings), SettingsError> {
-        let name = match self.identity.machine {
-            Some(machine) => ProjectName::try_new(format!("{name}-{machine}")).map_err(|source| SettingsError::Machine { machine, source })?.into_inner(),
-            None => name.to_string(),
-        };
-        Ok((name, Settings { machine: size.unwrap_or(self.defaults.machine), ..self.defaults }))
+    pub(crate) fn for_project(self, name: &ProjectName, size: Option<MachineSize>) -> (String, Settings) {
+        let reserved = NAME_PREFIX.len() + "--".len() + usize::MAX.ilog10().strict_cast::<usize>() + 1;
+        let capacity = CreateSandbox::MAX_NAME_LENGTH - reserved - name.as_ref().len();
+        let machine = self.identity.machine.map_or_else(
+            || format!("{:016x}", self.host),
+            |machine| {
+                let stated = machine.into_inner();
+                match stated.len().cmp(&capacity) {
+                    Ordering::Less | Ordering::Equal => stated,
+                    Ordering::Greater => format!("{:016x}", xxh3_64(stated.as_bytes())),
+                }
+            },
+        );
+        (format!("{name}-{machine}"), Settings { machine: size.unwrap_or(self.defaults.machine), ..self.defaults })
     }
 }
 
@@ -59,4 +70,15 @@ impl Settings {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn load(paths: &Paths) -> Result<Account, SettingsError> { Ok(Document::load(&paths.config.join("account.toml"))?.unwrap_or_default()) }
+pub(crate) fn load(paths: &Paths) -> Result<Account, SettingsError> {
+    let account: Account = Document::load(&paths.config.join("account.toml"))?.unwrap_or_default();
+    match &account.identity.machine {
+        Some(_) => Ok(account),
+        None => {
+            let user = u64::from(rustix::process::getuid().as_raw());
+            let machine = xxh3_64_with_seed(rustix::system::uname().nodename().to_bytes(), user);
+            let host = xxh3_64_with_seed(paths.state.as_os_str().as_encoded_bytes(), machine);
+            Ok(Account { host, ..account })
+        }
+    }
+}

@@ -24,7 +24,7 @@ mod wait;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-pub use client::{Client, ENDPOINT, SandboxClient};
+pub use client::{Client, ConnectionError, ENDPOINT, SandboxClient};
 pub use errors::{ErrorKind, ProviderError};
 pub use lifecycle::{CreateSandbox, MachineSize, Sandbox, SandboxState};
 pub use wait::Wait;

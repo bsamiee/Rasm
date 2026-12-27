@@ -79,6 +79,8 @@ impl From<Option<bool>> for Hydration {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvironmentPin {
+    #[serde(rename = "environmentId", skip_serializing_if = "Option::is_none")]
+    pub environment_id: Option<String>,
     #[serde(alias = "environment")]
     pub name: Option<String>,
     #[serde(alias = "environmentVersion")]
@@ -92,12 +94,23 @@ impl EnvironmentPin {
     pub fn matches(&self, name: Option<&str>, version: Option<u64>) -> bool { self.name.as_deref() == name && version.is_none_or(|version| self.version == Some(version)) }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SandboxAccess {
+    Owner,
+    Use,
+    View,
+    #[serde(other)]
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Sandbox {
     pub id: String,
     pub name: Option<String>,
     pub state: SandboxState,
+    pub access: Option<SandboxAccess>,
     #[serde(flatten)]
     pub environment: EnvironmentPin,
     #[serde(default, rename = "hydrated")]
@@ -128,6 +141,9 @@ pub enum StartOutcome {
 }
 
 impl Sandbox {
+    #[must_use]
+    pub fn owned(&self) -> bool { self.access.is_none_or(|access| access == SandboxAccess::Owner) }
+
     #[must_use]
     pub fn is_degraded(&self) -> bool { self.health == Some(Health::Degraded) }
 
@@ -196,6 +212,15 @@ impl From<Option<u64>> for AutoStop {
 }
 
 #[skip_serializing_none]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct EnvironmentSelection<'input> {
+    #[serde(rename = "environment")]
+    pub name: Option<&'input str>,
+    #[serde(rename = "noEnv")]
+    pub omit_credentials: Option<bool>,
+}
+
+#[skip_serializing_none]
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateSandbox<'input> {
@@ -205,14 +230,18 @@ pub struct CreateSandbox<'input> {
     pub ttl_seconds: Option<AutoStop>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub labels: BTreeMap<&'input str, &'input str>,
-    pub environment: Option<&'input str>,
-    pub no_env: Option<bool>,
+    #[serde(flatten)]
+    pub environment: EnvironmentSelection<'input>,
     pub from: Option<&'input str>,
     pub setup_script: Option<&'input str>,
     pub snapshots: Option<bool>,
     pub fail_fast: Option<bool>,
     pub env: Option<&'input BTreeMap<&'input str, &'input str>>,
     pub files: Option<&'input [InitialFile<'input>]>,
+}
+
+impl CreateSandbox<'_> {
+    pub const MAX_NAME_LENGTH: usize = 120;
 }
 
 #[skip_serializing_none]

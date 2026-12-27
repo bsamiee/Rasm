@@ -1,37 +1,28 @@
 use core::fmt;
 use core::time::Duration;
 
-use clap::Parser as _;
-use rasm_boat::lifecycle::EnvironmentPin;
-use rasm_boat::{Client, ENDPOINT, ProviderError, Sandbox};
-use reqwest::Url;
+use rasm_boat::lifecycle::{EnvironmentPin, EnvironmentSelection};
+use rasm_boat::{Client, ProviderError, Sandbox};
 use serde::{Deserialize, Serialize};
 
 use crate::errors::AppError;
+use crate::state::Role;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const API_KEY: &str = "BOATPARTY_BOAT_API_KEY";
 const HTTP_TIMEOUT: Duration = Duration::from_mins(1);
-pub(crate) const LABEL_NO_ENVIRONMENT: &str = "boatparty.no-env";
+pub(crate) const LABEL_NO_ENVIRONMENT: &str = "navgan.no-env";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(clap::Parser)]
-struct Connection {
-    #[arg(long, env = "BOATPARTY_BOAT_API_URL", default_value = ENDPOINT)]
-    api: Url,
-    #[arg(long, env = API_KEY)]
-    key: Option<String>,
-}
-
-#[derive(Debug, thiserror::Error, strum::IntoStaticStr)]
-#[strum(serialize_all = "snake_case")]
-pub(crate) enum ConnectionError {
-    #[error("{API_KEY} holds no boat API key")]
-    Credentials,
-    #[error("the Boat connection settings are invalid")]
-    InvalidRequest(#[source] Box<clap::Error>),
+impl Role {
+    pub(crate) fn environment(self, name: Option<&str>) -> EnvironmentSelection<'_> {
+        let selected = name.map(|configured| match self {
+            Self::Pool => configured,
+            Self::Builder => "bp-builder",
+        });
+        EnvironmentSelection { name: selected, omit_credentials: Some(selected.is_none()) }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -73,15 +64,13 @@ impl ObservedEnvironment {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn connect() -> Result<Client, AppError> {
-    let Connection { api, key } = Connection::try_parse_from([env!("CARGO_PKG_NAME")]).map_err(|source| ConnectionError::InvalidRequest(Box::new(source)))?;
-    let key = key.filter(|key| !key.is_empty()).ok_or(ConnectionError::Credentials)?;
     let http = reqwest::blocking::Client::builder()
         .user_agent(concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .timeout(HTTP_TIMEOUT)
         .build()
         .map_err(ProviderError::from)?;
-    Ok(Client::new(http, api, key.into()))
+    Ok(Client::from_env(http)?)
 }
 
 pub(crate) fn upload_timeout(bytes: u64) -> Duration { HTTP_TIMEOUT + Duration::from_secs(bytes / (16 * 1024)) }

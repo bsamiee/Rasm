@@ -149,7 +149,7 @@ describe('install', () => {
     it('hands a caller of its own system the commands that place the package in its checkout', async ({ workspace, running }) => {
         const commands = join(workspace.root, 'hand-back');
         vi.stubEnv('CALLER_PLATFORM', platform);
-        vi.stubEnv('BOATPARTY_HAND_BACK', commands);
+        vi.stubEnv('NAVGAN_HAND_BACK', commands);
         await running('install', { 'Game/Plugins/Marker/Removed.txt': 'earlier', [join(packaged, 'Binaries/Mac/Marker.dylib')]: 'library' });
         const isUntouched = existsSync(join(workspace.root, 'Game/Plugins/Marker/Removed.txt'));
 

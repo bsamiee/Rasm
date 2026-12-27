@@ -54,7 +54,7 @@ impl Scratch {
             .arg(self.path("hold"))
             .arg(program)
             .env("PATH", self.search(None)?)
-            .envs([("HOME", "home"), ("TMPDIR", "tmp"), ("BOATPARTY_RUNNER_SHM", "shm")].map(|(name, folder)| (name, self.path(folder))))
+            .envs([("HOME", "home"), ("TMPDIR", "tmp"), ("NAVGAN_RUNNER_SHM", "shm")].map(|(name, folder)| (name, self.path(folder))))
             .env("GIT_CONFIG_NOSYSTEM", "1");
         Ok(command)
     }

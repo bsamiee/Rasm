@@ -1,7 +1,9 @@
 use core::mem;
 use core::time::Duration;
+use std::ffi::OsStr;
 use std::io;
 
+use camino::Utf8Path;
 use itertools::Itertools as _;
 use jiff::Timestamp;
 use rasm_boat::access::HostedPort;
@@ -65,8 +67,14 @@ impl Run<'_> {
     fn perform(&mut self, kind: LeaseKind, invocation: &Invocation<'_>, initial: Result<(Workspace, Definition), AppError>) -> Result<u8, AppError> {
         let ctx = self.ctx;
         let (workspace, stated) = initial?;
+        workspace.head()?;
         self.record.commit = workspace.commit.map(|commit| commit.to_string());
-        self.record.caller.beside = invocation.words().is_some_and(|words| stated.config.run.own.iter().any(|row| opens_with(words, row)));
+        self.record.caller.directory = workspace
+            .directory
+            .as_deref()
+            .map(|path| Utf8Path::from_path(path).map(ToString::to_string).ok_or_else(|| TransferError::io("decoding the checkout-relative working directory")(io::ErrorKind::InvalidData.into())))
+            .transpose()?;
+        self.record.caller.beside = invocation.words().is_some_and(|words| stated.config.run.own.iter().any(|row| opens_with(words.iter().map(OsStr::new), row)));
         (self.record.call.project, self.record.call.workspace) = (Some(stated.name.clone()), Some(workspace.key()));
         self.stream.relocate(&stated.checkout, &workspace.worktree.root);
         self.serve
@@ -82,7 +90,7 @@ impl Run<'_> {
         let want = match (&self.serve, &self.record.commit) {
             (None, None) => Want::Own,
             (None, Some(_)) => Want::Spare,
-            (Some(_), _) => own.filter(|member| member.is_usable(system::now_ms())).map_or(Want::Own, |member| Want::Named(member.name.clone())),
+            (Some(_), _) => own.filter(|member| member.is_usable(system::now_ms()) && member.serves(&pool.requirements)).map_or(Want::Own, |member| Want::Named(member.name.clone())),
         };
         held.base
             .as_ref()
@@ -101,8 +109,8 @@ impl Run<'_> {
         self.record.phases.connect += opening.saturating_sub(waited);
         let mut connection = opened?;
 
-        let spec = Spec::with_env(project, self.serve.iter().flat_map(ServeArgs::environment));
-        let attempt = self.attempt(&spec, &mut connection);
+        let spec = Spec::with_env(&project.config, self.serve.iter().flat_map(ServeArgs::environment));
+        let attempt = self.attempt(spec.as_ref(), &mut connection);
         let Connection { taken, start, .. } = &connection;
         let id = taken.target.alias();
         self.record.sandbox = Some(Allocation {
@@ -146,8 +154,8 @@ impl Run<'_> {
         let outcome = self.record.end.as_ref().map(|end| &end.outcome);
         let prepared = self.launched.is_some() && outcome.is_none_or(|end| end.failed_step.is_none());
         let changed = self.record.steps.values().any(|step| step.why.is_some());
-        let refresh = prepared && (changed || (taken.member.steps.is_none() && !self.record.caller.beside));
-        let steps = refresh.then(|| match project.step_digests(&pool.workspace.worktree, self.record.tree?) {
+        let refresh = prepared && project.config.has_preparation() && (changed || taken.member.steps.is_none() && !self.record.caller.beside);
+        let steps = refresh.then(|| match project.step_digests(&pool.workspace, self.record.tree?) {
             Ok(digests) => Some(digests),
             Err(error) => {
                 self.stream.note(format_args!("could not record preparation steps: {error}"));
@@ -155,7 +163,7 @@ impl Run<'_> {
             }
         });
         connection.finish(|member| {
-            member.service_spec = (!project.config.service.is_empty()).then(|| ServiceSpec { hash: spec.hash.to_string(), checkout: spec.checkout.to_string() });
+            member.service_spec = spec.as_ref().filter(|_| !project.config.service.is_empty()).map(|spec| ServiceSpec { hash: spec.hash.clone(), checkout: project.checkout.clone() });
             member.steps = steps.unwrap_or_else(|| member.steps.take()).filter(|_| prepared);
             sync.into_iter().for_each(|sync| member.sync = sync);
             member.cpu_steal_percent = outcome.and_then(|end| end.cpu_steal_percent).or(member.cpu_steal_percent);
@@ -163,7 +171,7 @@ impl Run<'_> {
         ended
     }
 
-    fn attempt(&mut self, spec: &Spec, connection: &mut Connection<'_>) -> Result<Ran, AppError> {
+    fn attempt(&mut self, spec: Option<&Spec>, connection: &mut Connection<'_>) -> Result<Ran, AppError> {
         let Pool { workspace, project, .. } = connection.pool;
         let (member, pool) = (&connection.taken.member, connection.pool.store.load()?);
         self.base_warning = member_warning(member, pool.base_chosen.as_deref());
@@ -206,29 +214,35 @@ pub(super) fn run(ctx: &Context, args: &RunArgs) -> Result<u8, AppError> {
     match args.line.invocation() {
         Invocation::Sync => super::sync::run(ctx, args.commit.as_deref()),
         invocation @ (Invocation::Arguments(_) | Invocation::Routed(_) | Invocation::Shell(_)) => {
+            let input = is_file_or_pipe(io::stdin()).map_err(TransferError::io("reading standard input"))?;
             let prepared = Workspace::open(&ctx.paths, args.commit.as_deref());
-            let sharding = match (&prepared, invocation.words()) {
-                (Ok((workspace, project)), Some(words)) => shards::of(ctx, workspace, project, words).map(|split| (words.len(), split)),
-                _ => None,
-            };
+            let sharding = prepared
+                .as_ref()
+                .ok()
+                .zip(invocation.words().filter(|_| !input))
+                .and_then(|((workspace, project), words)| shards::of(ctx, workspace, project, words, || render(&invocation, Some(project))));
             match sharding {
-                Some((count, split)) => shards::run(ctx, std::env::args_os().count() - count + split.length, &split),
-                None => Ok(execute(ctx, &invocation, None, Caller { input: is_file_or_pipe(io::stdin()).map_err(TransferError::io("reading standard input"))?, ..Caller::default() }, prepared).0),
+                Some(split) => shards::run(ctx, &split),
+                None => Ok(execute(ctx, &invocation, None, Caller { input, ..Caller::default() }, prepared).0),
             }
         }
+    }
+}
+
+fn render(invocation: &Invocation<'_>, project: Option<&Definition>) -> String {
+    match (invocation, project) {
+        (Invocation::Sync, _) => String::new(),
+        (Invocation::Shell(line), _) => (*line).to_owned(),
+        (Invocation::Routed(words), Some(project)) => project.routed_command(words),
+        (Invocation::Routed(words), None) => words.join(" "),
+        (Invocation::Arguments(arguments), _) => arguments.iter().map(|word| shell_quote(word)).join(" "),
     }
 }
 
 pub(super) fn execute(ctx: &Context, invocation: &Invocation<'_>, serve: Option<ServeArgs>, caller: Caller, prepared: Result<(Workspace, Definition), AppError>) -> (u8, Record) {
     let (started, began) = (Timestamp::now(), Instant::now());
     let kind = serve.as_ref().map_or(LeaseKind::Run, |_| LeaseKind::Serve);
-    let command = match (invocation, &prepared) {
-        (Invocation::Sync, _) => String::new(),
-        (Invocation::Shell(line), _) => (*line).to_owned(),
-        (Invocation::Routed(words), Ok((_, project))) => project.routed_command(words),
-        (Invocation::Routed(words), Err(_)) => words.join(" "),
-        (Invocation::Arguments(arguments), _) => arguments.iter().map(|word| shell_quote(word)).join(" "),
-    };
+    let command = render(invocation, prepared.as_ref().ok().map(|(_, project)| project));
     let call = Call { kind: kind.into_str(), command, ..Call::default() };
     let record = Record { at: runs::rfc3339(system::milliseconds(started)), call, caller, ..Record::default() };
     let mut run = Run { ctx, stream: Stream::new(ctx.out.is_json()), serve, exposed: Vec::new(), base_warning: None, began, lapped: began, launched: None, record };

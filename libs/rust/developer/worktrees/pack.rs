@@ -1,14 +1,13 @@
 use core::iter;
 use std::collections::BTreeSet;
 
-use bstr::BString;
-use gix_hash::ObjectId;
-use gix_ref::Category;
+use gix_hash::{ObjectId, oid};
+use gix_ref::{Category, Reference};
 use itertools::Itertools as _;
 use tempfile::NamedTempFile;
 
 use crate::command::{git, pipe};
-use crate::{GitError, Snapshot};
+use crate::{GitError, Remote, Snapshot};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,26 +25,26 @@ pub struct Pack<'snapshot> {
     snapshot: &'snapshot Snapshot<'snapshot>,
     history: History,
     pub mut(self) tips: Vec<ObjectId>,
-    branch: Option<(ObjectId, BString)>,
-    additional: Vec<(ObjectId, BString)>,
+    references: Vec<Reference>,
     pub mut(self) shallow: Vec<ObjectId>,
 }
 
 impl<'snapshot> Pack<'snapshot> {
-    pub fn new(snapshot: &'snapshot Snapshot<'snapshot>, history: History, remote: &str, fallbacks: &[&str], include: &[Category<'_>]) -> Result<Self, GitError> {
+    pub fn new(snapshot: &'snapshot Snapshot<'snapshot>, history: History, remote: Option<&Remote>, fallbacks: &[&str], include: &[Category<'_>]) -> Result<Self, GitError> {
         let full = history == History::Full;
-        let (branch, additional) = full.then(|| snapshot.worktree.remote_refs(remote, fallbacks, include)).transpose()?.unwrap_or_default();
+        let (default_tip, references) = full.then(|| snapshot.worktree.remote_refs(remote, fallbacks, include)).transpose()?.unwrap_or_default();
         let boundary = full.then(|| snapshot.worktree.repo.to_thread_local().shallow_commits()).transpose()?.flatten();
         let shallow = boundary.iter().flat_map(|ids| ids.iter().copied()).collect();
-        let tips = iter::chain([snapshot.commit, snapshot.head], branch.as_ref().map(|&(id, _)| id)).unique().collect();
-        Ok(Self { snapshot, history, tips, branch, additional, shallow })
+        let tips = iter::chain([snapshot.commit, snapshot.head], default_tip).unique().collect();
+        Ok(Self { snapshot, history, tips, references, shallow })
     }
 
-    pub fn references(&self) -> impl Iterator<Item = &(ObjectId, BString)> { iter::chain(&self.additional, &self.branch).unique_by(|(_, name)| name) }
+    #[must_use]
+    pub fn references(&self) -> &[Reference] { &self.references }
 
     pub fn write(&self, known: Option<(History, &[ObjectId])>, include_refs: bool) -> Result<Option<NamedTempFile>, GitError> {
         let held: BTreeSet<_> = known.filter(|&(mode, _)| mode >= self.history).into_iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
-        let refs = (include_refs || held.is_empty()).then_some(&self.additional).into_iter().flatten().map(|&(id, _)| id);
+        let refs = (include_refs || held.is_empty()).then_some(&self.references).into_iter().flatten().filter_map(|reference| reference.target.try_id().map(oid::to_owned));
         let wanted: BTreeSet<_> = self.tips.iter().copied().chain(refs).collect();
         (!wanted.is_subset(&held)).then(|| self.thin_pack(&wanted, &held)).transpose()
     }

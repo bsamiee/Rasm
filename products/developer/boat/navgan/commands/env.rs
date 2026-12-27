@@ -29,19 +29,21 @@ pub(super) fn renewed(connection: &Connection<'_>, state: &ProjectState) -> Opti
     let expected = project.config.sandbox.environment.as_deref();
     let latest = expected.and_then(|name| state.environment_versions.get(name).copied());
     let warning = pin.warning(expected, latest)?;
+    let replace = || format!("{warning}; a sandbox keeps the environment it was created with, so `{} rm {}` and the next command replace it", env!("CARGO_PKG_NAME"), member.name);
     let upgrade = |name| {
         let environment = lookup(provider, name)?;
-        provider.upgrade_environment(&environment.id, Some(&[id]))?.confirmed()?;
-        let current = ObservedEnvironment::from(&provider.require(id)?);
-        let version = current.pin.version;
-        store.member(id, |held| held.environment = Some(current))?;
-        Ok::<_, AppError>(version)
+        let same = pin.pin.environment_id.as_deref().is_none_or(|prior| prior == environment.id);
+        same.then(|| {
+            provider.upgrade_environment(&environment.id, Some(&[id]))?.confirmed()?;
+            let current = ObservedEnvironment::from(&provider.require(id)?);
+            let message = current.pin.version.map_or_else(|| format!("updated environment {name}"), |number| format!("moved to version {number} of environment {name}"));
+            store.member(id, |held| held.environment = Some(current))?;
+            Ok::<_, AppError>(message)
+        })
+        .transpose()
     };
-    Some(match expected.filter(|&name| pin.matches(Some(name), None)) {
-        Some(name) => upgrade(name).map_or_else(
-            |error| format!("could not move to the newest version of environment {name}: {error}"),
-            |version| version.map_or_else(|| format!("updated environment {name}"), |number| format!("moved to version {number} of environment {name}")),
-        ),
-        None => format!("{warning}; a sandbox keeps the environment it was created with, so `{} rm {}` and the next command replace it", env!("CARGO_PKG_NAME"), member.name),
-    })
+    let renewed = expected
+        .filter(|&name| pin.matches(Some(name), None))
+        .and_then(|name| upgrade(name).unwrap_or_else(|error| Some(format!("could not move to the newest version of environment {name}: {error}"))));
+    Some(renewed.unwrap_or_else(replace))
 }

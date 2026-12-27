@@ -23,7 +23,7 @@ const TIMEOUT: Duration = Duration::from_millis(500);
 
 macro_rules! attribute {
     ($name:literal, $value:expr) => {
-        $value.map(|value| KeyValue::new(concat!("boatparty.", $name), value))
+        $value.map(|value| KeyValue::new(concat!("navgan.", $name), value))
     };
 }
 
@@ -69,8 +69,8 @@ impl Event<'_> {
             Ok(at) => providers.record_span(scope(), self.name, at, elapsed, self.error.or_else(|| self.outcome.error()), || {
                 iter::chain(
                     [
-                        Some(KeyValue::new("boatparty.start", self.start)),
-                        Some(KeyValue::new("boatparty.outcome", self.outcome.into_str())),
+                        Some(KeyValue::new("navgan.start", self.start)),
+                        Some(KeyValue::new("navgan.outcome", self.outcome.into_str())),
                         attribute!("project", self.project.map(str::to_owned)),
                         self.directory.map(|path| KeyValue::new(PROCESS_WORKING_DIRECTORY, path.to_owned())),
                         self.error.map(|value| KeyValue::new(ERROR_TYPE, value.to_owned())),
@@ -100,7 +100,7 @@ pub(crate) fn emit_run(record: &Record, started: Timestamp, launched: Option<Lea
             _ => Outcome::exit(record.exit_code),
         };
         let event = Event {
-            name: "boatparty.run",
+            name: "navgan.run",
             start: cold.map_or("running", |_| "waited"),
             outcome,
             project: record.call.project.as_deref(),
@@ -129,13 +129,13 @@ pub(crate) fn emit_run(record: &Record, started: Timestamp, launched: Option<Lea
                 attribute!("prep_seconds", end.and_then(|result| result.prep_seconds).map(Seconds::value)),
                 attribute!("start_seconds", cold.map(|sandbox| sandbox.start.start_seconds.value())),
                 attribute!("prepare_seconds", cold.map(|sandbox| sandbox.start.prepare_seconds.value())),
-                Some(KeyValue::new("boatparty.waited_seconds", phases.waited.value())),
-                Some(KeyValue::new("boatparty.connect_seconds", phases.connect.value())),
-                Some(KeyValue::new("boatparty.snapshot_seconds", phases.snapshot.value())),
-                Some(KeyValue::new("boatparty.transfer_seconds", phases.transfer.value())),
-                Some(KeyValue::new("boatparty.apply_seconds", phases.apply.value())),
-                Some(KeyValue::new("boatparty.steps_seconds", phases.steps.value())),
-                Some(KeyValue::new("boatparty.launch_seconds", phases.launch.value())),
+                Some(KeyValue::new("navgan.waited_seconds", phases.waited.value())),
+                Some(KeyValue::new("navgan.connect_seconds", phases.connect.value())),
+                Some(KeyValue::new("navgan.snapshot_seconds", phases.snapshot.value())),
+                Some(KeyValue::new("navgan.transfer_seconds", phases.transfer.value())),
+                Some(KeyValue::new("navgan.apply_seconds", phases.apply.value())),
+                Some(KeyValue::new("navgan.steps_seconds", phases.steps.value())),
+                Some(KeyValue::new("navgan.launch_seconds", phases.launch.value())),
             ]
         });
         meter.into_iter().for_each(|meter| {
@@ -144,9 +144,9 @@ pub(crate) fn emit_run(record: &Record, started: Timestamp, launched: Option<Lea
                 [Some(KeyValue::new("outcome", outcome.into_str())), event.project.map(|value| KeyValue::new("project", value.to_owned())), acquired.map(|value| KeyValue::new("acquired", value))];
             let mut labels = Vec::with_capacity(duration.len() + dimensions.len());
             labels.extend(duration.into_iter().flatten());
-            meter.f64_histogram("boatparty.run.duration").with_unit("s").build().record(elapsed.as_secs_f64(), &labels);
+            meter.f64_histogram("navgan.run.duration").with_unit("s").build().record(elapsed.as_secs_f64(), &labels);
             labels.extend(dimensions.into_iter().flatten());
-            meter.u64_counter("boatparty.runs").with_unit("{run}").build().add(1, &labels);
+            meter.u64_counter("navgan.runs").with_unit("{run}").build().add(1, &labels);
         });
     });
 }
@@ -155,7 +155,7 @@ pub(crate) fn emit_supply(supplied: &Supplied<'_>, started: Timestamp, elapsed: 
     with_exporter(&[Signal::Traces, Signal::Metrics], |providers, meter| {
         let error = supplied.error.as_deref();
         Event {
-            name: "boatparty.supply",
+            name: "navgan.supply",
             start: match supplied.start {
                 Started { member: true, .. } => "created",
                 Started { member: false, .. } => "none",
@@ -167,16 +167,16 @@ pub(crate) fn emit_supply(supplied: &Supplied<'_>, started: Timestamp, elapsed: 
         }
         .emit(providers, started, elapsed, || {
             [
-                Some(KeyValue::new("boatparty.member", supplied.member.to_owned())),
-                Some(KeyValue::new("boatparty.start_seconds", supplied.start.start_seconds.value())),
-                Some(KeyValue::new("boatparty.open_seconds", supplied.start.open_seconds.value())),
-                Some(KeyValue::new("boatparty.prepare_seconds", supplied.start.prepare_seconds.value())),
+                Some(KeyValue::new("navgan.member", supplied.member.to_owned())),
+                Some(KeyValue::new("navgan.start_seconds", supplied.start.start_seconds.value())),
+                Some(KeyValue::new("navgan.open_seconds", supplied.start.open_seconds.value())),
+                Some(KeyValue::new("navgan.prepare_seconds", supplied.start.prepare_seconds.value())),
                 attribute!("sandbox", supplied.sandbox.map(str::to_owned)),
                 attribute!("thread_mib_per_second", supplied.thread_mib_per_second.map(i64::from)),
             ]
         });
         meter.into_iter().for_each(|meter| {
-            [("boatparty.starts.used", supplied.starts_day_used), ("boatparty.starts.limit", supplied.starts_day_limit)]
+            [("navgan.starts.used", supplied.starts_day_used), ("navgan.starts.limit", supplied.starts_day_limit)]
                 .into_iter()
                 .filter_map(|(name, value)| Some((name, value?)))
                 .for_each(|(name, value)| meter.u64_gauge(name).with_unit("{start}").build().record(value, &[]));
@@ -186,28 +186,21 @@ pub(crate) fn emit_supply(supplied: &Supplied<'_>, started: Timestamp, elapsed: 
 
 pub(crate) fn emit_local(local: &Local, started: Timestamp, elapsed: Duration) {
     with_exporter(&[Signal::Traces], |providers, _| {
-        Event {
-            name: "boatparty.local",
-            start: "local",
-            outcome: Outcome::exit(local.exit_code.map(i32::from)),
-            project: local.call.project.as_deref(),
-            directory: local.call.workspace.as_deref(),
-            ..
-        }
-        .emit(providers, started, elapsed, || [attribute!("exit_code", local.exit_code.map(i64::from))]);
+        Event { name: "navgan.local", start: "local", outcome: Outcome::exit(local.exit_code.map(i32::from)), project: local.call.project.as_deref(), directory: local.call.workspace.as_deref(), .. }
+            .emit(providers, started, elapsed, || [attribute!("exit_code", local.exit_code.map(i64::from))]);
     });
 }
 
 pub(crate) fn emit_shards(call: &Call, shards: usize, command_seconds: Option<f64>, exit_code: u8, elapsed: Duration, started: Timestamp) {
     with_exporter(&[Signal::Traces], |providers, _| {
-        Event { name: "boatparty.shards", start: "split", outcome: Outcome::exit(Some(i32::from(exit_code))), project: call.project.as_deref(), directory: call.workspace.as_deref(), .. }.emit(
+        Event { name: "navgan.shards", start: "split", outcome: Outcome::exit(Some(i32::from(exit_code))), project: call.project.as_deref(), directory: call.workspace.as_deref(), .. }.emit(
             providers,
             started,
             elapsed,
             || {
                 [
-                    Some(KeyValue::new("boatparty.shards", i64::try_from(shards).unwrap_or(i64::MAX))),
-                    Some(KeyValue::new("boatparty.exit_code", i64::from(exit_code))),
+                    Some(KeyValue::new("navgan.shards", i64::try_from(shards).unwrap_or(i64::MAX))),
+                    Some(KeyValue::new("navgan.exit_code", i64::from(exit_code))),
                     attribute!("command_seconds", command_seconds),
                 ]
             },
@@ -222,7 +215,7 @@ pub(crate) fn emit_removal(removed: &Removed<'_>) {
                 0 => "none",
                 _ => "commands",
             };
-            meter.u64_counter("boatparty.removals").with_unit("{sandbox}").build().add(1, &[
+            meter.u64_counter("navgan.removals").with_unit("{sandbox}").build().add(1, &[
                 KeyValue::new("project", removed.project.to_owned()),
                 KeyValue::new("reason", removed.reason.into_str()),
                 KeyValue::new("served", served),

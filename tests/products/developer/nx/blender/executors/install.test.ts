@@ -82,7 +82,7 @@ describe('Blender run', () => {
         const [here] = await Promise.allSettled([installer.run()]);
         const commands = join(workspace.root, 'hand-back');
         vi.stubEnv('CALLER_PLATFORM', process.platform);
-        vi.stubEnv('BOATPARTY_HAND_BACK', commands);
+        vi.stubEnv('NAVGAN_HAND_BACK', commands);
         await installer.run();
         workspace.commands({ navgan: 'touch "$3"' }).committed();
 

@@ -4,10 +4,6 @@ use std::path::Path;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> { optional(fs_err::read(path)) }
-
-pub fn read_text_optional(path: &Path) -> io::Result<Option<String>> { optional(fs_err::read_to_string(path)) }
-
 pub fn lock(path: &Path) -> io::Result<File> {
     let file = lock_file(path)?;
     file.lock().map(|()| file)
@@ -22,7 +18,7 @@ pub fn try_lock(path: &Path) -> io::Result<Option<File>> {
     }
 }
 
-fn optional<T>(read: io::Result<T>) -> io::Result<Option<T>> {
+pub fn optional<T>(read: io::Result<T>) -> io::Result<Option<T>> {
     match read {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         read => read.map(Some),

@@ -22,7 +22,7 @@ use crate::output::{self, Named, Seconds};
 use crate::pool::{Pool, lease};
 use crate::project::Workspace;
 use crate::signals::Interrupts;
-use crate::state::{ForwardKind, Service, ServiceForward, Store};
+use crate::state::{ForwardKind, Requirements, Service, ServiceForward, Store};
 use crate::sync::{Caller, CancelProbe, CancelState};
 use crate::transport::{TransferError, forward_url};
 use crate::{Context, system};
@@ -60,7 +60,7 @@ impl ServeArgs {
         Service { ports: self.ports(), forwards: forwards.collect(), started: false }
     }
 
-    pub(super) fn bindings(&self) -> impl Iterator<Item = &Forward> { core::iter::chain(&self.forwards, &self.reverses) }
+    pub(crate) fn bindings(&self) -> impl Iterator<Item = &Forward> { core::iter::chain(&self.forwards, &self.reverses) }
 
     pub(super) fn ready_message(&self, after: Seconds) -> impl fmt::Display {
         fmt::from_fn(move |out| match self.ready_port {
@@ -76,8 +76,8 @@ impl ServeArgs {
     pub(super) fn urls(&self) -> Vec<String> { self.forwards.iter().map(forward_url).collect() }
 
     pub(super) fn environment(&self) -> impl Iterator<Item = (String, String)> {
-        let named = self.forwards.iter().map(|forward| (format!("BOATPARTY_FORWARD_{}_URL", forward.target), forward_url(forward))).collect_vec();
-        let all = named.first().map(|(_, first)| [("BOATPARTY_FORWARD_URL".to_owned(), first.clone()), ("BOATPARTY_FORWARD_URLS".to_owned(), named.iter().map(|(_, url)| url).join(" "))]);
+        let named = self.forwards.iter().map(|forward| (format!("NAVGAN_FORWARD_{}_URL", forward.target), forward_url(forward))).collect_vec();
+        let all = named.first().map(|(_, first)| [("NAVGAN_FORWARD_URL".to_owned(), first.clone()), ("NAVGAN_FORWARD_URLS".to_owned(), named.iter().map(|(_, url)| url).join(" "))]);
         all.into_iter().flatten().chain(named)
     }
 }
@@ -157,7 +157,9 @@ fn stopped_error((id, state): &(String, SandboxState)) -> AppError { CommandErro
 pub(crate) fn run(ctx: &Context, mut serve: ServeArgs) -> Result<u8, AppError> {
     serve.ready_port = serve.ready_port.or_else(|| serve.forwards.iter().find(|forward| forward.listen == 0).map(|forward| forward.target));
     let (workspace, project) = Workspace::open(&ctx.paths, None)?;
-    Store::new(&ctx.paths, &project.name).load()?.working_member(&workspace.key(), None).map(|member| lease::check_ports(member, &serve.ports())).transpose()?;
+    let existing = Store::new(&ctx.paths, &project.name).load()?;
+    let member = existing.working_member(&workspace.key(), None).filter(|member| member.serves(&Requirements::from(&project)));
+    member.map(|member| lease::check_ports(member, &serve.ports())).transpose()?;
     let (fixed, free): (Vec<_>, Vec<_>) = serve.forwards.iter_mut().partition(|forward| forward.listen != 0);
     serve.reserved = core::iter::chain(fixed, free).map(Forward::reserve_local).flatten_ok().collect::<Result<_, _>>().map_err(TransferError::from)?;
     serve.forwards.iter().any(|forward| forward.bind == Bind::Ipv4Loopback).then(|| output::note("IPv6 loopback is unavailable; forwarding localhost on 127.0.0.1 only"));

@@ -58,7 +58,7 @@ pub(super) fn remove(ctx: &Context) -> Result<u8, AppError> {
     let held = pool.store.load()?;
     held.builder().map_or(Ok(()), |builder| check_idle(builder, "remove the base while a build uses"))?;
     let name = pool.project.base_name();
-    let deleted = wait::retry(|| pool.provider.delete_saved_snapshot(&name))?.then_some(name.as_str());
+    let deleted = wait::retry(|| pool.provider.delete_saved_snapshot(name))?.then_some(name);
     pool.store.update(|state| (state.base, state.base_chosen) = (None, None))?;
     let builder = held.builder();
     builder.map(|builder| pool.discard(builder, Removal::Builder)).transpose()?;
@@ -77,13 +77,15 @@ pub(super) fn summary(project: &Definition, workspace: &Workspace, held: &Projec
         Some(record) => {
             let reasons = record.stale_reasons(workspace, &config.base, system::now_ms())?;
             let definition_warning = record.definition_warning(workspace, project)?;
-            let stale = Some(!reasons.is_empty());
-            let note = (stale == Some(true)).then(|| format!("the base {} is stale ({}); the next command of a checkout on the default branch saves it again", record.snapshot, reasons.join("; ")));
+            let stale = !reasons.is_empty();
+            let note =
+                (stale && config.uses_base()).then(|| format!("the base {} is stale ({}); the next command of a checkout on the default branch saves it again", record.snapshot, reasons.join("; ")));
             let saved = Saved { snapshot: record.snapshot.clone(), commit: record.commit.to_string(), built_at: rfc3339(record.built_at) };
-            (Summary { present: true, stale, reasons, definition_warning, saved: Some(saved), refresh }, note)
+            (Summary { present: true, stale: Some(stale), reasons, definition_warning, saved: Some(saved), refresh }, note)
         }
         None => {
-            let note = (config.base.warm.is_some() || !config.ensure.is_empty())
+            let note = config
+                .uses_base()
                 .then(|| format!("project {name} has no base, so each new sandbox builds its dependencies first; a command in a checkout builds one from a commit the default remote branch holds"));
             (Summary { refresh, ..Summary::default() }, note)
         }

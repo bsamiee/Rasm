@@ -8,7 +8,7 @@ use crate::config::SettingsError;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-pub(crate) const HOME: &str = "BOATPARTY_HOME";
+pub(crate) const HOME: &str = "NAVGAN_HOME";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ impl Paths {
                 Ok((folders.config_dir().join(SERVICE), folders.state_dir().unwrap_or_else(|| folders.data_dir()).join(SERVICE)))
             }
         }?;
-        Ok(Self { config, state, control: stated("BOATPARTY_CONTROL_DIR").filter(|folder| folder.is_absolute()).unwrap_or_else(|| format!("/tmp/{SERVICE}-{}", rustix::process::getuid()).into()) })
+        Ok(Self { config, state, control: stated("NAVGAN_CONTROL_DIR").filter(|folder| folder.is_absolute()).unwrap_or_else(|| format!("/tmp/{SERVICE}-{}", rustix::process::getuid()).into()) })
     }
 
     pub(crate) fn runs_file(&self) -> PathBuf { self.state.join("runs.jsonl") }

@@ -12,7 +12,7 @@ mode = os.environ.get("SSH_DISCONNECT")
 marked = Path(os.environ["SANDBOX"]).with_suffix(".cut")
 os.environ["PATH"] = os.environ["PATH"].split(os.pathsep, 1)[1]
 remote = shlex.split(args[-1].partition("exec bash ")[2])
-operation = remote[1:2]
+operation = remote[2:3]
 match (mode, operation, marked.exists()):
     case ("lost", ["reattach"], True):
         sys.exit(98)

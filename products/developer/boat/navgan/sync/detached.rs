@@ -15,9 +15,8 @@ use crate::transport::{TransferError, output};
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Follow<'run> {
-    host: &'run Host,
+    host: &'run Host<'run>,
     nonce: &'run str,
-    project: &'run str,
     sink: &'run mut dyn Sink,
     cancel: &'run dyn CancelProbe,
     reconnect: Reconnect<'run>,
@@ -38,9 +37,9 @@ impl Follow<'_> {
                 Ok(Exchange { beside: self.beside, ..last })
             }
             _ if last.cancelled || self.cancel.state() != CancelState::None => {
-                let args = arguments("cancel-run", self.project, [("nonce", Some(self.nonce.to_owned()))]);
+                let args = arguments("cancel-run", [("nonce", Some(self.nonce.to_owned()))]);
                 let step = "cancelling the run";
-                output(self.host.command(&args), &[], step, Duration::from_secs(30))
+                output(self.host.command(&args, None), &[], step, Duration::from_secs(30))
                     .and_then(|ran| ran.status.success().ok_or_else(|| TransferError::Ssh { step: step.to_owned(), status: ran.status, stderr: crate::transport::text(&ran.stderr) }))
                     .unwrap_or_else(|error| self.sink.note(format_args!("{}", Report::new(error))));
                 Ok(Exchange { cancelled: true, ..last })
@@ -77,8 +76,15 @@ impl Follow<'_> {
 
     fn attach(&mut self) -> Result<Exchange, AppError> {
         let named = [("nonce", Some(self.nonce.to_owned())), ("out", Some(self.job.stdout.to_string())), ("err", Some(self.job.stderr.to_string())), ("boot", self.job.boot.clone())];
-        let again =
-            Spec { args: arguments("reattach", self.project, named), nonce: self.nonce, header: Vec::new(), pack: None, sync_limit: None, stdin: Stdin::Held, orphan_grace: exchange::CANCEL_GRACE };
+        let again = Spec {
+            command: self.host.command(&arguments("reattach", named), None),
+            nonce: self.nonce,
+            header: Vec::new(),
+            pack: None,
+            sync_limit: None,
+            stdin: Stdin::Held,
+            orphan_grace: exchange::CANCEL_GRACE,
+        };
         self.job.attached = false;
         let exchange = exchange::run(self.host, again, Some(&mut self.job), self.sink, self.cancel)?;
         exchange.runner_missing().then(|| self.host.install()).transpose()?;
@@ -89,12 +95,12 @@ impl Follow<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn run(host: &Host, spec: Spec<'_>, project: &str, sink: &mut dyn Sink, cancel: &dyn CancelProbe, reconnect: Reconnect<'_>) -> Result<Exchange, AppError> {
+pub(super) fn run(host: &Host<'_>, spec: Spec<'_>, sink: &mut dyn Sink, cancel: &dyn CancelProbe, reconnect: Reconnect<'_>) -> Result<Exchange, AppError> {
     let nonce = spec.nonce;
     let mut job = Job::default();
     sink.event(Event::Launching(nonce.to_owned()));
     let exchange = exchange::run(host, spec, Some(&mut job), sink, cancel)?;
-    Follow { host, nonce, project, sink, cancel, reconnect, job, beside: exchange.beside, pauses: pauses(), deadline: Instant::now() + reconnect.window, attempted: false }.finish(exchange)
+    Follow { host, nonce, sink, cancel, reconnect, job, beside: exchange.beside, pauses: pauses(), deadline: Instant::now() + reconnect.window, attempted: false }.finish(exchange)
 }
 
 fn incomplete(exchange: &Exchange) -> bool { exchange.trailer.is_none() || (exchange.status != Some(0) && !exchange.cancelled) }

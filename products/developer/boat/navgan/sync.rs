@@ -20,7 +20,6 @@ mod mirror;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-pub(crate) const DEFAULT_REMOTE: &str = "origin";
 pub(crate) const DEFAULT_BRANCHES: &[&str] = &["main", "master"];
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -39,21 +38,21 @@ pub(crate) struct MirrorState {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn arguments(mode: &str, project: &str, named: impl IntoIterator<Item = (&'static str, Option<String>)>) -> Vec<String> {
+fn arguments(mode: &str, named: impl IntoIterator<Item = (&'static str, Option<String>)>) -> Vec<String> {
     let named = named.into_iter().filter_map(|(name, value)| Some(format!("{name}={}", value?)));
-    iter::chain([mode, project].map(str::to_owned), named).collect()
+    iter::chain([mode.to_owned()], named).collect()
 }
 
-pub(crate) fn invoke(host: &Host, args: &[String], target: Option<&Path>, limit: Duration) -> Result<Output, AppError> {
+pub(crate) fn invoke(host: &Host<'_>, args: &[String], target: Option<&Path>, limit: Duration) -> Result<Output, AppError> {
     let step = format!("the runner's {} step", args[0]);
     let run = || {
         let file = target.map(fs_err::File::create).transpose().map_err(TransferError::io("opening the command output"))?;
         let stdout = file.map_or_else(Stdio::piped, |file| file.into_file().into());
-        captured(host.command(args), stdout, &[], &step, limit)
+        captured(host.command(args, None), stdout, &[], &step, limit).map_err(AppError::from)
     };
     let output = run()?;
     match output.status.code() {
-        Some(EXIT_MISSING) => host.install().and_then(|()| Ok(run()?)),
+        Some(EXIT_MISSING) => host.install().and_then(|()| run()),
         _ => Ok(output),
     }
 }
